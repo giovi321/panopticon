@@ -22,9 +22,12 @@ const (
 // (a list of plain values), list (a list of objects, handled as rows of
 // their own) and map. Min and Max bound int and float values, and durations
 // in seconds. Default is nil when the setting has none, or when the loader
-// derives it from another setting. A secret key is the *_env field: it names
-// the variable that holds the secret. Env is a fixed variable name that
-// replaces the one derived from Path.
+// derives it from another setting. A secret key is the *_env field: its
+// settings value is the name of a variable, never the secret; the secret
+// itself lives in the environment or in the `secrets` store. Env is a fixed
+// variable name that replaces the one derived from Path. For a secret key
+// it is the fallback variable that holds the secret, consulted after the
+// variable the file names; it does not override that name.
 type Key struct {
 	Path, Section, Label, Type string
 	Class                      Class
@@ -53,9 +56,13 @@ func Lookup(path string) (Key, bool) {
 
 // EnvName returns the environment variable that sets k: the fixed name when
 // the registry has one, else PANOPTICON_ plus the path in upper case with
-// dots as underscores. A secret's trailing _env is dropped
-// (mqtt.password_env gives PANOPTICON_MQTT_PASSWORD). Lists and maps have no
-// environment form and give "".
+// dots as underscores. Lists and maps have no environment form and give "".
+//
+// For a secret key the result is not an override of the key's value (which
+// is a variable name). It is the fixed fallback variable that holds the
+// secret itself, consulted after the variable the file names and before the
+// `secrets` store. A secret's trailing _env is dropped (mqtt.password_env
+// gives PANOPTICON_MQTT_PASSWORD).
 func EnvName(k Key) string {
 	switch k.Type {
 	case "list", "strings", "map":

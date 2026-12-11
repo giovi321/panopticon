@@ -113,6 +113,9 @@ func TestRegistryPathsExist(t *testing.T) {
 		if _, ok := Lookup(p); !ok {
 			t.Errorf("%s is expected in the registry", p)
 		}
+		if have[p] {
+			t.Errorf("%s now has a config field: remove it from registryOnly", p)
+		}
 	}
 }
 
@@ -253,5 +256,20 @@ func TestNewRetentionKeys(t *testing.T) {
 func TestLookupMissing(t *testing.T) {
 	if _, ok := Lookup("no.such.key"); ok {
 		t.Error("Lookup found a key that does not exist")
+	}
+}
+
+func TestSecretEnvNameIsFallbackVariable(t *testing.T) {
+	k, ok := Lookup("mqtt.password_env")
+	if !ok || !k.Secret {
+		t.Fatalf("mqtt.password_env: %+v", k)
+	}
+	// The key's value is a variable name; EnvName is the fixed fallback
+	// variable that holds the password itself, not an override of that name.
+	if got := EnvName(k); got != "PANOPTICON_MQTT_PASSWORD" {
+		t.Errorf("fallback variable = %q", got)
+	}
+	if k.Default != nil {
+		t.Errorf("secret key has a default: %v", k.Default)
 	}
 }
