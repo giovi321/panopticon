@@ -42,3 +42,90 @@ func (s *Store) DeleteSetting(key string) error {
 	_, err := s.db.Exec(`DELETE FROM settings WHERE key = ?`, key)
 	return err
 }
+
+// SettingRow is one change in a PutSettings batch: store Value under Key, or
+// remove Key when Delete is set.
+type SettingRow struct {
+	Key    string
+	Value  json.RawMessage
+	Delete bool
+}
+
+// StoredSetting is a stored setting with who saved it and when.
+type StoredSetting struct {
+	Key       string
+	Value     json.RawMessage
+	UpdatedAt time.Time
+	UpdatedBy string
+}
+
+// SettingRows returns the stored settings whose key starts with prefix (all
+// of them when prefix is empty), ordered by key.
+func (s *Store) SettingRows(prefix string) ([]StoredSetting, error) {
+	rows, err := s.db.Query(`SELECT key, value, updated_at, updated_by FROM settings
+		WHERE substr(key, 1, ?) = ? ORDER BY key`, len(prefix), prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StoredSetting
+	for rows.Next() {
+		var r StoredSetting
+		var v, at string
+		if err := rows.Scan(&r.Key, &v, &at, &r.UpdatedBy); err != nil {
+			return nil, err
+		}
+		r.Value = json.RawMessage(v)
+		r.UpdatedAt, _ = time.Parse(time.RFC3339, at)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// PutSettings applies rows in one transaction and writes one audit row per
+// key with the old and new JSON. Any invalid row, or an unknown via, stores
+// nothing.
+func (s *Store) PutSettings(rows []SettingRow, actor, via string) error {
+	for _, r := range rows {
+		if r.Key == "" {
+			return fmt.Errorf("setting key is empty")
+		}
+		if !r.Delete && !json.Valid(r.Value) {
+			return fmt.Errorf("setting %s: value is not valid JSON", r.Key)
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	for _, r := range rows {
+		var old *string
+		var o string
+		switch err := tx.QueryRow(`SELECT value FROM settings WHERE key = ?`, r.Key).Scan(&o); {
+		case err == nil:
+			old = &o
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		var next *string
+		if r.Delete {
+			if _, err := tx.Exec(`DELETE FROM settings WHERE key = ?`, r.Key); err != nil {
+				return err
+			}
+		} else {
+			v := string(r.Value)
+			next = &v
+			if _, err := tx.Exec(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
+				ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+				r.Key, v, now.Format(time.RFC3339), actor); err != nil {
+				return err
+			}
+		}
+		if err := insertAudit(tx, now, actor, via, r.Key, old, next); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
