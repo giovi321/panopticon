@@ -1,0 +1,15 @@
+/bin/
+node_modules/
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+*.log
+.env
+.env.*
+*.db
+*.sqlite
+!.env.example
+*.db-wal
+*.db-shm
+/data/
+/docs/dist/
+/docs/.astro/

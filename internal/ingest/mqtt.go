@@ -1,0 +1,335 @@
+package ingest
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+)
+
+type MQTTOptions struct {
+	Broker   string
+	Username string
+	Password string
+	ClientID string
+	Topics   []string
+	// RetryInterval is the pause between connect attempts while the broker
+	// is unreachable. Zero means 10 seconds; tests set it short.
+	RetryInterval time.Duration
+	// OnConnected, when set, runs after each connect, after the subscribe
+	// was attempted. It must not block.
+	OnConnected func()
+}
+
+// MQTT is a subscriber that hands every message to a handler. It reconnects
+// on its own and resubscribes after each connect.
+type MQTT struct {
+	client mqtt.Client
+	// PublishTimeout bounds how long Publish waits for the broker's
+	// acknowledgement. Zero means 10 seconds.
+	PublishTimeout time.Duration
+
+	mu          sync.Mutex
+	nextID      int
+	watches     map[int]watch
+	q           *msgQueue
+	connectedAt time.Time
+	// now and sleep are the clock of WaitReplayed; tests replace them.
+	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration)
+}
+
+type watch struct {
+	filter string
+	h      mqtt.MessageHandler
+}
+
+func (o MQTTOptions) retryInterval() time.Duration {
+	if o.RetryInterval > 0 {
+		return o.RetryInterval
+	}
+	return 10 * time.Second
+}
+
+func StartMQTT(ctx context.Context, o MQTTOptions, handle func(topic string, payload []byte, retained bool), log *slog.Logger) *MQTT {
+	m := &MQTT{watches: map[int]watch{}}
+	opts := mqtt.NewClientOptions().
+		AddBroker(o.Broker).
+		SetClientID(o.ClientID).
+		SetKeepAlive(30 * time.Second).
+		SetAutoReconnect(true).
+		SetConnectRetry(true).
+		SetConnectRetryInterval(o.retryInterval()).
+		SetMaxReconnectInterval(60 * time.Second).
+		SetCleanSession(true)
+	if o.Username != "" {
+		opts.SetUsername(o.Username).SetPassword(o.Password)
+	}
+	// paho runs handlers in one goroutine and stops reading acknowledgements
+	// when its message buffer fills. A slow handler (the retained backlog at
+	// connect) would then time out every publish. The queue keeps the order
+	// and returns at once.
+	q := newMsgQueue(handle)
+	q.now = m.clock
+	m.q = q
+	go q.run(ctx)
+	opts.SetOnConnectHandler(func(c mqtt.Client) {
+		if o.OnConnected != nil {
+			defer o.OnConnected()
+		}
+		m.mu.Lock()
+		m.connectedAt = m.clock()
+		m.mu.Unlock()
+		m.resubscribe(c, log)
+		filters := map[string]byte{}
+		for _, t := range o.Topics {
+			filters[t] = 0
+		}
+		tok := c.SubscribeMultiple(filters, func(_ mqtt.Client, m mqtt.Message) {
+			q.push(m.Topic(), m.Payload(), m.Retained())
+		})
+		if tok.WaitTimeout(10*time.Second) && tok.Error() != nil {
+			log.Error("mqtt subscribe", "err", tok.Error())
+			return
+		}
+		log.Info("mqtt connected", "broker", o.Broker, "topics", o.Topics)
+	})
+	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
+		log.Warn("mqtt connection lost", "err", err)
+	})
+	m.client = mqtt.NewClient(opts)
+	m.client.Connect() // retries in the background
+	go func() {
+		<-ctx.Done()
+		m.client.Disconnect(250)
+	}()
+	return m
+}
+
+func (m *MQTT) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+func (m *MQTT) nap(ctx context.Context, d time.Duration) {
+	if m.sleep != nil {
+		m.sleep(ctx, d)
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// WaitReplayed blocks until the broker is connected and the retained replay
+// after the last connect has been handled: nothing queued and no inbound
+// message for quiet. It gives up after max since the connect, or when ctx
+// ends, and reports whether the replay drained. The broker sends its
+// retained messages right after the subscribe, so a client that publishes in
+// that window competes with the flood for the connection and waits long for
+// its acknowledgements.
+func (m *MQTT) WaitReplayed(ctx context.Context, quiet, max time.Duration) bool {
+	if m == nil || m.q == nil {
+		return true
+	}
+	const poll = 100 * time.Millisecond
+	for ctx.Err() == nil {
+		if m.Connected() {
+			m.mu.Lock()
+			at := m.connectedAt
+			m.mu.Unlock()
+			if !at.IsZero() {
+				now := m.clock()
+				if pending, last := m.q.state(); !pending && now.Sub(laterOf(last, at)) >= quiet {
+					return true
+				}
+				if now.Sub(at) >= max {
+					return false
+				}
+			}
+		}
+		m.nap(ctx, poll)
+	}
+	return false
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func (m *MQTT) Connected() bool { return m != nil && m.client.IsConnectionOpen() }
+
+// Publish sends one message on the subscriber's connection (QoS 1), for the
+// MQTT channel. It fails at once when the broker is not connected; the
+// outbox retries.
+func (m *MQTT) Publish(topic string, payload []byte, retained bool) error {
+	if !m.Connected() {
+		return fmt.Errorf("mqtt: not connected")
+	}
+	tok := m.client.Publish(topic, 1, retained, payload)
+	if !tok.WaitTimeout(m.publishTimeout()) {
+		return fmt.Errorf("mqtt: publish to %s timed out", topic)
+	}
+	return tok.Error()
+}
+
+// Subscribe adds a subscription on the running connection (QoS 1), for the
+// MQTT triage target's reply topic. It does not survive a reconnect; the
+// waiting request then times out. The returned function unsubscribes.
+func (m *MQTT) Subscribe(topic string, fn func(payload []byte)) (func(), error) {
+	if !m.Connected() {
+		return nil, fmt.Errorf("mqtt: not connected")
+	}
+	tok := m.client.Subscribe(topic, 1, func(_ mqtt.Client, msg mqtt.Message) { fn(msg.Payload()) })
+	if !tok.WaitTimeout(10 * time.Second) {
+		return nil, fmt.Errorf("mqtt: subscribe to %s timed out", topic)
+	}
+	if err := tok.Error(); err != nil {
+		return nil, err
+	}
+	return func() { m.client.Unsubscribe(topic).WaitTimeout(5 * time.Second) }, nil
+}
+
+func (m *MQTT) publishTimeout() time.Duration {
+	if m.PublishTimeout > 0 {
+		return m.PublishTimeout
+	}
+	return 10 * time.Second
+}
+
+type queuedMsg struct {
+	topic    string
+	payload  []byte
+	retained bool
+}
+
+// msgQueue is an unbounded FIFO drained by one worker, so messages reach the
+// handler in arrival order without ever blocking the paho router.
+type msgQueue struct {
+	handle func(topic string, payload []byte, retained bool)
+	mu     sync.Mutex
+	items  []queuedMsg
+	wake   chan struct{}
+	// inflight counts messages taken from items and not yet handled; last is
+	// the time of the latest push or completed handler call.
+	inflight int
+	last     time.Time
+	now      func() time.Time
+}
+
+func newMsgQueue(handle func(topic string, payload []byte, retained bool)) *msgQueue {
+	return &msgQueue{handle: handle, wake: make(chan struct{}, 1), now: time.Now}
+}
+
+// state reports whether messages are waiting or being handled, and when the
+// queue last saw activity.
+func (q *msgQueue) state() (pending bool, last time.Time) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.items) > 0 || q.inflight > 0, q.last
+}
+
+func (q *msgQueue) push(topic string, payload []byte, retained bool) {
+	q.mu.Lock()
+	q.items = append(q.items, queuedMsg{topic, append([]byte(nil), payload...), retained})
+	q.last = q.now()
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (q *msgQueue) run(ctx context.Context) {
+	for {
+		q.mu.Lock()
+		batch := q.items
+		q.items = nil
+		q.inflight = len(batch)
+		q.mu.Unlock()
+		if len(batch) == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-q.wake:
+			}
+			continue
+		}
+		for _, m := range batch {
+			q.handle(m.topic, m.payload, m.retained)
+			q.mu.Lock()
+			q.inflight--
+			q.last = q.now()
+			q.mu.Unlock()
+		}
+	}
+}
+
+// Watch subscribes to a topic filter for an integration: fn gets the topic
+// and payload of every message, in order, on its own goroutine so a slow
+// mapping never blocks the broker connection. Unlike Subscribe it is kept
+// across reconnects and may be called before the broker is up; the
+// subscription is then made on connect. The returned function unsubscribes.
+func (m *MQTT) Watch(filter string, fn func(topic string, payload []byte)) (func(), error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	q := newMsgQueue(func(topic string, payload []byte, _ bool) { fn(topic, payload) })
+	go q.run(ctx)
+	h := func(_ mqtt.Client, msg mqtt.Message) { q.push(msg.Topic(), msg.Payload(), msg.Retained()) }
+	m.mu.Lock()
+	m.nextID++
+	id := m.nextID
+	m.watches[id] = watch{filter: filter, h: h}
+	m.mu.Unlock()
+	stop := func() {
+		cancel()
+		m.mu.Lock()
+		delete(m.watches, id)
+		others := false
+		for _, w := range m.watches {
+			if w.filter == filter {
+				others = true
+			}
+		}
+		m.mu.Unlock()
+		if !others && m.Connected() {
+			m.client.Unsubscribe(filter).WaitTimeout(5 * time.Second)
+		}
+	}
+	if m.Connected() {
+		tok := m.client.Subscribe(filter, 1, h)
+		if !tok.WaitTimeout(10*time.Second) || tok.Error() != nil {
+			cancel()
+			m.mu.Lock()
+			delete(m.watches, id)
+			m.mu.Unlock()
+			if tok.Error() != nil {
+				return nil, tok.Error()
+			}
+			return nil, fmt.Errorf("mqtt: subscribe to %s timed out", filter)
+		}
+	}
+	return stop, nil
+}
+
+func (m *MQTT) resubscribe(c mqtt.Client, log *slog.Logger) {
+	m.mu.Lock()
+	list := make([]watch, 0, len(m.watches))
+	for _, w := range m.watches {
+		list = append(list, w)
+	}
+	m.mu.Unlock()
+	for _, w := range list {
+		if tok := c.Subscribe(w.filter, 1, w.h); tok.WaitTimeout(10*time.Second) && tok.Error() != nil {
+			log.Error("mqtt subscribe", "filter", w.filter, "err", tok.Error())
+		}
+	}
+}

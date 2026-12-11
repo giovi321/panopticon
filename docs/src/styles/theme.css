@@ -1,0 +1,208 @@
+/*
+ * Panopticon documentation theme, after DESIGN.md ("The Trail Signpost").
+ * Sign yellow is wayfinding only: the header band and the current page in
+ * the sidebar. Blaze red and ochre carry danger and caution asides. Alpine
+ * blue belongs to the triage agent in the app, so it is not used here.
+ */
+
+:root {
+  --pn-sign: oklch(0.8 0.15 88);
+  --pn-sign-ink: oklch(0.16 0.02 90);
+  --pn-sign-ink-2: oklch(0.33 0.05 90);
+  --pn-blaze: oklch(0.7 0.18 27);
+  --pn-ochre: oklch(0.76 0.14 58);
+  --pn-rule: oklch(0.94 0.006 250 / 0.11);
+  --pn-rule-strong: oklch(0.94 0.006 250 / 0.28);
+
+  --sl-font: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
+
+  /* Dark theme: granite scale, hue 250 */
+  --sl-color-white: oklch(0.98 0.004 250);
+  --sl-color-gray-1: oklch(0.94 0.006 250);
+  --sl-color-gray-2: oklch(0.82 0.01 250);
+  --sl-color-gray-3: oklch(0.68 0.012 250);
+  --sl-color-gray-4: oklch(0.48 0.012 250);
+  --sl-color-gray-5: oklch(0.3 0.01 250);
+  --sl-color-gray-6: oklch(0.212 0.009 250);
+  --sl-color-black: oklch(0.175 0.008 250);
+
+  --sl-color-accent-low: oklch(0.3 0.01 250);
+  --sl-color-accent: oklch(0.82 0.01 250);
+  --sl-color-accent-high: oklch(0.94 0.006 250);
+  --sl-color-text-accent: oklch(0.94 0.006 250);
+
+  /* Aside colours: note and tip stay neutral, caution is ochre, danger is blaze */
+  --sl-color-blue-low: oklch(0.24 0.009 250);
+  --sl-color-blue: oklch(0.68 0.012 250);
+  --sl-color-blue-high: oklch(0.94 0.006 250);
+  --sl-color-purple-low: oklch(0.24 0.009 250);
+  --sl-color-purple: oklch(0.68 0.012 250);
+  --sl-color-purple-high: oklch(0.94 0.006 250);
+  --sl-color-orange-low: oklch(0.76 0.14 58 / 0.12);
+  --sl-color-orange: oklch(0.76 0.14 58);
+  --sl-color-orange-high: oklch(0.86 0.1 62);
+  --sl-color-red-low: oklch(0.7 0.18 27 / 0.12);
+  --sl-color-red: oklch(0.7 0.18 27);
+  --sl-color-red-high: oklch(0.84 0.1 27);
+
+  --sl-color-hairline-light: var(--pn-rule-strong);
+  --sl-color-hairline: var(--pn-rule);
+  --sl-color-hairline-shade: var(--pn-rule-strong);
+
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: none;
+}
+
+:root[data-theme='light'] {
+  --pn-sign: oklch(0.86 0.17 90);
+  --pn-sign-ink: oklch(0.18 0.02 90);
+  --pn-sign-ink-2: oklch(0.36 0.05 90);
+  --pn-blaze: oklch(0.53 0.2 27);
+  --pn-ochre: oklch(0.52 0.115 65);
+  --pn-rule: oklch(0.2 0.012 250 / 0.12);
+  --pn-rule-strong: oklch(0.2 0.012 250 / 0.3);
+
+  --sl-color-white: oklch(0.2 0.012 250);
+  --sl-color-gray-1: oklch(0.28 0.012 250);
+  --sl-color-gray-2: oklch(0.36 0.014 250);
+  --sl-color-gray-3: oklch(0.45 0.014 250);
+  --sl-color-gray-4: oklch(0.6 0.012 250);
+  --sl-color-gray-5: oklch(0.86 0.006 250);
+  --sl-color-gray-6: oklch(0.945 0.005 250);
+  --sl-color-gray-7: oklch(0.966 0.004 250);
+  --sl-color-black: oklch(0.996 0.002 250);
+
+  --sl-color-accent-low: oklch(0.945 0.005 250);
+  --sl-color-accent: oklch(0.41 0.014 250);
+  --sl-color-accent-high: oklch(0.2 0.012 250);
+  --sl-color-text-accent: oklch(0.2 0.012 250);
+  --sl-color-bg-nav: var(--pn-sign);
+  --sl-color-bg-sidebar: oklch(0.966 0.004 250);
+
+  --sl-color-blue-low: oklch(0.966 0.004 250);
+  --sl-color-blue: oklch(0.5 0.014 250);
+  --sl-color-blue-high: oklch(0.2 0.012 250);
+  --sl-color-purple-low: oklch(0.966 0.004 250);
+  --sl-color-purple: oklch(0.5 0.014 250);
+  --sl-color-purple-high: oklch(0.2 0.012 250);
+  --sl-color-orange-low: oklch(0.6 0.13 75 / 0.12);
+  --sl-color-orange: oklch(0.52 0.115 65);
+  --sl-color-orange-high: oklch(0.42 0.1 62);
+  --sl-color-red-low: oklch(0.53 0.2 27 / 0.07);
+  --sl-color-red: oklch(0.53 0.2 27);
+  --sl-color-red-high: oklch(0.45 0.18 27);
+
+  --sl-color-hairline-light: var(--pn-rule);
+  --sl-color-hairline: var(--pn-rule);
+  --sl-color-hairline-shade: var(--pn-rule-strong);
+}
+
+/* The header is the sign-yellow band in both themes */
+header.header {
+  --sl-color-white: var(--pn-sign-ink);
+  --sl-color-gray-1: var(--pn-sign-ink);
+  --sl-color-gray-2: var(--pn-sign-ink);
+  --sl-color-gray-3: var(--pn-sign-ink-2);
+  --sl-color-gray-4: var(--pn-sign-ink-2);
+  --sl-color-gray-5: oklch(0.18 0.02 90 / 0.35);
+  --sl-color-gray-6: oklch(0.18 0.02 90 / 0.08);
+  --sl-color-text-accent: var(--pn-sign-ink);
+  --sl-color-text: var(--pn-sign-ink);
+  background-color: var(--pn-sign);
+  border-bottom: 1px solid oklch(0.18 0.02 90 / 0.25);
+  color: var(--pn-sign-ink);
+}
+
+header.header .site-title {
+  color: var(--pn-sign-ink);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+header.header site-search button[data-open-modal] {
+  background-color: oklch(1 0 0 / 0.35);
+  border-color: oklch(0.18 0.02 90 / 0.35);
+  border-radius: 2px;
+  color: var(--pn-sign-ink);
+}
+
+header.header :focus-visible {
+  outline: 2px solid var(--pn-sign-ink);
+  outline-offset: 2px;
+}
+
+/* Current page in the sidebar: the trail marker */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+  background-color: var(--pn-sign);
+  color: var(--pn-sign-ink);
+  border-radius: 2px;
+}
+
+.sidebar-content a {
+  border-radius: 2px;
+}
+
+/* Text */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--sl-color-white);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  text-decoration-thickness: 2px;
+}
+
+.sl-markdown-content :is(h1, h2, h3, h4) {
+  letter-spacing: -0.01em;
+}
+
+.sl-markdown-content code:not(:where(.not-content *, pre code)) {
+  border-radius: 2px;
+}
+
+/* Tables: dense, hairline rules, figures in mono */
+.sl-markdown-content table:not(:where(.not-content *)) {
+  font-size: var(--sl-text-sm);
+  border-radius: 2px;
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+  border-color: var(--pn-rule);
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  font-weight: 600;
+  color: var(--sl-color-gray-2);
+  border-bottom: 1px solid var(--pn-rule-strong);
+}
+
+/* Asides: square corners */
+.starlight-aside {
+  border-radius: 2px;
+}
+
+/* Text selection, as in the app */
+::selection {
+  background-color: oklch(0.86 0.17 90 / 0.55);
+  color: inherit;
+}
+
+/* Mobile menu button: a square outline button on the yellow band */
+starlight-menu-button button,
+:root[data-theme='light'] starlight-menu-button button {
+  border-radius: 2px;
+  background-color: transparent;
+  color: var(--pn-sign-ink);
+  border: 1px solid oklch(0.18 0.02 90 / 0.35);
+}
+
+starlight-menu-button[aria-expanded='true'] button,
+:root[data-theme='light'] starlight-menu-button[aria-expanded='true'] button {
+  background-color: var(--pn-sign-ink);
+  color: var(--pn-sign);
+}

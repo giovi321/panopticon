@@ -1,0 +1,270 @@
+# Panopticon config. No secret values here: each *_env field names a variable
+# set in .env next to compose.yaml.
+
+listen: ":8080"            # inside the container; compose publishes it
+database: /data/panopticon.db
+stale_after: 5m            # a host with no message for this long shows as stale
+settle_window: 180s        # a child's issue waits this long for a down parent to fold into
+boot_grace: 300s           # after a node comes back, delivery-failure raises on it and
+                           # availability raises of the nodes behind it wait this long; 0s = off
+
+# Maintenance windows (POST /api/maintenance, or the Home Assistant switch on
+# POST /api/maintenance/switch). Inside a window issues are recorded but the
+# paging channels get nothing for nodes in scope; a summary follows at the end.
+maintenance:
+  paging_channels: [telegram]   # telegram and webhook channels only; default: all of them
+  switch_for: 2h                # a switch window lasts this long after the last "on"
+
+# Rules with digest: "daily HH:MM" send one message a day to the paging
+# channels at that time in this zone; also the zone of maintenance notices.
+digest:
+  timezone: Europe/Zurich
+
+mqtt:
+  broker: tcp://10.0.0.40:1883
+  username: panopticon     # broker user, read and write (the mqtt channel publishes)
+  password_env: PANOPTICON_MQTT_PASSWORD
+  client_id: panopticon
+  server_status:
+    base_topic: server-status
+    discovery_prefix: homeassistant
+    # An offline that follows an agent's shutdown event reads unknown, not
+    # down, for this long (server-status-go agent contract, PLAN A3).
+    shutdown_grace: 10m
+
+ingest:
+  # Each sender of POST /api/ingest has its own bearer token.
+  senders: []
+  # - name: hooks
+  #   token_env: PANOPTICON_TOKEN_HOOKS
+  # - name: home-assistant     # also accepted by POST /api/maintenance/switch
+  #   token_env: PANOPTICON_TOKEN_HA
+
+auth:
+  # mode: none          # switches auth off; allowed only on a loopback listen address
+  session_key_env: PANOPTICON_SESSION_KEY
+  session_ttl: 12h
+  # Basic auth for scripts and as a way in when authentik is down.
+  basic:
+    users:
+      - name: alex
+        password_hash_env: PANOPTICON_HASH_ALEX
+  # Sign-in for the browser. authentik application "panopticon",
+  # confidential client, redirect URI below.
+  oidc:
+    issuer: https://auth.<domain>/application/o/panopticon/
+    client_id: panopticon
+    client_secret_env: PANOPTICON_OIDC_SECRET
+    redirect_url: https://panopticon.<domain>/auth/callback
+    # scopes: [openid, profile, email]   # default
+    allowed_groups: [monitoring-users]
+
+# Own probes, run from the Panopticon host. No raw ICMP (the container has no
+# NET_RAW): reachability is a TCP connect, port 22 unless a check says otherwise.
+probes:
+  from_map: true           # TCP check on every map node with an address and no probe:none tag
+  # from_map_port: 22      # port of those checks
+  # concurrency: 16        # checks running at once
+  defaults:
+    interval: 60s
+    timeout: 5s
+    down_after: 2          # consecutive failures before a probe is down
+    back_after: 2          # consecutive successes before it is up again
+  checks:
+    # HTTP and TLS checks publish items; they do not mark the host offline
+    # unless affects_node: true.
+    - id: photos
+      node: nimbus
+      type: http
+      target: https://photos.<domain>/api/server/ping
+      expect_status: 200
+      keyword: '"res":"pong"'
+    - id: authentik
+      node: nimbus
+      type: http
+      target: https://auth.<domain>/-/health/live/
+      expect_status: 204
+    # Certificate expiry as a number item, probe/cert-photos/cert_days
+    - id: cert-photos
+      node: nimbus
+      type: tls
+      target: photos.<domain>:443
+    # A network node with no host behind it can be probed through a
+    # representative address, for isp-fibre the gateway's address from the
+    # map file:
+    # - id: uplink
+    #   node: isp-fibre
+    #   type: tcp
+    #   target: <gateway-address>:22
+  groups:
+    # isp-fibre is offline when at least 1 of its member hosts is offline by
+    # its own probe. Members default to the nodes tagged group:isp-fibre
+    # (set by the map import); list them with members: [...] to override.
+    - node: isp-fibre
+      min_down: 1
+
+# Address of the UI, for links in messages and issue notes.
+public_url: https://panopticon.<domain>
+
+# Outputs. Each issue event (raised, worse, reminder, recovered, folded,
+# decision, closed, ...) becomes a delivery per channel; a worker per channel
+# sends it and retries with backoff. "events" are the kinds a channel gets
+# when a rule does not route that kind itself (rule field "routes").
+# Secrets: every settings key ending in _env names a variable in .env.
+channels:
+  # Paging. Off at first: turn it on class by class.
+  - id: telegram
+    type: telegram
+    enabled: false
+    events: [raised, worse]
+    settings:
+      chat_id: "-1001234567890"     # group or channel id
+      # message_thread_id: 12       # forum topic, optional
+      token_env: PANOPTICON_TELEGRAM_TOKEN
+  # Retained state on harbour/issues/<id>, events on harbour/issues/events,
+  # over the MQTT connection above.
+  - id: mqtt
+    type: mqtt
+    enabled: true
+    events: [all]
+    settings:
+      prefix: harbour
+  # Issue notes in the vault for tracked issues (rule field "track":
+  # lasting by default = open 1 h, critical, or 3 times in 7 days).
+  - id: vault
+    type: vault
+    enabled: true
+    events: [all]
+  # - id: hooks
+  #   type: webhook
+  #   enabled: true
+  #   events: [raised, worse, recovered]
+  #   settings:
+  #     url: https://hooks.<domain>/webhook/panopticon
+  #     secret_env: PANOPTICON_WEBHOOK_SECRET   # HMAC-SHA256, header X-Panopticon-Signature
+
+vault:
+  # ops-notes/Issues in the two-way vault copy, as mounted in the
+  # container. Must be writable by uid 65532.
+  issues_dir: /vault/ops-notes/Issues
+  poll_every: 60s          # read-back of decisions written in the notes
+  timezone: Europe/Zurich  # dates in the notes and "snooze 18:30"
+  # An issue gets a note once it has been active this long (1m to 24h).
+  # "track: always", the third opening in 7 days and a reopen within 24 h of a
+  # noted issue get a note at once; informational rules never do.
+  grace: 10m
+  # Link to the note, shown on the issue page and in MQTT and webhook payloads.
+  # {file} is the note's file name without .md. Must contain {file}; empty
+  # hides the link. This one opens the note in Obsidian (also on a phone).
+  note_link: "obsidian://open?vault=<vault name>&file=ops-notes%2FIssues%2F{file}"
+
+outbox:
+  backoff_base: 30s        # retry after 30s, 1m, 2m, ... up to backoff_max
+  backoff_max: 30m
+  max_attempts: 20
+
+storage:
+  # Once a day at snapshot.at (time zone: digest.timezone) Panopticon writes a
+  # VACUUM INTO copy of the database and then deletes old resolved issues.
+  snapshot:
+    keep: 7                  # snapshots kept; 0 switches snapshots off
+    at: "03:30"              # HH:MM
+    # dir: /data/snapshots   # default: "snapshots" next to the database file
+  retention:
+    resolved_days: 400       # delete resolved issues and their events after this many days; 0 keeps everything
+
+# Agent triage (PLAN A8). Requests come from "Ask the agent", an @agent line in
+# a vault issue note, or a rule with "triage": "on_open". The targets are tried
+# in order; the first answer becomes an agent note in the thread. When all
+# fail, the issue records "triage failed" and nothing else changes.
+triage:
+  # vault_dir: /vault                           # default: two levels above vault.issues_dir
+  # docs_dir: /vault/ops-notes      # default: the parent of vault.issues_dir
+  order: [claudecode, claudeapi]
+  min_interval: 5m          # one run per issue at most this often
+  max_bundle_bytes: 120000  # context bundle cap; notes beyond it are truncated or left out
+
+  # Main: Claude Code headless on the triage host through a confined SSH gate
+  # (a forced command that runs the triage script).
+  claudecode:
+    enabled: true
+    host: 10.0.0.50
+    port: 22
+    user: triage
+    key_file: /secrets/triage_ed25519         # mounted read-only
+    known_hosts: /secrets/triage_known_hosts  # the triage host's key, one line
+    # command: /home/triage/bin/triage-run.sh --panopticon   # the session id is appended
+    model: opus               # sonnet or opus
+    timeout: 330s             # the gate kills the run at 300 s; this covers the SSH round trip
+    daily_cap_usd: 20         # from the cost Claude Code reports; 0 = no cap
+
+  # Fallback: the Claude API, run by Panopticon itself. Off until a key
+  # and a cap are set. It gets the read tools and the MCP write tools; its
+  # writes are recorded as the actor "triage".
+  claudeapi:
+    enabled: false
+    api_key_env: ANTHROPIC_API_KEY   # in .env
+    model: claude-opus-5-5
+    effort: high              # low, medium, high, xhigh, max
+    timeout: 10m
+    tokens_per_issue: 300000         # input plus output tokens of one run
+    daily_cap_usd: 5                 # required when enabled
+    # input_usd_per_mtok: 4          # prices for the cap, default claude-opus-5-5
+    # output_usd_per_mtok: 20
+    # fallbacks: true                # server-side refusal fallback (default on)
+    # base_url: https://api.anthropic.com   # override the API address (tests, proxies)
+
+  # Any other agent: POST the payload, or publish it on MQTT.
+  # webhook:
+  #   enabled: true
+  #   url: https://agent.<domain>/triage
+  #   secret_env: PANOPTICON_TRIAGE_WEBHOOK_SECRET   # HMAC-SHA256, header X-Panopticon-Signature
+  #   timeout: 60s
+  # mqtt:
+  #   enabled: true
+  #   prefix: harbour/triage   # requests on <prefix>/requests/<id>, replies on <prefix>/replies/<session>
+  #   timeout: 10m
+
+# History for "Test against last 7 days" on the Rules screen. Per item the
+# first source in the order that is reachable and covers it wins.
+history:
+  sources: [home_assistant, own]   # also: openobserve
+  retention: 168h                  # own rolling history; 0s switches it off
+  sample_every: 5m                 # an unchanged value is stored at most this often
+  home_assistant:
+    url: http://10.0.0.60:8123
+    # Long-lived token of a non-administrator Home Assistant user.
+    token_env: PANOPTICON_HA_TOKEN
+    timeout: 10s
+    registry_refresh: 10m          # entity registry cache
+  # openobserve:
+  #   url: http://<openobserve-host>:5080
+  #   org: default
+  #   user: panopticon@<domain>
+  #   password_env: PANOPTICON_O2_PASSWORD   # or token_env
+  #   step: 60s
+  #   timeout: 15s
+  #   map:                         # item key glob -> PromQL; {node} {key} {match} {stream}
+  #     - key: memory_used
+  #       query: '100 * (1 - node_memory_MemAvailable_bytes{host="{node}"} / node_memory_MemTotal_bytes{host="{node}"})'
+
+# Integrations: connections to other sources. Instances are usually added in
+# Settings > Integrations and stored in the database; those declared here are
+# read-only in the UI. Secrets are references only: env:PANOPTICON_INT_<NAME>
+# or file:<name>, read from <secrets_dir>/integrations/<name>.
+integrations:
+  # Folder of key files, read as <secrets_dir>/integrations/<name>. Mount it
+  # writable so "Paste key" in Settings > Integrations can store keys (folder
+  # mode 700, files 600), and keep it outside the database folder so backups
+  # never contain keys. Empty switches file: references off.
+  secrets_dir: /int-secrets
+  # The networks every instance may reach. Default: the private ranges.
+  # Loopback, link-local and this host need the instance's own allow_networks.
+  allow_networks: [10.0.0.0/24]
+  # instances:
+  #   - id: ha
+  #     type: homeassistant
+  #     name: Home Assistant
+  #     config:
+  #       url: http://10.0.0.60:8123
+  #       token: file:ha_token

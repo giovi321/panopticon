@@ -1,0 +1,352 @@
+---
+name: Panopticon
+description: The monitoring console of one homelab, set as Swiss trail signage
+colors:
+  ground: "oklch(0.966 0.004 250)"
+  surface: "oklch(0.996 0.002 250)"
+  sunk: "oklch(0.945 0.005 250)"
+  ink: "oklch(0.2 0.012 250)"
+  ink-2: "oklch(0.41 0.014 250)"
+  ink-3: "oklch(0.5 0.014 250)"
+  rule: "oklch(0.2 0.012 250 / 0.12)"
+  rule-strong: "oklch(0.2 0.012 250 / 0.3)"
+  sign: "oklch(0.86 0.17 90)"
+  sign-ink: "oklch(0.18 0.02 90)"
+  sign-ink-2: "oklch(0.36 0.05 90)"
+  blaze: "oklch(0.53 0.2 27)"
+  blaze-wash: "oklch(0.53 0.2 27 / 0.07)"
+  ochre: "oklch(0.52 0.115 65)"
+  ochre-wash: "oklch(0.6 0.13 75 / 0.12)"
+  alpine: "oklch(0.47 0.14 255)"
+  alpine-wash: "oklch(0.47 0.14 255 / 0.07)"
+  up: "oklch(0.2 0.012 250 / 0.34)"
+  ground-dark: "oklch(0.175 0.008 250)"
+  surface-dark: "oklch(0.212 0.009 250)"
+  sunk-dark: "oklch(0.155 0.008 250)"
+  ink-dark: "oklch(0.94 0.006 250)"
+  ink-2-dark: "oklch(0.78 0.01 250)"
+  ink-3-dark: "oklch(0.68 0.012 250)"
+  rule-dark: "oklch(0.94 0.006 250 / 0.11)"
+  rule-strong-dark: "oklch(0.94 0.006 250 / 0.28)"
+  sign-dark: "oklch(0.8 0.15 88)"
+  sign-ink-dark: "oklch(0.16 0.02 90)"
+  sign-ink-2-dark: "oklch(0.33 0.05 90)"
+  blaze-dark: "oklch(0.7 0.18 27)"
+  ochre-dark: "oklch(0.76 0.14 58)"
+  alpine-dark: "oklch(0.74 0.12 250)"
+  up-dark: "oklch(0.94 0.006 250 / 0.38)"
+typography:
+  headline:
+    fontFamily: "Atkinson Hyperlegible Next Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.25rem"
+    fontWeight: 700
+    lineHeight: 1.4
+    letterSpacing: "-0.01em"
+  title:
+    fontFamily: "Atkinson Hyperlegible Next Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 700
+    lineHeight: 1.375
+  body:
+    fontFamily: "Atkinson Hyperlegible Next Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 400
+    lineHeight: 1.45
+  body-sm:
+    fontFamily: "Atkinson Hyperlegible Next Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 400
+    lineHeight: 1.43
+  label:
+    fontFamily: "Atkinson Hyperlegible Next Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 600
+    lineHeight: 1.33
+  figure:
+    fontFamily: "Atkinson Hyperlegible Mono Variable, ui-monospace, monospace"
+    fontSize: "0.8125rem"
+    fontWeight: 500
+    lineHeight: 1.45
+    fontFeature: "tnum"
+  figure-lead:
+    fontFamily: "Atkinson Hyperlegible Mono Variable, ui-monospace, monospace"
+    fontSize: "1rem"
+    fontWeight: 700
+    lineHeight: 1.5
+    fontFeature: "tnum"
+  stamp:
+    fontFamily: "Atkinson Hyperlegible Mono Variable, ui-monospace, monospace"
+    fontSize: "0.6875rem"
+    fontWeight: 400
+    lineHeight: 1.45
+rounded:
+  sm: "2px"
+  md: "2px"
+  lg: "4px"
+  full: "9999px"
+spacing:
+  hairline: "1px"
+  xs: "6px"
+  sm: "8px"
+  cell: "10px"
+  md: "12px"
+  lg: "16px"
+  xl: "24px"
+  section: "32px"
+components:
+  shell-bar:
+    backgroundColor: "{colors.sign}"
+    textColor: "{colors.sign-ink}"
+    height: "48px"
+  shell-plate:
+    backgroundColor: "{colors.sign-ink}"
+    textColor: "{colors.sign}"
+    rounded: "{rounded.sm}"
+    padding: "4px 10px"
+  button-outline:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.sm}"
+    padding: "0 12px"
+    height: "32px"
+  button-outline-hover:
+    backgroundColor: "{colors.sunk}"
+    textColor: "{colors.ink}"
+  button-agent:
+    backgroundColor: "{colors.alpine}"
+    textColor: "{colors.surface}"
+    rounded: "{rounded.sm}"
+    padding: "0 12px"
+    height: "32px"
+  badge-critical:
+    backgroundColor: "{colors.blaze}"
+    textColor: "{colors.surface}"
+    typography: "{typography.figure}"
+    rounded: "{rounded.sm}"
+    padding: "2px 6px"
+  badge-warning:
+    textColor: "{colors.ochre}"
+    typography: "{typography.figure}"
+    rounded: "{rounded.sm}"
+    padding: "2px 6px"
+  table-row:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    height: "40px"
+    padding: "6px 10px"
+  table-row-down:
+    backgroundColor: "{colors.blaze-wash}"
+    textColor: "{colors.blaze}"
+  finger-sign:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    padding: "10px 0 10px 12px"
+  thread-panel:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    padding: "12px 16px"
+  agent-message:
+    backgroundColor: "{colors.alpine-wash}"
+    textColor: "{colors.ink}"
+    padding: "8px 12px"
+---
+
+# Design System: Panopticon
+
+## Overview
+
+**Creative North Star: "The Trail Signpost"**
+
+The estate reads like a Swiss hiking signpost (Wanderweg). Every host is a waypoint with a lozenge trail marker in front of it, and every open issue is a finger sign that points right, says where the trouble is, and gives how long it has been there in trail-sign units ("2 h 15 min"). A sign-yellow band carries the wayfinding: where you are and where else you could go. Below it the work happens on granite near-white ground with white work surfaces, hairline ink rules and almost square corners.
+
+The system is dense and calm. A healthy fleet is mostly grey: grey lozenges, grey meters, ink numbers. Colour appears only where something needs a decision, so a red row or a red finger tip is the first thing the eye lands on. Three signal colours each own one meaning and nothing else: blaze red for down and critical, ochre for warning and stale, alpine blue for the triage agent.
+
+The console runs light by day and dark when the operating system asks for it. In dark mode the yellow band stays yellow, one step darker so it does not glare, with the same ink lettering. It refuses the dark wall of neon tiles common to monitoring dashboards and the cream, serif, editorial page this console used before.
+
+**Key Characteristics:**
+- Sign-yellow band for wayfinding only, never for a state
+- One colour per meaning: blaze for down and critical, ochre for warning and stale, alpine for the agent
+- Atkinson Hyperlegible Next for words, Atkinson Hyperlegible Mono for figures and host names
+- Flat: hairline rules and tonal steps, no shadows
+- Near-square corners (2px) on every rectangle; signs get their shape from clipping, not from radius
+- Nothing disappears: snoozed and ignored issues stay on the signpost with a stamp
+
+## Colors
+
+A cool granite neutral scale (hue 250, chroma under 0.015) carrying one yellow band and three narrow signal colours.
+
+### Primary
+- **Wanderweg Sign Yellow** (`sign`): the shell bar behind the wordmark, tabs, freshness readout and account menu trigger; the wordmark plate's lettering; text selection highlight at 55 % opacity. In dark mode it becomes `sign-dark` and also draws the keyboard focus ring on the dark ground; inside the yellow band the focus ring is the band's ink in both themes
+- **Sign Ink** (`sign-ink`, `sign-ink-2`): lettering on the yellow band. `sign-ink` for the wordmark plate, current tab and its 3px underline, the live dot; `sign-ink-2` for the user name and the "soon" tabs
+
+### Secondary
+- **Blaze Red** (`blaze`, `blaze-wash`): down hosts and critical issues. The down row gets the wash as its background and blaze for its host name and seen time; the critical finger sign gets a blaze tip; the critical thread badge is a solid blaze plate; load errors get a blaze border on a blaze wash
+- **Ochre** (`ochre`, `ochre-wash`): warning and stale hosts, warning issues, and any meter value at or above its limit (90 %, or 80 °C)
+
+### Tertiary
+- **Alpine Blue** (`alpine`, `alpine-wash`): the triage agent and nothing else. The thinking orb, the triage status line in a thread, the agent's messages (alpine wash panel with an alpine "Agent" label) and the "Ask the agent" button
+
+### Neutral
+- **Granite Ground** (`ground`): the page behind everything
+- **Sheet White** (`surface`): work surfaces: the host table, finger sign faces, the thread panel, outline buttons
+- **Sunk Granite** (`sunk`): hover fill on rows, finger faces and buttons
+- **Ink** (`ink`): primary text, figures, the selected finger sign's border, the light-mode focus ring
+- **Ink 2** (`ink-2`): secondary text, column headers, meta lines, seen times on healthy hosts
+- **Ink 3** (`ink-3`): tertiary text, timestamps in a thread, the dash for a missing value, unknown lozenge ring, meter fill below the limit
+- **Hairline** (`rule`): dividers between rows and inside panels
+- **Strong Hairline** (`rule-strong`): outer borders of tables and panels, finger sign edges, outline button borders, stamps
+- **Up Grey** (`up`): the lozenge of a healthy host; deliberately quiet
+
+Every value has a dark-mode counterpart with the `-dark` suffix; the wash tokens in dark mode are their signal colour at 10 % opacity.
+
+### Named Rules
+**The Wayfinding Band Rule.** Sign yellow says where you are: the shell bar, the wordmark plate, text selection, and the dark-mode focus ring. It never marks a host state, a severity or an alert.
+
+**The One Colour, One Meaning Rule.** Blaze is down and critical, ochre is warning, stale and over-limit, alpine is the agent. No signal colour is borrowed for emphasis, branding or decoration.
+
+**The Quiet When Healthy Rule.** A host that is up gets a grey lozenge, no state word and ink figures. If the screen is calm, nothing is wrong.
+
+## Typography
+
+**Body Font:** Atkinson Hyperlegible Next Variable (with ui-sans-serif, system-ui)
+**Label/Mono Font:** Atkinson Hyperlegible Mono Variable (with ui-monospace)
+
+**Character:** One family in two cuts. Hyperlegible Next carries every word at a single size step; the Mono cut carries every figure, host name, issue reference, clock time and stamp, with tabular numerals so columns align.
+
+### Hierarchy
+- **Headline** (700, 1.25rem, letter-spacing -0.01em): section heads on the Status screen ("Fleet", "Issues")
+- **Title** (700, inherits 0.9375rem, line-height 1.375): the thread title; the wordmark on its plate is the same weight at 1rem
+- **Body** (400, 0.9375rem, line-height 1.45): base text, finger sign titles at 600, thread messages capped at 65ch
+- **Body small** (400, 0.875rem): summary line, thread events, empty and error states; tabs on the band
+- **Label** (600, 0.75rem): table column headers, state words after a host name, meta lines under a finger sign title
+- **Figure** (500, 0.8125rem, mono, tabular): host names and every table value
+- **Figure lead** (700, 1rem, mono, tabular): the elapsed time on a finger sign, the one figure that should read first
+- **Stamp** (400, 0.6875rem, mono): the "soon" marker on unbuilt tabs and the snoozed, ignored or resolved stamp on a finger sign
+
+### Named Rules
+**The Figures In Mono Rule.** Anything you would compare or copy (host names, percentages, temperatures, times, issue references) is set in the Mono cut with tabular numerals. Words are never set in Mono except stamps.
+
+**The Trail Time Rule.** Durations read like trail signs: "now", "12 min", "2 h 15 min", "3 d". Clock times are local "21:04" today and "6 Dec, 21:04" on other days.
+
+## Layout
+
+One centred column up to 90rem wide, padded 16px on phone and 24px from 640px up. Below 1024px the Status screen is a single column with Issues first and the Fleet table second, so the decision comes before the inventory. From 1024px it splits into two columns at 1.45fr and 1fr (about 59 % and 41 %) with a 32px gutter; the Fleet sits left and Issues right. Vertical padding is 24px, 32px from 1024px.
+
+The shell bar is sticky at the top: a 48px row holding the wordmark plate and, at the right, the freshness readout and the account menu. On phone the tabs wrap to their own 40px row that scrolls sideways; from 640px they sit inline in the 48px row.
+
+Density is high. Table rows are 40px with 10px horizontal cell padding (12px at the outer edges) and 6px vertical. Finger signs stack 8px apart. Panels pad 12px by 16px. On phone the Temp and Seen columns are hidden and their information moves under the host name.
+
+## Elevation & Depth
+
+There are no shadows. Depth comes from three tonal steps (sunk, ground, surface) and two hairline weights: `rule` inside a panel, `rule-strong` around it. Selection is shown by line weight: a selected finger sign doubles its border from 1px to 2px and turns it ink. The only `box-shadow` values in the build are inset 1.5px rings that draw the outline of the unknown lozenge and the idle orb; they are strokes, not elevation.
+
+### Named Rules
+**The Flat Sheet Rule.** Surfaces sit flat on the ground and are separated by hairlines. Hover darkens a surface to `sunk`; nothing lifts.
+
+## Shapes
+
+Every rectangle has a 2px radius (`--radius: 0.125rem`), close enough to square to read as a printed sign. The sign shapes come from clipping: the finger sign is a rectangle clipped to a pointed right end (a 1.1rem point), its border drawn by a 1px (2px when selected) edge layer under the clipped face. Its tip carries a horizontal trail blaze: white, band colour, white, in thirds. The host state marker is a square rotated 45 degrees into a lozenge (8px, 9.6px when down). The thinking orb and the live dot are the only circles.
+
+### Named Rules
+**The Clip, Don't Round Rule.** Signs get their silhouette from `clip-path` on an inner face; the focusable button around them stays rectangular so its focus ring is never clipped.
+
+## Components
+
+### Buttons
+Squared, plain and quiet; a decision is a small labelled button with a line icon.
+- **Shape:** near-square corners (2px)
+- **Outline (Snooze, Unsnooze, Ignore):** sheet white with a strong hairline border, ink label at 600, 32px high, 12px side padding, 16px Lucide line icon before the label
+- **Hover / Focus:** border turns ink and fill turns sunk over 150ms; keyboard focus is a 2px ring 2px outside the button, ink by day, sign yellow by night, band ink inside the shell
+- **Agent:** solid alpine with a white label, reserved for "Ask the agent". Disabled at 50 % opacity while agent triage is not built, with a note beside it saying so
+- **Disabled:** 50 % opacity, no pointer events
+
+### Badges
+- **Critical:** solid blaze plate, white mono issue reference ("L42")
+- **Warning:** ochre border and ochre mono text on the surface
+- Badges carry the issue reference only; the severity is the colour
+
+### Host table
+- **Container:** sheet white, strong hairline border, no radius beyond 2px
+- **Header:** 0.75rem labels in ink 2, bottom-aligned, strong hairline below
+- **Rows:** 40px, hairline between, sunk at 70 % on hover. A down host's whole row takes the blaze wash and its name and seen time go blaze and bold
+- **Order:** down first, then stale and warning, then unknown, then up
+- **Values:** right-aligned Mono figures, each percentage with a meter under it: a 2px by 36px track at 16 % ink, filled ink 3 below the limit and ochre at or above it, with the figure turning bold ochre too. A missing value is an ink 3 dash
+
+### Lozenge (state marker)
+A rotated square in front of each host. Up: `up` grey. Down: blaze and one size larger. Stale and warning: ochre. Unknown: an empty ink 3 outline. The logo mark grows out of the lozenge (see Logo).
+
+### Finger sign (signature component)
+One open issue, pointing right. Inside the face, left to right: the thinking orb (18px), the title (600) over a meta line (Mono issue reference, severity word in its colour, opened time, "N folded in"), the elapsed time as the lead figure (left empty when the opened time is not RFC3339, as in demo data), and the 3.25rem tip carrying the severity blaze. Critical tips are blaze, warning tips are ochre. A snoozed or ignored sign stays in the list: its tip is hatched at 135 degrees and drops to 55 % opacity, and a Mono stamp under the title says "snoozed until 18:00", "ignored" or "resolved". Hover fills the face sunk over 150ms on `cubic-bezier(0.16, 1, 0.3, 1)`.
+
+### Thread panel
+Sheet white, strong hairline border. Header (12px by 16px, hairline below): a 24px orb, the title, the root host in Mono, folded-in children, opened time with its age, the triage status in alpine, and the severity badge at the right. Events are a two-column list: Mono clock time in ink 3, then the speaker ("Core", "Me") in 600 ink and the text; core lines are ink 2. Agent messages sit in an alpine wash panel with an alpine "Agent" label. The decision row sits below a hairline: outline buttons left, the agent button right.
+
+### Thinking orb
+The agent's triage state as a small round sign. Idle: an empty ink 3 ring with a small dot. Thinking: an alpine arc sweeping the ring every 1.4s while the alpine core breathes between 70 % and 105 % scale. Answered: a solid alpine disc with a white centre. Failed: a blaze disc with a white bar, the no-entry sign. Under reduced motion the sweep and breath stop.
+
+### Navigation
+The yellow band holds the wordmark on an ink plate, then the tabs. The current tab is ink at 700 with a 3px ink underline flush with the band's bottom. Unbuilt tabs are in `sign-ink-2` with a Mono "soon" after the name, `aria-disabled`, and no link. The freshness readout is a small ink dot and "Updated 3 s ago" in `sign-ink-2` while the event stream is up (the dot ticks once per update; on phone only the figure, "3 s", in Mono), a hollow ring and "Reconnecting" in full ink while it is down, and after 30 s "Offline for 2 min" in bold with a strip under the band: surface, a hatched top edge like a snoozed sign, "Showing figures from 21:14", and "Retry now". No signal colour: the estate is not down, the browser's link to it is. The content below dims to 75 % while offline. The user name opens the account menu (shadcn DropdownMenu, flat sheet, no shadow): who is signed in and how, Settings, About this Panopticon, the version in Mono with its build time, Copy version, and Sign out for OIDC.
+
+### Rules list, editor and switch
+- **Rules list:** the host table pattern. Rows are ordered on first, critical before warning, then by name. Each row names the rule, says what it watches in words with the glob in Mono, then "> 90 for 5 min" for raise and "< 85 for 5 min" for clear, the severity as a coloured word (blaze critical, ochre warning), how many items match now, and the switch. The open rule has a 3px ink edge on its first cell. A switched-off rule goes ink 3 and light
+- **Editor panel:** sheet white with a strong hairline, the thread panel's header and footer. Labels sit above square 36px fields; a server message for a field is blaze text under it and the field takes a blaze border. Delete asks inside the footer ("Delete X? This cannot be undone.") before it acts
+- **Switch:** a square track with a square knob, ink when on and a hairline when off. It is neither yellow nor a signal colour, because on and off are not estate states
+- **Hysteresis gauge:** an inline SVG on a vertical scale (0 to 100 when every level and value fits, otherwise a rounded range). The raise level is a 2.5px line in the severity colour, the clear level an ink line, an optional worse level a dashed ink 2 line, and the band between raise and clear is hatched at 135 degrees like a snoozed tip, bracketed and labelled "hysteresis" in a label column to the right. Each matched item is a short tick with its value; ticks past the raise level take the severity colour. Where levels cannot be drawn (availability, true/false, == conditions) a sentence in a hairline panel says why
+
+### Map
+- **Node sign:** a sheet white plate (200 by 56px, 2px radius, strong hairline). At its left a 30px post behind a hairline carries the kind as a 16px Lucide line glyph: site a mountain, host a server, vm stacked layers, container a box, service a cog, device a chip, network a branching network. Then the state lozenge and the name in Mono, over a label line with the kind word and the state word (blaze down, ochre stale, ink 2 unknown; none for up), and "folded into #12" when its failure is folded. The kind is never told by colour
+- **States on the map:** as in the host table. A down node takes the blaze wash and a blaze edge and its name goes blaze and bold; the others stay on sheet white. Selection turns the edge ink and doubles it
+- **Open issues:** a square Mono count plate at the right edge of the sign. Solid blaze when the node is down, ochre outline otherwise
+- **Paused plate:** a held node, or one whose issues are all snoozed, keeps its state colour but its count plate drops to 55 % strength and takes two rows, the count with a pause glyph and then the end in trail form ("until Sun"), so the name is not cut; signs get no hatch
+- **Links:** drawn from the dependant up to what it depends on, with an arrowhead at the parent. The line pattern names the type: runs on solid, powered by dash-dot, network via dotted, fed by dashed, watched by sparse dots. The weight says whether a failure passes: 2px ink 2 with a solid arrowhead when it does, 1px ink 3 with an open arrowhead when it does not. A selected link is 3px ink
+- **Handles:** small square posts at the top and bottom of a sign, shown on hover, focus, selection and while connecting, always on touch screens
+- **Legend:** a sheet white plate with a strong hairline, floating at the bottom left beside the zoom column. It starts folded to a "Legend" button and opens to the states with their lozenges, the kinds with their glyphs, the link types with their line samples, the two weights and a line on dragging and zooming
+- **Canvas:** the whole area under the header, edge to edge, on ground, with no frame, grid or dots; the page itself never scrolls (as in a node editor such as n8n). Everything else floats over it as sheet white plates with a strong hairline: the title with the counts at the top left, the actions at the top right, the zoom column (32px outline buttons) and the legend at the bottom left. The view is fitted with room left for those plates. The editor panel floats at the right edge under the actions, 25rem wide and scrolling on its own; below 1024px it is a sheet over the bottom 60% of the canvas
+- **Panels:** the rules editor panel pattern: header with the name, a state line and a Mono id line; labels above fields; server messages under the field they name; delete asks in the footer. A reported node's name field is read-only on sunk with "Set by <source>" under it
+
+### Issues list, issue page and segmented filter
+- **Issues list:** the host table pattern. Columns: severity as a coloured word (blaze critical, ochre warning), the issue title as an underlined link with its Mono issue reference, the node in Mono, how long it was open (opened to resolved, or to now) and a state stamp. A line under the title holds the root when it differs from the node and "N folded in". Ordered open critical, open warning, snoozed, then ignored and resolved by recency. Ignored and resolved rows go ink 2. On phone Node, Open for and State move under the title
+- **Segmented filter:** two squared buttons sharing a border, the chosen one filled ink with a surface label (`aria-pressed`). It switches the list between open and snoozed (default) and all. Neither side takes a colour, because a filter is not an estate state
+- **Issue page:** from 1024px the thread panel sits left (1.45fr) and three side panels right (1fr): Folded in, Deliveries, Vault note; on phone they stack under the thread. The thread panel header is the Status screen's: orb, title as the page heading, then a label and value list (severity, state stamp, node, root cause, opened with age, resolved, snoozed until) and the severity badge. Node and folded names link to their map node when the map has one. Events show the Mono clock time, the speaker in 600 and the event kind as a hairline stamp; agent notes keep the alpine wash panel. The footer holds the decisions: Unsnooze or Stop ignoring, Ignore, the four snooze presets and a datetime field for a custom time, with "Ask the agent" disabled on the right
+- **Side panels:** the thread panel's hairline frame with a 700 heading and a hairline below. Deliveries list one row per channel with the worst state as a word (blaze failed, ochre pending, ink 2 sent), the counts in Mono and the last error. Empty panels say in one sentence why they are empty
+- **Status screen:** a finger sign is a link to its issue page; Status carries no thread panel. "All issues" sits at the right of the Issues heading
+
+### Dashboard figures
+- **Sparkline:** 60 by 18 beside a table figure, a 1.25px ink 3 line on a scale around the data (at least 12 units tall), the newest value as a 3px square; ochre when that value is at or over the limit. Decorative: the figure carries the value
+- **Gauge:** a 240 degree dial open at the bottom, a 7px arc on the meter track; ink 3 below the warning level, ochre at or past it, blaze at or past the critical level, and the Mono figure in the middle takes the same colour. Each level is a short tick across the rim, ink for warning, blaze for critical. The caption sits under the dial in label type
+- **Time series:** one value axis, never two. Lines are told apart by weight, grey step and dash, never by hue, because the hues carry states: the chosen line is 2.25px ink, the others 1.5px ink 2 or 1.25px ink 3 solid, dashed, dotted or dash-dot, each keeping its style by its place in the node list. Every line is named at its end in 10px Mono with its value (a legend above the plot when narrow). The grid is a hairline at three values, axes in 10px Mono ink 3. A limit is a dashed ochre line labelled "limit 90", with 4px ochre squares on the points at or over it. The crosshair is a 1px ink line with a sheet white tip listing every line's value, ochre and bold at or over the limit
+- **Mini map:** compact map signs (sheet white, strong hairline, lozenge and Mono name, the count plate of the map) on the card's plate; links as on the map, 1.6px ink 2 when a failure passes, 1px ink 3 when it does not. Dimmed signs keep an opaque face and fade only their edge and contents
+
+### Empty, loading and error states
+Loading shows 0.6rem hairline-coloured skeleton bars in place of rows and finger signs. Empty states are a sheet white panel with a 600 statement and one ink 2 sentence that says why it is empty. Load errors are a blaze bordered panel on blaze wash that names the failure and says the page retries every 30 s. An ended session shows a sheet white panel with a "Sign in again" link.
+
+## Logo
+
+**The Watching Lozenge.** The mark is the trail lozenge drawn wide as an eye: a rhombus with 30 degree edges, outlined, with a small square pupil set on its point, and three short square-ended rays leaving its upper edges (one straight up from the top vertex, one along the normal of each upper edge), set off from the outline by a gap a little under one stroke width. The eye watches the estate and reports out of it. Flat, one colour, square-ended rays, no gradients, shadows or glow; never placed in a triangle and never given rays below the eye.
+
+- **Masters:** `assets/logo/` holds the symbol, a one-colour version, a reversed version thinned by one stroke unit for light-on-dark, a small-size cut (heavier strokes, wider gaps) for 32 px and below, the lockup with the wordmark outlined from Atkinson Hyperlegible Next 700, the app icon, the favicon and PNG exports. Usage rules are in `assets/logo/README.md`
+- **Colour:** one ink at a time. Sign ink `#151107` on sign yellow `#fcca21` or light grounds; sign yellow on the ink plate. The mark is never blaze, ochre or alpine, because those colours carry states
+- **Header:** the small cut sits on the ink plate before the name, in sign yellow, 18px high with an 8px gap, as `PanopticonMark` (`web/src/components/panopticon-mark.tsx`). It takes `currentColor`
+- **Favicon and app icon:** sign ink on a sign-yellow tile, the same pairing as the shell band. The favicon uses the small cut on a 32 grid, with a pixel-grid redraw for the 16 px frame of `favicon.ico`; the app icon keeps the symbol inside the central 62.5 % for maskable crops
+- **Clear space:** one ray length on every side. **Minimum size:** the regular symbol at 32 px wide, the small cut down to 16 px, the lockup at 120 px wide
+
+## Do's and Don'ts
+
+### Do:
+- **Do** keep sign yellow to the shell band, the wordmark plate, text selection and the dark-mode focus ring
+- **Do** give every signal colour exactly one meaning: blaze for down and critical, ochre for warning, stale and over-limit, alpine for the agent
+- **Do** set host names, values, times and issue references in Atkinson Hyperlegible Mono with tabular numerals
+- **Do** write durations in trail-sign units ("12 min", "2 h 15 min", "3 d")
+- **Do** sort by attention: down, then stale and warning, then unknown, then up
+- **Do** keep snoozed and ignored issues on the signpost with a stamp and a hatched tip
+- **Do** shape signs with `clip-path` on an inner face and keep the focusable element rectangular
+- **Do** show unbuilt sections as unbuilt ("soon", "not built yet") rather than filling them
+- **Do** stop every looping animation under `prefers-reduced-motion`
+
+### Don't:
+- **Don't** use sign yellow for a state, a severity, a badge or a highlight inside the work area
+- **Don't** use alpine blue for links, primary actions or anything that is not the triage agent
+- **Don't** add shadows or lift surfaces on hover; darken to `sunk` instead
+- **Don't** round corners beyond 2px (4px at most for `lg`); the orb and the live dot are the only circles
+- **Don't** colour a healthy host or add a state word to it
+- **Don't** set prose or labels in the Mono cut

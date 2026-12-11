@@ -1,0 +1,376 @@
+---
+title: Configuration reference
+description: Every key of panopticon.yaml, its default, and how secrets are passed.
+---
+
+Panopticon reads one YAML file, passed with `-config`. In the container image the default command is `-config /config/panopticon.yaml`. The file holds no secret values: every key ending in `_env` names an environment variable, which you set in `.env` next to `compose.yaml`.
+
+Panopticon checks the whole file at start and refuses to start with a message naming the key at fault, for example `mqtt password: environment variable PANOPTICON_MQTT_PASSWORD is empty`.
+
+## Command line
+
+```
+panopticon -config panopticon.yaml [-addr :8080] [-demo] [-import-map file.json]
+panopticon hash-password      reads a password on stdin, prints a bcrypt hash
+panopticon health [url]       exits 0 when /api/health answers 200
+```
+
+| Flag | Meaning |
+|---|---|
+| `-config` | Config file. Without it the defaults apply: loopback only, no auth, MQTT off |
+| `-addr` | Listen address, overrides `listen` |
+| `-demo` | Serve fixed sample hosts and issues; probes do not run |
+| `-import-map` | Import an `outage-dependencies.json` into the map at start, then serve. Safe to repeat |
+
+`hash-password` refuses passwords shorter than 12 characters and uses bcrypt cost 12. `health` defaults to `http://127.0.0.1:8080/api/health` and is the image's container health check.
+
+## Top level
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `127.0.0.1:8080` | Listen address. In the container use `:8080` and let Compose publish it |
+| `database` | `panopticon.db` | SQLite file. In the container use `/data/panopticon.db` |
+| `stale_after` | `5m` | A node or item with nothing received for this long is stale |
+| `settle_window` | `180s` | How long a child's raise waits for a failure-passing ancestor to go down before opening its own issue. `0s` opens at once |
+| `boot_grace` | `300s` | After a node comes back, delivery-failure raises on it and availability raises of the nodes that depend on it wait this long. `0s` switches it off |
+| `maintenance.paging_channels` | every telegram and webhook channel | Channel ids a maintenance window holds and digests collect for. Only telegram and webhook channels can be listed |
+| `maintenance.switch_for` | `2h` | How long a window opened by the Home Assistant switch lasts after the last "on" |
+| `digest.timezone` | `vault.timezone` | IANA time zone of digest times (`digest: daily HH:MM` on a rule) and of the times in maintenance notices |
+| `public_url` | none | Address of the UI, for links in messages and notes. Must start with `http://` or `https://` |
+
+## mqtt
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mqtt.broker` | none | Broker URL, for example `tcp://192.0.2.10:1883`. Empty switches MQTT ingest and the MQTT channel off |
+| `mqtt.username` | none | Broker user |
+| `mqtt.password_env` | none | Variable holding the password. Required when `username` is set |
+| `mqtt.client_id` | `panopticon` | MQTT client id |
+| `mqtt.server_status.base_topic` | `server-status` | Base topic of server-status-go |
+| `mqtt.server_status.discovery_prefix` | `homeassistant` | Prefix of the retained discovery configs, which give item names, units and kinds |
+| `mqtt.server_status.shutdown_grace` | `10m` | An offline that follows an agent's shutdown event reads unknown, not down, for this long. `0s` switches it off |
+
+See [MQTT and server-status-go](../mqtt/).
+
+## ingest
+
+| Key | Meaning |
+|---|---|
+| `ingest.senders` | List of webhook senders, each with its own bearer token |
+| `ingest.senders[].name` | Sender name; items it sends get the source `webhook:<name>`. Unique |
+| `ingest.senders[].token_env` | Variable holding the token, at least 16 characters |
+
+Without senders, `POST /api/ingest` answers `404`. See [Webhook ingest](../webhook-ingest/).
+
+## auth
+
+| Key | Default | Meaning |
+|---|---|---|
+| `auth.mode` | unset | Leave it out to use basic and/or OIDC. `none` switches auth off, which is allowed only on a loopback listen address |
+| `auth.session_key_env` | none | Variable holding the key that signs session cookies, at least 32 characters. Required with OIDC |
+| `auth.session_ttl` | `12h` | Session lifetime |
+| `auth.basic.users[].name` | | User name, no colons, unique |
+| `auth.basic.users[].password_hash_env` | | Variable holding a bcrypt hash from `panopticon hash-password` |
+| `auth.oidc.issuer` | | Issuer URL of the identity provider |
+| `auth.oidc.client_id` | | Client id |
+| `auth.oidc.client_secret_env` | | Variable holding the client secret |
+| `auth.oidc.redirect_url` | | `<public address>/auth/callback` |
+| `auth.oidc.scopes` | `openid profile email` | Scopes to request |
+| `auth.oidc.allowed_groups` | none | When set, one of these must appear in the `groups` claim |
+
+At least one of `auth.basic` and `auth.oidc` is required unless `auth.mode: none`. See [Authentication](../authentication/).
+
+## probes
+
+| Key | Default | Meaning |
+|---|---|---|
+| `probes.from_map` | `false` | Add a TCP check for every map node with an address and no `probe:none` tag |
+| `probes.from_map_port` | `22` | Port of those checks |
+| `probes.concurrency` | `16` | Checks running at once |
+| `probes.defaults.interval` | `60s` | Time between runs; at least `5s` |
+| `probes.defaults.timeout` | `5s` | Timeout of one run |
+| `probes.defaults.down_after` | `2` | Consecutive failures before a check is down |
+| `probes.defaults.back_after` | `2` | Consecutive successes before it is up again |
+| `probes.checks[].id` | | Check id, no spaces or slashes, unique per node |
+| `probes.checks[].node` | | Map node the check belongs to. A check whose node is not on the map does not run |
+| `probes.checks[].type` | | `tcp`, `http` or `tls` |
+| `probes.checks[].target` | | `host[:port]` for tcp (port 22 by default) and tls (443 by default, an `https://` URL also works); a URL for http |
+| `probes.checks[].interval`, `timeout`, `down_after`, `back_after` | from `defaults` | Per-check timing |
+| `probes.checks[].expect_status` | `200` | http: expected status |
+| `probes.checks[].keyword` | none | http: text that must appear in the first 1 MiB of the body |
+| `probes.checks[].insecure` | `false` | http, tls: skip certificate verification |
+| `probes.checks[].affects_node` | `true` for tcp, `false` otherwise | Whether the check decides the node's availability |
+| `probes.groups[].node` | | A network node whose state comes from its members |
+| `probes.groups[].min_down` | `1` | Members that must be down for the group node to be down |
+| `probes.groups[].members` | nodes tagged `group:<node>` | Member node ids |
+
+See [Probes](../probes/).
+
+## channels
+
+| Key | Default | Meaning |
+|---|---|---|
+| `channels[].id` | | Lowercase letters, digits, `-` and `_`, up to 64 characters. Unique |
+| `channels[].type` | | `telegram`, `mqtt`, `webhook` or `vault`. One vault channel at most |
+| `channels[].enabled` | `true` | A disabled channel gets nothing |
+| `channels[].events` | `[raised, worse]` for telegram, `[all]` otherwise | Event kinds the channel gets when a rule does not route that kind itself |
+| `channels[].settings` | | Per type, see [Channels](../channels/). A key ending in `_env` names a variable, which must be set when the channel is enabled |
+
+## vault
+
+| Key | Default | Meaning |
+|---|---|---|
+| `vault.issues_dir` | none | Issues folder inside the vault copy, as mounted in the container. Required when a vault channel is enabled |
+| `vault.poll_every` | `60s` | How often notes are read back; at least `1s` |
+| `vault.timezone` | `Europe/Zurich` | IANA time zone for dates in notes and for `snooze 18:30` |
+| `vault.grace` | `10m` | How long an issue must have been active before it gets a note. From `1m` to `24h`. See [Issue notes](../../user-guide/issue-notes/#which-issues-get-a-note) |
+| `vault.note_link` | none | URL template for the link to an issue's note, such as an `obsidian://open?vault=...&file=...` address. It must contain `{file}`, replaced by the note's file name without `.md`, percent-encoded with spaces as `%20`. Empty hides the link |
+
+## outbox
+
+| Key | Default | Meaning |
+|---|---|---|
+| `outbox.backoff_base` | `30s` | First retry delay; doubles on each failure |
+| `outbox.backoff_max` | `30m` | Longest retry delay |
+| `outbox.max_attempts` | `20` | Attempts before a delivery is marked failed |
+
+## storage
+
+| Key | Default | Meaning |
+|---|---|---|
+| `storage.snapshot.keep` | `7` | Snapshots kept. `0` switches snapshots off. Negative values are rejected |
+| `storage.snapshot.at` | `03:30` | Time of day of the daily run, `HH:MM`, in `digest.timezone` |
+| `storage.snapshot.dir` | `snapshots` next to the database | Snapshot folder, created when missing |
+| `storage.retention.resolved_days` | `400` | Resolved issues, with their events, deliveries and note links, are deleted this many days after they resolved. `0` keeps everything. Negative values are rejected. Open issues are never deleted |
+
+Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. See [Backups](../backups/).
+
+## triage
+
+Agent triage runs only for the targets you enable. See [Issues](../../user-guide/issues/) for how a run is asked for.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `triage.vault_dir` | two levels above `vault.issues_dir` | Root of the vault copy; a map node's doc path is relative to it |
+| `triage.docs_dir` | parent of `vault.issues_dir` | Folder where notes are found |
+| `triage.issues_dir` | `vault.issues_dir` | Issue notes |
+| `triage.order` | `[claudecode, claudeapi, webhook, mqtt]` | Order the targets are tried in; only enabled ones count. The first answer becomes an agent note in the thread |
+| `triage.min_interval` | `5m` | Shortest time between two runs for one issue |
+| `triage.max_bundle_bytes` | `120000` | Cap of the context bundle; at least `8000` |
+| `triage.claudecode.enabled` | `false` | Claude Code headless on another machine through an SSH gate |
+| `triage.claudecode.host`, `port`, `user` | `22`, `triage` for port and user | SSH address. `host`, `key_file` and `known_hosts` are required when enabled |
+| `triage.claudecode.key_file`, `known_hosts` | | Private key and the pinned host key, mounted into the container |
+| `triage.claudecode.command` | `<triage home>/bin/triage-run.sh --panopticon` | The SSH command; the session id is appended |
+| `triage.claudecode.model` | `opus` | `sonnet` or `opus` |
+| `triage.claudecode.timeout` | `330s` | Covers the SSH round trip |
+| `triage.claudecode.daily_cap_usd` | `0` | Cap from the cost Claude Code reports; `0` is no cap |
+| `triage.claudeapi.enabled` | `false` | The Claude API, run by Panopticon. Needs the key variable, `tokens_per_issue` and `daily_cap_usd` |
+| `triage.claudeapi.api_key_env` | `ANTHROPIC_API_KEY` | Variable holding the key |
+| `triage.claudeapi.base_url` | the API's own | Overrides the API address (tests, proxies) |
+| `triage.claudeapi.model` | `claude-opus-5-5` | Model |
+| `triage.claudeapi.effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max` |
+| `triage.claudeapi.timeout` | `10m` | One run |
+| `triage.claudeapi.tokens_per_issue` | none, required | Input plus output tokens one run may use |
+| `triage.claudeapi.daily_cap_usd` | none, required | Daily spend cap |
+| `triage.claudeapi.input_usd_per_mtok`, `output_usd_per_mtok` | `4`, `20` | Prices the cap is counted with |
+| `triage.claudeapi.fallbacks` | `true` | The API's server-side refusal fallback |
+| `triage.webhook.enabled` | `false` | POST the payload to a URL |
+| `triage.webhook.url`, `secret_env`, `timeout` | `60s` timeout | http or https URL, the variable holding the HMAC-SHA256 secret (required), timeout |
+| `triage.mqtt.enabled` | `false` | Publish requests on MQTT |
+| `triage.mqtt.prefix`, `timeout` | `homelab/triage`, `10m` | Requests go to `<prefix>/requests/<id>`, replies come on `<prefix>/replies/<session>` |
+
+The `claudeapi` target and the `triage` MCP actor get the read tools and the [write tools](../mcp-write-tools/); every write is recorded with the actor `triage`.
+
+## history
+
+The sources of "Test against last 7 days" on the Rules screen ([POST /api/rules/{id}/test](../../api-reference/rules-issues/)). Per item, the first source in `history.sources` that is reachable and covers the item wins; the Rules screen can also force one source.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `history.sources` | `[home_assistant, own]` | Order the sources are asked in: `home_assistant`, `openobserve`, `own`. A listed source that is not configured is skipped |
+| `history.retention` | `168h` | How long the own history keeps item values; at least `1h`, or `0s` to switch it off |
+| `history.sample_every` | `5m` | The own history stores every value change and an unchanged value at most once per this interval; at least `10s` |
+| `history.home_assistant.url` | none | Home Assistant base URL, for example `http://203.0.113.20:8123`. Empty: not used. Kept for compatibility: a running `home_assistant` integration instance serves the same source and is asked first, see [Home Assistant](../../integrations/home-assistant/) |
+| `history.home_assistant.token_env` | `PANOPTICON_HA_TOKEN` | Variable holding a long-lived access token. Required when `url` is set |
+| `history.home_assistant.timeout` | `10s` | Per request; at least `1s` |
+| `history.home_assistant.registry_refresh` | `10m` | How long the entity registry is cached; at least `1m` |
+| `history.openobserve.url` | none | OpenObserve base URL. Empty: not used |
+| `history.openobserve.org` | `default` | Organisation in `/api/<org>/prometheus/api/v1/query_range` |
+| `history.openobserve.stream` | none | Substituted for `{stream}` in the queries |
+| `history.openobserve.user`, `password_env` | none | Basic auth user and the variable holding its password |
+| `history.openobserve.token_env` | none | Instead of user and password: variable holding the value after `Basic ` that OpenObserve shows for a user |
+| `history.openobserve.step` | `60s` | Query resolution; raised so a range stays under 10 000 points |
+| `history.openobserve.timeout` | `15s` | Per query |
+| `history.openobserve.map[]` | none, required with `url` | `key` (glob over the item key) and `query` (PromQL). In the query `{node}` is the node id, `{key}` the item key, `{match}` what the first `*` matched, `{stream}` the stream. The first matching entry wins; an item no entry matches is not covered by OpenObserve |
+
+OpenObserve holds the host metrics Fluent Bit ships under node_exporter names, not server-status keys, so each key needs its own query, for example:
+
+```yaml
+history:
+  sources: [home_assistant, openobserve, own]
+  openobserve:
+    url: http://<openobserve-host>:5080
+    org: default
+    user: panopticon@<domain>
+    password_env: PANOPTICON_O2_PASSWORD
+    map:
+      - key: memory_used
+        query: '100 * (1 - node_memory_MemAvailable_bytes{host="{node}"} / node_memory_MemTotal_bytes{host="{node}"})'
+      - key: fs_usage/root
+        query: '100 * (1 - node_filesystem_avail_bytes{host="{node}",mountpoint="/"} / node_filesystem_size_bytes{host="{node}",mountpoint="/"})'
+```
+
+Check the label that carries the host name in your streams (`host`, `instance` or another) before copying the queries.
+
+### Home Assistant token
+
+Create a user in Home Assistant for Panopticon that is not an administrator, sign in as that user and create a long-lived access token on its profile page (Security). Home Assistant has no read-only role: a non-administrator user cannot change the configuration, but it can still call services, so keep the token on the Panopticon host only. Put it in `.env` as `PANOPTICON_HA_TOKEN`. Panopticon only reads the entity registry (websocket) and the recorder history (REST). The token never appears in a log line, an error or an API answer.
+
+### Own history size
+
+Rows are about 23 bytes each on disk (measured: 1.41 million rows of 140 items over 7 days in 32.7 MB). With 14 hosts of 100 items reporting every 60 s, the worst case is every item changing on every report: 1 400 items x 10 080 rows a week = 14.1 million rows, about 330 MB. Values that hold still cost one row per `sample_every`, 2 016 rows a week per item at 5 minutes; with about 40 % of items changing on every report the history holds about 7.3 million rows, about 170 MB. Rows older than `retention` are deleted every hour. SQLite reuses the freed pages, so the file stays near its peak instead of growing. Rows are written with the state flush every 5 s, in one transaction, off the ingest path.
+
+## integrations
+
+Connections to other sources ([Integrations API](../../api-reference/integrations/)). Instances are usually added in Settings > Integrations and stored in the database. Instances declared here are applied at every start, shown with a "config file" stamp and read-only in the UI; one removed from the file is deleted at the next start and its nodes are kept as manual nodes. A bad entry stops the start with its index and the reason, as any other config error does.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `integrations.secrets_dir` | none | Folder of one-file-per-secret mounts. `file:<name>` reads `<secrets_dir>/integrations/<name>`. Empty switches `file:` references off. It must be writable for the "Paste key" button, which writes the key files there (folder mode `0700`, files `0600`). Keep it outside the database folder so backups never contain keys |
+| `integrations.allow_networks` | `[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7]` | CIDRs every instance may reach. Loopback, link-local, this host's addresses and its default gateway need an entry in the instance's own `allow_networks` |
+| `integrations.instances[]` | none | `id`, `type`, `name`, `enabled` (default `true`) and `config`, the same fields as the form. Secret fields hold `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
+
+```yaml
+integrations:
+  secrets_dir: /int-secrets
+  allow_networks: [198.51.100.0/24, 203.0.113.0/24]
+  instances:
+    - id: ha
+      type: homeassistant
+      name: Home Assistant
+      config:
+        url: http://203.0.113.20:8123
+        token: file:ha_token
+```
+
+Settings > Integrations > Export YAML writes the instances made in the UI in this shape.
+
+## Full example
+
+```yaml
+listen: ":8080"
+database: /data/panopticon.db
+stale_after: 5m
+settle_window: 180s
+public_url: https://panopticon.example.com
+
+mqtt:
+  broker: tcp://192.0.2.10:1883
+  username: panopticon
+  password_env: PANOPTICON_MQTT_PASSWORD
+  client_id: panopticon
+  server_status:
+    base_topic: server-status
+    discovery_prefix: homeassistant
+
+ingest:
+  senders:
+    - name: automation
+      token_env: PANOPTICON_TOKEN_AUTOMATION
+
+auth:
+  session_key_env: PANOPTICON_SESSION_KEY
+  session_ttl: 12h
+  basic:
+    users:
+      - name: admin
+        password_hash_env: PANOPTICON_HASH_ADMIN
+  oidc:
+    issuer: https://auth.example.com/application/o/panopticon/
+    client_id: panopticon
+    client_secret_env: PANOPTICON_OIDC_SECRET
+    redirect_url: https://panopticon.example.com/auth/callback
+    allowed_groups: [monitoring-users]
+
+probes:
+  from_map: true
+  defaults:
+    interval: 60s
+    timeout: 5s
+    down_after: 2
+    back_after: 2
+  checks:
+    - id: files
+      node: host2
+      type: http
+      target: https://files.example.com/status
+      expect_status: 200
+      keyword: '"ok":true'
+    - id: cert-files
+      node: host2
+      type: tls
+      target: files.example.com:443
+  groups:
+    - node: offsite
+      min_down: 2
+
+channels:
+  - id: telegram
+    type: telegram
+    enabled: false
+    events: [raised, worse]
+    settings:
+      chat_id: "-1001234567890"
+      token_env: PANOPTICON_TELEGRAM_TOKEN
+  - id: mqtt
+    type: mqtt
+    events: [all]
+    settings:
+      prefix: homelab
+  - id: vault
+    type: vault
+    events: [all]
+
+vault:
+  issues_dir: /vault/Issues
+  grace: 10m
+  poll_every: 60s
+  timezone: Europe/Zurich
+
+storage:
+  snapshot:
+    keep: 7
+    at: "03:30"
+  retention:
+    resolved_days: 400
+
+outbox:
+  backoff_base: 30s
+  backoff_max: 30m
+  max_attempts: 20
+
+history:
+  sources: [home_assistant, own]
+  retention: 168h
+  sample_every: 5m
+  home_assistant:
+    url: http://203.0.113.20:8123
+    token_env: PANOPTICON_HA_TOKEN
+```
+
+## Environment file
+
+`.env` next to `compose.yaml`, mode 600. Compose passes it to the container (`env_file`) and also reads `PANOPTICON_BIND` and `PANOPTICON_TAG` from it for the port and image tag.
+
+```sh
+PANOPTICON_BIND=127.0.0.1:8080
+PANOPTICON_SESSION_KEY=at-least-32-random-characters-here
+PANOPTICON_HASH_ADMIN='$2a$12$...'
+PANOPTICON_OIDC_SECRET=...
+PANOPTICON_MQTT_PASSWORD=...
+PANOPTICON_TOKEN_AUTOMATION=...
+PANOPTICON_TELEGRAM_TOKEN=...
+PANOPTICON_HA_TOKEN=...
+```
+
+Quote bcrypt hashes in single quotes, or Compose expands their `$` signs. Generate random keys with `openssl rand -base64 48`.

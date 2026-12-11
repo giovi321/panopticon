@@ -1,0 +1,31 @@
+---
+title: Disks
+description: The disk health score, the Disks card on the Status screen and the "Disk health low" rule.
+---
+
+Every physical disk that a host's server-status-go agent reports with SMART data gets a health score from 0 to 100. The score is an item like any other, `disk-<slug>/disk_health_score` on the host, so a rule, a gauge or a chart can use it. Agents from 1.4.0 also report the latest self-test, which the score and the card use; older agents work without it and the card shows a dash.
+
+## The Disks card
+
+Add it with Add card on a dashboard you edited. It lists one row per disk, worst first.
+
+| Column | Meaning |
+|---|---|
+| Disk | Name and model of the disk; the name links to the disk on the [Storage screen](../storage/). The marker in front is the state of the host. Under the name, in ochre, what took points off the score, with the points |
+| Holds | What the disk is used for: its array, pool or mount point, or "not mounted". Shown while the card setting Holds is on (the default) |
+| Host | The host the disk sits in, linked to the map (left out when the card is limited to one host) |
+| Health | The score. Ink from 60, ochre below 60, red below 30, with a small meter under the figure |
+| Temp | Ochre or red when too warm for the kind of disk: an SSD from 70 and 80 degrees, a spinning disk from 45 and 55 |
+| Power on | Time powered on, as "36 h", "212 d" or "3 y 40 d" |
+| Wear | SSD wear, the percentage of the rated writes used. Ochre from 80. A dash for a spinning disk |
+| Self-test | Result and age of the latest self-test. Ochre when it is older than 30 days or never ran, red when it failed |
+
+The card setting Host limits it to one host, and Holds switches the Holds column off. On a phone each row keeps the disk and its score; host, temperature and power-on time sit under the name.
+
+## What lowers the score
+
+The score starts at 100. Pending and offline uncorrectable sectors cost the most (20 for the first, 2 for each further one, at most 45), then media errors, reallocated sectors, SSD wear, a falling spare, heat, CRC errors (small, because a bad cable causes them) and a self-test older than 30 days. A failed SMART status caps the score at 5 and a failed self-test at 10. The exact table is in the [API reference](../../api-reference/disks/).
+
+## The rule
+
+"Disk health low" is seeded on. It raises a warning when a disk's score is below 60 for 5 minutes, turns critical below 30, and closes at 60 or more. It is seeded once; you can edit, mute or delete it on the Rules screen, and a deleted rule is not created again.

@@ -1,0 +1,734 @@
+package channels
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/engine"
+)
+
+// Thresholds of track: lasting. DefaultGrace is how long an issue must have
+// been active before it gets a note (vault.grace).
+const (
+	DefaultGrace    = 10 * time.Minute
+	RecurCount      = 3
+	RecurWindow     = 7 * 24 * time.Hour
+	ReopenWindow    = 24 * time.Hour
+	attemptTimeout  = 20 * time.Second
+	dispatchBatch   = 500
+	dueBatch        = 50
+	dispatchEvery   = 5 * time.Second
+	deliverEvery    = time.Second
+	maxErrorLen     = 500
+	StatusPending   = "pending"
+	StatusSent      = "sent"
+	StatusFailed    = "failed"
+	ReasonAlways    = "always"
+	ReasonLasting   = "lasting"
+	ReasonRecurring = "recurring"
+	ReasonReopen    = "reopen"
+)
+
+// Facts are what the dispatcher needs about an issue. LastEvent is the
+// newest event id up to the cursor.
+type Facts struct {
+	ID          int64
+	Node        string
+	Fingerprint string
+	RuleID      int64
+	Severity    string
+	State       string
+	Opened      time.Time
+	Resolved    time.Time
+	LastEvent   int64
+}
+
+// NewDelivery is a delivery the dispatcher queues.
+type NewDelivery struct {
+	IssueID int64
+	EventID int64
+	Channel string
+	Kind    string
+}
+
+// Track records that an issue gets a vault issue note.
+type Track struct {
+	IssueID     int64
+	Fingerprint string
+	At          time.Time
+	Reason      string
+	ReopenOf    int64
+}
+
+// Pending is a queued delivery that is due.
+type Pending struct {
+	ID       int64
+	IssueID  int64
+	EventID  int64
+	Channel  string
+	Kind     string
+	Attempts int
+}
+
+// Attempt is one try of a delivery.
+type Attempt struct {
+	At    time.Time `json:"at"`
+	OK    bool      `json:"ok"`
+	Error string    `json:"error,omitempty"`
+}
+
+// Record is a delivery as GET /api/issues/{ref}/deliveries shows it.
+type Record struct {
+	ID        int64     `json:"id"`
+	EventID   int64     `json:"eventId"`
+	Channel   string    `json:"channel"`
+	Kind      string    `json:"kind"`
+	Status    string    `json:"status"`
+	Attempts  []Attempt `json:"attempts"`
+	Created   time.Time `json:"created"`
+	NextAt    time.Time `json:"nextAt,omitzero"`
+	Done      time.Time `json:"done,omitzero"`
+	LastError string    `json:"lastError,omitempty"`
+}
+
+// ChannelDelivery is one message of a channel as GET
+// /api/channels/{id}/deliveries shows it: an issue's delivery, or a notice
+// (maintenance or digest) that belongs to no issue.
+type ChannelDelivery struct {
+	ID        int64     `json:"id"`
+	Source    string    `json:"source"` // issue or notice
+	IssueID   int64     `json:"issueId,omitempty"`
+	Title     string    `json:"title"`
+	Kind      string    `json:"kind"`
+	Status    string    `json:"status"`
+	Attempts  int       `json:"attempts"`
+	Created   time.Time `json:"created"`
+	NextAt    time.Time `json:"nextAt,omitzero"`
+	Done      time.Time `json:"done,omitzero"`
+	LastError string    `json:"lastError,omitempty"`
+}
+
+// OutboxCounts counts a channel's messages per status.
+type OutboxCounts struct {
+	Pending int `json:"pending"`
+	Sent    int `json:"sent"`
+	Failed  int `json:"failed"`
+}
+
+// ChannelOutbox is a channel's outbox state and its newest messages.
+type ChannelOutbox struct {
+	Channel string       `json:"channel"`
+	Counts  OutboxCounts `json:"counts"`
+	// OldestPending is when the oldest pending message was queued.
+	OldestPending time.Time         `json:"oldestPending,omitzero"`
+	Deliveries    []ChannelDelivery `json:"deliveries"`
+}
+
+// Store is what the outbox needs from the database.
+type Store interface {
+	ListRules() ([]engine.Rule, error)
+	Issue(id int64) (engine.Issue, bool, error)
+	// OutboxCursor is the last event id turned into deliveries. On first use
+	// it starts at the newest event, so history is not sent again.
+	OutboxCursor() (int64, error)
+	EventsAfter(after int64, limit int) ([]Event, error)
+	Event(id int64) (Event, bool, error)
+	EventsOf(issueID, upTo int64) ([]Event, error)
+	// Facts of the given issues and of every unresolved one that is not
+	// tracked, with LastEvent up to upTo.
+	TrackCandidates(ids []int64, upTo int64) ([]Facts, error)
+	TrackedAmong(ids []int64) (map[int64]bool, error)
+	// RuleIssues lists a rule's open and snoozed issues.
+	RuleIssues(ruleID int64) ([]engine.Issue, error)
+	// ClearMuteNotice marks the end of a rule's mute as told, unless the
+	// rule was muted again since.
+	ClearMuteNotice(ruleID int64, now time.Time) error
+	CountOpened(fingerprint string, from, to time.Time) (int, error)
+	// ReopenSource is the newest tracked issue of the fingerprint, other
+	// than exclude, resolved at or after since.
+	ReopenSource(fingerprint string, since time.Time, exclude int64) (int64, bool, error)
+	// ReopenOf is the issue a tracked reopen appends to, or 0.
+	ReopenOf(issueID int64) (int64, error)
+	// CommitDispatch stores deliveries, tracks and held digest events and
+	// moves the cursor in one transaction.
+	CommitDispatch(cursor int64, ds []NewDelivery, ts []Track, dg []DigestEvent, now time.Time) error
+	// Due lists pending deliveries of a channel whose time has come, at most
+	// one per issue: the oldest, so an issue's deliveries keep their order.
+	Due(channel string, now time.Time, limit int) ([]Pending, error)
+	RecordAttempt(id int64, at time.Time, sendErr string, status string, next time.Time) error
+	Deliveries(issueID int64) ([]Record, error)
+	// ChannelOutbox is a channel's counts and its newest limit messages.
+	ChannelOutbox(channel string, limit int) (ChannelOutbox, error)
+
+	NoticeStore
+}
+
+// Outbox owns the channels: it routes events into deliveries and sends them.
+type Outbox struct {
+	store     Store
+	now       func() time.Time
+	log       *slog.Logger
+	publicURL string
+	// NoteLinkTemplate is vault.note_link; set before Run.
+	NoteLinkTemplate string
+	// Grace is vault.grace: how long an issue must be active before it gets
+	// a note; 0 means DefaultGrace. Set before Run.
+	Grace time.Duration
+	backoff   Backoff
+	specs     []Spec
+	byID      map[string]*Spec
+
+	dmu  sync.Mutex // one dispatch at a time
+	wake map[string]chan struct{}
+
+	// paging are the channels that maintenance windows hold and digests
+	// collect for: Telegram and webhook channels, never vault or MQTT.
+	paging map[string]bool
+	maint  Muter
+	holds  Muter
+	zone   *time.Location
+}
+
+func New(store Store, specs []Spec, publicURL string, b Backoff, now func() time.Time, log *slog.Logger) (*Outbox, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	if b.Base <= 0 || b.Max <= 0 || b.MaxAttempts <= 0 {
+		return nil, fmt.Errorf("outbox: backoff base, max and max attempts must be positive")
+	}
+	o := &Outbox{store: store, now: now, log: log, publicURL: publicURL, backoff: b,
+		byID: map[string]*Spec{}, wake: map[string]chan struct{}{}, paging: map[string]bool{}, zone: time.UTC}
+	o.specs = append(o.specs, specs...)
+	for i := range o.specs {
+		s := &o.specs[i]
+		if _, dup := o.byID[s.ID]; dup {
+			return nil, fmt.Errorf("channel %q appears twice", s.ID)
+		}
+		o.byID[s.ID] = s
+		o.wake[s.ID] = make(chan struct{}, 1)
+		if s.Type == "telegram" || s.Type == "webhook" {
+			o.paging[s.ID] = true
+		}
+	}
+	// Fix the cursor now: events from before the outbox existed are not
+	// sent, events from now on are.
+	if _, err := store.OutboxCursor(); err != nil {
+		return nil, fmt.Errorf("outbox cursor: %w", err)
+	}
+	return o, nil
+}
+
+// Known reports whether a channel id is configured, enabled or not.
+func (o *Outbox) Known(id string) bool {
+	if o == nil {
+		return false
+	}
+	_, ok := o.byID[id]
+	return ok
+}
+
+// Info is a channel as GET /api/channels shows it: no secrets.
+type Info struct {
+	ID          string         `json:"id"`
+	Type        string         `json:"type"`
+	Enabled     bool           `json:"enabled"`
+	Events      []string       `json:"events"`
+	TrackedOnly bool           `json:"trackedOnly"`
+	Settings    map[string]any `json:"settings"`
+	Status      string         `json:"status,omitempty"`
+}
+
+func (o *Outbox) Channels() []Info {
+	out := []Info{}
+	if o == nil {
+		return out
+	}
+	for _, s := range o.specs {
+		in := Info{ID: s.ID, Type: s.Type, Enabled: s.Enabled, Events: s.Events, TrackedOnly: s.trackedOnly(), Settings: s.Settings}
+		if in.Settings == nil {
+			in.Settings = map[string]any{}
+		}
+		if in.Events == nil {
+			in.Events = []string{}
+		}
+		if st, ok := s.Channel.(Statuser); ok {
+			in.Status = st.Status()
+		}
+		out = append(out, in)
+	}
+	return out
+}
+
+// ErrUnknownChannel is returned for a channel id not in the config.
+var ErrUnknownChannel = errors.New("no such channel")
+
+// Test sends a test message through a channel at once, enabled or not.
+func (o *Outbox) Test(ctx context.Context, id string) error {
+	s, ok := o.byID[id]
+	if !ok {
+		return ErrUnknownChannel
+	}
+	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	defer cancel()
+	return s.Channel.Send(ctx, TestDelivery(id, o.publicURL, o.now()))
+}
+
+// Deliveries lists an issue's deliveries with their attempts.
+func (o *Outbox) Deliveries(issueID int64) ([]Record, error) { return o.store.Deliveries(issueID) }
+
+// ChannelOutbox is a configured channel's outbox state and its newest limit
+// messages, newest first.
+func (o *Outbox) ChannelOutbox(id string, limit int) (ChannelOutbox, error) {
+	if _, ok := o.byID[id]; !ok {
+		return ChannelOutbox{}, ErrUnknownChannel
+	}
+	return o.store.ChannelOutbox(id, limit)
+}
+
+func (o *Outbox) routes(r engine.Rule, ok bool, s *Spec, kind string) bool {
+	if ok {
+		if ids, set := r.Routes[kind]; set {
+			for _, id := range ids {
+				if id == s.ID {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return s.wants(kind)
+}
+
+// RouteSummaryKinds are the event kinds the Actions section lists.
+var RouteSummaryKinds = []string{engine.EvRaised, engine.EvWorse, engine.EvReminder, engine.EvRecovered}
+
+// RouteSummary says which enabled channels receive each of the kinds raised,
+// worse, reminder and recovered for the rule: its own routes where it sets
+// the kind, the channel defaults otherwise. It asks the same decision
+// dispatch makes. Every kind is present; a kind nobody receives has an empty list.
+func (o *Outbox) RouteSummary(r engine.Rule) map[string][]string {
+	out := map[string][]string{}
+	for _, k := range RouteSummaryKinds {
+		out[k] = []string{}
+	}
+	if o == nil {
+		return out
+	}
+	for _, k := range RouteSummaryKinds {
+		for i := range o.specs {
+			s := &o.specs[i]
+			if s.Enabled && o.routes(r, true, s, k) {
+				out[k] = append(out[k], s.ID)
+			}
+		}
+	}
+	return out
+}
+
+// pass is what one dispatch reads: the events after the cursor, the rules,
+// the issues that may get a note and the tracks decided for them.
+type pass struct {
+	cur, upTo int64
+	evs       []Event
+	ruleList  []engine.Rule
+	rules     map[int64]engine.Rule
+	facts     map[int64]Facts
+	tracked   map[int64]bool
+	ts        []Track
+}
+
+// plan reads the store and decides which issues get a note. It stores
+// nothing: Dispatch commits the result, PlanTracks drops it.
+func (o *Outbox) plan(now time.Time) (*pass, error) {
+	p := &pass{rules: map[int64]engine.Rule{}, facts: map[int64]Facts{}}
+	var err error
+	if p.cur, err = o.store.OutboxCursor(); err != nil {
+		return nil, err
+	}
+	if p.evs, err = o.store.EventsAfter(p.cur, dispatchBatch); err != nil {
+		return nil, err
+	}
+	if p.ruleList, err = o.store.ListRules(); err != nil {
+		return nil, err
+	}
+	for _, r := range p.ruleList {
+		p.rules[r.ID] = r
+	}
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, ev := range p.evs {
+		if !seen[ev.IssueID] {
+			seen[ev.IssueID] = true
+			ids = append(ids, ev.IssueID)
+		}
+	}
+	p.upTo = p.cur
+	if len(p.evs) > 0 {
+		p.upTo = p.evs[len(p.evs)-1].ID
+	}
+	cands, err := o.store.TrackCandidates(ids, p.upTo)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range cands {
+		p.facts[f.ID] = f
+	}
+	if p.tracked, err = o.store.TrackedAmong(ids); err != nil {
+		return nil, err
+	}
+	// A resolved issue is decided only in the pass that holds its resolve
+	// event; later events of it never start a note (decision 108).
+	resolves := map[int64]bool{}
+	for _, ev := range p.evs {
+		if ev.Kind == engine.EvRecovered || ev.Kind == engine.EvClosed {
+			resolves[ev.IssueID] = true
+		}
+	}
+	// Oldest local id first, so backfilled notes are numbered in that order.
+	sort.Slice(cands, func(i, j int) bool { return cands[i].ID < cands[j].ID })
+	for _, f := range cands {
+		if p.tracked[f.ID] || f.LastEvent == 0 {
+			continue
+		}
+		if f.State == engine.StateResolved && !resolves[f.ID] {
+			continue
+		}
+		rule, ok := p.rules[f.RuleID]
+		t, yes, err := o.decideTrack(f, rule, ok, now)
+		if err != nil {
+			return nil, err
+		}
+		if yes {
+			p.ts = append(p.ts, t)
+		}
+	}
+	return p, nil
+}
+
+// PlanTracks returns the tracks the next dispatch would start, without
+// storing anything.
+func (o *Outbox) PlanTracks(now time.Time) ([]Track, error) {
+	o.dmu.Lock()
+	defer o.dmu.Unlock()
+	p, err := o.plan(now)
+	if err != nil {
+		return nil, err
+	}
+	return p.ts, nil
+}
+
+// Dispatch turns the events after the cursor into deliveries and starts
+// notes for issues that became worth tracking. One pass.
+func (o *Outbox) Dispatch() error {
+	o.dmu.Lock()
+	defer o.dmu.Unlock()
+	now := o.now()
+	p, err := o.plan(now)
+	if err != nil {
+		return err
+	}
+	evs, upTo, ruleList, rules, facts, tracked := p.evs, p.upTo, p.ruleList, p.rules, p.facts, p.tracked
+
+	var ds []NewDelivery
+	var dg []DigestEvent
+	for _, ev := range evs {
+		f, known := facts[ev.IssueID]
+		var rule engine.Rule
+		hasRule := false
+		if known {
+			rule, hasRule = rules[f.RuleID]
+		}
+		for i := range o.specs {
+			s := &o.specs[i]
+			if !s.Enabled {
+				continue
+			}
+			if s.trackedOnly() && !tracked[ev.IssueID] {
+				continue
+			}
+			if known && s.muted(f.State, ev.Kind) {
+				continue
+			}
+			if !o.routes(rule, hasRule, s, ev.Kind) {
+				continue
+			}
+			if o.paging[s.ID] {
+				// A hold's own thread events never page (the end notice tells), and
+				// the vault's number announcement and a change of limits are not alerts.
+				if ev.Kind == engine.EvHold || ev.Kind == engine.EvNoted || ev.Kind == engine.EvRuleChanged {
+					continue
+				}
+				// Held by a node hold: the notice at the end of the hold tells.
+				if known && o.holds != nil && MaintenanceHolds(ev.Kind) && o.holds.Muted(f.Node, ev.At) {
+					continue
+				}
+				// Held by a maintenance window: the window's summary tells.
+				if known && o.maint != nil && MaintenanceHolds(ev.Kind) && o.maint.Muted(f.Node, ev.At) {
+					continue
+				}
+				// Held by the rule's mute: the notice at the end of the mute tells.
+				if hasRule && MaintenanceHolds(ev.Kind) && rule.MutedAt(ev.At) {
+					continue
+				}
+				// A digest rule's events wait for its daily time.
+				if hasRule && rule.Digest != "" {
+					if h, m, err := engine.ParseDigest(rule.Digest); err == nil {
+						dg = append(dg, DigestEvent{RuleID: rule.ID, Channel: s.ID, EventID: ev.ID,
+							Due: engine.NextDigest(ev.At, h, m, o.zone)})
+						continue
+					}
+				}
+			}
+			ds = append(ds, NewDelivery{IssueID: ev.IssueID, EventID: ev.ID, Channel: s.ID, Kind: ev.Kind})
+		}
+	}
+
+	ts := p.ts
+	for _, t := range ts {
+		for i := range o.specs {
+			s := &o.specs[i]
+			if s.Enabled && s.trackedOnly() {
+				ds = append(ds, NewDelivery{IssueID: t.IssueID, EventID: facts[t.IssueID].LastEvent, Channel: s.ID, Kind: KindTracked})
+			}
+		}
+	}
+	if len(evs) > 0 || len(ts) > 0 {
+		if err := o.store.CommitDispatch(upTo, ds, ts, dg, now); err != nil {
+			return err
+		}
+	}
+	flushed, err := o.flushDigests(now)
+	if err != nil {
+		return err
+	}
+	told, err := o.tellMuteEnds(ruleList, now)
+	if err != nil {
+		return err
+	}
+	flushed += told
+	if len(ds) > 0 || flushed > 0 {
+		o.wakeAll()
+	}
+	return nil
+}
+
+// grace is how long an issue must be active before it gets a note.
+func (o *Outbox) grace() time.Duration {
+	if o.Grace > 0 {
+		return o.Grace
+	}
+	return DefaultGrace
+}
+
+// decideTrack decides whether an issue gets a note, in this order: a rule
+// that is never tracked or informational gives none; a reopen of a noted
+// issue of the fingerprint appends to its note; track always; the third
+// opening of the fingerprint within the recurrence window; otherwise the
+// issue must have been active for the grace. Severity does not matter.
+func (o *Outbox) decideTrack(f Facts, rule engine.Rule, hasRule bool, now time.Time) (Track, bool, error) {
+	t := Track{IssueID: f.ID, Fingerprint: f.Fingerprint, At: now}
+	track := engine.TrackLasting
+	if hasRule && rule.Track != "" {
+		track = rule.Track
+	}
+	if track == engine.TrackNever || (hasRule && rule.Informational) {
+		return t, false, nil
+	}
+	src, ok, err := o.store.ReopenSource(f.Fingerprint, f.Opened.Add(-ReopenWindow), f.ID)
+	if err != nil {
+		return t, false, err
+	}
+	if ok {
+		t.Reason, t.ReopenOf = ReasonReopen, src
+		return t, true, nil
+	}
+	if track == engine.TrackAlways {
+		t.Reason = ReasonAlways
+		return t, true, nil
+	}
+	n, err := o.store.CountOpened(f.Fingerprint, f.Opened.Add(-RecurWindow), f.Opened)
+	if err != nil {
+		return t, false, err
+	}
+	if n >= RecurCount {
+		t.Reason = ReasonRecurring
+		return t, true, nil
+	}
+	end := now
+	if !f.Resolved.IsZero() {
+		end = f.Resolved
+	}
+	if end.Sub(f.Opened) >= o.grace() {
+		t.Reason = ReasonLasting
+		return t, true, nil
+	}
+	return t, false, nil
+}
+
+func (o *Outbox) wakeAll() {
+	for _, ch := range o.wake {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// DeliverDue sends the due deliveries and notices of one channel and
+// reports how many were sent.
+func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
+	s, ok := o.byID[channel]
+	if !ok {
+		return 0, ErrUnknownChannel
+	}
+	sent, err := o.deliverNotices(ctx, s)
+	if err != nil {
+		return sent, err
+	}
+	for {
+		now := o.now()
+		due, err := o.store.Due(channel, now, dueBatch)
+		if err != nil {
+			return sent, err
+		}
+		progressed := false
+		for _, p := range due {
+			if ctx.Err() != nil {
+				return sent, ctx.Err()
+			}
+			if o.attempt(ctx, s, p) {
+				sent++
+				progressed = true
+			}
+		}
+		if !progressed {
+			return sent, nil
+		}
+	}
+}
+
+// attempt sends one delivery and records the attempt. It reports success.
+func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending) bool {
+	now := o.now()
+	n := p.Attempts + 1
+	d, err := o.build(p, now)
+	if err == nil {
+		d.Attempt = n
+		actx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		err = s.Channel.Send(actx, d)
+		cancel()
+	}
+	if err == nil {
+		if rerr := o.store.RecordAttempt(p.ID, now, "", StatusSent, time.Time{}); rerr != nil {
+			o.log.Error("record delivery", "id", p.ID, "err", rerr)
+		}
+		return true
+	}
+	msg := err.Error()
+	if len(msg) > maxErrorLen {
+		msg = msg[:maxErrorLen]
+	}
+	status, next := StatusPending, now.Add(o.backoff.Delay(n))
+	if IsPermanent(err) || n >= o.backoff.MaxAttempts {
+		status, next = StatusFailed, time.Time{}
+	}
+	o.log.Warn("delivery failed", "channel", s.ID, "delivery", p.ID, "issue", p.IssueID, "kind", p.Kind,
+		"attempt", n, "status", status, "err", msg)
+	if rerr := o.store.RecordAttempt(p.ID, now, msg, status, next); rerr != nil {
+		o.log.Error("record delivery", "id", p.ID, "err", rerr)
+	}
+	return false
+}
+
+func (o *Outbox) build(p Pending, now time.Time) (Delivery, error) {
+	prob, ok, err := o.store.Issue(p.IssueID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if !ok {
+		return Delivery{}, Permanent(fmt.Errorf("issue %d is gone", p.IssueID))
+	}
+	ev, ok, err := o.store.Event(p.EventID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if !ok {
+		return Delivery{}, Permanent(fmt.Errorf("event %d is gone", p.EventID))
+	}
+	d := Delivery{ID: p.ID, Channel: p.Channel, Kind: p.Kind, Issue: prob, Event: ev,
+		Link: IssueLink(o.publicURL, prob.Ref), Now: now}
+	if o.NoteLinkTemplate != "" {
+		d.NoteLink = config.NoteLink(o.NoteLinkTemplate, prob.Note)
+	}
+	if rules, err := o.store.ListRules(); err == nil {
+		for _, r := range rules {
+			if r.ID == prob.RuleID {
+				d.Rule = r.Name
+			}
+		}
+	}
+	if p.Kind == KindTracked {
+		if d.Thread, err = o.store.EventsOf(p.IssueID, p.EventID); err != nil {
+			return Delivery{}, err
+		}
+		if t, ok := o.reopenOf(p.IssueID); ok {
+			d.ReopenOf = t
+		}
+	}
+	return d, nil
+}
+
+func (o *Outbox) reopenOf(issueID int64) (int64, bool) {
+	id, err := o.store.ReopenOf(issueID)
+	return id, err == nil && id != 0
+}
+
+// Run dispatches on every engine change and every 5 s, and runs one worker
+// per enabled channel, until ctx ends. A slow or failing channel holds up
+// only its own worker; the engine never waits for any of it.
+func (o *Outbox) Run(ctx context.Context, changed <-chan struct{}) {
+	var wg sync.WaitGroup
+	for i := range o.specs {
+		s := &o.specs[i]
+		if !s.Enabled {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			t := time.NewTicker(deliverEvery)
+			defer t.Stop()
+			for {
+				if _, err := o.DeliverDue(ctx, s.ID); err != nil && ctx.Err() == nil {
+					o.log.Error("deliver", "channel", s.ID, "err", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				case <-o.wake[s.ID]:
+				}
+			}
+		}()
+	}
+	t := time.NewTicker(dispatchEvery)
+	defer t.Stop()
+	for {
+		if err := o.Dispatch(); err != nil {
+			o.log.Error("dispatch", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		case <-t.C:
+		case <-changed:
+		}
+	}
+}

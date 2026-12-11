@@ -1,0 +1,61 @@
+# Status
+
+Updated 2026-12-11.
+
+Panopticon is in active development and runs in production on its author's lab. Decision numbers refer to [DECISIONS.md](DECISIONS.md), milestones to [PLAN.md](PLAN.md). The full reference is the [documentation site](https://giovi321.github.io/panopticon/).
+
+## What is built
+
+Core, milestones M0 to M7
+
+- M0 scaffold: Go server, React front end, demo mode with an invented sample estate, container image
+- M1 ingest and state: MQTT ingest of server-status-go agents (status, manifest, events, maintenance), the `cmd/refresh` helper
+- M2 rules: rules with raise and clear thresholds, hysteresis and hold times, the Rules screen, rule tests against history (own 7-day history, Home Assistant recorder and OpenObserve as sources, chosen through `history.sources`)
+- M3 map: nodes, dependency links, root-cause folding, the Map screen, own probes (decision D6)
+- M4 channels: outbox, MQTT, webhook and Telegram channels, vault issue notes with read-back, the issue page (`#/issues/<ref>`)
+- M5 triage: context bundle, the `claudecode` and `claudeapi` targets, webhook and MQTT targets, the MCP server
+- M6 operations: maintenance windows, boot grace, mixed alerts, digests, `record`, `replay` and `compare` for comparing against another alerting system
+- M7 storage and self-metrics: nightly `VACUUM INTO` snapshots (`storage.snapshot.*`), retention of resolved issues (`storage.retention.resolved_days`, default 400), richer `/api/health`, `GET /metrics`, the Settings page with channel deliveries, the Maintenance screen
+
+Later features
+
+- Integrations: read-only Home Assistant, Proxmox and UniFi (gateways, switches and access points as `device` nodes, uplinks as `network_via` links, firmware updates informational), REST and MQTT JSON sources, push ingest. Integration keys can be pasted in Settings > Integrations
+- MCP: bearer tokens (Settings > MCP, migration 0023), write tools with dashboard layout versions and an activity log (migration 0022), read-write tools for the `claudeapi` target, acting as `triage` (decisions 57 to 60)
+- Dashboards: several pages as tabs, each with its own layout, card CSS and layout history (decision 71, migration 0026); card heights as a cap in view mode (decision 70); a data-driven time-series axis; stat tiles with `hideZero`; the `figures` card; stack light text that wraps and links to the issue; a picker that replaces every node and item dropdown; gauge cards with any node per gauge, as many dials as fit, and Duplicate card in edit mode (decisions 117 to 120)
+- Disk health: each physical disk gets a score from 0 to 100 as the item `disk-<slug>/disk_health_score`, the `disks` card, `GET /api/disks` and the seeded rule "Disk health low" (decisions 62 and 63)
+- Map holds: a node can be put on hold until a time (migration 0025, `/api/holds`, MCP tools `list_holds`, `set_node_hold`, `end_node_hold`), with a paused look on the map and a `hold_ended` notice; the map panel lists a node's issues with their deliveries and the actions snooze, ignore and open thread
+- Storage layout view (decisions 75 to 87, 123, 124, 127, migration 0027): the topology that a server-status-go agent publishes on `panopticon/storage` is kept per host and joined with disk scores, arrays, pools and filesystem usage. The Storage screen (`#/storage`) has one sheet per machine, a cross-host filter, a "Physical drives only" switch, phone layout and older-agent states. It adds the `storage` dashboard card, a Storage line on the map panel, disk links from the disks card and a Storage panel on issues about disks, arrays, pools and filesystems. It derives the items `zfs_device_errors`, `md_member_faulty` and `array_member_left` with three seeded rules. Hosts publish the topic only from server-status-go v1.5.0
+- Per-node rule limits (decisions 101 and 109, migration 0031 `rule_overrides`): `overrides` on every rule answer, `PUT` and `DELETE /api/rules/{id}/overrides/{node}`, `POST /api/rules/{id}/check` for a draft, `rule` and `nodeFacts` on `GET /api/issues/{ref}`, the event kind `rule_changed` (never paged) and the MCP tools `set_rule_override`, `remove_rule_override` and `check_rule_change`. The issue page has an Actions section (Notifications, Node, Rule and Agent groups above the thread), and the Rules screen shows per-node limits under each rule. The demo gives orion its own raise on Memory usage
+- Issues (decisions 96 to 113, migrations 0028 and 0029): what Panopticon raises is called an issue everywhere (routes `/api/issues/{ref}`, pages `#/issues`, MCP tools `list_issues`, `get_issue`, `snooze_issue`, `unsnooze_issue`, MQTT `<prefix>/issues/...`, metrics `panopticon_open_issues`). The vault is the issue database: a note is written once an issue has been active for `vault.grace` (default 10 minutes), at once for `track: always`, the third opening in 7 days and a reopen within 24 hours of a noted issue, and never for informational rules. An issue is `#<number>` with a note and `L<id>` without. `POST /api/issue-numbers` and the MCP tool `reserve_issue_number` hand out numbers for other writers, held for 1 hour. Clashes with other writers' files are repaired by renumbering Panopticon's own note. The `panopticon vault-plan` command is a dry run on a copy of the database
+
+The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo is in `assets/logo/`.
+
+## What is next
+
+- Compare Panopticon against an existing alerting system with `record`, `replay` and `compare` before moving channels over
+- Remove the old `problem` payload key from triage runners once every runner reads `issue` (decision 114)
+- More integrations and more agent facts on the map, driven by what the sample estates and real labs need
+
+## Deploying a new version
+
+1. Merge to main. CI tests, builds and pushes `ghcr.io/giovi321/panopticon:sha-<short>` and `:main`. A pushed `v*` tag also pushes an image tagged with the release
+2. Pin the image by digest in your Compose file and redeploy. Panopticon runs its migrations at start
+3. Back up the database before every migration that cannot be rolled back (below)
+
+Back up the database before migrations 0025 to 0029 and 0031. Copy the data folder while the service is stopped, or take a snapshot from `storage.snapshot.dir`.
+
+- 0025 (node holds): back up first
+- 0026 (dashboard pages): going back to an older image needs the backup restored, because an older binary fails on the `home` row with an empty layout
+- 0027 (storage layouts): going back needs the backup restored. Ship it only after server-status-go v1.5.0 is on the hosts, because no host publishes the topic before that
+- 0028 (issues): going back needs the backup restored, because an older binary looks for the `problems` table. Deploy together with 0029, and only after any triage runner accepts both the `issue` and the old `problem` payload key. The first start with the broker connected clears the old retained `<prefix>/problems/<id>` topics once. A browser tab left open across this deploy runs the old bundle, which has no reload code: reload it once by hand; later deploys reload open tabs by themselves
+- 0029 (issue numbers): going back needs the backup restored. Before deploying, run `vault-plan` against a copy of the database and read its output: `docker run --rm -v <config>:/config/panopticon.yaml:ro -v <copy of data>:/data -v <vault>:/vault:ro ghcr.io/giovi321/panopticon@<digest> vault-plan -config /config/panopticon.yaml`. It opens and migrates the database it is given, so never point it at the live one. It reads the vault folder only. Expected output: the renumbers of clashing notes, the backfill list for active issues past the grace, and the link rows of existing notes
+
+## Working rules
+
+- Branch from `main`, one pull request per change, squash merge
+- Stage explicit paths, never `git add -A`
+- Secrets never enter the repository; `.env` files are ignored. The domain is written `<domain>` in docs
+- Tests for anything time-based advance a fake clock through the wait; they never disable the wait
+- In `.env`, bcrypt hashes are single-quoted, or Compose expands their `$` signs
+- UI work is rendered in demo mode (`-demo -addr 127.0.0.1:<port>`) and screenshotted at 1440x900 and 390x844
+- Before merging a pull request, wait for every check to pass

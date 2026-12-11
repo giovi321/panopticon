@@ -1,0 +1,37 @@
+# Panopticon on its host, in /opt/panopticon next to this file:
+#   panopticon.yaml   config, no secrets (copy of panopticon.example.yaml)
+#   .env              secrets named by the config, mode 600 (see .env.example)
+#   data/             SQLite database, owned by uid 65532 (the image's nonroot user)
+#   vault/            two-way vault copy, mounted at /vault (issue notes)
+#   secrets/          triage_ed25519 and triage_known_hosts, mounted read-only at /secrets
+#
+# The port is published on the LAN address only, so the reverse proxy on the
+# same network reaches it and nothing else does.
+services:
+  panopticon:
+    image: panopticon:${PANOPTICON_TAG:-latest}
+    container_name: panopticon
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PANOPTICON_BIND:-10.0.0.20:8090}:8080"
+    volumes:
+      - ./panopticon.yaml:/config/panopticon.yaml:ro
+      - ./data:/data
+      # Two-way vault copy; issue notes are written in
+      # ops-notes/Issues, so it must be writable by uid 65532.
+      - ./vault:/vault
+      # Triage key for the triage host and its pinned host key (triage.claudecode),
+      # readable by uid 65532. Only these two files: secrets/ holds others.
+      - ./secrets/triage_ed25519:/secrets/triage_ed25519:ro
+      - ./secrets/triage_known_hosts:/secrets/triage_known_hosts:ro
+      # Keys pasted in Settings > Integrations (integrations.secrets_dir:
+      # /int-secrets). Writable, mode 700, owned by uid 65532, and outside
+      # /data so database backups never contain keys.
+      - ./int-secrets:/int-secrets
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}

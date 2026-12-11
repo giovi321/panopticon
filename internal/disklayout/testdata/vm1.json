@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "at": "2026-12-10T08:00:00Z",
+  "complete": true,
+  "devices": [
+    {
+      "id": "sda",
+      "type": "disk",
+      "size": 34359738368,
+      "model": "QEMU HARDDISK",
+      "rota": true,
+      "component": "disk-sda"
+    },
+    {
+      "id": "sda1",
+      "type": "part",
+      "parents": [
+        "sda"
+      ],
+      "size": 34358689792,
+      "fstype": "ext4",
+      "uuid": "bbbbbbbb-0000-0000-0000-000000000002"
+    }
+  ],
+  "zfs_devices": [],
+  "mounts": [
+    {
+      "target": "/",
+      "device": "sda1",
+      "fstype": "ext4",
+      "ro": false
+    },
+    {
+      "target": "/mnt/media",
+      "source": "host1:/tank/media",
+      "fstype": "nfs4",
+      "ro": false
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "entries": [
+    { "id": "sensor.ups_load", "domain": "sensor", "platform": "nut", "area": "rack", "areaName": "Rack", "device": "dev-ups", "deviceClass": "power_factor" },
+    { "id": "binary_sensor.ups_on_battery", "domain": "binary_sensor", "platform": "nut", "area": "rack", "areaName": "Rack", "device": "dev-ups", "deviceClass": "power" },
+    { "id": "sensor.rack_temperature", "domain": "sensor", "platform": "mqtt", "area": "rack", "areaName": "Rack", "device": "dev-rack", "deviceClass": "temperature" },
+    { "id": "sensor.rack_battery", "domain": "sensor", "platform": "mqtt", "area": "rack", "areaName": "Rack", "device": "dev-rack", "deviceClass": "battery", "hidden": true },
+    { "id": "sensor.living_room_temperature", "domain": "sensor", "platform": "mqtt", "area": "living_room", "areaName": "Living room", "device": "dev-living", "deviceClass": "temperature" },
+    { "id": "update.home_assistant_core_update", "domain": "update", "platform": "hassio", "device": "dev-core" },
+    { "id": "sensor.old_power_meter", "domain": "sensor", "platform": "mqtt", "disabled": true },
+    { "id": "sensor.demohost_cpu_usage", "domain": "sensor", "platform": "mqtt", "area": "rack", "areaName": "Rack", "device": "dev-agent", "agent": true },
+    { "id": "sun.sun", "domain": "sun", "platform": "sun" }
+  ],
+  "cases": [
+    { "name": "nothing by default", "config": {}, "selected": [] },
+    { "name": "domain rule", "config": { "include": [{ "domain": "update" }] }, "selected": ["update.home_assistant_core_update"] },
+    {
+      "name": "area by id or name, hidden left out, agent never",
+      "config": { "include": [{ "area": "Rack" }] },
+      "selected": ["binary_sensor.ups_on_battery", "sensor.rack_temperature", "sensor.ups_load"]
+    },
+    {
+      "name": "hidden included on request",
+      "config": { "include": [{ "area": "rack" }], "include_hidden": true },
+      "selected": ["binary_sensor.ups_on_battery", "sensor.rack_battery", "sensor.rack_temperature", "sensor.ups_load"]
+    },
+    {
+      "name": "keys and together, values or",
+      "config": { "include": [{ "domain": ["sensor", "binary_sensor"], "platform": "nut" }] },
+      "selected": ["binary_sensor.ups_on_battery", "sensor.ups_load"]
+    },
+    {
+      "name": "glob and device class",
+      "config": { "include": [{ "entity_id": "sensor.*_temperature" }, { "device_class": "power" }] },
+      "selected": ["binary_sensor.ups_on_battery", "sensor.living_room_temperature", "sensor.rack_temperature"]
+    },
+    {
+      "name": "exclude beats include",
+      "config": { "include": [{ "domain": "sensor" }], "exclude": [{ "device": "dev-rack" }] },
+      "selected": ["sensor.living_room_temperature", "sensor.ups_load"]
+    },
+    {
+      "name": "picks beat exclude, skips beat picks",
+      "config": {
+        "include": [{ "domain": "sensor" }],
+        "exclude": [{ "area": "living_room" }],
+        "entities": ["sensor.living_room_temperature", "sun.sun", "sensor.demohost_cpu_usage", "sensor.old_power_meter"],
+        "skip": ["sensor.ups_load", "sun.sun"]
+      },
+      "selected": ["sensor.living_room_temperature", "sensor.old_power_meter", "sensor.rack_temperature"]
+    }
+  ]
+}

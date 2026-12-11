@@ -1,0 +1,117 @@
+// GET /api/disks: one row per physical disk, worst health score first. The
+// score and its reasons are computed on the server (internal/disks).
+
+export type DiskReason = { label: string; points: number }
+
+export type DiskSelfTest = {
+  status: string
+  type?: string
+  ageHours: number | null
+  powerOnHours: number | null
+}
+
+// One thing a disk holds: the array or pool it is part of, the encryption and
+// LVM layers above it, and the mounts at the top (see disks.Chain).
+export type ChainUsage = {
+  mount?: string
+  usedPct: number
+  totalBytes?: number
+  freeBytes?: number
+}
+
+export type DiskChain = {
+  array?: string
+  level?: string
+  component?: string
+  layers?: string[]
+  mounts: string[]
+  // The chain's one usage figure: the pool's capacity for a pool, else its
+  // largest mounted filesystem. Absent when nothing has a figure.
+  usage?: ChainUsage
+  mountUsage?: ChainUsage[]
+  stateLevel?: "ok" | "warning" | "critical"
+  passed?: string
+}
+
+export type Disk = {
+  id: string
+  host: string
+  hostName: string
+  hostState: string
+  name: string
+  model: string
+  serial: string
+  rotation: string
+  ssd: boolean
+  score: number
+  reasons: DiskReason[]
+  failed: boolean | null
+  temperature: number | null
+  powerOnHours: number | null
+  wearPercent: number | null
+  spare: number | null
+  capacityBytes: number | null
+  holds?: string
+  chains?: DiskChain[]
+  selfTest: DiskSelfTest | null
+  seen?: string
+  scoreItem: string
+}
+
+// The levels of the "Disk health low" rule: warning below 60, critical
+// below 30.
+export const WARN_BELOW = 60
+export const CRIT_BELOW = 30
+
+export type ScoreLevel = "ok" | "warning" | "critical"
+
+// The storage screen, its flat disk list and the storage card use this one map: warning is ochre, critical bold blaze.
+export const STORAGE_SCORE_TEXT: Record<ScoreLevel, string> = { ok: "", warning: "text-ochre", critical: "font-bold text-blaze" }
+export const LEVEL_TEXT: Record<ScoreLevel, string> = { ok: "text-ink", warning: "font-bold text-ochre", critical: "font-bold text-blaze" }
+
+export function levelOf(score: number): ScoreLevel {
+  return score < CRIT_BELOW ? "critical" : score < WARN_BELOW ? "warning" : "ok"
+}
+
+// powerOn writes power-on hours as a trail sign: "36 h", "212 d",
+// "3 y 40 d". Empty (a dash in the table) without a value.
+export function powerOn(hours: number | null | undefined): string {
+  if (hours == null || !Number.isFinite(hours) || hours < 0) return ""
+  if (hours < 48) return `${Math.round(hours)} h`
+  const days = Math.floor(hours / 24)
+  if (days < 365) return `${days} d`
+  const years = Math.floor(days / 365)
+  const rest = days - years * 365
+  return rest ? `${years} y ${rest} d` : `${years} y`
+}
+
+// testAge writes the age of a self-test in the same units, "now" for a test
+// that ran within the hour.
+export function testAge(hours: number | null | undefined): string {
+  if (hours == null || !Number.isFinite(hours) || hours < 0) return ""
+  if (hours < 1) return "now"
+  return powerOn(hours)
+}
+
+// testWord is the self-test status as the table writes it.
+export function testWord(t: DiskSelfTest | null): string {
+  if (!t) return ""
+  return t.status ? t.status.charAt(0).toUpperCase() + t.status.slice(1) : ""
+}
+
+// diskTemp is the temperature that is too warm for the disk's kind: the
+// scale of internal/disks, 70 for an SSD, 50 for an HDD.
+export function tempLevel(d: Pick<Disk, "temperature" | "ssd">): ScoreLevel {
+  if (d.temperature == null) return "ok"
+  const [warn, crit] = d.ssd ? [70, 80] : [45, 55]
+  return d.temperature >= crit ? "critical" : d.temperature >= warn ? "warning" : "ok"
+}
+
+// byHost keeps the disks of one host, or all of them.
+export function ofHost(disks: Disk[], host: string): Disk[] {
+  return host ? disks.filter((d) => d.host === host) : disks
+}
+
+export function reasonText(d: Disk): string {
+  return d.reasons.map((r) => (r.points ? `${r.label} (${r.points})` : r.label)).join(", ")
+}

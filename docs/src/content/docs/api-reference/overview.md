@@ -1,0 +1,86 @@
+---
+title: API overview
+description: Authentication, errors, live updates and the list of endpoints.
+---
+
+The web UI is built on the same HTTP API you can call from scripts. All bodies are JSON. Times are RFC 3339 in UTC.
+
+## Authentication
+
+Every endpoint under `/api/` except `/api/health` and `/api/ingest` needs a signed-in user: a session cookie from OIDC, or basic auth. Without credentials the answer is `401 {"error": "sign in required"}`.
+
+```sh
+curl -u admin:password https://panopticon.example.com/api/hosts
+```
+
+`/api/ingest` takes a bearer token per sender. See [Ingest and health](../ingest-health/).
+
+## Errors
+
+Every error is JSON with one field. The message names the field at fault:
+
+```json
+{"error": "invalid: kind \"router\": must be one of site, host, vm, container, service, device, network"}
+```
+
+| Status | When |
+|---|---|
+| `400` | Validation failed, an unknown field was sent, the body is not JSON, or an id in the path is not valid |
+| `401` | No session and no valid credentials |
+| `404` | No such resource, or an unknown path under `/api/` |
+| `409` | The resource exists already, or the request conflicts with its state (for example a decision on a resolved issue) |
+| `502` | A channel test failed |
+| `503` | `GET /api/health` when the service is degraded |
+
+## Live updates
+
+`GET /api/events` is a server-sent events stream. It sends `event: change` after any change to the state, the issues, the rules or the map. Refetch what you show when it arrives. The UI refetches at most once a second, and every 30 s regardless.
+
+## Endpoints
+
+| Method and path | Purpose | Page |
+|---|---|---|
+| `GET /api/health` | Liveness, version, ingest age, database, MQTT and vault status | [Ingest and health](../ingest-health/) |
+| `GET /api/about` | Build (version, commit, build date), uptime, database size, snapshots | [Ingest and health](../ingest-health/#get-apiabout) |
+| `GET /metrics` | Prometheus metrics | [Ingest and health](../ingest-health/#get-metrics) |
+| `POST /api/ingest` | Send values | [Ingest and health](../ingest-health/) |
+| `GET /api/me` | Signed-in user and method | |
+| `GET /api/hosts` | Hosts for the Status screen | [Ingest and health](../ingest-health/#state) |
+| `GET /api/nodes` | All nodes with their state | [Ingest and health](../ingest-health/#state) |
+| `GET /api/items` | All items with their last value; `?node=` limits to one node | [Ingest and health](../ingest-health/#state) |
+| `DELETE /api/nodes/{id}` | Forget a node, close its issues, remove its links | [Ingest and health](../ingest-health/#state) |
+| `GET /api/nodes/{id}/agent`, `POST /api/nodes/{id}/refresh` | The agent contract record of a node, and a refresh request | [API.md, Agents](https://github.com/giovi321/panopticon/blob/main/docs/API.md#agents) |
+| `GET`, `POST /api/rules` | List and create rules | [Rules and issues](../rules-issues/) |
+| `PATCH`, `DELETE /api/rules/{id}` | Change and delete a rule | [Rules and issues](../rules-issues/) |
+| `POST /api/rules/test`, `POST /api/rules/{id}/test` | Replay a rule against past data | [Rules and issues](../rules-issues/#post-apirulesidtest-and-post-apirulestest) |
+| `GET /api/history/sources`, `GET /api/history/series` | History sources and item series | [Rules and issues](../rules-issues/) |
+| `GET /api/issues` | Open and snoozed issues; `?all=1` for all, `?number=` for a vault number | [Rules and issues](../rules-issues/) |
+| `GET /api/issues/{ref}` | One issue with its events. `{ref}` is `L27` or a vault number | [Rules and issues](../rules-issues/) |
+| `POST /api/issues/{ref}/decisions` | Snooze, unsnooze or ignore | [Rules and issues](../rules-issues/) |
+| `POST /api/issues/{ref}/ack` | Mark the issue as seen, which stops its lamp blinking | [Stack light](../stack-light/) |
+| `POST /api/issues/{ref}/triage`, `POST /api/issues/{ref}/notes`, `GET /api/triage` | Ask the agent, add an agent note, triage state | [API.md, Triage](https://github.com/giovi321/panopticon/blob/main/docs/API.md#triage) |
+| `POST /api/issue-numbers` | Reserve the next vault number | [Rules and issues](../rules-issues/) |
+| `GET /api/issues/{ref}/deliveries` | Deliveries of an issue | [Channels and deliveries](../channels/) |
+| `GET /api/events` | Server-sent events | |
+| `GET /api/map` | Nodes and links | [Map](../map/) |
+| `POST /api/map/nodes`, `PATCH`, `DELETE /api/map/nodes/{id}` | Edit map nodes | [Map](../map/) |
+| `POST /api/map/links`, `PATCH`, `DELETE /api/map/links/{id}` | Edit links | [Map](../map/) |
+| `POST /api/map/import` | Import an `outage-dependencies.json` | [Map](../map/) |
+| `GET`, `PUT /api/map/nodes/{id}/bindings`, `POST .../bindings/accept`, `POST .../bindings/dismiss`, `GET /api/map/bindings/export`, `GET /api/bindings/entities`, `GET /api/bindings/suggestions` | Map node bindings | [API.md, Map node bindings](https://github.com/giovi321/panopticon/blob/main/docs/API.md#map-node-bindings) |
+| `GET /api/holds`, `PUT`, `DELETE /api/holds/{node}` | Node holds | [Node holds](../holds/) |
+| `GET /api/containers` | Docker containers and stacks | [Containers](../containers/) |
+| `GET /api/disks` | Physical disks with health scores | [Disks](../disks/) |
+| `GET /api/storage`, `GET /api/storage/{node}` | Disk layout of each host | [Storage](../storage/) |
+| `GET /api/channels` | Configured channels, without secrets | [Channels and deliveries](../channels/) |
+| `POST /api/channels/{id}/test` | Send a test message | [Channels and deliveries](../channels/) |
+| `GET /api/channels/{id}/deliveries` | A channel's outbox counts and newest messages | [Channels and deliveries](../channels/) |
+| `GET`, `POST /api/maintenance`, `GET`, `PATCH`, `DELETE /api/maintenance/{id}`, `POST /api/maintenance/switch` | Maintenance windows | [Maintenance windows](../../admin-guide/maintenance/) |
+| `GET /api/stacklight`, `POST /api/stacklight/preview`, `GET`, `PUT /api/settings/stacklight` | Stack light | [Stack light](../stack-light/) |
+| `GET`, `POST /api/dashboards` and `GET`, `PUT`, `PATCH`, `DELETE /api/dashboards/{id}`, `POST /api/dashboards/{id}/reset`, `GET /api/dashboards/{id}/versions` and `.../versions/{n}`, `POST .../versions/{n}/rollback`, `GET`, `PUT /api/settings/dashboard` | Status dashboard pages and settings | [Status dashboard](../dashboard/) |
+| `GET /api/mcp/audit`, `GET`, `POST /api/mcp/tokens`, `DELETE /api/mcp/tokens/{id}` | MCP activity log and tokens | [MCP access](../../admin-guide/mcp-access/) |
+| `/mcp` | The MCP server | [MCP access](../../admin-guide/mcp-access/) |
+| `/api/integrations/...`, `/api/integration-secrets/{name}` | Integrations | [Integrations](../integrations/) |
+
+The OIDC flow uses `/auth/login`, `/auth/callback` and `/auth/logout`, outside `/api/`. See [Authentication](../../admin-guide/authentication/).
+
+`POST /api/channels` is not built: channels are set in the config file.
