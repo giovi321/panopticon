@@ -8,9 +8,9 @@ import (
 	"github.com/giovi321/panopticon/internal/state"
 )
 
-// The server-status-go agent contract (docs/PLAN.md A3, "server-status-go
+// The server-status agent contract (docs/PLAN.md A3, "server-status
 // agent contract"; the agent's half is the "Panopticon integration" page of
-// the server-status-go docs). Opt-in on the agent: an agent without it sends
+// the server-status docs). Opt-in on the agent: an agent without it sends
 // none of these topics and is read as before.
 //
 //	<base>/<node>/panopticon/manifest     retained  what the agent says about itself
@@ -136,7 +136,7 @@ func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained 
 			s.State.AgentShutdown(node, at, e.System != nil && *e.System)
 		}
 	case "containers":
-		// The container inventory (server-status-go #14): preferred over the
+		// The container inventory (server-status #14): preferred over the
 		// docker_containers attributes for the host while it arrives.
 		if s.Docker != nil {
 			s.State.EnsureNode(node, "host", SourceServerStatus)

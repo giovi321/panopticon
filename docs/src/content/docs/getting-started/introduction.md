@@ -21,20 +21,22 @@ Panopticon puts the limits, the dependencies and the decisions in one place:
 
 | Part | What it does |
 |---|---|
-| Ingest | MQTT from server-status-go, `POST /api/ingest` with a bearer token per sender, own probes |
+| Ingest | MQTT from server-status, `POST /api/ingest` with a bearer token per sender, own probes |
 | State | One current value per item (for example `host1 / fs_usage/root`), node availability, staleness |
 | Rule engine | Raise, clear and worse conditions with hold durations; one open issue per rule, node and item |
 | Map | Nodes and typed links; failure-passing links decide which issues fold into which |
 | Channels | Telegram, MQTT, webhook and vault issue notes, fed by a delivery outbox |
 | Web UI | Status, Issues, Rules and Map screens, embedded in the binary |
 
-## server-status-go, the agent
+## server-status, the agent
 
-[server-status-go](https://giovi321.github.io/server-status-go/) is the agent that feeds Panopticon. It runs on each host and publishes status, a manifest (what the host is and what it runs on), containers, disks and the storage layout over MQTT. Panopticon reads them from the broker directly; nothing sits in between. Documentation, installation and the list of sensors are on the [server-status-go site](https://giovi321.github.io/server-status-go/) and in its [repository](https://github.com/giovi321/server-status-go).
+Formerly server-status-go; GitHub redirects the old URLs.
+
+[server-status](https://giovi321.github.io/server-status/) is the agent that feeds Panopticon. It runs on each host and publishes status, a manifest (what the host is and what it runs on), containers, disks and the storage layout over MQTT. Panopticon reads them from the broker directly; nothing sits in between. Documentation, installation and the list of sensors are on the [server-status site](https://giovi321.github.io/server-status/) and in its [repository](https://github.com/giovi321/server-status).
 
 Minimum versions:
 
-| Feature | server-status-go |
+| Feature | server-status |
 |---|---|
 | Container inventory | v1.3.0 |
 | SMART self-test results in disk health | v1.4.0 |
@@ -46,7 +48,7 @@ Any other sender can use [`POST /api/ingest`](../../api-reference/ingest-health/
 
 - It keeps no metric history. Each item holds only its last value. Keep history in Home Assistant, Prometheus or whatever you use today
 - It does not collect logs
-- It does not install agents. Use [server-status-go](https://giovi321.github.io/server-status-go/) or any MQTT or HTTP sender
+- It does not install agents. Use [server-status](https://giovi321.github.io/server-status/) or any MQTT or HTTP sender
 
 ## Vocabulary
 

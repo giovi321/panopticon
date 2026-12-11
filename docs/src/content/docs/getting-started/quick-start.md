@@ -9,7 +9,7 @@ This page gets Panopticon running on one host with basic auth and, optionally, M
 
 - Docker with the Compose plugin
 - The image `ghcr.io/giovi321/panopticon`, or the repository to build it yourself
-- Optional: an MQTT broker with [server-status-go](https://giovi321.github.io/server-status-go/) agents publishing to it
+- Optional: an MQTT broker with [server-status](https://giovi321.github.io/server-status/) agents publishing to it
 
 ## 1. Get the image
 
@@ -101,7 +101,7 @@ docker compose up -d
 docker compose logs -f panopticon
 ```
 
-A healthy start logs `state loaded`, then `listening` with `auth=basic`. With MQTT configured, server-status-go hosts appear within a minute.
+A healthy start logs `state loaded`, then `listening` with `auth=basic`. With MQTT configured, server-status hosts appear within a minute.
 
 Open `http://127.0.0.1:8080` and sign in. Continue with [First sign-in](../first-sign-in/).
 

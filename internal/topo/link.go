@@ -82,7 +82,7 @@ var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // ValidID checks a node id: lowercase letters, digits, dot, dash and
 // underscore, starting with a letter or digit, at most 64 characters. Ids
-// reported by server-status-go (for example orion) have this shape.
+// reported by server-status (for example orion) have this shape.
 func ValidID(id string) error {
 	if !idRE.MatchString(id) {
 		return invalid("id %q: use lowercase letters, digits, '.', '-' or '_', starting with a letter or digit, at most 64 characters", id)

@@ -15,7 +15,7 @@ Check these on the target host and tell the user what is missing:
 
 - Docker with the Compose plugin (`docker compose version`)
 - An MQTT broker the host can reach (for host metrics). Without one, Panopticon still starts (`mqtt.broker: ""`) but shows no hosts
-- server-status-go v1.5.0 or later on every host to monitor, with its `panopticon:` section enabled, so the manifests fill the map and the storage layout is published. Installing the agents is a separate task: see the server-status-go documentation
+- server-status v1.5.0 or later on every host to monitor, with its `panopticon:` section enabled, so the manifests fill the map and the storage layout is published. Installing the agents is a separate task: see the server-status documentation
 - Shell access to the target host, and a user who may run `docker`
 
 ## Questions to ask the user first
@@ -104,7 +104,7 @@ Ask all of them in one message and wait for the answers.
 
 - `curl -fsS http://127.0.0.1:8080/api/health` answers 200. The container's own health status in `docker compose ps` uses the same endpoint
 - Open the console at the bind address (or the public URL) and sign in
-- With MQTT configured, server-status-go hosts appear on the Map within a minute. If none appear, check the broker URL and credentials in the log, and that the agents publish under `mqtt.server_status.base_topic`
+- With MQTT configured, server-status hosts appear on the Map within a minute. If none appear, check the broker URL and credentials in the log, and that the agents publish under `mqtt.server_status.base_topic`
 
 ## First steps for the user
 

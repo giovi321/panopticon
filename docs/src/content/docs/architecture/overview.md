@@ -18,7 +18,7 @@ sources ──► ingest ──► state ──► rule engine ──► issues 
 
 | Source | Package | Writes |
 |---|---|---|
-| MQTT (server-status-go topic layout) | `internal/ingest` | Items, node availability, node name and parent from discovery |
+| MQTT (server-status topic layout) | `internal/ingest` | Items, node availability, node name and parent from discovery |
 | `POST /api/ingest` | `internal/ingest` | Items; creates nodes |
 | Probes | `internal/probe` | `probe/...` items and node availability for map nodes |
 

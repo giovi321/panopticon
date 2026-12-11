@@ -85,7 +85,7 @@ type Item struct {
 	Seen   time.Time `json:"seen,omitzero"`
 
 	// Attributes is the JSON object a source publishes next to the value
-	// (server-status-go's attributes topics). In memory only, not stored.
+	// (server-status's attributes topics). In memory only, not stored.
 	Attributes json.RawMessage `json:"attributes,omitempty"`
 	// Class marks what the value means beyond its number. ClassDeliveryFailure
 	// (set by the webhook sender) makes a raise on the item wait out the boot
@@ -136,7 +136,7 @@ type Host struct {
 }
 
 // ContainerCounts is the Containers column of the fleet table, from the
-// docker/* items server-status-go publishes on the host.
+// docker/* items server-status publishes on the host.
 type ContainerCounts struct {
 	Total      int `json:"total"`
 	Running    int `json:"running"`
@@ -159,7 +159,7 @@ type State struct {
 	// lastBySource is the time of the last value per ingest path (IngestPath).
 	lastBySource map[string]time.Time
 	subs         map[chan struct{}]struct{}
-	// agents holds what server-status-go agents report through the opt-in
+	// agents holds what server-status agents report through the opt-in
 	// Panopticon contract (agent.go); shutdownGrace nil means the default.
 	agents        map[string]*Agent
 	shutdownGrace *time.Duration
@@ -533,7 +533,7 @@ func sameStrings(a, b []string) bool {
 }
 
 // IngestPath names the path a source reports through: "mqtt" for
-// server-status-go, "webhook" for any webhook sender, "probe" for the own
+// server-status, "webhook" for any webhook sender, "probe" for the own
 // probes, "integration" for any integration instance. Sender names and
 // host names stay out of it.
 func IngestPath(source string) string {

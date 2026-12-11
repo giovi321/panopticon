@@ -29,7 +29,7 @@ func Demo(token string, now func() time.Time) *Fake {
 	f.AddDevice(Device{ID: "dev-garage", Name: "Garage door", Area: "garage", Manufacturer: "Aqara", Model: "MCCGQ11LM", Via: "dev-hub"})
 	f.AddDevice(Device{ID: "dev-orion", Name: "orion", Area: "rack", Manufacturer: "Proxmox", Model: "Node"})
 	f.AddDevice(Device{ID: "dev-core", Name: "Home Assistant Core", EntryType: "service", Manufacturer: "Home Assistant"})
-	f.AddDevice(Device{ID: "dev-agent", Name: "nimbus", Area: "rack", Manufacturer: "server-status-go", Identifier: "server-status-nimbus"})
+	f.AddDevice(Device{ID: "dev-agent", Name: "nimbus", Area: "rack", Manufacturer: "server-status", Identifier: "server-status-nimbus"})
 
 	f.AddEntity(Entity{ID: "sensor.ups_battery_charge", Platform: "nut", Device: "dev-ups", Name: "UPS battery charge", DeviceClass: "battery",
 		State: "100", Attributes: map[string]any{"unit_of_measurement": "%", "state_class": "measurement"}})

@@ -160,7 +160,7 @@ func (s *State) itemStateLocked(it *Item, unit string) string {
 	return "up"
 }
 
-// FailedListKey is the server-status-go item whose attributes list the
+// FailedListKey is the server-status item whose attributes list the
 // failed systemd units.
 const FailedListKey = "systemd_failed_list"
 
@@ -195,7 +195,7 @@ func (s *State) UnitReported(node, unit string) bool {
 	return s.unitsSeen[node][unit]
 }
 
-// UnitsOf reads the unit list of server-status-go's systemd_failed_list
+// UnitsOf reads the unit list of server-status's systemd_failed_list
 // attributes ({"units": ["backup.service"]}); nil when there is none.
 func UnitsOf(attrs json.RawMessage) []string {
 	if len(attrs) == 0 {

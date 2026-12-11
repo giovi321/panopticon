@@ -1,4 +1,4 @@
-// Package docker turns the container lists of server-status-go into
+// Package docker turns the container lists of server-status into
 // container and stack nodes, their links and their items, and forgets the
 // ones that are gone for good (docs/DECISIONS.md, 2026-12-08: Docker,
 // Proxmox and kinds).

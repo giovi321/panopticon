@@ -56,7 +56,7 @@ An issue still open at the end pages again only with its 24 h reminder; the summ
 | `scope` | `all`, `node:<glob>` (`*` and `?` on the node id), `kind:<kind>` or `tag:<tag>` (a map tag such as `path:wg`) |
 | `from`, `until` | The window; `until` is the planned end |
 | `endedAt` | Set when ended early; left out otherwise |
-| `source` | `api`; `switch` for a window the switch opened; `agent` for a window opened by a `server-status-go` maintenance request (scope `node:<node>`, ended when the host turns it off, see the [server-status-go integration](https://giovi321.github.io/server-status-go/integrations/panopticon/)) |
+| `source` | `api`; `switch` for a window the switch opened; `agent` for a window opened by a `server-status` maintenance request (scope `node:<node>`, ended when the host turns it off, see the [server-status integration](https://giovi321.github.io/server-status/integrations/panopticon/)) |
 | `createdBy` | The signed-in user; `sender:<name>` for the switch with an ingest token; `agent:<node>` |
 | `state` | `scheduled`, `active` or `ended`, now |
 

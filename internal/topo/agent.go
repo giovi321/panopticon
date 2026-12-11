@@ -7,10 +7,10 @@ import (
 	"github.com/giovi321/panopticon/internal/state"
 )
 
-// OriginAgent marks a link drawn from a server-status-go manifest.
+// OriginAgent marks a link drawn from a server-status manifest.
 const OriginAgent = "agent"
 
-// ApplyManifest fills a node from its server-status-go agent's manifest, the
+// ApplyManifest fills a node from its server-status agent's manifest, the
 // way the import does: every declaration is applied at most once and recorded
 // by key ("agent:<node>:<field>=<value>"), so the map always wins.
 //
@@ -122,7 +122,7 @@ func (m *Map) agentParentLocked(node, parent string) (bool, error) {
 		}
 	}
 	_, err := m.insertLinkLocked(Link{From: node, To: parent, Type: RunsOn, FailurePasses: true,
-		Note: "agent: server-status-go manifest of " + node, Origin: OriginAgent})
+		Note: "agent: server-status manifest of " + node, Origin: OriginAgent})
 	if err != nil {
 		return false, err
 	}

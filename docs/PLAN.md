@@ -58,7 +58,7 @@ sources ──► ingest ──► state ──► rules ──► issues ──
 
 ## A3. Ingest
 
-- **MQTT:** subscribes to the `server-status-go` topics on Mosquitto (198.51.100.65:1883) directly, with no Home Assistant in between, and to any further topic patterns set in the config. A topic mapping turns each payload field into an item. The `server-status-go` mapping ships built in
+- **MQTT:** subscribes to the `server-status` topics on Mosquitto (198.51.100.65:1883) directly, with no Home Assistant in between, and to any further topic patterns set in the config. A topic mapping turns each payload field into an item. The `server-status` mapping ships built in
 - **Webhook:** `POST /api/ingest` with a bearer token per sender. Body: node, key, value or state, optional message and timestamp. Used by workflow pollers, OpenObserve log alerts, the systemd `OnFailure=` handler and anything else
 - **Own probes:** TCP connect, HTTP(S) with expected status and keyword, and TLS certificate expiry, run from the Panopticon host. They replace external reachability scripts (decision D6)
 - **Absence:** every item has `stale after`. When an item stops reporting, the rule can raise a "stale" issue. This replaces the OpenObserve absence alerts for anything that reports to Panopticon
@@ -70,13 +70,13 @@ Probes as built (`internal/probe`, `probes:` in the config file):
 - **Timing:** `interval` 60 s, `timeout` 5 s, `down_after` 2 and `back_after` 2 consecutive results, the defaults; each check can override them. First run of each probe is delayed by random jitter within its interval; concurrency is bounded (default 16)
 - **`from_map: true`** adds a TCP 22 check (`from_map_port` to change) for every map node with an address and no `probe:none` tag, re-read every tick, so nodes added by the import or on the Map screen are probed without config. A node with an explicit check is left out of it
 - **Items on the node, source `probe`:** `probe/<id>/up` (bool, after the thresholds; absent until the state is known), `probe/<id>/latency_ms`, `probe/<id>/cert_days`. A group node also gets `probe/group/up` and `probe/group/down_members`
-- **Availability:** a node is offline when none of its availability-deciding checks is up and one is down; `tcp` checks decide, `http` and `tls` do not unless `affects_node: true`. The probe sets the node's availability through the state, so the "Host unreachable" rule and the M3 folding work as for any source. It writes online only for a node it set offline (also after a restart, read from its `up` items), so a host another source reports offline stays offline. Probe observations move the node's last seen, so a pingable host whose `server-status-go` agent died shows up, with stale items
+- **Availability:** a node is offline when none of its availability-deciding checks is up and one is down; `tcp` checks decide, `http` and `tls` do not unless `affects_node: true`. The probe sets the node's availability through the state, so the "Host unreachable" rule and the M3 folding work as for any source. It writes online only for a node it set offline (also after a restart, read from its `up` items), so a host another source reports offline stays offline. Probe observations move the node's last seen, so a pingable host whose `server-status` agent died shows up, with stale items
 - **Groups (`probes.groups`):** a network node is offline when at least `min_down` member hosts are offline by their own probes. Members default to the nodes tagged `group:<node>` (set by the import), or are listed in `members`. This is `groups.min_down` of `outage-dependencies.json`. A network node can also carry a direct check: probe a TCP port of a representative address inside the tunnel, for `vpn-remote` the WireGuard hub's address from the map file. The node is offline when the group rule or the direct check says so
 - A check whose node is not on the map is not run, and no probe creates a node or turns a map node into a reported one
 
-### server-status-go agent contract
+### server-status agent contract
 
-`server-status-go` is Panopticon's agent, the way a Wazuh agent reports to its manager. The contract is a few MQTT topics, opt-in on the agent through a `panopticon:` section in its config (off by default, so a Home Assistant-only host changes nothing) and read by `internal/ingest/panopticon.go`. An agent without it is read as before: discovery, values, availability and `last_seen`. The agent's half is the [Panopticon integration](https://giovi321.github.io/server-status-go/integrations/panopticon/) page of the server-status-go docs.
+`server-status` is Panopticon's agent, the way a Wazuh agent reports to its manager. The contract is a few MQTT topics, opt-in on the agent through a `panopticon:` section in its config (off by default, so a Home Assistant-only host changes nothing) and read by `internal/ingest/panopticon.go`. An agent without it is read as before: discovery, values, availability and `last_seen`. The agent's half is the [Panopticon integration](https://giovi321.github.io/server-status/integrations/panopticon/) page of the server-status docs.
 
 | Topic | Retained | From | Payload |
 |---|---|---|---|
@@ -154,7 +154,7 @@ M6 as built (API contracts in [API.md](API.md)):
 
 | File entry | Becomes | Notes |
 |---|---|---|
-| `hosts.<key>` | node `<key>`, kind `host`, `address` | The key is lowercase, as server-status-go reports it. Kind stays `host` for VMs too, because the seeded "Host unreachable" rule selects kind `host` |
+| `hosts.<key>` | node `<key>`, kind `host`, `address` | The key is lowercase, as server-status reports it. Kind stays `host` for VMs too, because the seeded "Host unreachable" rule selects kind `host` |
 | `hosts.<key>.path` | tag `path:<lan, vmnet, wg, hop>` | |
 | `hosts.<key>.probe` | tag `probe:local` or `probe:none` | `tcp22` is the default and adds no tag |
 | `hosts.<key>.parent` | link `<key>` runs_on `<parent>` | The nine VMs on orion; marlin on kestrel |
@@ -268,7 +268,7 @@ The thinking orb shows the triage state of an issue: idle, thinking, answered, f
 - `GET /api/hosts`, `/api/nodes`, `/api/items`
 - `GET|POST /api/rules`, `PATCH|DELETE /api/rules/{id}`, `POST /api/rules/{id}/test`, `POST /api/rules/test`, `GET /api/history/sources`
 - `DELETE /api/nodes/{id}` forgets a node and closes its issues
-- `GET /api/nodes/{id}/agent`, `POST /api/nodes/{id}/refresh`: the `server-status-go` agent contract (A3). Contract in [API.md](API.md#agents)
+- `GET /api/nodes/{id}/agent`, `POST /api/nodes/{id}/refresh`: the `server-status` agent contract (A3). Contract in [API.md](API.md#agents)
 - `GET /api/issues`, `GET /api/issues/{ref}`, `POST /api/issues/{ref}/decisions`, `POST /api/issues/{ref}/notes`
 - `POST /api/ingest`
 - `GET /api/map`, `POST /api/map/nodes`, `PATCH|DELETE /api/map/nodes/{id}`, `POST /api/map/links`, `PATCH|DELETE /api/map/links/{id}`, `POST /api/map/import`. Contract in [API.md](API.md)
@@ -319,12 +319,12 @@ docs                  plan, decisions, inspiration, UI, status
 - **Waiting:** tests that exercise the settle window and the boot grace by advancing the clock through them, not by disabling the delay
 - **Dependencies:** a fixture map of the demo estate; scenarios such as wren down, orion down (folds every VM), VPN down (folds off-site nodes)
 - **Vault tracker:** a temporary vault folder: create, append, read back decisions, close, numbering, and a note edited between two writes
-- **Replay:** a week of real `server-status-go` messages captured to a file, replayed through the engine, with the resulting issues compared to the alerts an existing system sent in the same week
+- **Replay:** a week of real `server-status` messages captured to a file, replayed through the engine, with the resulting issues compared to the alerts an existing system sent in the same week
 - **UI:** Playwright smoke tests on the main screens
 
 Replay as built (`internal/replay`, subcommands of the binary):
 
-- `panopticon record -config panopticon.yaml -out week.jsonl` subscribes to the same topics as the live service, with its own client id (`<client_id>-record`; the live id is refused, since the broker would drop one of the two sessions), and appends each message as a JSON line `{"t", "topic", "payload", "retained"}` (payloads that are not UTF-8 in base64 with `"b64": true`). Each line is flushed; a recording cut short loses at most its last line. Only MQTT is recorded: probe results and webhook posts are not, so availability in a replay comes from `server-status-go` alone
+- `panopticon record -config panopticon.yaml -out week.jsonl` subscribes to the same topics as the live service, with its own client id (`<client_id>-record`; the live id is refused, since the broker would drop one of the two sessions), and appends each message as a JSON line `{"t", "topic", "payload", "retained"}` (payloads that are not UTF-8 in base64 with `"b64": true`). Each line is flushed; a recording cut short loses at most its last line. Only MQTT is recorded: probe results and webhook posts are not, so availability in a replay comes from `server-status` alone
 - `panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-map outage-dependencies.json] [-json out.json] [-tail 10m] [-tz Europe/Zurich]` runs a fresh engine on a temporary database and a fake clock that follows the recording: an evaluation every 15 s and one second after each message, as the live loop does. Settle window, boot grace and stale time come from the config. Without `-rules-from` the default rules apply; with it, the rules, nodes and links of that database (pass a copy, never the live file: opening it applies migrations). It prints one line per issue with open and close times and folds; `-json -` prints JSON instead, `-json <file>` writes it as well
 - `panopticon compare -replay out.json -alerts alerts.csv [-tolerance 10m] [-tz Europe/Zurich] [-json]` reads the existing system's alerts of the same week as CSV (`time,host,text`, header optional; times without a zone in `-tz`) and pairs each with a replay issue on the same host: an alert with the issue's opening or the time the host was folded into it, an alert containing "Recovered" with the close, nearest in time within the tolerance. It prints the matches, the alerts without an issue (misses) and the issues no alert matched (to be explained)
 
@@ -350,7 +350,7 @@ Start it with `docker compose --profile record up -d panopticon-record`, stop it
 | # | Milestone | Done when |
 |---|---|---|
 | M0 | Scaffold | Repository, front-end shell, Go server with demo data, image builds on the triage host |
-| M1 | Ingest and state | MQTT from `server-status-go` and the webhook fill items; Status screen shows live data |
+| M1 | Ingest and state | MQTT from `server-status` and the webhook fill items; Status screen shows live data |
 | M2 | Rules | Rule engine with hysteresis, durations, staleness; Rules screen; tests green |
 | M3 | Map and dependencies | Map screen; `outage-dependencies.json` imported; root-cause folding and settle window with tests |
 | M4 | Channels and tracker | Outbox, Telegram, MQTT, webhook, vault issue notes with read-back |

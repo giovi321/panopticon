@@ -35,7 +35,7 @@ func (c clockSS) nodeState(id string) string {
 	return c.st.NodeState(n)
 }
 
-// Payloads below copy the shapes server-status-go publishes
+// Payloads below copy the shapes server-status publishes
 // (internal/panopticon/panopticon.go in that repository).
 const manifestWeb = `{"v":1,"agent":"server-status","version":"v1.5.0","node":"web-vm","hostname":"web-vm",
  "kind":"vm","parent":"hyper","address":"192.0.2.10","tags":["web","edge"],"doc":"hosts/web-vm.md",
