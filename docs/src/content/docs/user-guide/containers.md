@@ -3,7 +3,7 @@ title: Containers
 description: Docker containers and compose stacks on the Status and Map screens, their rules and how they come and go.
 ---
 
-Panopticon shows every Docker container of every host whose server-status-go agent has Docker, grouped by compose project. No setup is needed: today's agents already publish the container list. Agents that send the newer container inventory (`panopticon/containers`) add the restart policy, restart count, exit code and start time, which make "Container down" possible.
+Panopticon shows every Docker container of every host whose server-status agent has Docker, grouped by compose project. No setup is needed: today's agents already publish the container list. Agents that send the newer container inventory (`panopticon/containers`) add the restart policy, restart count, exit code and start time, which make "Container down" possible.
 
 ## On the Status screen
 

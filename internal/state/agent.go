@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Agent is what a server-status-go agent says about itself through the
-// opt-in Panopticon contract (docs/PLAN.md A3, "server-status-go agent
+// Agent is what a server-status agent says about itself through the
+// opt-in Panopticon contract (docs/PLAN.md A3, "server-status agent
 // contract"): its retained manifest, its lifecycle events, its maintenance
 // request and the result of the last command sent to it. Held in memory
 // only: the manifest and the maintenance request are retained on the broker
@@ -285,7 +285,7 @@ func (s *State) AgentNodes() []string {
 	return out
 }
 
-// MaxAttributesBytes caps an item's attribute object. server-status-go keeps
+// MaxAttributesBytes caps an item's attribute object. server-status keeps
 // its attributes under 16 KiB for Home Assistant's recorder.
 const MaxAttributesBytes = 16 << 10
 

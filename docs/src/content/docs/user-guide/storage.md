@@ -3,7 +3,7 @@ title: Storage
 description: The Storage screen, the Storage card and the issues the disk layout raises.
 ---
 
-The Storage screen (`#/storage`, the tab between Map and Rules) shows the block devices of every machine that reports them: arrays, pools, volume groups and lone disks, with the partitions, datasets and mount points built on them. The data comes from the layout a [server-status-go](../../admin-guide/mqtt/) agent (v1.5.0 or later) publishes. Panopticon shows what the host reports; it does not know what the host should have.
+The Storage screen (`#/storage`, the tab between Map and Rules) shows the block devices of every machine that reports them: arrays, pools, volume groups and lone disks, with the partitions, datasets and mount points built on them. The data comes from the layout a [server-status](../../admin-guide/mqtt/) agent (v1.5.0 or later) publishes. Panopticon shows what the host reports; it does not know what the host should have.
 
 ![The Storage screen: one sheet per machine with pools, arrays, disks and mounts](/panopticon/screenshots/storage.png)
 

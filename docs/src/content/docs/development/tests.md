@@ -26,7 +26,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
 |---|---|
 | `internal/config` | Defaults, validation messages, secrets from the environment |
 | `internal/state` | Observations, availability, staleness, retained values |
-| `internal/ingest` | server-status-go topic mapping, discovery configs, the webhook body and tokens |
+| `internal/ingest` | server-status topic mapping, discovery configs, the webhook body and tokens |
 | `internal/engine` | Conditions, raise and clear with durations, hysteresis, worse, staleness, reminders, decisions, folding and the settle window |
 | `internal/topo` | Link validation, loop detection, the dependency import with a fixture file |
 | `internal/probe` | Check types, thresholds, scheduling, map probes, groups |

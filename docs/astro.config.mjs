@@ -66,7 +66,7 @@ export default defineConfig({
           items: [
             { label: 'Configuration reference', link: '/admin-guide/configuration/' },
             { label: 'Authentication', link: '/admin-guide/authentication/' },
-            { label: 'MQTT and server-status-go', link: '/admin-guide/mqtt/' },
+            { label: 'MQTT and server-status', link: '/admin-guide/mqtt/' },
             { label: 'Webhook ingest', link: '/admin-guide/webhook-ingest/' },
             { label: 'Probes', link: '/admin-guide/probes/' },
             { label: 'Channels', link: '/admin-guide/channels/' },
@@ -118,7 +118,7 @@ export default defineConfig({
         {
           label: 'Related',
           items: [
-            { label: 'server-status-go docs', link: 'https://giovi321.github.io/server-status-go/', attrs: { target: '_blank' } },
+            { label: 'server-status docs', link: 'https://giovi321.github.io/server-status/', attrs: { target: '_blank' } },
           ],
         },
         {

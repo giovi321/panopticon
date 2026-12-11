@@ -45,7 +45,7 @@ func ownItems(st *state.State, node string) []state.Item {
 
 // ---------------------------------------------------------------- agent
 
-// AgentHosts lists the hosts a server-status-go agent reports. A bound
+// AgentHosts lists the hosts a server-status agent reports. A bound
 // node reads the host's own state.
 type AgentHosts struct{ St *state.State }
 
@@ -147,7 +147,7 @@ func (HostItems) Follow(id string) *state.Follow {
 
 // ---------------------------------------------------------------- units
 
-// FailedListKey is the server-status-go item whose attributes list the
+// FailedListKey is the server-status item whose attributes list the
 // failed systemd units.
 const FailedListKey = state.FailedListKey
 

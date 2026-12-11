@@ -9,7 +9,7 @@ Projects the design borrows from. "Ideas" means the design is copied and the cod
 | [louislam/uptime-kuma](https://github.com/louislam/uptime-kuma) | Status rows with a clear up or down state and last seen; the range of probe types; the notification settings screen with "send test" | Ideas | MIT, verify |
 | [henrygd/beszel](https://github.com/henrygd/beszel) | Compact host table; plain-language per-host alert settings | Ideas | MIT, verify |
 | [TwiN/gatus](https://github.com/TwiN/gatus) | Readable condition syntax for rules (`[VALUE] > 90`) | Ideas | Apache 2.0, verify |
-| `server-status-go` (own) | MQTT topics and payloads read directly | Code | Own |
+| `server-status` (own) | MQTT topics and payloads read directly | Code | Own |
 
 ## Rules and dependencies
 

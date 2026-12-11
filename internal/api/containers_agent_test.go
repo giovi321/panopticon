@@ -8,7 +8,7 @@ import (
 	"github.com/giovi321/panopticon/internal/ingest"
 )
 
-// agentContainers is a panopticon/containers payload as server-status-go
+// agentContainers is a panopticon/containers payload as server-status
 // v1.3.0 builds it (internal/panopticon/containers.go): every field it can
 // send, health "none" without a healthcheck, restart_policy "no" when unset,
 // created and finished times, allowlisted labels and the engine version.

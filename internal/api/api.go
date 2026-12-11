@@ -70,7 +70,7 @@ type Server struct {
 	// NoteFields reads an issue's note fields now; nil when there is no
 	// vault channel.
 	NoteFields func(issueID int64) (tracker.NoteFields, bool, error)
-	// Refresh publishes the refresh command to a node's server-status-go
+	// Refresh publishes the refresh command to a node's server-status
 	// agent and returns the topic; nil when MQTT is off.
 	Refresh func(node string) (string, error)
 	// Maint owns the maintenance windows; nil switches the endpoints off.

@@ -22,7 +22,7 @@ import (
 const (
 	SourceAPI    = "api"
 	SourceSwitch = "switch"
-	// SourceAgent is a window opened by a server-status-go agent's
+	// SourceAgent is a window opened by a server-status agent's
 	// maintenance request (server-status maintenance on).
 	SourceAgent = "agent"
 )

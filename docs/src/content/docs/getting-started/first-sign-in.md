@@ -25,7 +25,7 @@ The seeded rules:
 | RAID failed devices | `*/raid_failed_devices` | `> 0` for 1 min | `== 0` for 5 min | critical |
 | Machine unreachable | nodes of kind `host` or `vm` | down or stale for 2 min | up for 1 min | critical |
 
-The item keys match what server-status-go publishes. Edit, switch off or delete them on the Rules screen; they are seeded only once, so a deleted rule stays deleted.
+The item keys match what server-status publishes. Edit, switch off or delete them on the Rules screen; they are seeded only once, so a deleted rule stays deleted.
 
 ## First things to set up
 

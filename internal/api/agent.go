@@ -6,7 +6,7 @@ import (
 	"github.com/giovi321/panopticon/internal/state"
 )
 
-// agentView is GET /api/nodes/{id}/agent: what the node's server-status-go
+// agentView is GET /api/nodes/{id}/agent: what the node's server-status
 // agent reported through the opt-in contract, plus the node's state.
 type agentView struct {
 	state.Agent
@@ -22,13 +22,13 @@ func (s *Server) nodeAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	a, ok := s.State.Agent(id)
 	if !ok {
-		writeJSONCode(w, http.StatusNotFound, map[string]string{"error": "node " + id + " has no agent record: its server-status-go agent does not send the Panopticon contract"})
+		writeJSONCode(w, http.StatusNotFound, map[string]string{"error": "node " + id + " has no agent record: its server-status agent does not send the Panopticon contract"})
 		return
 	}
 	writeJSON(w, agentView{Agent: a, State: s.State.NodeState(n)})
 }
 
-// refreshNode asks a node's server-status-go agent to collect and publish at
+// refreshNode asks a node's server-status agent to collect and publish at
 // once, through its MQTT command topic. The answer is 202: the values arrive
 // over MQTT, and the agent's reply shows up as lastCommand on
 // GET /api/nodes/{id}/agent.
@@ -40,7 +40,7 @@ func (s *Server) refreshNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n.Source != "server-status" {
-		writeJSONCode(w, http.StatusConflict, map[string]string{"error": "node " + id + " is not reported by server-status-go, so it has no agent to refresh"})
+		writeJSONCode(w, http.StatusConflict, map[string]string{"error": "node " + id + " is not reported by server-status, so it has no agent to refresh"})
 		return
 	}
 	if s.Refresh == nil {

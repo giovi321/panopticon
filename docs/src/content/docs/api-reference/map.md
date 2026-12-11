@@ -192,7 +192,7 @@ An entity is named by a reference, `<provider>:<id>`:
 
 | Provider | Reference | The bound node reads |
 |---|---|---|
-| `agent` | `agent:orion` | the state of the host a server-status-go agent reports |
+| `agent` | `agent:orion` | the state of the host a server-status agent reports |
 | `item` | `item:orion/fs_usage/root` | the item: a bool is up when true and down when false; any other value is up while fresh; stale past the node's stale time |
 | `unit` | `unit:finch/nextcloud.service` | down while the unit is in the host's `systemd_failed_list`; up once the agent has listed it failed and it has left the list; unknown while the agent has never listed it (it reports only failed units, so a healthy unit and one that does not exist look alike); stale with the list |
 | `probe` | `probe:mqtt/tcp` | the probe's `probe/<id>/up` item |

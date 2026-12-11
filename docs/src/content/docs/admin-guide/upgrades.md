@@ -40,7 +40,7 @@ An older image fails on a database that a newer migration changed, so copy the d
 |---|---|---|
 | 0025 | Node holds (`node_holds`) | Restore the copy |
 | 0026 | Dashboard pages; the `home` row may hold an empty layout | An older binary fails on that row: restore the copy |
-| 0027 | Storage layouts (`storage_layouts`). Hosts publish the topic only from server-status-go v1.5.0 | Restore the copy |
+| 0027 | Storage layouts (`storage_layouts`). Hosts publish the topic only from server-status v1.5.0 | Restore the copy |
 | 0028 | Issues rename, see above | Restore the copy |
 | 0029 | Issue numbers: a reservation table, an index on vault note numbers and the status the notes were last written with | Restore the copy |
 

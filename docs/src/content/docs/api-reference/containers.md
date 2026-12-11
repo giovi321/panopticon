@@ -3,7 +3,7 @@ title: Containers
 description: Docker containers and compose stacks, with their nodes, ids, items, default rules and GET /api/containers.
 ---
 
-Docker containers and compose stacks (milestone K0, DECISIONS 2026-12-08). They come from each host's container list: the `panopticon/containers` topic above when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status-go agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
+Docker containers and compose stacks (milestone K0, DECISIONS 2026-12-08). They come from each host's container list: the `panopticon/containers` topic above when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
 
 ## Nodes and links
 

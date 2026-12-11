@@ -3,7 +3,7 @@ title: Disks
 description: The disk health score, the Disks card on the Status screen and the "Disk health low" rule.
 ---
 
-Every physical disk that a host's server-status-go agent reports with SMART data gets a health score from 0 to 100. The score is an item like any other, `disk-<slug>/disk_health_score` on the host, so a rule, a gauge or a chart can use it. Agents from 1.4.0 also report the latest self-test, which the score and the card use; older agents work without it and the card shows a dash.
+Every physical disk that a host's server-status agent reports with SMART data gets a health score from 0 to 100. The score is an item like any other, `disk-<slug>/disk_health_score` on the host, so a rule, a gauge or a chart can use it. Agents from 1.4.0 also report the latest self-test, which the score and the card use; older agents work without it and the card shows a dash.
 
 ## The Disks card
 

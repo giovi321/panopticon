@@ -38,7 +38,7 @@ func TestAgentContractEndToEnd(t *testing.T) {
 	must(t, b.Publish("server-status/web-vm/panopticon/maintenance",
 		[]byte(`{"v":1,"on":true,"at":"2026-12-07T09:59:00Z","until":"2026-12-07T11:00:00Z","reason":"disk swap"}`), true, 0))
 
-	// The fake agent answers refresh like server-status-go does.
+	// The fake agent answers refresh like server-status does.
 	refreshes := make(chan string, 4)
 	must(t, b.Subscribe("server-status/web-vm/cmd/+", 1, func(_ *mochi.Client, _ packets.Subscription, pk packets.Packet) {
 		if pk.FixedHeader.Retain {

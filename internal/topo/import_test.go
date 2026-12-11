@@ -220,7 +220,7 @@ func fields(t *testing.T, js string) map[string]json.RawMessage {
 
 func TestImportIntoReportedNodesKeepsWhatSourcesSet(t *testing.T) {
 	e := newMapEnv(t)
-	// orion is already reported by server-status-go.
+	// orion is already reported by server-status.
 	e.st.EnsureNode("orion", "host", "server-status")
 	e.st.SetNodeInfo("orion", "ORION", "", "server-status")
 	res := e.imp()

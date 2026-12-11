@@ -172,7 +172,7 @@ What a source offers, for a type with a picker (capability `catalog`; today `hom
 
 ## Home Assistant (`home_assistant`)
 
-A push type: one websocket to Home Assistant, kept open. Decisions 43 and 44 (2026-12-08): Home Assistant is the source for everything without a direct source; server-status-go stays direct.
+A push type: one websocket to Home Assistant, kept open. Decisions 43 and 44 (2026-12-08): Home Assistant is the source for everything without a direct source; server-status stays direct.
 
 Config keys:
 

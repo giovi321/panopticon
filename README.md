@@ -14,7 +14,7 @@
 <div align="center">
 <table>
   <tr>
-    <td align="center"><a href="https://giovi321.github.io/server-status-go/"><img src="https://img.shields.io/badge/server--status--go-1f2937?style=for-the-badge&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJzZXJ2ZXItc3RhdHVzLWdvIj4KICA8cmVjdCB4PSI4IiB5PSIxMCIgd2lkdGg9IjQ4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8cmVjdCB4PSI4IiB5PSIzNCIgd2lkdGg9IjQ4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8Y2lyY2xlIGN4PSIxNyIgY3k9IjE4IiByPSIyLjUiIGZpbGw9IiNlNWU3ZWIiLz4KICA8Y2lyY2xlIGN4PSIxNyIgY3k9IjQyIiByPSIyLjUiIGZpbGw9IiNlNWU3ZWIiLz4KICA8cG9seWxpbmUgcG9pbnRzPSIyNiw0MiAzMiw0MiAzNSwzNiAzOSw0OCA0Miw0MiA1MCw0MiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yNiAxOCBMNTAgMTgiIHN0cm9rZT0iI2U1ZTdlYiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc%2B" alt="server-status-go"></a><br><sub>The agent that feeds Panopticon</sub></td>
+    <td align="center"><a href="https://giovi321.github.io/server-status/"><img src="https://img.shields.io/badge/server--status-1f2937?style=for-the-badge&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJzZXJ2ZXItc3RhdHVzIj4KICA8cmVjdCB4PSI4IiB5PSIxMCIgd2lkdGg9IjQ4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8cmVjdCB4PSI4IiB5PSIzNCIgd2lkdGg9IjQ4IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8Y2lyY2xlIGN4PSIxNyIgY3k9IjE4IiByPSIyLjUiIGZpbGw9IiNlNWU3ZWIiLz4KICA8Y2lyY2xlIGN4PSIxNyIgY3k9IjQyIiByPSIyLjUiIGZpbGw9IiNlNWU3ZWIiLz4KICA8cG9seWxpbmUgcG9pbnRzPSIyNiw0MiAzMiw0MiAzNSwzNiAzOSw0OCA0Miw0MiA1MCw0MiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0yNiAxOCBMNTAgMTgiIHN0cm9rZT0iI2U1ZTdlYiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc%2B" alt="server-status"></a><br><sub>The agent that feeds Panopticon</sub></td>
   </tr>
 </table>
 </div>
@@ -23,7 +23,7 @@
   <img src="docs/public/screenshots/status.png" alt="The Status screen: hosts, gauges and open issues on one dashboard" width="900">
 </p>
 
-Panopticon is one Go service with an embedded web UI and a SQLite database. It reads host status that [server-status-go](https://github.com/giovi321/server-status-go) agents publish over MQTT, takes other values through a webhook, and runs its own probes. Rules with separate raise and clear levels decide what is an issue. A map of the estate decides which issues are causes: when a hypervisor goes down, its VMs fold into one root issue instead of paging separately. Each issue is a thread with a decision (snooze, ignore), an optional note in your Obsidian-style vault, and an optional triage run by an agent that reads the issue and the map. Panopticon also draws the disk layout of each host, builds dashboards, pauses paging for a node on hold or in a maintenance window, reads Home Assistant, Proxmox and UniFi, and serves an MCP server for agents.
+Panopticon is one Go service with an embedded web UI and a SQLite database. It reads host status that [server-status](https://github.com/giovi321/server-status) agents publish over MQTT, takes other values through a webhook, and runs its own probes. Rules with separate raise and clear levels decide what is an issue. A map of the estate decides which issues are causes: when a hypervisor goes down, its VMs fold into one root issue instead of paging separately. Each issue is a thread with a decision (snooze, ignore), an optional note in your Obsidian-style vault, and an optional triage run by an agent that reads the issue and the map. Panopticon also draws the disk layout of each host, builds dashboards, pauses paging for a node on hold or in a maintenance window, reads Home Assistant, Proxmox and UniFi, and serves an MCP server for agents.
 
 Status: in development and in daily use on the author's lab. Hardening is not finished. See [docs/STATUS.md](docs/STATUS.md) for what is built.
 
@@ -43,7 +43,7 @@ Nodes (sites, hosts, VMs, containers, services, devices, networks) and typed lin
 
 ### Disk layout of every host
 
-Agents from server-status-go v1.5.0 report block devices, md arrays, ZFS pools and vdevs, LVM, LUKS and mounts. The Storage screen joins them with a health score per disk and shows one sheet per machine. A ZFS device error or an array member that fails or leaves raises an issue.
+Agents from server-status v1.5.0 report block devices, md arrays, ZFS pools and vdevs, LVM, LUKS and mounts. The Storage screen joins them with a health score per disk and shows one sheet per machine. A ZFS device error or an array member that fails or leaves raises an issue.
 
 <img src="docs/public/screenshots/storage.png" alt="The Storage screen: one sheet per machine with pools, arrays, disks and mounts" width="900">
 
@@ -75,9 +75,9 @@ The console works at 390 px wide.
 - MCP server with named bearer tokens, read and write tools, and an activity log
 - Maintenance windows, boot grace, daily digests, nightly database snapshots, `/metrics`, rule replay and compare against another alerting system
 
-## server-status-go
+## server-status
 
-[server-status-go](https://giovi321.github.io/server-status-go/) is the agent. It runs on each host and publishes status, a manifest, containers, disks and the storage layout over MQTT. Panopticon reads them from the broker directly. Minimum versions:
+[server-status](https://giovi321.github.io/server-status/) is the agent. It runs on each host and publishes status, a manifest, containers, disks and the storage layout over MQTT. Panopticon reads them from the broker directly. Minimum versions:
 
 - v1.3.0 for the container inventory
 - v1.4.0 for SMART self-test results
@@ -87,7 +87,7 @@ Any other sender can use `POST /api/ingest`.
 
 ## Quick start
 
-You need Docker with the Compose plugin and, for host metrics, an MQTT broker with server-status-go agents. Run these on the host that will run Panopticon.
+You need Docker with the Compose plugin and, for host metrics, an MQTT broker with server-status agents. Run these on the host that will run Panopticon.
 
 Install with a coding agent: give it this repository's URL, and it follows [AGENTS.md](AGENTS.md).
 
