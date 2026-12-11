@@ -1,0 +1,285 @@
+package settings
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/store"
+)
+
+const retentionKey = "storage.retention.resolved_days"
+
+func loadFile(t *testing.T, body string, env map[string]string) (config.Config, config.Sources) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, src, err := config.LoadWithSources(p, func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, src
+}
+
+func row(key, json string) store.StoredSetting {
+	return store.StoredSetting{Key: key, Value: []byte(json), UpdatedAt: time.Date(2026, 12, 11, 14, 2, 0, 0, time.UTC), UpdatedBy: "alex"}
+}
+
+func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestPrecedence(t *testing.T) {
+	envName := "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS"
+	cases := []struct {
+		name   string
+		file   string
+		env    map[string]string
+		rows   []store.StoredSetting
+		source string
+		want   int
+	}{
+		{"default", "", nil, nil, "default", 400},
+		{"db beats default", "", nil, []store.StoredSetting{row(retentionKey, "100")}, "db", 100},
+		{"file beats db", "storage: {retention: {resolved_days: 200}}\n", nil, []store.StoredSetting{row(retentionKey, "100")}, "file", 200},
+		{"env beats file and db", "storage: {retention: {resolved_days: 200}}\n", map[string]string{envName: "300"}, []store.StoredSetting{row(retentionKey, "100")}, "env", 300},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, src := loadFile(t, c.file, nil)
+			e, err := Resolve(f, src, envOf(c.env), c.rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := e.Values[retentionKey]
+			if r.Source != c.source || r.Value != c.want || *e.Config.Storage.Retention.ResolvedDays != c.want {
+				t.Fatalf("source %q value %v config %d, want %s %d", r.Source, r.Value, *e.Config.Storage.Retention.ResolvedDays, c.source, c.want)
+			}
+			if r.EnvName != envName {
+				t.Errorf("EnvName = %q", r.EnvName)
+			}
+			if c.source == "file" && r.FilePath != retentionKey {
+				t.Errorf("FilePath = %q", r.FilePath)
+			}
+			if c.source == "db" && (r.UpdatedBy != "alex" || r.UpdatedAt == "") {
+				t.Errorf("db row metadata lost: %+v", r)
+			}
+		})
+	}
+}
+
+// Review focus 2: a stored value for a key the file later sets. The file wins,
+// even when its value equals the default.
+func TestFileOverridesDB(t *testing.T) {
+	f, src := loadFile(t, "storage: {retention: {resolved_days: 400}}\n", nil)
+	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "100")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := e.Values[retentionKey]
+	if r.Source != "file" || r.Value != 400 || !r.Overridden {
+		t.Fatalf("%+v", r)
+	}
+	if *e.Config.Storage.Retention.ResolvedDays != 400 {
+		t.Fatalf("config took the database value")
+	}
+	if e.Values["storage.retention.notices_days"].Overridden {
+		t.Error("a key without a stored value is not overridden")
+	}
+}
+
+// Review focus 4: valid per key, invalid across fields.
+func TestCandidateCrossField(t *testing.T) {
+	f, src := loadFile(t, "channels:\n  - {id: bus, type: mqtt}\n  - {id: tg, type: telegram, enabled: false, settings: {chat_id: '1', token_env: TG}}\n", map[string]string{"TG": "x"})
+	cur, err := Resolve(f, src, envOf(map[string]string{"TG": "x"}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Candidate(cur, "maintenance", map[string]json.RawMessage{"maintenance.paging_channels": json.RawMessage(`["bus"]`)})
+	if err == nil || !strings.Contains(err.Error(), "maintenance.paging_channels") {
+		t.Fatalf("err = %v", err)
+	}
+	next, err := Candidate(cur, "maintenance", map[string]json.RawMessage{"maintenance.paging_channels": json.RawMessage(`["tg"]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := next.Config.Maintenance.PagingChannels; len(got) != 1 || got[0] != "tg" {
+		t.Fatalf("paging channels = %v", got)
+	}
+	if v := next.Values["maintenance.paging_channels"]; v.Source != "db" {
+		t.Fatalf("source = %q", v.Source)
+	}
+	if len(cur.Config.Maintenance.PagingChannels) != 0 {
+		t.Fatal("Candidate changed the current config")
+	}
+}
+
+func TestCandidateRefusesFileKey(t *testing.T) {
+	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n", nil)
+	cur, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_DIGEST_TIMEZONE": "UTC"}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Candidate(cur, "maintenance", map[string]json.RawMessage{
+		"maintenance.switch_for": json.RawMessage(`"3h"`),
+		"digest.timezone":        json.RawMessage(`"Europe/Zurich"`),
+	})
+	var ne ErrNotEditable
+	if !errors.As(err, &ne) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(ne.Keys) != 2 || ne.Keys[0] != "digest.timezone" || ne.Keys[1] != "maintenance.switch_for" {
+		t.Fatalf("keys = %v", ne.Keys)
+	}
+}
+
+func TestCandidateRejectsBadValues(t *testing.T) {
+	f, src := loadFile(t, "", nil)
+	cur, err := Resolve(f, src, envOf(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, v := range map[string]string{
+		"storage.retention.resolved_days": `-1`,
+		"storage.snapshot.at":             `"25:00"`,
+		"vault.grace":                     `"5s"`,
+		"probes.from_map":                 `"yes"`,
+		"no.such.key":                     `1`,
+	} {
+		sec := "data"
+		if k, ok := Lookup(key); ok {
+			sec = k.Section
+		}
+		if _, err := Candidate(cur, sec, map[string]json.RawMessage{key: json.RawMessage(v)}); err == nil {
+			t.Errorf("%s = %s accepted", key, v)
+		}
+	}
+	if _, err := Candidate(cur, "vault", map[string]json.RawMessage{retentionKey: json.RawMessage(`5`)}); err == nil {
+		t.Error("a key outside its section accepted")
+	}
+}
+
+func TestRestartPending(t *testing.T) {
+	f, src := loadFile(t, "", nil)
+	cur, err := Resolve(f, src, envOf(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := Candidate(cur, "probes", map[string]json.RawMessage{"probes.concurrency": json.RawMessage(`32`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := next.Values["probes.concurrency"]
+	if !v.RestartPending || v.Value != 32 || v.Source != "db" {
+		t.Fatalf("%+v", v)
+	}
+	if next.Config.Probes.Concurrency != 16 {
+		t.Fatalf("a restart key reached the running config: %d", next.Config.Probes.Concurrency)
+	}
+	if cur.Values["probes.concurrency"].RestartPending {
+		t.Fatal("Candidate changed the current values")
+	}
+	// A second save keeps the first one pending.
+	again, err := Candidate(next, "data", map[string]json.RawMessage{retentionKey: json.RawMessage(`50`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Values["probes.concurrency"].RestartPending || again.Config.Probes.Concurrency != 16 {
+		t.Fatal("pending flag lost on a later save")
+	}
+	if *again.Config.Storage.Retention.ResolvedDays != 50 {
+		t.Fatal("a hot key did not apply")
+	}
+	// Saving the running value back clears the flag.
+	back, err := Candidate(again, "probes", map[string]json.RawMessage{"probes.concurrency": json.RawMessage(`16`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Values["probes.concurrency"].RestartPending {
+		t.Fatal("flag stays after the value returns to the running one")
+	}
+	// The next start reads the stored value and nothing is pending.
+	started, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row("probes.concurrency", "32")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Values["probes.concurrency"].RestartPending || started.Config.Probes.Concurrency != 32 {
+		t.Fatalf("%+v %d", started.Values["probes.concurrency"], started.Config.Probes.Concurrency)
+	}
+}
+
+func TestDerivedValuesFollowStoredBase(t *testing.T) {
+	f, src := loadFile(t, "", nil)
+	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row("vault.timezone", `"UTC"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Config.Digest.Timezone != "UTC" {
+		t.Fatalf("digest time zone = %q, want the stored vault zone", e.Config.Digest.Timezone)
+	}
+}
+
+func TestDBKeys(t *testing.T) {
+	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n", nil)
+	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "10"), row("maintenance.switch_for", `"3h"`), row("stacklight", `{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.DBKeys(); len(got) != 1 || got[0] != retentionKey {
+		t.Fatalf("DBKeys = %v", got)
+	}
+}
+
+func TestResolveReportsBadStoredValue(t *testing.T) {
+	f, src := loadFile(t, "", nil)
+	_, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, `"x"`)})
+	if err == nil || !strings.Contains(err.Error(), retentionKey) {
+		t.Fatalf("err = %v", err)
+	}
+	_, err = Resolve(f, src, envOf(map[string]string{"PANOPTICON_PROBES_FROM_MAP_PORT": "99999"}), nil)
+	if err == nil || !strings.Contains(err.Error(), "PANOPTICON_PROBES_FROM_MAP_PORT") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSubscribeNotified(t *testing.T) {
+	f, src := loadFile(t, "", nil)
+	e, err := Resolve(f, src, envOf(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := NewLive(&e)
+	data, vault := live.Subscribe("data"), live.Subscribe("vault")
+	next, err := Candidate(e, "data", map[string]json.RawMessage{retentionKey: json.RawMessage(`50`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.Swap(&next, []string{"data"})
+	select {
+	case <-data:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("data subscriber not notified")
+	}
+	select {
+	case <-vault:
+		t.Fatal("vault subscriber notified")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := *live.Get().Config.Storage.Retention.ResolvedDays; got != 50 {
+		t.Fatalf("Get after Swap: %d", got)
+	}
+	// Two swaps before a read coalesce into one notice, and a slow reader never blocks Swap.
+	live.Swap(&next, []string{"data"})
+	live.Swap(&next, []string{"data"})
+	<-data
+	select {
+	case <-data:
+		t.Fatal("notices did not coalesce")
+	default:
+	}
+}

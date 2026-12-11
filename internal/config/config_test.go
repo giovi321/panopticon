@@ -106,3 +106,31 @@ func TestStorageDefaultsAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveIsRepeatableAndValidateKeepsReceiver(t *testing.T) {
+	env := map[string]string{"MQTT_PW": "pw", "TOK": "0123456789abcdef"}
+	env["TG"] = "t"
+	c, err := load(t, "auth: {mode: none}\nmqtt: {broker: 'tcp://h:1', username: u, password_env: MQTT_PW}\ningest: {senders: [{name: n, token_env: TOK}]}\nchannels:\n  - {id: tg, type: telegram, settings: {chat_id: '1', token_env: TG}}\n", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Resolve(func(k string) string { return env[k] }); err != nil {
+		t.Fatalf("second resolve: %v", err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if c.MQTT.Password != "pw" || c.Ingest.Senders[0].Token != env["TOK"] {
+		t.Fatalf("Validate changed the receiver: %+v", c.MQTT)
+	}
+	cl := c.Clone()
+	cl.Ingest.Senders[0].Name = "other"
+	cl.StaleAfter.Duration = 1
+	if c.Ingest.Senders[0].Name != "n" || c.StaleAfter.Duration == 1 {
+		t.Fatal("Clone shares memory with the original")
+	}
+	c.Maintenance.SwitchFor.Duration = 1
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "maintenance.switch_for") {
+		t.Fatalf("validate error = %v", err)
+	}
+}

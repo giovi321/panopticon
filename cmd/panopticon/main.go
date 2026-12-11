@@ -43,6 +43,7 @@ import (
 	"github.com/giovi321/panopticon/internal/mcptoken"
 	"github.com/giovi321/panopticon/internal/probe"
 	"github.com/giovi321/panopticon/internal/ruletest"
+	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/storage"
 	"github.com/giovi321/panopticon/internal/store"
@@ -151,9 +152,10 @@ func hashPassword() error {
 
 func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger) error {
 	cfg := config.Default()
+	var src config.Sources
 	if cfgPath != "" {
 		var err error
-		if cfg, err = config.Load(cfgPath, os.Getenv); err != nil {
+		if cfg, src, err = config.LoadWithSources(cfgPath, os.Getenv); err != nil {
 			return err
 		}
 	}
@@ -163,6 +165,27 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// The database holds the settings saved in the UI, so it opens before
+	// anything reads the config. Its path is a bootstrap key: file or
+	// environment only.
+	db, err := store.Open(cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	rows, err := db.SettingRows("")
+	if err != nil {
+		return fmt.Errorf("read stored settings: %w", err)
+	}
+	eff, err := settings.Resolve(cfg, src, os.Getenv, rows)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	cfg = eff.Config
+	if keys := eff.DBKeys(); len(keys) > 0 {
+		log.Info("settings from the database", "keys", keys)
+	}
 
 	authn, err := auth.New(ctx, cfg.Auth, log)
 	if err != nil {
@@ -177,12 +200,6 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		}
 		log.Warn("auth off: loopback only")
 	}
-
-	db, err := store.Open(cfg.Database)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
 
 	now := func() time.Time { return time.Now().UTC() }
 	st := state.New(now, cfg.StaleAfter.Duration)

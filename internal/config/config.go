@@ -233,68 +233,79 @@ func build(path string, doc *yaml.Node, getenv func(string) string) (Config, err
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	if err := c.Resolve(getenv); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// Resolve applies the defaults, reads the secrets the config names through
+// getenv, and runs every check the loader runs. It is safe to run on a
+// config that is already resolved, so a caller can change fields and resolve
+// again.
+func (c *Config) Resolve(getenv func(string) string) error {
 	c.applyDefaults()
 	if c.SettleWindow.Duration < 0 {
-		return Config{}, fmt.Errorf("settle_window: must not be negative")
+		return fmt.Errorf("settle_window: must not be negative")
 	}
 	if c.MQTT.ServerStatus.ShutdownGrace.Duration < 0 {
-		return Config{}, fmt.Errorf("mqtt.server_status.shutdown_grace: must not be negative")
+		return fmt.Errorf("mqtt.server_status.shutdown_grace: must not be negative")
 	}
 	if c.BootGrace.Duration < 0 {
-		return Config{}, fmt.Errorf("boot_grace: must not be negative")
+		return fmt.Errorf("boot_grace: must not be negative")
 	}
 	if c.Maintenance.SwitchFor.Duration < time.Minute {
-		return Config{}, fmt.Errorf("maintenance.switch_for: at least 1m")
+		return fmt.Errorf("maintenance.switch_for: at least 1m")
 	}
 	if err := c.Storage.validate(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if c.MQTT.Username != "" {
 		if c.MQTT.PasswordEnv == "" {
-			return Config{}, fmt.Errorf("mqtt.username is set but mqtt.password_env is not")
+			return fmt.Errorf("mqtt.username is set but mqtt.password_env is not")
 		}
 		c.MQTT.Password = getenv(c.MQTT.PasswordEnv)
 		if c.MQTT.Password == "" {
-			return Config{}, fmt.Errorf("mqtt password: environment variable %s is empty", c.MQTT.PasswordEnv)
+			return fmt.Errorf("mqtt password: environment variable %s is empty", c.MQTT.PasswordEnv)
 		}
 	}
 	seen := map[string]bool{}
 	for i := range c.Ingest.Senders {
 		s := &c.Ingest.Senders[i]
 		if s.Name == "" || s.TokenEnv == "" {
-			return Config{}, fmt.Errorf("ingest.senders[%d]: name and token_env are required", i)
+			return fmt.Errorf("ingest.senders[%d]: name and token_env are required", i)
 		}
 		if seen[s.Name] {
-			return Config{}, fmt.Errorf("ingest.senders: %q appears twice", s.Name)
+			return fmt.Errorf("ingest.senders: %q appears twice", s.Name)
 		}
 		seen[s.Name] = true
 		s.Token = getenv(s.TokenEnv)
 		if len(s.Token) < 16 {
-			return Config{}, fmt.Errorf("ingest sender %q: environment variable %s is empty or shorter than 16 characters", s.Name, s.TokenEnv)
+			return fmt.Errorf("ingest sender %q: environment variable %s is empty or shorter than 16 characters", s.Name, s.TokenEnv)
 		}
 	}
 	if err := c.Auth.resolve(getenv); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.Probes.validate(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.Integrations.validate(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.History.resolve(getenv); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.Notify.resolve(getenv); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.resolveParity(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.Triage.resolve(c.Vault.IssuesDir, getenv); err != nil {
-		return Config{}, err
+		return err
 	}
-	return c, nil
+	return nil
 }
 
 // resolveParity checks the paging channels and the digest time zone.
