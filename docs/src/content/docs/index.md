@@ -15,7 +15,7 @@ Panopticon is in active development. Milestones M0 to M7 are built: ingest, stat
 
 ## What it does
 
-- Reads host metrics from [server-status-go](https://giovi321.github.io/server-status-go/) over MQTT, takes any other value through a webhook, and runs its own TCP, HTTP and TLS probes
+- Reads host metrics from [server-status](https://giovi321.github.io/server-status/) over MQTT, takes any other value through a webhook, and runs its own TCP, HTTP and TLS probes
 - Evaluates rules with separate raise and clear levels, hold durations and staleness, so a value that hovers near a limit opens one issue, not ten
 - Keeps a map of sites, hosts, VMs, containers, services, devices and networks with typed dependency links, and folds a child's issue into its parent's when the parent is down
 - Lets you snooze, ignore or unsnooze each issue from the UI, the API or a line in its issue note
@@ -23,7 +23,7 @@ Panopticon is in active development. Milestones M0 to M7 are built: ingest, stat
 
 ## The agent
 
-[server-status-go](https://giovi321.github.io/server-status-go/) runs on each host and publishes status, a manifest, containers, disks and the storage layout over MQTT. The Storage screen needs v1.5.0 or later. See [What Panopticon is](getting-started/introduction/#server-status-go-the-agent).
+[server-status](https://giovi321.github.io/server-status/) runs on each host and publishes status, a manifest, containers, disks and the storage layout over MQTT. The Storage screen needs v1.5.0 or later. See [What Panopticon is](getting-started/introduction/#server-status-the-agent).
 
 ## Where to start
 

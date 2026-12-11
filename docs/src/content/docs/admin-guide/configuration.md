@@ -46,11 +46,11 @@ panopticon health [url]       exits 0 when /api/health answers 200
 | `mqtt.username` | none | Broker user |
 | `mqtt.password_env` | none | Variable holding the password. Required when `username` is set |
 | `mqtt.client_id` | `panopticon` | MQTT client id |
-| `mqtt.server_status.base_topic` | `server-status` | Base topic of server-status-go |
+| `mqtt.server_status.base_topic` | `server-status` | Base topic of server-status |
 | `mqtt.server_status.discovery_prefix` | `homeassistant` | Prefix of the retained discovery configs, which give item names, units and kinds |
 | `mqtt.server_status.shutdown_grace` | `10m` | An offline that follows an agent's shutdown event reads unknown, not down, for this long. `0s` switches it off |
 
-See [MQTT and server-status-go](../mqtt/).
+See [MQTT and server-status](../mqtt/).
 
 ## ingest
 

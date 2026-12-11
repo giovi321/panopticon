@@ -27,7 +27,7 @@ An availability rule ignores the item key and conditions. It selects nodes of ki
 
 In the editor, node kinds and node tags are rows of toggle chips: press a chip to add the kind or tag, press it again to remove it. The kind chips always offer the known kinds, plus any other kind a node has. The tag chips are the tags found on nodes. A rule saved with the older single `kind` field is read as a list of one.
 
-Item keys from server-status-go are the topic path after the host name, such as `fs_usage/root`, `memory_used` or `md0/raid_failed_devices`. The Status screen and `GET /api/items` show the keys you have.
+Item keys from server-status are the topic path after the host name, such as `fs_usage/root`, `memory_used` or `md0/raid_failed_devices`. The Status screen and `GET /api/items` show the keys you have.
 
 ## Conditions
 

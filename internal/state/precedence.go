@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// SourceServerStatus is the source of the server-status-go agents.
+// SourceServerStatus is the source of the server-status agents.
 const SourceServerStatus = "server-status"
 
 // SourceIntegrationPrefix starts the source of an integration instance:

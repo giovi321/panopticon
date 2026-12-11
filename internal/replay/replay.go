@@ -105,7 +105,7 @@ func Read(r io.Reader) ([]Message, error) {
 
 // Options configure a replay.
 type Options struct {
-	// Topics of server-status-go, as in the config.
+	// Topics of server-status, as in the config.
 	BaseTopic       string
 	DiscoveryPrefix string
 

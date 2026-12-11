@@ -229,7 +229,7 @@ type ImportResult struct {
 // recorded key is never applied again. So a later run neither duplicates nor
 // overwrites what was edited or deleted on the map since.
 //
-// A node that exists already (reported by server-status-go) keeps its name,
+// A node that exists already (reported by server-status) keeps its name,
 // kind and origin; the import fills only its empty address and tags.
 func (m *Map) Import(b []byte) (ImportResult, error) {
 	res := ImportResult{NodesCreated: []string{}, NodesUpdated: []string{}, LinksCreated: []Link{}, Skipped: []string{}}

@@ -1,5 +1,5 @@
 // Package disks scores the health of physical disks from the SMART items
-// server-status-go publishes (component disk-<serial slug>), writes the
+// server-status publishes (component disk-<serial slug>), writes the
 // score as a derived item and lists the disks for the Disks dashboard card.
 // The formula is in DECISIONS (2026-12-09, disk health score).
 package disks

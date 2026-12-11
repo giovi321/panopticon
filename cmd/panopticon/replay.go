@@ -19,7 +19,7 @@ import (
 	"github.com/giovi321/panopticon/internal/store"
 )
 
-// record subscribes to the server-status-go topics like the live service
+// record subscribes to the server-status topics like the live service
 // and appends every message with its time to a JSON lines file. It uses its
 // own MQTT client id, so it never takes the live service's session over.
 //

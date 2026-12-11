@@ -201,7 +201,7 @@ An entity is named by a reference, `<provider>:<id>`:
 
 | Provider | Reference | The bound node reads |
 |---|---|---|
-| `agent` | `agent:orion` | the state of the host a server-status-go agent reports |
+| `agent` | `agent:orion` | the state of the host a server-status agent reports |
 | `item` | `item:orion/fs_usage/root` | the item: a bool is up when true and down when false; any other value is up while fresh; stale past the node's stale time |
 | `unit` | `unit:finch/nextcloud.service` | down while the unit is in the host's `systemd_failed_list`; up once the agent has listed it failed and it has left the list; unknown while the agent has never listed it (it reports only failed units, so a healthy unit and one that does not exist look alike); stale with the list |
 | `probe` | `probe:mqtt/tcp` | the probe's `probe/<id>/up` item |
@@ -431,7 +431,7 @@ The number is one more than the highest of the leading numbers of the files in t
 
 ## Agents
 
-What a `server-status-go` agent reports through the opt-in contract (PLAN A3, "server-status-go agent contract"; the agent side is the [Panopticon integration](https://giovi321.github.io/server-status-go/integrations/panopticon/) page of the server-status-go docs). Both endpoints sit behind auth.
+What a `server-status` agent reports through the opt-in contract (PLAN A3, "server-status agent contract"; the agent side is the [Panopticon integration](https://giovi321.github.io/server-status/integrations/panopticon/) page of the server-status docs). Both endpoints sit behind auth.
 
 ### GET /api/nodes/{id}/agent
 
@@ -472,14 +472,14 @@ Asks the node's agent to collect and publish at once: Panopticon publishes `1` t
 |---|---|
 | `202` | Sent. Body `{"node": "...", "command": "refresh", "topic": "server-status/<id>/cmd/refresh"}`. The values arrive over MQTT; the agent's answer becomes `lastCommand` |
 | `404` | No such node |
-| `409` | The node is not reported by `server-status-go` |
+| `409` | The node is not reported by `server-status` |
 | `503` | MQTT is off or not connected |
 
-Works with every `server-status-go` version, with or without the contract: the refresh command predates it.
+Works with every `server-status` version, with or without the contract: the refresh command predates it.
 
 ### Topic: panopticon/containers
 
-From server-status-go v1.3.0. Panopticon reads it; what it does with it is in [Containers](#containers).
+From server-status v1.3.0. Panopticon reads it; what it does with it is in [Containers](#containers).
 
 `<base>/<node>/panopticon/containers`, retained JSON with `"v": 1`, published by an agent with the `panopticon:` section enabled and Docker present. The agent lists `features: ["containers"]` in its manifest. It publishes when the container list changed and at least every 10 collection cycles otherwise.
 
@@ -504,7 +504,7 @@ From server-status-go v1.3.0. Panopticon reads it; what it does with it is in [C
 
 ### Topic: panopticon/storage
 
-From server-status-go v1.5.0. Panopticon reads it; what it does with it is in [Storage layout](#storage-layout).
+From server-status v1.5.0. Panopticon reads it; what it does with it is in [Storage layout](#storage-layout).
 
 `<base>/<node>/panopticon/storage`, retained JSON with `"v": 1`, published by an agent with the `panopticon:` section enabled (decision 81: no separate switch). It publishes when the layout changed and at least every 10 collection cycles otherwise; the republish of an unchanged layout moves only "as of".
 
@@ -581,7 +581,7 @@ None of the new fields changes `status`. It stays `degraded` (503) only when the
 
 ## Containers
 
-Docker containers and compose stacks (milestone K0, DECISIONS 2026-12-08). They come from each host's container list: the `panopticon/containers` topic above when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status-go agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
+Docker containers and compose stacks (milestone K0, DECISIONS 2026-12-08). They come from each host's container list: the `panopticon/containers` topic above when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
 
 ### Nodes and links
 
@@ -654,7 +654,7 @@ Per host with containers, its stacks with their containers, then the containers 
 
 ## Disks
 
-Every physical disk that a server-status-go agent reports (component `disk-<serial slug>` on the host node) gets a health score. The agent's items are `disk-<slug>/<leaf>` with the leaves `disk_health` (bool, true means the SMART overall status failed), `disk_temperature` (°C), `disk_power_on_hours`, `disk_power_cycles`, `disk_reallocated_sectors`, `disk_pending_sectors`, `disk_offline_uncorrectable`, `disk_crc_errors`, `disk_percentage_used`, `disk_available_spare`, `disk_media_errors`, `disk_unsafe_shutdowns`, `disk_data_written`, `disk_model`, `disk_serial`, `disk_firmware`, `disk_capacity`, `disk_rotation` (`SSD` or `<n> rpm`) and, from agent 1.4.0, `disk_self_test_status` (`passed`, `failed`, `aborted`, `in progress`, `none`), `disk_self_test_type`, `disk_self_test_power_on_hours` and `disk_self_test_age_hours`. Items an agent or a disk does not have are absent.
+Every physical disk that a server-status agent reports (component `disk-<serial slug>` on the host node) gets a health score. The agent's items are `disk-<slug>/<leaf>` with the leaves `disk_health` (bool, true means the SMART overall status failed), `disk_temperature` (°C), `disk_power_on_hours`, `disk_power_cycles`, `disk_reallocated_sectors`, `disk_pending_sectors`, `disk_offline_uncorrectable`, `disk_crc_errors`, `disk_percentage_used`, `disk_available_spare`, `disk_media_errors`, `disk_unsafe_shutdowns`, `disk_data_written`, `disk_model`, `disk_serial`, `disk_firmware`, `disk_capacity`, `disk_rotation` (`SSD` or `<n> rpm`) and, from agent 1.4.0, `disk_self_test_status` (`passed`, `failed`, `aborted`, `in progress`, `none`), `disk_self_test_type`, `disk_self_test_power_on_hours` and `disk_self_test_age_hours`. Items an agent or a disk does not have are absent.
 
 ### Score item
 
@@ -705,7 +705,7 @@ The physical disks of every host, worst score first, then by host and name; `?ho
 
 ## Storage layout
 
-What the disk layout view reads and serves: the block device topology a `server-status-go` agent (v1.5.0 or later) publishes on the [panopticon/storage](#topic-panopticonstorage) topic, joined with the disk health scores, array and pool items and filesystem usage Panopticon already holds. The latest layout of each host is kept in memory and in SQLite (migration 0027, table `storage_layouts`, one row per node). Panopticon reads it and shows it; it is a view of the host's own report, never a source of truth for what the host should have.
+What the disk layout view reads and serves: the block device topology a `server-status` agent (v1.5.0 or later) publishes on the [panopticon/storage](#topic-panopticonstorage) topic, joined with the disk health scores, array and pool items and filesystem usage Panopticon already holds. The latest layout of each host is kept in memory and in SQLite (migration 0027, table `storage_layouts`, one row per node). Panopticon reads it and shows it; it is a view of the host's own report, never a source of truth for what the host should have.
 
 A host with an agent but no layout yet is listed with `reported: false`; the host (`GET /api/storage/{node}` and `?detail=1`) then carries its physical disks in `disks` (the `GET /api/disks` rows) so the screen has something to show. The counts are `diskCount`, `stackCount` and `mountCount`, so they do not clash with the host's `disks` and `stacks` lists.
 
@@ -903,7 +903,7 @@ An issue still open at the end pages again only with its 24 h reminder; the summ
 | `scope` | `all`, `node:<glob>` (`*` and `?` on the node id), `kind:<kind>` or `tag:<tag>` (a map tag such as `path:wg`) |
 | `from`, `until` | The window; `until` is the planned end |
 | `endedAt` | Set when ended early; left out otherwise |
-| `source` | `api`; `switch` for a window the switch opened; `agent` for a window opened by a `server-status-go` maintenance request (scope `node:<node>`, ended when the host turns it off, see PLAN A3) |
+| `source` | `api`; `switch` for a window the switch opened; `agent` for a window opened by a `server-status` maintenance request (scope `node:<node>`, ended when the host turns it off, see PLAN A3) |
 | `createdBy` | The signed-in user; `sender:<name>` for the switch with an ingest token; `agent:<node>` |
 | `state` | `scheduled`, `active` or `ended`, now |
 
@@ -1735,7 +1735,7 @@ What a source offers, for a type with a picker (capability `catalog`; today `hom
 
 ### Home Assistant (`home_assistant`)
 
-A push type: one websocket to Home Assistant, kept open. Decisions 43 and 44 (2026-12-08): Home Assistant is the source for everything without a direct source; server-status-go stays direct.
+A push type: one websocket to Home Assistant, kept open. Decisions 43 and 44 (2026-12-08): Home Assistant is the source for everything without a direct source; server-status stays direct.
 
 Config keys:
 

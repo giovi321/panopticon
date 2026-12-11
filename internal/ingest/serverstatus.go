@@ -12,7 +12,7 @@ import (
 
 const SourceServerStatus = "server-status"
 
-// ServerStatus maps the topics published by server-status-go:
+// ServerStatus maps the topics published by server-status:
 //
 //	<base>/<node>/availability                  online or offline (retained, LWT)
 //	<base>/<node>[/<component>]/<key>[/<inst>]   the value

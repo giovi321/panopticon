@@ -13,7 +13,7 @@ func newSS() (*ServerStatus, *state.State, time.Time) {
 	return &ServerStatus{Base: "server-status", Discovery: "homeassistant", State: st, Now: func() time.Time { return now }}, st, now
 }
 
-// Payloads below copy the shapes server-status-go publishes
+// Payloads below copy the shapes server-status publishes
 // (internal/ha/topics.go and discovery.go in that repository).
 
 func TestServerStatusTopics(t *testing.T) {

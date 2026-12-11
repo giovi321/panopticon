@@ -29,7 +29,7 @@ mqtt:
     base_topic: server-status
     discovery_prefix: homeassistant
     # An offline that follows an agent's shutdown event reads unknown, not
-    # down, for this long (server-status-go agent contract, PLAN A3).
+    # down, for this long (server-status agent contract, PLAN A3).
     shutdown_grace: 10m
 
 ingest:

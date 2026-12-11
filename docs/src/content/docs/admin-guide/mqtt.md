@@ -1,9 +1,9 @@
 ---
-title: MQTT and server-status-go
-description: Reading host metrics from server-status-go over MQTT, and how topics become items.
+title: MQTT and server-status
+description: Reading host metrics from server-status over MQTT, and how topics become items.
 ---
 
-Panopticon subscribes to an MQTT broker and reads host metrics published by [server-status-go](https://giovi321.github.io/server-status-go/), the recommended agent. It reads the broker directly; nothing has to sit in between. The same MQTT connection carries the MQTT channel's output.
+Panopticon subscribes to an MQTT broker and reads host metrics published by [server-status](https://giovi321.github.io/server-status/), the recommended agent. It reads the broker directly; nothing has to sit in between. The same MQTT connection carries the MQTT channel's output.
 
 ## Configuration
 
@@ -25,7 +25,7 @@ The broker user needs read access to `<base_topic>/#` and `<discovery_prefix>/+/
 
 ## Installing the agent
 
-Install server-status-go on each host and point it at the same broker. Its documentation covers installation, configuration and the sensors it publishes: [giovi321.github.io/server-status-go](https://giovi321.github.io/server-status-go/). Keep its Home Assistant discovery switched on: Panopticon reads the retained discovery configs for item names, units and kinds, whether or not Home Assistant is running.
+Install server-status on each host and point it at the same broker. Its documentation covers installation, configuration and the sensors it publishes: [giovi321.github.io/server-status](https://giovi321.github.io/server-status/). Keep its Home Assistant discovery switched on: Panopticon reads the retained discovery configs for item names, units and kinds, whether or not Home Assistant is running.
 
 ## Topics and items
 
@@ -37,8 +37,8 @@ Panopticon subscribes to these patterns:
 | `<base>/<node>[/<component>]/<key>[/<instance>]` | A value. The item key is the topic path after the node |
 | `<base>/<node>/.../attributes` | Ignored |
 | `<base>/<node>/cmd/...`, `<base>/<node>/agent/update` | Control topics, ignored |
-| `<base>/<node>/panopticon/containers` | Retained container inventory, from server-status-go v1.3.0. See [Containers](../../api-reference/containers/) |
-| `<base>/<node>/panopticon/storage` | Retained block device layout, from server-status-go v1.5.0 (v1.5.1 drops pseudo mounts). See [Storage](../../user-guide/storage/) |
+| `<base>/<node>/panopticon/containers` | Retained container inventory, from server-status v1.3.0. See [Containers](../../api-reference/containers/) |
+| `<base>/<node>/panopticon/storage` | Retained block device layout, from server-status v1.5.0 (v1.5.1 drops pseudo mounts). See [Storage](../../user-guide/storage/) |
 | `<discovery>/<sensor or binary_sensor>/<node>/<object>/config` | Item name, unit and kind |
 
 So `server-status/host1/fs_usage/root` becomes the item `fs_usage/root` on node `host1`, and `server-status/host1/md0/raid_failed_devices` becomes `md0/raid_failed_devices`. The key is the topic path, so it is unique and stable, and rules select it with globs such as `fs_usage/*`.
@@ -53,6 +53,6 @@ A node with nothing received for `stale_after` (default 5 min) shows as stale; t
 
 ## Other publishers
 
-Only the server-status-go topic layout is mapped today. To feed values from other systems, use [Webhook ingest](../webhook-ingest/).
+Only the server-status topic layout is mapped today. To feed values from other systems, use [Webhook ingest](../webhook-ingest/).
 
-<!-- A "server-status-go integration" subsection goes here once the closer integration is designed. -->
+<!-- A "server-status integration" subsection goes here once the closer integration is designed. -->
