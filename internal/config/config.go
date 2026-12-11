@@ -203,13 +203,35 @@ func (c *Config) applyDefaults() {
 // A named variable that is empty is an error: a sender without a token or a
 // broker user without a password would fail later and less clearly.
 func Load(path string, getenv func(string) string) (Config, error) {
+	c, _, err := LoadWithSources(path, getenv)
+	return c, err
+}
+
+// LoadWithSources is Load plus a record of which keys the file sets.
+func LoadWithSources(path string, getenv func(string) string) (Config, Sources, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, err
+		return Config{}, Sources{}, err
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return Config{}, Sources{}, fmt.Errorf("%s: %w", path, err)
+	}
+	src := Sources{paths: map[string]bool{}}
+	collectSources(&doc, "", src.paths)
+	c, err := build(path, &doc, getenv)
+	if err != nil {
+		return Config{}, Sources{}, err
+	}
+	return c, src, nil
+}
+
+func build(path string, doc *yaml.Node, getenv func(string) string) (Config, error) {
 	var c Config
-	if err := yaml.Unmarshal(raw, &c); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+	if doc.Kind != 0 {
+		if err := doc.Decode(&c); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	c.applyDefaults()
 	if c.SettleWindow.Duration < 0 {
