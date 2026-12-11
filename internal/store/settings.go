@@ -32,8 +32,8 @@ func (s *Store) PutSetting(key string, value json.RawMessage) error {
 		return fmt.Errorf("setting %s: value is not valid JSON", key)
 	}
 	_, err := s.db.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, string(value), time.Now().UTC().Format(time.RFC3339))
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = ''`,
+		key, string(value), time.Now().UTC().Format(auditTimeFormat))
 	return err
 }
 
@@ -63,7 +63,7 @@ type StoredSetting struct {
 // of them when prefix is empty), ordered by key.
 func (s *Store) SettingRows(prefix string) ([]StoredSetting, error) {
 	rows, err := s.db.Query(`SELECT key, value, updated_at, updated_by FROM settings
-		WHERE substr(key, 1, ?) = ? ORDER BY key`, len(prefix), prefix)
+		WHERE substr(CAST(key AS BLOB), 1, ?) = CAST(? AS BLOB) ORDER BY key`, len(prefix), prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (s *Store) SettingRows(prefix string) ([]StoredSetting, error) {
 			return nil, err
 		}
 		r.Value = json.RawMessage(v)
-		r.UpdatedAt, _ = time.Parse(time.RFC3339, at)
+		r.UpdatedAt = parseTS(at)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -84,8 +84,12 @@ func (s *Store) SettingRows(prefix string) ([]StoredSetting, error) {
 
 // PutSettings applies rows in one transaction and writes one audit row per
 // key with the old and new JSON. Any invalid row, or an unknown via, stores
-// nothing.
+// nothing. A row that changes nothing (same JSON as stored, or a delete of a
+// missing key) is skipped and writes no audit row.
 func (s *Store) PutSettings(rows []SettingRow, actor, via string) error {
+	if err := checkVia(via); err != nil {
+		return err
+	}
 	for _, r := range rows {
 		if r.Key == "" {
 			return fmt.Errorf("setting key is empty")
@@ -109,6 +113,9 @@ func (s *Store) PutSettings(rows []SettingRow, actor, via string) error {
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
+		if r.Delete && old == nil || !r.Delete && old != nil && *old == string(r.Value) {
+			continue
+		}
 		var next *string
 		if r.Delete {
 			if _, err := tx.Exec(`DELETE FROM settings WHERE key = ?`, r.Key); err != nil {
@@ -119,7 +126,7 @@ func (s *Store) PutSettings(rows []SettingRow, actor, via string) error {
 			next = &v
 			if _, err := tx.Exec(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
 				ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-				r.Key, v, now.Format(time.RFC3339), actor); err != nil {
+				r.Key, v, now.Format(auditTimeFormat), actor); err != nil {
 				return err
 			}
 		}

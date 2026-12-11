@@ -42,6 +42,104 @@ func TestPutSettingsAtomic(t *testing.T) {
 	}
 }
 
+func TestPutSettingsRollsBackInTransaction(t *testing.T) {
+	s := openTemp(t)
+	mustExec(t, s.db, `CREATE TRIGGER settings_boom BEFORE INSERT ON settings WHEN NEW.key = 'b'
+		BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	err := s.PutSettings([]SettingRow{
+		{Key: "a", Value: json.RawMessage(`1`)},
+		{Key: "b", Value: json.RawMessage(`2`)},
+	}, "ann", "ui")
+	if err == nil {
+		t.Fatal("want the second write to fail")
+	}
+	if rows, _ := s.SettingRows(""); len(rows) != 0 {
+		t.Errorf("rows stored: %+v", rows)
+	}
+	if audit, _ := s.SettingsAudit(10, 0); len(audit) != 0 {
+		t.Errorf("audit rows: %+v", audit)
+	}
+}
+
+func TestSettingsRejectUnknownVia(t *testing.T) {
+	s := openTemp(t)
+	if err := s.PutSettings([]SettingRow{{Key: "a", Value: json.RawMessage(`1`)}}, "ann", "bogus"); err == nil {
+		t.Error("PutSettings accepted unknown via")
+	}
+	if err := s.PutSecret("n", SealedSecret{Ciphertext: []byte("c"), Nonce: []byte("n"), KeyID: []byte("k")}, "ann", "bogus"); err == nil {
+		t.Error("PutSecret accepted unknown via")
+	}
+	if err := s.DeleteSecret("n", "ann", "bogus"); err == nil {
+		t.Error("DeleteSecret accepted unknown via")
+	}
+	if rows, _ := s.SettingRows(""); len(rows) != 0 {
+		t.Errorf("rows stored: %+v", rows)
+	}
+}
+
+func TestPutSettingsSkipsNoChange(t *testing.T) {
+	s := openTemp(t)
+	row := []SettingRow{{Key: "a", Value: json.RawMessage(`1`)}}
+	if err := s.PutSettings(row, "ann", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSettings(append(row, SettingRow{Key: "missing", Delete: true}), "bob", "api"); err != nil {
+		t.Fatal(err)
+	}
+	audit, _ := s.SettingsAudit(10, 0)
+	if len(audit) != 1 {
+		t.Fatalf("audit = %+v", audit)
+	}
+	rows, _ := s.SettingRows("a")
+	if len(rows) != 1 || rows[0].UpdatedBy != "ann" {
+		t.Errorf("rows = %+v", rows)
+	}
+}
+
+func TestSettingRowsPrefixIsStrict(t *testing.T) {
+	s := openTemp(t)
+	for _, k := range []string{"a.x", "ab", "A.y", "\u00e4.z", "\u00e4b"} {
+		if err := s.PutSetting(k, json.RawMessage(`1`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, _ := s.SettingRows("a.")
+	if len(rows) != 1 || rows[0].Key != "a.x" {
+		t.Errorf("a. rows = %+v", rows)
+	}
+	rows, _ = s.SettingRows("\u00e4.")
+	if len(rows) != 1 || rows[0].Key != "\u00e4.z" {
+		t.Errorf("umlaut rows = %+v", rows)
+	}
+}
+
+func TestPutSettingClearsActor(t *testing.T) {
+	s := openTemp(t)
+	if err := s.PutSettings([]SettingRow{{Key: "a", Value: json.RawMessage(`1`)}}, "ann", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSetting("a", json.RawMessage(`2`)); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := s.SettingRows("a"); len(rows) != 1 || rows[0].UpdatedBy != "" {
+		t.Errorf("rows = %+v", rows)
+	}
+}
+
+func TestPutSettingsAuditTimeFixedWidth(t *testing.T) {
+	s := openTemp(t)
+	if err := s.PutSettings([]SettingRow{{Key: "a", Value: json.RawMessage(`1`)}}, "ann", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	var at string
+	if err := s.db.QueryRow(`SELECT at FROM settings_audit`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if len(at) != len("2006-01-02T15:04:05.000000000Z") {
+		t.Errorf("at = %q", at)
+	}
+}
+
 func TestPutSettingsWritesAudit(t *testing.T) {
 	s := openTemp(t)
 	if err := s.PutSettings([]SettingRow{{Key: "storage.snapshot.keep", Value: json.RawMessage(`7`)}, {Key: "history.retention", Value: json.RawMessage(`"168h"`)}}, "ann", "ui"); err != nil {

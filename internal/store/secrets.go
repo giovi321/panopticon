@@ -23,6 +23,9 @@ func (s *Store) PutSecret(name string, sealed SealedSecret, actor, via string) e
 	if name == "" {
 		return fmt.Errorf("secret name is empty")
 	}
+	if err := checkVia(via); err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -36,7 +39,7 @@ func (s *Store) PutSecret(name string, sealed SealedSecret, actor, via string) e
 	if _, err := tx.Exec(`INSERT INTO secrets (name, ciphertext, nonce, key_id, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (name) DO UPDATE SET ciphertext = excluded.ciphertext, nonce = excluded.nonce, key_id = excluded.key_id,
 		updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-		name, sealed.Ciphertext, sealed.Nonce, sealed.KeyID, now.Format(time.RFC3339), actor); err != nil {
+		name, sealed.Ciphertext, sealed.Nonce, sealed.KeyID, now.Format(auditTimeFormat), actor); err != nil {
 		return err
 	}
 	what := "set"
@@ -66,6 +69,9 @@ func (s *Store) Secret(name string) (SealedSecret, bool, error) {
 // DeleteSecret removes name and audits it as cleared; a missing secret is
 // not an error and writes no audit row.
 func (s *Store) DeleteSecret(name, actor, via string) error {
+	if err := checkVia(via); err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"time"
 )
 
@@ -19,11 +20,22 @@ type AuditRow struct {
 	Note  string    `json:"note,omitempty"`
 }
 
+// auditTimeFormat is fixed width UTC, so text order equals time order.
+const auditTimeFormat = "2006-01-02T15:04:05.000000000Z"
+
+func checkVia(via string) error {
+	switch via {
+	case "ui", "api", "import", "cli":
+		return nil
+	}
+	return fmt.Errorf("unknown settings change source %q", via)
+}
+
 func insertAudit(x interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }, at time.Time, actor, via, key string, old, next *string) error {
 	_, err := x.Exec(`INSERT INTO settings_audit (at, actor, via, key, old, new) VALUES (?, ?, ?, ?, ?, ?)`,
-		ts(at), actor, via, key, old, next)
+		at.UTC().Format(auditTimeFormat), actor, via, key, old, next)
 	return err
 }
 
