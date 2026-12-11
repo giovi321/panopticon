@@ -1,0 +1,450 @@
+package probe
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/state"
+)
+
+// Deps are what a Scheduler needs from outside. Only State and Now are
+// required; the rest default to the real thing.
+type Deps struct {
+	State  *state.State
+	Now    func() time.Time
+	Dialer Dialer
+	// TLSConfig is the base for HTTPS and TLS probes (root CAs for tests).
+	TLSConfig *tls.Config
+	// Jitter returns a duration in [0, max). Default: random.
+	Jitter func(max time.Duration) time.Duration
+	// After waits for d; default time.After.
+	After func(d time.Duration) <-chan time.Time
+	Log   *slog.Logger
+}
+
+type status int
+
+const (
+	unknown status = iota
+	up
+	down
+)
+
+type probeState struct {
+	spec     Spec
+	next     time.Time
+	state    status
+	okRun    int
+	failRun  int
+	metaDone map[string]bool
+}
+
+// Scheduler runs the probes. Tick is not safe for concurrent use; Run calls
+// it from one goroutine.
+type Scheduler struct {
+	cfg config.Probes
+	d   Deps
+	run *runner
+
+	probes map[string]*probeState // key node + "\x00" + id
+	owned  map[string]bool        // nodes this scheduler set offline
+	seeded bool
+}
+
+func New(cfg config.Probes, d Deps) *Scheduler {
+	if d.Dialer == nil {
+		d.Dialer = &net.Dialer{}
+	}
+	if d.Jitter == nil {
+		d.Jitter = func(max time.Duration) time.Duration {
+			if max <= 0 {
+				return 0
+			}
+			return time.Duration(rand.Int64N(int64(max)))
+		}
+	}
+	if d.After == nil {
+		d.After = time.After
+	}
+	if d.Log == nil {
+		d.Log = slog.New(slog.DiscardHandler)
+	}
+	return &Scheduler{
+		cfg:    cfg,
+		d:      d,
+		run:    &runner{dialer: d.Dialer, tls: d.TLSConfig, now: d.Now},
+		probes: map[string]*probeState{},
+		owned:  map[string]bool{},
+	}
+}
+
+func key(node, id string) string { return node + "\x00" + id }
+
+// specs resolves the explicit checks and, with from_map, one TCP check per
+// addressed map node that has no explicit check and no probe:none tag.
+func (s *Scheduler) specs() []Spec {
+	var out []Spec
+	explicit := map[string]bool{}
+	for _, c := range s.cfg.Checks {
+		sp := Spec{
+			ID: c.ID, Node: c.Node, Type: checkType(c.Type), Target: c.Target,
+			Interval: c.Interval.Duration, Timeout: c.Timeout.Duration,
+			DownAfter: c.DownAfter, BackAfter: c.BackAfter,
+			ExpectStatus: c.ExpectStatus, Keyword: c.Keyword, Insecure: c.Insecure,
+			Affects: c.Type == "tcp",
+		}
+		if c.AffectsNode != nil {
+			sp.Affects = *c.AffectsNode
+		}
+		explicit[c.Node] = true
+		out = append(out, sp)
+	}
+	if s.cfg.FromMap {
+		d := s.cfg.Defaults
+		for _, n := range s.d.State.Nodes() {
+			addr := strings.TrimSpace(n.Address)
+			if addr == "" || explicit[n.ID] || hasTag(n.Tags, "probe:none") {
+				continue
+			}
+			target := addr
+			if _, _, err := net.SplitHostPort(addr); err != nil {
+				target = net.JoinHostPort(strings.Trim(addr, "[]"), strconv.Itoa(s.cfg.FromMapPort))
+			}
+			out = append(out, Spec{
+				ID: "tcp" + portOf(target), Node: n.ID, Type: typeTCP, Target: target,
+				Interval: d.Interval.Duration, Timeout: d.Timeout.Duration,
+				DownAfter: d.DownAfter, BackAfter: d.BackAfter, Affects: true, FromMap: true,
+			})
+		}
+	}
+	return out
+}
+
+func portOf(hostport string) string {
+	_, p, _ := net.SplitHostPort(hostport)
+	return p
+}
+
+func hasTag(tags []string, t string) bool {
+	for _, x := range tags {
+		if x == t {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcile brings the set of scheduled probes in line with the config and the
+// map. A new probe gets a random first due time within its interval.
+func (s *Scheduler) reconcile(now time.Time) {
+	want := map[string]bool{}
+	for _, sp := range s.specs() {
+		k := key(sp.Node, sp.ID)
+		want[k] = true
+		ps, ok := s.probes[k]
+		if !ok {
+			s.probes[k] = &probeState{spec: sp, next: now.Add(s.d.Jitter(sp.Interval)), metaDone: map[string]bool{}}
+			continue
+		}
+		if ps.spec.Target != sp.Target || ps.spec.Type != sp.Type {
+			ps.okRun, ps.failRun, ps.state = 0, 0, unknown
+		}
+		ps.spec = sp
+	}
+	for k := range s.probes {
+		if !want[k] {
+			delete(s.probes, k)
+		}
+	}
+}
+
+// seed marks nodes that are offline with a probe item saying false as ours, so
+// a restart does not leave a node offline for good.
+func (s *Scheduler) seed() {
+	s.seeded = true
+	for _, n := range s.d.State.Nodes() {
+		if n.Availability != "offline" {
+			continue
+		}
+		for _, it := range s.d.State.Items(n.ID) {
+			if it.Source == state.SourceProbe && strings.HasPrefix(it.Key, "probe/") && strings.HasSuffix(it.Key, "/up") && it.Value == "false" {
+				s.owned[n.ID] = true
+			}
+		}
+	}
+}
+
+// Tick runs every probe that is due, with at most Concurrency at a time,
+// applies the results and updates node availability.
+func (s *Scheduler) Tick(ctx context.Context) {
+	now := s.d.Now()
+	if !s.seeded {
+		s.seed()
+	}
+	s.reconcile(now)
+
+	var due []*probeState
+	for _, ps := range s.probes {
+		if now.Before(ps.next) {
+			continue
+		}
+		if _, ok := s.d.State.Node(ps.spec.Node); !ok {
+			ps.next = now.Add(ps.spec.Interval)
+			continue
+		}
+		due = append(due, ps)
+	}
+	sort.Slice(due, func(i, j int) bool {
+		return key(due[i].spec.Node, due[i].spec.ID) < key(due[j].spec.Node, due[j].spec.ID)
+	})
+
+	results := make([]Result, len(due))
+	sem := make(chan struct{}, s.cfg.Concurrency)
+	var wg sync.WaitGroup
+	for i, ps := range due {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			if ctx.Err() != nil {
+				return
+			}
+			results[i] = s.run.run(ctx, ps.spec)
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return
+	}
+	at := s.d.Now()
+	for i, ps := range due {
+		s.apply(ps, results[i], at)
+		ps.next = at.Add(ps.spec.Interval + s.d.Jitter(ps.spec.Interval/10))
+	}
+	s.updateNodes(at)
+}
+
+func (s *Scheduler) meta(ps *probeState, key, name, unit string, kind state.Kind) {
+	if ps.metaDone[key] {
+		return
+	}
+	ps.metaDone[key] = true
+	s.d.State.SetItemMeta(ps.spec.Node, key, state.SourceProbe, state.Meta{Name: name, Unit: unit, Kind: kind})
+}
+
+func (s *Scheduler) put(ps *probeState, suffix, name, unit string, kind state.Kind, raw string, at time.Time) {
+	k := "probe/" + ps.spec.ID + "/" + suffix
+	s.meta(ps, k, name, unit, kind)
+	s.d.State.Observe(state.Observation{Node: ps.spec.Node, Key: k, Source: state.SourceProbe, Raw: raw, Kind: kind, At: at})
+}
+
+// apply feeds one result through the thresholds and publishes the items. The
+// up item shows the thresholded state, so a single lost packet does not flip
+// it; it is not published before the state is known.
+func (s *Scheduler) apply(ps *probeState, r Result, at time.Time) {
+	prev := ps.state
+	if r.OK {
+		ps.okRun++
+		ps.failRun = 0
+		if ps.state == unknown || (ps.state == down && ps.okRun >= ps.spec.BackAfter) {
+			ps.state = up
+		}
+	} else {
+		ps.failRun++
+		ps.okRun = 0
+		if ps.state != down && ps.failRun >= ps.spec.DownAfter {
+			ps.state = down
+		}
+	}
+	if ps.state != prev {
+		msg := "up"
+		if ps.state == down {
+			msg = "down: " + r.Err
+		}
+		s.d.Log.Info("probe state", "node", ps.spec.Node, "probe", ps.spec.ID, "state", msg)
+	}
+	name := ps.spec.ID
+	if ps.state != unknown {
+		s.put(ps, "up", name+" up", "", state.KindBool, strconv.FormatBool(ps.state == up), at)
+	}
+	if r.OK {
+		ms := float64(r.Latency.Microseconds()) / 1000
+		s.put(ps, "latency_ms", name+" latency", "ms", state.KindNumber, strconv.FormatFloat(ms, 'f', 1, 64), at)
+	}
+	if r.CertDays != nil {
+		s.put(ps, "cert_days", name+" certificate days left", "d", state.KindNumber, strconv.FormatFloat(*r.CertDays, 'f', 1, 64), at)
+	}
+}
+
+type verdict int
+
+const (
+	none verdict = iota
+	online
+	offline
+)
+
+// nodeVerdicts reads the probes that decide availability: a node is online
+// when one of them is up, offline when none is up and at least one is down.
+func (s *Scheduler) nodeVerdicts() map[string]verdict {
+	v := map[string]verdict{}
+	for _, ps := range s.probes {
+		if !ps.spec.Affects || ps.state == unknown {
+			continue
+		}
+		n := ps.spec.Node
+		switch {
+		case ps.state == up:
+			v[n] = online
+		case v[n] == none:
+			v[n] = offline
+		}
+	}
+	return v
+}
+
+// groupVerdicts applies the groups: a group node is offline when at least
+// MinDown member nodes have an offline verdict.
+func (s *Scheduler) groupVerdicts(direct map[string]verdict, at time.Time) map[string]verdict {
+	out := map[string]verdict{}
+	for _, g := range s.cfg.Groups {
+		members := g.Members
+		if len(members) == 0 {
+			for _, n := range s.d.State.Nodes() {
+				if hasTag(n.Tags, "group:"+g.Node) {
+					members = append(members, n.ID)
+				}
+			}
+		}
+		var downN, known int
+		for _, m := range members {
+			switch direct[m] {
+			case offline:
+				downN++
+				known++
+			case online:
+				known++
+			}
+		}
+		if _, ok := s.d.State.Node(g.Node); !ok {
+			continue
+		}
+		var gv verdict
+		switch {
+		case downN >= g.MinDown:
+			gv = offline
+		case known > 0:
+			gv = online
+		}
+		out[g.Node] = gv
+		if gv != none {
+			s.putGroup(g.Node, gv == online, downN, at)
+		}
+	}
+	return out
+}
+
+func (s *Scheduler) putGroup(node string, isUp bool, downN int, at time.Time) {
+	for _, it := range []struct {
+		key, name, unit string
+		kind            state.Kind
+		raw             string
+	}{
+		{"probe/group/up", "group up", "", state.KindBool, strconv.FormatBool(isUp)},
+		{"probe/group/down_members", "group members down", "", state.KindNumber, strconv.Itoa(downN)},
+	} {
+		s.d.State.SetItemMeta(node, it.key, state.SourceProbe, state.Meta{Name: it.name, Unit: it.unit, Kind: it.kind})
+		s.d.State.Observe(state.Observation{Node: node, Key: it.key, Source: state.SourceProbe, Raw: it.raw, Kind: it.kind, At: at})
+	}
+}
+
+// updateNodes writes node availability. Offline is asserted on every tick
+// while the verdict holds. Online is written only for a node this scheduler
+// set offline, so a host that another source reports offline is left alone.
+// A node with an online verdict gets a heartbeat, which keeps it "up" for the
+// availability rule when it has no probe item of its own (a group node).
+func (s *Scheduler) updateNodes(at time.Time) {
+	direct := s.nodeVerdicts()
+	group := s.groupVerdicts(direct, at)
+	final := map[string]verdict{}
+	for n, v := range direct {
+		final[n] = v
+	}
+	for n, gv := range group {
+		switch {
+		case gv == offline || final[n] == offline:
+			final[n] = offline
+		case gv == online || final[n] == online:
+			final[n] = online
+		}
+	}
+	ids := make([]string, 0, len(final))
+	for n := range final {
+		ids = append(ids, n)
+	}
+	sort.Strings(ids)
+	for _, n := range ids {
+		switch final[n] {
+		case offline:
+			if !s.owned[n] {
+				s.d.Log.Warn("node offline by probe", "node", n)
+			}
+			s.d.State.SetAvailability(n, state.SourceProbe, false)
+			s.owned[n] = true
+		case online:
+			if s.owned[n] {
+				s.d.State.SetAvailability(n, state.SourceProbe, true)
+				s.owned[n] = false
+				s.d.Log.Info("node back online by probe", "node", n)
+			}
+			s.d.State.Heartbeat(n, at)
+		}
+	}
+}
+
+// Run ticks until ctx ends, sleeping until the next probe is due (at most 5 s,
+// so map and config changes are picked up).
+func (s *Scheduler) Run(ctx context.Context) {
+	s.d.Log.Info("probes started", "from_map", s.cfg.FromMap, "checks", len(s.cfg.Checks), "groups", len(s.cfg.Groups))
+	for {
+		s.Tick(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		wait := 5 * time.Second
+		now := s.d.Now()
+		for _, ps := range s.probes {
+			if d := ps.next.Sub(now); d < wait {
+				wait = d
+			}
+		}
+		if wait < 200*time.Millisecond {
+			wait = 200 * time.Millisecond
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.d.After(wait):
+		}
+	}
+}
+
+// String lists the scheduled probes, for tests and logs.
+func (s *Scheduler) String() string {
+	var out []string
+	for _, ps := range s.probes {
+		out = append(out, fmt.Sprintf("%s/%s", ps.spec.Node, ps.spec.ID))
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
+}

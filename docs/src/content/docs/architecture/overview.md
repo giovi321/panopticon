@@ -1,0 +1,100 @@
+---
+title: Data flow
+description: How values move from sources through state, rules and issues to channels.
+---
+
+Panopticon is one Go process with an embedded web UI and one SQLite database.
+
+```
+sources ──► ingest ──► state ──► rule engine ──► issues ──► outbox ──► channels
+  MQTT                   │            │              │                   Telegram
+  webhook                │            │              │                   MQTT
+  probes                 │           map ──► folding │                   webhook
+                         │                           │                   vault notes
+                         └──────────── API and server-sent events ──► web UI
+```
+
+## Sources
+
+| Source | Package | Writes |
+|---|---|---|
+| MQTT (server-status-go topic layout) | `internal/ingest` | Items, node availability, node name and parent from discovery |
+| `POST /api/ingest` | `internal/ingest` | Items; creates nodes |
+| Probes | `internal/probe` | `probe/...` items and node availability for map nodes |
+
+Every source produces observations: node, key, raw value, source and time. A retained MQTT message has no time, so it sets the value without moving the node's last-seen time.
+
+## State
+
+`internal/state` holds every node and item in memory: one last value per item, the node's availability as reported, and its last-seen time. It derives the node state (`up`, `down`, `stale`, `unknown`). Changed nodes and items are flushed to SQLite every 5 seconds and on shutdown, and loaded at start.
+
+There is no metric history. An item keeps only its last value.
+
+## Map
+
+`internal/topo` keeps the nodes' map fields and the typed links, validates them (no loops of failure-passing links), and answers one question for the engine: the failure-passing ancestors of a node. It also runs the dependency import.
+
+## Rule engine
+
+`internal/engine` evaluates every enabled rule on each change and on a 15 s tick, so durations and staleness fire without new data. It keeps one issue per fingerprint (rule, node, item key), writes each issue and its events to SQLite, and folds children into root issues. See [Rule engine](../engine/) and [Root-cause folding](../folding/).
+
+## Outbox and channels
+
+`internal/channels` turns each new issue event into one delivery per routed channel, stores it, and runs one worker per channel that sends and retries. `internal/tracker` is the vault channel: it writes issue notes and reads replies back as decisions. See [Delivery outbox](../outbox/).
+
+## API and UI
+
+`internal/api` serves the JSON API, the server-sent events stream and the embedded front end (`internal/webui`, built from `web/`). `internal/auth` wraps everything with basic auth and OIDC. The UI holds one event stream and refetches on each `change` event.
+
+## Storage
+
+SQLite in WAL mode through `modernc.org/sqlite`, so the binary needs no cgo. Migrations are embedded and applied at start:
+
+| Migration | Adds |
+|---|---|
+| `0001_init` | Nodes and items |
+| `0002_rules_problems` | Rules, issues, events |
+| `0003_map` | Map fields, links, import keys, folds |
+| `0004_channels` | Deliveries, attempts, vault note state |
+| `0005_parity` | Maintenance windows, notices, the digest queue |
+| `0006_triage` | Agent triage sessions |
+| `0009_history` | Own rolling history of item values |
+| `0010_stacklight` | Acknowledgement of issues |
+| `0011` to `0021` | Rule kind lists, integrations, Docker, dashboards, map node bindings, rule mute, informational rules, push receipts |
+| `0022` to `0024` | Dashboard layout versions, the MCP activity log, MCP tokens |
+| `0025_node_holds` | Node holds |
+| `0026_dashboard_pages` | Several dashboard pages |
+| `0027_storage_layouts` | The latest disk layout of each host |
+| `0028_issues` | `problems` becomes `issues` |
+| `0029_issue_numbers` | Vault issue numbers and their reservations |
+
+## Repository layout
+
+```
+cmd/panopticon        entry point, flags, subcommands
+internal/config       config file and secrets from the environment
+internal/store        SQLite, migrations
+internal/state        in-memory state
+internal/ingest       MQTT and webhook
+internal/probe        own probes
+internal/topo         map, links, import
+internal/engine       rules, issues, folding, routing, node holds
+internal/maint        maintenance windows
+internal/triage       agent triage and its toolbox
+internal/mcp          MCP server (read tools)
+internal/mcpwrite     MCP write tools
+internal/integrations Home Assistant, Proxmox, UniFi, REST, MQTT JSON, push
+internal/docker       containers and compose stacks
+internal/disks        disk health score
+internal/disklayout   storage layout per host
+internal/dashboard    Status dashboard layouts and card documentation
+internal/history      item history and rule tests
+internal/channels     channel adapters and outbox
+internal/tracker      vault issue notes
+internal/auth         basic auth and OIDC
+internal/api          HTTP API
+internal/webui        embedded front end
+web                   front end source (React, Vite, Tailwind CSS, shadcn/ui)
+deploy                compose file and example config
+docs                  design documents and this site
+```

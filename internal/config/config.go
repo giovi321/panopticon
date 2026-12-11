@@ -1,0 +1,350 @@
+// Package config loads the Panopticon config file and the secrets it names
+// from the environment. The file holds no secret values, only variable names.
+package config
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Duration is a time.Duration written as "5m" or "90s" in the file.
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	var s string
+	if err := n.Decode(&s); err != nil {
+		return err
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("duration %q: %w", s, err)
+	}
+	d.Duration = v
+	return nil
+}
+
+type Config struct {
+	Listen     string   `yaml:"listen"`
+	Database   string   `yaml:"database"`
+	StaleAfter Duration `yaml:"stale_after"`
+	// SettleWindow is how long a child's raise waits for a failure-passing
+	// ancestor to go down before it opens its own issue. Default 180s;
+	// "0s" opens at once.
+	SettleWindow *Duration `yaml:"settle_window"`
+	// BootGrace is how long, after a node comes back, delivery-failure
+	// raises on it and availability raises of the nodes that depend on it
+	// wait. Default 300s; "0s" switches it off.
+	BootGrace   *Duration   `yaml:"boot_grace"`
+	Maintenance Maintenance `yaml:"maintenance"`
+	Digest      Digest      `yaml:"digest"`
+	MQTT        MQTT        `yaml:"mqtt"`
+	Ingest      Ingest      `yaml:"ingest"`
+	Auth        Auth        `yaml:"auth"`
+	Probes      Probes      `yaml:"probes"`
+	Triage      Triage      `yaml:"triage"`
+	Storage     Storage     `yaml:"storage"`
+	History     History     `yaml:"history"`
+	// Integrations are the integration instances and their limits.
+	Integrations Integrations `yaml:"integrations"`
+	Notify       `yaml:",inline"`
+}
+
+// Maintenance configures the maintenance windows.
+type Maintenance struct {
+	// PagingChannels are the channel ids a window holds and digests collect
+	// for. Only telegram and webhook channels can be listed; empty means
+	// every telegram and webhook channel.
+	PagingChannels []string `yaml:"paging_channels"`
+	// SwitchFor is how long a window opened by POST /api/maintenance/switch
+	// lasts after the last "on". Default 2h.
+	SwitchFor Duration `yaml:"switch_for"`
+}
+
+// Digest configures rule digests ("digest: daily HH:MM").
+type Digest struct {
+	// Timezone of the digest times and of the times in maintenance notices.
+	// Default: vault.timezone.
+	Timezone string `yaml:"timezone"`
+}
+
+// Auth configures who may use the UI and the API. Basic and OIDC can both be
+// on: the browser signs in through OIDC, scripts use basic auth. Mode "none"
+// switches auth off, which is allowed only on a loopback address.
+type Auth struct {
+	Mode          string   `yaml:"mode"`
+	SessionKeyEnv string   `yaml:"session_key_env"`
+	SessionKey    string   `yaml:"-"`
+	SessionTTL    Duration `yaml:"session_ttl"`
+	Basic         Basic    `yaml:"basic"`
+	OIDC          *OIDC    `yaml:"oidc"`
+}
+
+type Basic struct {
+	Users []BasicUser `yaml:"users"`
+}
+
+// BasicUser names the variable holding a bcrypt hash made by
+// "panopticon hash-password".
+type BasicUser struct {
+	Name            string `yaml:"name"`
+	PasswordHashEnv string `yaml:"password_hash_env"`
+	PasswordHash    string `yaml:"-"`
+}
+
+type OIDC struct {
+	Issuer          string   `yaml:"issuer"`
+	ClientID        string   `yaml:"client_id"`
+	ClientSecretEnv string   `yaml:"client_secret_env"`
+	ClientSecret    string   `yaml:"-"`
+	RedirectURL     string   `yaml:"redirect_url"`
+	Scopes          []string `yaml:"scopes"`
+	// AllowedGroups, when set, requires one of these in the groups claim.
+	AllowedGroups []string `yaml:"allowed_groups"`
+}
+
+// Loopback reports whether a listen address binds only to the local host.
+func Loopback(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+type MQTT struct {
+	// Broker is a URL such as tcp://198.51.100.65:1883. Empty switches MQTT off.
+	Broker       string       `yaml:"broker"`
+	Username     string       `yaml:"username"`
+	PasswordEnv  string       `yaml:"password_env"`
+	Password     string       `yaml:"-"`
+	ClientID     string       `yaml:"client_id"`
+	ServerStatus ServerStatus `yaml:"server_status"`
+}
+
+type ServerStatus struct {
+	BaseTopic       string `yaml:"base_topic"`
+	DiscoveryPrefix string `yaml:"discovery_prefix"`
+	// ShutdownGrace is how long an offline that follows an agent's
+	// shutdown event reads unknown instead of down. Default 10m; "0s"
+	// switches it off.
+	ShutdownGrace *Duration `yaml:"shutdown_grace"`
+}
+
+type Ingest struct {
+	Senders []Sender `yaml:"senders"`
+}
+
+// Sender is one client of POST /api/ingest with its own bearer token.
+type Sender struct {
+	Name     string `yaml:"name"`
+	TokenEnv string `yaml:"token_env"`
+	Token    string `yaml:"-"`
+}
+
+// Default returns the config used when no file is given.
+func Default() Config {
+	c := Config{Auth: Auth{Mode: "none"}}
+	c.applyDefaults()
+	_ = c.Notify.resolve(func(string) string { return "" }) // no channels: only defaults
+	_ = c.resolveParity()
+	_ = c.Triage.resolve("", func(string) string { return "" })
+	return c
+}
+
+func (c *Config) applyDefaults() {
+	if c.Listen == "" {
+		c.Listen = "127.0.0.1:8080"
+	}
+	if c.Database == "" {
+		c.Database = "panopticon.db"
+	}
+	if c.StaleAfter.Duration == 0 {
+		c.StaleAfter.Duration = 5 * time.Minute
+	}
+	if c.SettleWindow == nil {
+		c.SettleWindow = &Duration{180 * time.Second}
+	}
+	if c.BootGrace == nil {
+		c.BootGrace = &Duration{300 * time.Second}
+	}
+	if c.Maintenance.SwitchFor.Duration == 0 {
+		c.Maintenance.SwitchFor.Duration = 2 * time.Hour
+	}
+	c.Storage.applyDefaults()
+	c.Probes.applyDefaults()
+	c.History.applyDefaults()
+	if c.Auth.SessionTTL.Duration == 0 {
+		c.Auth.SessionTTL.Duration = 12 * time.Hour
+	}
+	if c.MQTT.ClientID == "" {
+		c.MQTT.ClientID = "panopticon"
+	}
+	if c.MQTT.ServerStatus.BaseTopic == "" {
+		c.MQTT.ServerStatus.BaseTopic = "server-status"
+	}
+	if c.MQTT.ServerStatus.DiscoveryPrefix == "" {
+		c.MQTT.ServerStatus.DiscoveryPrefix = "homeassistant"
+	}
+	if c.MQTT.ServerStatus.ShutdownGrace == nil {
+		c.MQTT.ServerStatus.ShutdownGrace = &Duration{10 * time.Minute}
+	}
+}
+
+// Load reads the file at path and resolves the secrets it names through getenv.
+// A named variable that is empty is an error: a sender without a token or a
+// broker user without a password would fail later and less clearly.
+func Load(path string, getenv func(string) string) (Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	var c Config
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	c.applyDefaults()
+	if c.SettleWindow.Duration < 0 {
+		return Config{}, fmt.Errorf("settle_window: must not be negative")
+	}
+	if c.MQTT.ServerStatus.ShutdownGrace.Duration < 0 {
+		return Config{}, fmt.Errorf("mqtt.server_status.shutdown_grace: must not be negative")
+	}
+	if c.BootGrace.Duration < 0 {
+		return Config{}, fmt.Errorf("boot_grace: must not be negative")
+	}
+	if c.Maintenance.SwitchFor.Duration < time.Minute {
+		return Config{}, fmt.Errorf("maintenance.switch_for: at least 1m")
+	}
+	if err := c.Storage.validate(); err != nil {
+		return Config{}, err
+	}
+	if c.MQTT.Username != "" {
+		if c.MQTT.PasswordEnv == "" {
+			return Config{}, fmt.Errorf("mqtt.username is set but mqtt.password_env is not")
+		}
+		c.MQTT.Password = getenv(c.MQTT.PasswordEnv)
+		if c.MQTT.Password == "" {
+			return Config{}, fmt.Errorf("mqtt password: environment variable %s is empty", c.MQTT.PasswordEnv)
+		}
+	}
+	seen := map[string]bool{}
+	for i := range c.Ingest.Senders {
+		s := &c.Ingest.Senders[i]
+		if s.Name == "" || s.TokenEnv == "" {
+			return Config{}, fmt.Errorf("ingest.senders[%d]: name and token_env are required", i)
+		}
+		if seen[s.Name] {
+			return Config{}, fmt.Errorf("ingest.senders: %q appears twice", s.Name)
+		}
+		seen[s.Name] = true
+		s.Token = getenv(s.TokenEnv)
+		if len(s.Token) < 16 {
+			return Config{}, fmt.Errorf("ingest sender %q: environment variable %s is empty or shorter than 16 characters", s.Name, s.TokenEnv)
+		}
+	}
+	if err := c.Auth.resolve(getenv); err != nil {
+		return Config{}, err
+	}
+	if err := c.Probes.validate(); err != nil {
+		return Config{}, err
+	}
+	if err := c.Integrations.validate(); err != nil {
+		return Config{}, err
+	}
+	if err := c.History.resolve(getenv); err != nil {
+		return Config{}, err
+	}
+	if err := c.Notify.resolve(getenv); err != nil {
+		return Config{}, err
+	}
+	if err := c.resolveParity(); err != nil {
+		return Config{}, err
+	}
+	if err := c.Triage.resolve(c.Vault.IssuesDir, getenv); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// resolveParity checks the paging channels and the digest time zone.
+func (c *Config) resolveParity() error {
+	if c.Digest.Timezone == "" {
+		c.Digest.Timezone = c.Vault.Timezone
+	}
+	if _, err := time.LoadLocation(c.Digest.Timezone); err != nil {
+		return fmt.Errorf("digest.timezone %q: %w", c.Digest.Timezone, err)
+	}
+	types := map[string]string{}
+	for _, ch := range c.Channels {
+		types[ch.ID] = ch.Type
+	}
+	seen := map[string]bool{}
+	for _, id := range c.Maintenance.PagingChannels {
+		t, ok := types[id]
+		if !ok {
+			return fmt.Errorf("maintenance.paging_channels: no channel %q", id)
+		}
+		if t != "telegram" && t != "webhook" {
+			return fmt.Errorf("maintenance.paging_channels: %q is a %s channel; only telegram and webhook channels page", id, t)
+		}
+		if seen[id] {
+			return fmt.Errorf("maintenance.paging_channels: %q appears twice", id)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func (a *Auth) resolve(getenv func(string) string) error {
+	switch a.Mode {
+	case "none":
+		return nil
+	case "":
+	default:
+		return fmt.Errorf("auth.mode: %q is not valid; leave it out, or set none", a.Mode)
+	}
+	if len(a.Basic.Users) == 0 && a.OIDC == nil {
+		return fmt.Errorf("auth: configure auth.basic or auth.oidc, or set auth.mode: none")
+	}
+	seen := map[string]bool{}
+	for i := range a.Basic.Users {
+		u := &a.Basic.Users[i]
+		if u.Name == "" || u.PasswordHashEnv == "" || strings.Contains(u.Name, ":") {
+			return fmt.Errorf("auth.basic.users[%d]: name (without colons) and password_hash_env are required", i)
+		}
+		if seen[u.Name] {
+			return fmt.Errorf("auth.basic.users: %q appears twice", u.Name)
+		}
+		seen[u.Name] = true
+		u.PasswordHash = getenv(u.PasswordHashEnv)
+		if !strings.HasPrefix(u.PasswordHash, "$2") {
+			return fmt.Errorf("auth user %q: environment variable %s must hold a bcrypt hash from panopticon hash-password", u.Name, u.PasswordHashEnv)
+		}
+	}
+	if o := a.OIDC; o != nil {
+		if o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" || o.ClientSecretEnv == "" {
+			return fmt.Errorf("auth.oidc: issuer, client_id, client_secret_env and redirect_url are required")
+		}
+		o.ClientSecret = getenv(o.ClientSecretEnv)
+		if o.ClientSecret == "" {
+			return fmt.Errorf("auth.oidc: environment variable %s is empty", o.ClientSecretEnv)
+		}
+		if a.SessionKeyEnv == "" {
+			return fmt.Errorf("auth.oidc needs auth.session_key_env")
+		}
+		a.SessionKey = getenv(a.SessionKeyEnv)
+		if len(a.SessionKey) < 32 {
+			return fmt.Errorf("auth: environment variable %s is empty or shorter than 32 characters", a.SessionKeyEnv)
+		}
+	}
+	return nil
+}

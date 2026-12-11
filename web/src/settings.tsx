@@ -1,0 +1,62 @@
+import type { ReactNode } from "react"
+import { AboutSection } from "@/about"
+import { ChannelsSection } from "@/channels"
+import { DashboardSection } from "@/dashboard-settings"
+import { StackLightSection } from "@/stacklight-settings"
+import { IntegrationsSection } from "@/integrations"
+import { McpSection } from "@/mcp-settings"
+import { McpActivitySection } from "@/mcp-activity"
+import { cn } from "@/lib/utils"
+
+// Settings sections, in menu order. A new section is one entry here: its
+// slug opens at #/settings/<slug>.
+type Section = { slug: string; label: string; render: (tick: number) => ReactNode }
+
+const SECTIONS: Section[] = [
+  { slug: "channels", label: "Channels", render: (tick) => <ChannelsSection tick={tick} /> },
+  { slug: "status-light", label: "Status light", render: (tick) => <StackLightSection tick={tick} /> },
+  { slug: "integrations", label: "Integrations", render: (tick) => <IntegrationsSection tick={tick} /> },
+  { slug: "dashboard", label: "Dashboard", render: (tick) => <DashboardSection tick={tick} /> },
+  { slug: "mcp", label: "MCP", render: (tick) => <McpSection tick={tick} /> },
+  { slug: "mcp-activity", label: "MCP activity", render: (tick) => <McpActivitySection tick={tick} /> },
+  { slug: "about", label: "About", render: (tick) => <AboutSection tick={tick} /> },
+]
+
+// sectionFromHash is the section of #/settings/<slug>/..., or the first one.
+export function sectionFromHash(hash: string): Section {
+  const slug = /^#\/settings\/([^/]+)/.exec(hash)?.[1]
+  return SECTIONS.find((s) => s.slug === slug) ?? SECTIONS[0]
+}
+
+export function SettingsScreen({ tick }: { tick: number }) {
+  const current = sectionFromHash(location.hash)
+  return (
+    <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
+      <h1 className="sr-only">Settings</h1>
+      <div className="grid gap-x-8 gap-y-4 lg:grid-cols-[11rem_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="min-w-0">
+          <ul className="flex flex-wrap gap-2 lg:flex-col lg:gap-0.5">
+            {SECTIONS.map((s) => {
+              const on = s.slug === current.slug
+              return (
+                <li key={s.slug}>
+                  <a
+                    href={`#/settings/${s.slug}`}
+                    aria-current={on ? "page" : undefined}
+                    className={cn(
+                      "block rounded-sm border px-3 py-1.5 text-sm",
+                      on ? "border-ink bg-surface font-bold text-ink" : "border-transparent font-semibold text-ink-2 hover:bg-sunk hover:text-ink",
+                    )}
+                  >
+                    {s.label}
+                  </a>
+                </li>
+              )
+            })}
+          </ul>
+        </nav>
+        <div className="min-w-0">{current.render(tick)}</div>
+      </div>
+    </main>
+  )
+}

@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "updated": "2026-11-20",
+  "about": "Sample dependency map of an invented home lab (Harbour Lane, one site, LAN 10.0.0.0/24). Hosts say how a probe reaches them, groups name a shared path, rules and workflows say which alerts depend on which host. The data is made up for tests and demos.",
+  "fields": {
+    "defaults": "down_after and back_after count consecutive probe results; announce_after_s is time in down before the down message; remind_s is the re-announce cadence; stale_after_s is the age after which a host's state is treated as unknown; flap_* govern the flapping state; tcp_* are the probe's check",
+    "hosts": "key is the lowercase host name. address is the probe target. path: lan, libvirt (a guest of the host named in parent), hop (probed through the device named in via). probe: tcp22 (default), local (the probing host itself), none (not probed; why says so). parent is the host a guest runs on, via the device the traffic passes through, group a shared path listed under groups. rows lists the table rows the host is named in",
+    "rules": "intake is the alert producer; source matches the alert source exactly when given (null means any source of that intake); host_regex has one capture group extracting a host name; hosts lists the hosts the rule depends on when the alert does not name one; mode: suppress (default), duplicate (an independent signal), digest (handled per line), follow (follows the decision for the alert it replies to), record (kept for the record, nothing is suppressed)",
+    "n8n_workflows": "Each entry names a scheduled job, the hosts it depends on and the service it talks to. Entries with a service become service nodes on the map",
+    "delivery_dependencies": "alerts that are lost, not duplicated, when a path is down. Never suppressible: listed so the gap is explicit"
+  },
+  "defaults": {
+    "probe_interval_s": 60,
+    "down_after": 2,
+    "back_after": 2,
+    "announce_after_s": 300,
+    "remind_s": 21600,
+    "stale_after_s": 180,
+    "flap_transitions_1h": 3,
+    "flap_stable_s": 900,
+    "hold_s": 180,
+    "tcp_port": 22,
+    "tcp_timeout_s": 5
+  },
+  "hosts": {
+    "gw": { "address": "10.0.0.1", "path": "lan", "group": "isp-fibre", "rows": [1, 9], "evidence": "proven", "ref": "gateway config export" },
+    "sw-core": { "address": "10.0.0.2", "path": "hop", "via": "gw", "rows": [1, 2], "evidence": "proven", "ref": "switch inventory" },
+    "sw-attic": { "address": "10.0.0.3", "path": "hop", "via": "sw-core", "rows": [2, 3], "evidence": "proven", "ref": "switch inventory" },
+    "ap-loft": { "address": "10.0.0.4", "path": "hop", "via": "sw-attic", "rows": [3], "evidence": "proven", "ref": "access point list" },
+    "ap-garden": { "address": "10.0.0.5", "path": "hop", "via": "sw-core", "rows": [3], "evidence": "proven", "ref": "access point list" },
+    "ups-rack": { "address": null, "path": "lan", "probe": "none", "why": "no address recorded; appears only as a Home Assistant battery sensor", "rows": [8], "evidence": "inferred", "ref": "sensor list" },
+    "orion": { "address": "10.0.0.10", "path": "lan", "rows": [4, 5, 8], "evidence": "proven", "ref": "inventory" },
+    "pike": { "address": "10.0.0.11", "path": "libvirt", "parent": "orion", "rows": [6], "evidence": "proven", "ref": "inventory" },
+    "marlin": { "address": "10.0.0.12", "path": "libvirt", "parent": "orion", "rows": [6], "evidence": "proven", "ref": "inventory" },
+    "nimbus": { "address": "10.0.0.20", "path": "lan", "probe": "local", "rows": [4, 5, 7, 10], "evidence": "proven", "ref": "inventory; the probe runs here, so nimbus down is covered by the UPS heartbeat" },
+    "kestrel": { "address": "10.0.0.30", "path": "lan", "rows": [4, 11], "evidence": "proven", "ref": "inventory" },
+    "wren": { "address": "10.0.0.40", "path": "lan", "rows": [7, 12], "evidence": "proven", "ref": "inventory" },
+    "finch": { "address": "10.0.0.41", "path": "hop", "via": "sw-attic", "rows": [13], "evidence": "proven", "ref": "inventory" },
+    "heron": { "address": "10.0.0.50", "path": "lan", "probe": "none", "why": "desktop, not always on", "rows": [14], "evidence": "proven", "ref": "inventory note" }
+  },
+  "groups": {
+    "isp-fibre": { "min_down": 1, "label": "Fibre uplink", "evidence": "inferred", "ref": "the gateway is the only device on that path" }
+  },
+  "rules": [
+    { "id": "ups-on-battery", "row": 8, "intake": "ups-poll", "source": null, "match": "on battery", "hosts": ["ups-rack"], "mode": "record", "evidence": "proven", "ref": "UPS poll", "note": "recorded, never suppressed: a power cut is the finding itself" },
+    { "id": "host-silent", "row": 1, "intake": "metrics-poll", "source": null, "match": "^(?![\\s\\S]*Recovered)", "host_regex": "HOST (\\S+) is not reporting metrics", "mode": "duplicate", "evidence": "proven", "ref": "metrics poll evaluate step", "note": "kept as an independent signal: suppressed as a duplicate when the probe agrees, sent when the probe calls the host up" },
+    { "id": "http-photos", "row": 5, "intake": "http-check", "source": "http-check", "match": "photos\\.example\\.net", "hosts": ["nimbus"], "mode": "digest", "evidence": "proven", "ref": "proxy routes" },
+    { "id": "backup-stale", "row": 11, "intake": "handler", "source": "backup-freshness.service", "hosts": ["kestrel"], "mode": "suppress", "evidence": "proven", "ref": "backup freshness check", "item_regex": "^(backup |Could not reach )" },
+    { "id": "dns-resolve", "row": 12, "intake": "handler", "source": "dns-check.service", "hosts": ["wren"], "mode": "suppress", "evidence": "inferred", "ref": "dns check script" },
+    { "id": "boot-grace-delivery", "row": 15, "intake": "handler", "source": null, "match": "deliver (results )?to the webhook", "mode": "grace", "hosts": ["nimbus"], "grace_s": 300, "line_regex": "(cannot|could not) deliver (results )?to the webhook \\(HTTP (000|502|503|504)\\b", "ignore_regex": "^(\\(delayed, originally|What failed:)", "evidence": "proven-by-event", "ref": "a probe alert sent 140 s after nimbus booted, before the webhook receiver started", "note": "boot grace: an alert whose only finding is a failed delivery within grace_s after boot is logged with decision grace and not sent" },
+    { "id": "triage-follow", "row": 16, "intake": "triage", "source": null, "mode": "follow", "evidence": "proven-by-event", "ref": "triage replies", "note": "one reply per sent alert: a suppressed alert gets no triage run" }
+  ],
+  "n8n_workflows": {
+    "wf-photo-upload": { "name": "Photo upload check", "depends_on": ["nimbus"], "service": "photos", "row": 5, "evidence": "proven-by-event", "ref": "error log 2026-11-03", "note": "a service failure (503), not unreachability" },
+    "wf-photo-thumbs": { "name": "Thumbnail rebuild", "depends_on": ["nimbus"], "service": "photos", "row": 5, "evidence": "inferred", "ref": "job list" },
+    "wf-scan-inbox": { "name": "Scan inbox sorter", "depends_on": ["nimbus"], "service": "documents", "row": 7, "evidence": "proven", "ref": "job list" },
+    "wf-blocklist": { "name": "Blocklist refresh", "depends_on": ["wren"], "service": "dns", "row": 12, "evidence": "inferred", "ref": "job list" },
+    "wf-sensor-bridge": { "name": "Sensor reading relay", "depends_on": ["wren"], "service": "mqtt", "row": 12, "evidence": "proven-by-event", "ref": "error log 2026-11-07: connect EHOSTUNREACH 10.0.0.40:1883", "note": "the MQTT broker runs on wren, so a wren outage failed once per reading" },
+    "wf-print-done": { "name": "Print finished notifier", "depends_on": ["finch"], "service": "printing", "row": 13, "evidence": "inferred", "ref": "job list" },
+    "wf-nightly-build": { "name": "Nightly build trigger", "depends_on": ["pike"], "service": "ci", "row": 6, "evidence": "proven", "ref": "job list" },
+    "wf-backup-verify": { "name": "Backup verification", "depends_on": ["kestrel"], "service": "restic", "row": 11, "evidence": "proven", "ref": "job list" }
+  },
+  "delivery_dependencies": [
+    { "row": 9, "what": "every alert that leaves the site", "lost_when": "the fibre uplink or the gateway is down", "hosts": ["gw"], "suppressible": false, "evidence": "proven", "ref": "accepted gap: nothing at home can report a home-wide outage" },
+    { "row": 10, "what": "every job-failure alert", "lost_when": "nimbus is down", "hosts": ["nimbus"], "suppressible": false, "evidence": "proven", "ref": "covered only by the UPS heartbeat after its timer" },
+    { "row": 17, "what": "alerts relayed through the attic switch", "lost_when": "sw-attic is down", "hosts": ["sw-attic", "ap-loft", "finch"], "suppressible": false, "evidence": "inferred", "ref": "cabling notes" }
+  ]
+}

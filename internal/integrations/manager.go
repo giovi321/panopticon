@@ -1,0 +1,384 @@
+package integrations
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"regexp"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/topo"
+)
+
+// Errors the API maps to status codes.
+var (
+	ErrNotFound    = errors.New("not found")
+	ErrConflict    = errors.New("conflict")
+	ErrRateLimited = errors.New("rate limited")
+)
+
+// Health states.
+const (
+	StatusOK       = "ok"
+	StatusDegraded = "degraded"
+	StatusError    = "error"
+	StatusDisabled = "disabled"
+	StatusStarting = "starting"
+)
+
+const (
+	backoffMin = 30 * time.Second
+	backoffMax = 10 * time.Minute
+	// pushGrace is how long a push connection may be down before the
+	// instance is in error.
+	pushGrace = 2 * time.Minute
+	// healthEvery is how often the supervisor samples a push instance and
+	// writes the health items of the attached node.
+	healthEvery = 15 * time.Second
+	// sweepEvery is how often gone objects are checked for forgetting.
+	sweepEvery = time.Hour
+	// maxErrors is how many errors an instance keeps in memory.
+	maxErrors = 50
+	// testEvery limits "Test connection" per session.
+	testEvery = 5 * time.Second
+	// okWriteEvery throttles writing the last success to the store.
+	okWriteEvery = time.Minute
+)
+
+// FileInstance is an instance declared under integrations.instances in the
+// config file. It is read-only in the UI.
+type FileInstance struct {
+	ID      string
+	Type    string
+	Name    string
+	Enabled bool
+	Config  Config
+}
+
+// Options configure a Manager.
+type Options struct {
+	Repo  Repo
+	State *state.State
+	Map   *topo.Map
+	// Forget forgets a node the way DELETE /api/nodes/{id} does (closes its
+	// issues, deletes it and its links).
+	Forget  func(id string) error
+	Clock   Clock
+	Log     *slog.Logger
+	Secrets *Secrets
+	Guard   *Guard
+	File    []FileInstance
+	// Jitter returns the random part added to a poll interval; up to a
+	// tenth of the interval when nil.
+	Jitter func(interval time.Duration) time.Duration
+}
+
+// Manager owns the instances: their records, their supervisors and their
+// bindings.
+type Manager struct {
+	repo    Repo
+	st      *state.State
+	mp      *topo.Map
+	forget  func(string) error
+	clock   Clock
+	log     *slog.Logger
+	secrets *Secrets
+	guard   *Guard
+	file    []FileInstance
+	jitter  func(time.Duration) time.Duration
+	mqtt    atomic.Pointer[busHolder]
+
+	mu       sync.Mutex
+	ctx      context.Context
+	inst     map[string]*runner
+	subs     map[chan struct{}]struct{}
+	lastTest map[string]time.Time
+	wg       sync.WaitGroup
+}
+
+// New builds a Manager; Start loads and runs the instances.
+func New(o Options) *Manager {
+	if o.Clock == nil {
+		o.Clock = RealClock{}
+	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if o.Secrets == nil {
+		o.Secrets = &Secrets{}
+	}
+	if o.Guard == nil {
+		allow, _ := ParsePrefixes(DefaultAllowNetworks)
+		o.Guard = &Guard{Allow: allow, Own: OwnAddresses()}
+	}
+	if o.Jitter == nil {
+		o.Jitter = func(iv time.Duration) time.Duration {
+			if iv < 10 {
+				return 0
+			}
+			return rand.N(iv / 10)
+		}
+	}
+	return &Manager{repo: o.Repo, st: o.State, mp: o.Map, forget: o.Forget, clock: o.Clock, log: o.Log,
+		secrets: o.Secrets, guard: o.Guard, file: o.File, jitter: o.Jitter,
+		inst: map[string]*runner{}, subs: map[chan struct{}]struct{}{}, lastTest: map[string]time.Time{}}
+}
+
+var instanceID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// Start applies the config file's instances, loads every instance, starts
+// the enabled ones and the forget sweep. It returns once they are started;
+// they stop when ctx ends (Wait waits for them).
+func (m *Manager) Start(ctx context.Context) error {
+	m.mu.Lock()
+	m.ctx = ctx
+	m.mu.Unlock()
+	if err := m.applyFile(); err != nil {
+		return err
+	}
+	recs, err := m.repo.Integrations()
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		if err := m.load(rec); err != nil {
+			return err
+		}
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.sweepLoop(ctx)
+	}()
+	return nil
+}
+
+// Wait blocks until every supervisor has stopped after ctx ended.
+func (m *Manager) Wait() {
+	m.wg.Wait()
+	m.mu.Lock()
+	list := make([]*runner, 0, len(m.inst))
+	for _, r := range m.inst {
+		list = append(list, r)
+	}
+	m.mu.Unlock()
+	for _, r := range list {
+		r.stop()
+	}
+}
+
+// applyFile writes the config file's instances to the store as
+// file-managed, and deletes file-managed instances the file no longer
+// declares (their nodes are kept as manual nodes).
+func (m *Manager) applyFile() error {
+	recs, err := m.repo.Integrations()
+	if err != nil {
+		return err
+	}
+	byID := map[string]Record{}
+	for _, r := range recs {
+		byID[r.ID] = r
+	}
+	now := m.clock.Now()
+	declared := map[string]bool{}
+	for i, f := range m.file {
+		where := fmt.Sprintf("integrations.instances[%d]", i)
+		if !instanceID.MatchString(f.ID) {
+			return fmt.Errorf("%s: id %q: lower case letters, digits, - and _, at most 32", where, f.ID)
+		}
+		if declared[f.ID] {
+			return fmt.Errorf("%s: id %q appears twice", where, f.ID)
+		}
+		declared[f.ID] = true
+		t, ok := Lookup(f.Type)
+		if !ok {
+			return fmt.Errorf("%s (%s): type %q is not built into this Panopticon", where, f.ID, f.Type)
+		}
+		cfg, err := m.checkConfig(t, f.Config)
+		if err != nil {
+			return fmt.Errorf("%s (%s): %w", where, f.ID, err)
+		}
+		name := f.Name
+		if name == "" {
+			name = t.Manifest().Name
+		}
+		rec := Record{ID: f.ID, Type: f.Type, Name: name, Enabled: f.Enabled, Config: cfg, ManagedBy: ManagedFile,
+			SchemaVersion: t.Manifest().SchemaVersion, CreatedAt: now, UpdatedAt: now, SecretHosts: bindAll(FullSchema(t), cfg)}
+		if old, ok := byID[f.ID]; ok {
+			rec.CreatedAt, rec.ScopedKeys = old.CreatedAt, old.ScopedKeys
+			if old.ManagedBy != ManagedFile {
+				m.log.Warn("integration from the config file replaces one made in the UI", "id", f.ID)
+			}
+		} else if rec.ScopedKeys, err = m.scopedKeys(f.Type, f.ID); err != nil {
+			return err
+		}
+		if err := m.repo.PutIntegration(rec); err != nil {
+			return err
+		}
+	}
+	for _, r := range recs {
+		if r.ManagedBy == ManagedFile && !declared[r.ID] {
+			m.log.Warn("integration no longer in the config file: deleted, its nodes kept as manual nodes", "id", r.ID)
+			m.keepNodes(r.ID, nil)
+			if err := m.repo.DeleteIntegration(r.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// scopedKeys says whether a new instance id of type typ writes scoped item
+// keys: yes when another stored instance of the type already writes the
+// plain "<prefix>/" keys (ItemKeyPrefix).
+func (m *Manager) scopedKeys(typ, id string) (bool, error) {
+	recs, err := m.repo.Integrations()
+	if err != nil {
+		return false, err
+	}
+	for _, r := range recs {
+		if r.Type == typ && r.ID != id && !r.ScopedKeys {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// bindAll binds every secret field of cfg to cfg's URL host.
+func bindAll(s Schema, cfg Config) map[string]string {
+	host := SecretHost(s, cfg)
+	out := map[string]string{}
+	for _, k := range SecretFields(s) {
+		if cfg.String(k) != "" {
+			out[k] = host
+		}
+	}
+	return out
+}
+
+// checkConfig normalizes cfg against the type's full schema and runs the
+// type's own checks.
+func (m *Manager) checkConfig(t Type, cfg Config) (Config, error) {
+	if cfg == nil {
+		cfg = Config{}
+	}
+	out, err := FullSchema(t).Normalize(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.Validate(out); err != nil {
+		if errors.Is(err, ErrInvalid) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return out, nil
+}
+
+// load registers a stored instance and starts it when enabled.
+func (m *Manager) load(rec Record) error {
+	t, known := Lookup(rec.Type)
+	if known && rec.SchemaVersion < t.Manifest().SchemaVersion {
+		if up, ok := t.(Upgrader); ok {
+			cfg, err := up.Upgrade(rec.SchemaVersion, rec.Config)
+			if err != nil {
+				m.log.Error("upgrade integration config", "id", rec.ID, "err", err)
+			} else {
+				rec.Config, rec.SchemaVersion = cfg, t.Manifest().SchemaVersion
+				if err := m.repo.PutIntegration(rec); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	list, err := m.repo.Bindings(rec.ID)
+	if err != nil {
+		return err
+	}
+	r := &runner{m: m, rec: rec, typ: t, known: known}
+	if known {
+		r.sink = newCoreSink(m, rec, t, list)
+	} else {
+		r.sink = &coreSink{m: m, id: rec.ID, bind: map[string]*Binding{}}
+		for i := range list {
+			b := list[i]
+			r.sink.bind[b.Ext] = &b
+		}
+	}
+	r.health = Health{LastOKAt: rec.LastOKAt, LastError: rec.LastError, LastErrorAt: rec.LastErrorAt}
+	m.mu.Lock()
+	m.inst[rec.ID] = r
+	ctx := m.ctx
+	m.mu.Unlock()
+	if ctx != nil {
+		r.start(ctx)
+	}
+	return nil
+}
+
+// Subscribe returns a channel signalled after an instance or its health
+// changed.
+func (m *Manager) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	m.mu.Lock()
+	m.subs[ch] = struct{}{}
+	m.mu.Unlock()
+	return ch, func() {
+		m.mu.Lock()
+		delete(m.subs, ch)
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) notify() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for ch := range m.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// env builds the Env of an instance: its resolved secrets and guarded
+// clients. keyPrefix is the instance's item key prefix (ItemKeyPrefix).
+func (m *Manager) env(id, keyPrefix string, s Schema, cfg Config, bound map[string]string) (Env, error) {
+	extra, err := ParsePrefixes(cfg.Strings(FieldAllowNetworks))
+	if err != nil {
+		return Env{}, err
+	}
+	sec, err := resolveSecrets(m.secrets, s, cfg, bound)
+	if err != nil {
+		return Env{}, err
+	}
+	dial := m.guard.DialFunc(extra)
+	return Env{
+		ID:        id,
+		KeyPrefix: keyPrefix,
+		Clock:     m.clock,
+		Log:       m.log.With("integration", id),
+		Secrets:   sec,
+		HTTP:      HTTPClient(dial, TLSOptions{}),
+		NewHTTP:   func(o TLSOptions) *http.Client { return HTTPClient(dial, o) },
+		Dial:      dial,
+		MQTT:      m.currentMQTT,
+	}, nil
+}
+
+// sortedKeys lists a config's keys.
+func sortedKeys(c Config) []string {
+	out := make([]string, 0, len(c))
+	for k := range c {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

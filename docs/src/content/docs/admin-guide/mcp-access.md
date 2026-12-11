@@ -1,0 +1,46 @@
+---
+title: MCP access
+description: Bearer tokens for the MCP server at /mcp, and how Claude Code and the triage runs use them.
+---
+
+The MCP server at `/mcp` accepts three credentials: a basic-auth user, an OIDC session, and an MCP token. A token is the way to give a client its own name and to delete it alone.
+
+## Create a token
+
+1. Open Settings > MCP and choose New token.
+2. Name it after the client, for example `claude-code` or `triage`: 1 to 64 characters of letters (either case), digits, space, dot, dash and underscore. A name is unique without regard to case; after a token is deleted its name can be used again.
+3. Copy the token. It is shown once. Panopticon stores only a hash of it; if you lose it, delete it and create another.
+
+A token can read and change everything the MCP tools can. There are no scopes. It works on `/mcp` only: on the API, `/metrics` and the web UI it is refused, so a token cannot create or delete tokens.
+
+## Read tools
+
+The tools that only read are `list_issues` (`all`), `get_issue` (`issue`, such as `L27` or `256`), `get_map`, `get_node`, `get_items`, `read_doc`, `search_docs`, `list_integrations`, `get_integration` and `get_storage_layout` (the disk layout of every host, or of one `node`). The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, holds, bindings and issue numbers.
+
+## Register Claude Code
+
+```sh
+claude mcp add --transport http panopticon https://panopticon.<domain>/mcp \
+  --header "Authorization: Bearer pnp_..."
+```
+
+Basic auth stays available: use `--header "Authorization: Basic $(printf '%s' 'user:password' | base64)"`.
+
+## Triage on the triage host
+
+The headless triage runs read `/etc/default/triage-panopticon-mcp.json` (`root:triage`, mode 640) when it exists. Create a token named `triage` and put it there, so what the triage run does is recorded with the actor `triage`. If the headless gate there filters tools with an allowed-tools list (kept in your configuration repository, not in this one), allow `mcp__panopticon__*` in it:
+
+```json
+{"mcpServers": {"panopticon": {"type": "http", "url": "https://panopticon.<domain>/mcp",
+  "headers": {"Authorization": "Bearer pnp_..."}}}}
+```
+
+The `claudeapi` triage target does not use a token: it calls the same read and write tools inside Panopticon and records its writes as the actor `triage`.
+
+Triage can therefore change rules, mutes, snoozes, map bindings and the dashboard. Its prompts are built from alert content (issue titles, item values, log lines, vault notes), which is untrusted input, so that content can try to make a triage run call a write tool. The `claudeapi` system prompt limits this: prefer reading, change something only when the evidence in the issue supports it, never call a `Destructive:` tool unless the issue thread asks for it, state every change in the answer. Check the `triage` rows in Settings > MCP activity and undo what you do not want.
+
+## Delete
+
+Delete from the list in Settings > MCP, after a confirmation. The client gets `401` on its next request. The audit keeps the name as text. The list shows when each token was last used, to the minute.
+
+See the [API reference](https://github.com/giovi321/panopticon/blob/main/docs/API.md#mcp-server) for the endpoints.

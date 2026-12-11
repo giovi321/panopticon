@@ -1,0 +1,107 @@
+# Pull requests and pushes: vet, test and build the image (job "build").
+# Pushes to main and v* tags: build the image again and push it to
+# ghcr.io/giovi321/panopticon (job "publish") with the tags sha-<short> and
+# main, or sha-<short> and the release tag. Pull requests never push.
+# Everything runs on GitHub-hosted runners.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/giovi321/panopticon
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Vet and test
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
+            -e HOME=/tmp -e GOCACHE=/tmp/cache -e GOMODCACHE=/tmp/mod -e GOFLAGS=-buildvcs=false \
+            golang:1 sh -c 'mkdir -p internal/webui/dist && go vet ./... && go test -count=1 ./...'
+
+      - name: Build image
+        run: |
+          short="${GITHUB_SHA::7}"
+          # VERSION is the release tag (v0.1.0) on a tagged commit, the tag plus
+          # the commits since it (v0.1.0-3-g1a2b3c4) after it, sha-<short> before
+          # the first tag.
+          version=$(git describe --tags --match 'v[0-9]*' 2>/dev/null || echo "sha-$short")
+          docker build --pull --build-arg VERSION="$version" \
+            --build-arg COMMIT="$GITHUB_SHA" \
+            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            -t "$IMAGE:sha-$short" .
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Build image
+        run: |
+          short="${GITHUB_SHA::7}"
+          echo "TAG=sha-$short" >> "$GITHUB_ENV"
+          version=$(git describe --tags --match 'v[0-9]*' 2>/dev/null || echo "sha-$short")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker build --pull --build-arg VERSION="$version" \
+            --build-arg COMMIT="$GITHUB_SHA" \
+            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            -t "$IMAGE:sha-$short" .
+
+      - name: Push to ghcr.io
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push -q "$IMAGE:$TAG"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            docker tag "$IMAGE:$TAG" "$IMAGE:main"
+            docker push -q "$IMAGE:main"
+          else
+            docker tag "$IMAGE:$TAG" "$IMAGE:$GITHUB_REF_NAME"
+            docker push -q "$IMAGE:$GITHUB_REF_NAME"
+          fi
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")
+          echo "digest: $digest"
+          {
+            echo "### Image"
+            echo
+            echo "\`$IMAGE:$TAG\` (version $VERSION)"
+            echo
+            echo "Pin it with \`image: $digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io >/dev/null 2>&1 || true

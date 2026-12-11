@@ -1,0 +1,35 @@
+---
+title: First sign-in
+description: What you see the first time, the default rules, and the first things to set up.
+---
+
+## Signing in
+
+With basic auth only, the browser shows its own sign-in prompt. With OIDC configured, the browser is sent to the identity provider and comes back with a session cookie; basic auth then keeps working for scripts. See [Authentication](../../admin-guide/authentication/).
+
+`GET /api/me` returns who you are signed in as and by which method (`basic`, `oidc` or `none`).
+
+## What is there on day one
+
+- **Status** lists the hosts that report and the open issues. Without MQTT or webhook senders it is empty
+- **Rules** holds five rules seeded into the empty database on first start
+- **Map** shows the nodes that sources have reported. Links are added by you or by an import
+
+The seeded rules:
+
+| Rule | Watches | Raise | Clear | Severity |
+|---|---|---|---|---|
+| Disk usage | `fs_usage/*` | `> 90` for 5 min, worse at `> 95` | `< 85` for 5 min | warning |
+| Memory usage | `memory_used` | `> 90` for 10 min | `< 80` for 10 min | warning |
+| Failed systemd units | `systemd_failed_units` | `> 0` for 2 min | `== 0` for 2 min | warning |
+| RAID failed devices | `*/raid_failed_devices` | `> 0` for 1 min | `== 0` for 5 min | critical |
+| Machine unreachable | nodes of kind `host` or `vm` | down or stale for 2 min | up for 1 min | critical |
+
+The item keys match what server-status-go publishes. Edit, switch off or delete them on the Rules screen; they are seeded only once, so a deleted rule stays deleted.
+
+## First things to set up
+
+1. **Dependencies.** Open the Map and drag a link from each VM to the host it runs on. Without links, a host outage opens one issue per VM. See [Map and dependencies](../../user-guide/map/)
+2. **Probes.** With `probes.from_map: true`, every map node with an address gets a TCP check on port 22. Add HTTP and certificate checks for your services. See [Probes](../../admin-guide/probes/)
+3. **A channel.** Until a channel is configured, issues stay in Panopticon. MQTT is the simplest first channel; add Telegram for paging. See [Channels](../../admin-guide/channels/)
+4. **A health check from outside.** Point an external watcher at `GET /api/health` so you learn when Panopticon itself is down. See [Ingest and health](../../api-reference/ingest-health/)

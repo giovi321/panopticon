@@ -1,0 +1,285 @@
+{
+  "v": 1,
+  "at": "2026-12-10T08:00:00Z",
+  "complete": true,
+  "devices": [
+    {
+      "id": "sda",
+      "type": "disk",
+      "size": 2000398934016,
+      "model": "EXAMPLE HDD 2TB",
+      "serial": "SER0001",
+      "rota": true,
+      "tran": "sata",
+      "component": "disk-ser0001"
+    },
+    {
+      "id": "sda1",
+      "type": "part",
+      "parents": [
+        "sda"
+      ],
+      "size": 2000397885440,
+      "fstype": "linux_raid_member",
+      "uuid": "11111111-0000-0000-0000-000000000001"
+    },
+    {
+      "id": "md0",
+      "type": "raid1",
+      "parents": [
+        "sda1",
+        "sdb1"
+      ],
+      "size": 2000397885440,
+      "fstype": "ext4",
+      "uuid": "aaaaaaaa-0000-0000-0000-000000000001",
+      "md": {
+        "level": "raid1",
+        "state": "active",
+        "degraded": false,
+        "members": [
+          {
+            "id": "sda1",
+            "slot": 0,
+            "role": "active"
+          },
+          {
+            "id": "sdb1",
+            "slot": 1,
+            "role": "active"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdb",
+      "type": "disk",
+      "size": 2000398934016,
+      "model": "EXAMPLE HDD 2TB",
+      "serial": "SER0002",
+      "rota": true,
+      "tran": "sata",
+      "component": "disk-ser0002"
+    },
+    {
+      "id": "sdb1",
+      "type": "part",
+      "parents": [
+        "sdb"
+      ],
+      "size": 2000397885440,
+      "fstype": "linux_raid_member",
+      "uuid": "11111111-0000-0000-0000-000000000001"
+    },
+    {
+      "id": "sdc",
+      "type": "disk",
+      "size": 2000398934016,
+      "model": "EXAMPLE HDD 2TB",
+      "serial": "SER0003",
+      "rota": true,
+      "tran": "sata",
+      "component": "disk-ser0003"
+    },
+    {
+      "id": "sdc1",
+      "type": "part",
+      "parents": [
+        "sdc"
+      ],
+      "size": 2000397885440,
+      "fstype": "zfs_member"
+    },
+    {
+      "id": "sdd",
+      "type": "disk",
+      "size": 2000398934016,
+      "model": "EXAMPLE HDD 2TB",
+      "serial": "SER0004",
+      "rota": true,
+      "tran": "sata",
+      "component": "disk-ser0004"
+    },
+    {
+      "id": "sdd1",
+      "type": "part",
+      "parents": [
+        "sdd"
+      ],
+      "size": 2000397885440,
+      "fstype": "zfs_member"
+    },
+    {
+      "id": "sde",
+      "type": "disk",
+      "size": 2000398934016,
+      "model": "EXAMPLE HDD 2TB",
+      "serial": "SER0005",
+      "rota": true,
+      "tran": "sata",
+      "component": "disk-ser0005"
+    },
+    {
+      "id": "nvme0n1",
+      "type": "disk",
+      "size": 1000204886016,
+      "model": "EXAMPLE NVME 1TB",
+      "serial": "SER0006",
+      "rota": false,
+      "tran": "nvme",
+      "component": "disk-ser0006"
+    },
+    {
+      "id": "nvme0n1p3",
+      "type": "part",
+      "parents": [
+        "nvme0n1"
+      ],
+      "size": 998204886016,
+      "fstype": "zfs_member"
+    },
+    {
+      "id": "nvme1n1",
+      "type": "disk",
+      "size": 1000204886016,
+      "model": "EXAMPLE NVME 1TB",
+      "serial": "SER0007",
+      "rota": false,
+      "tran": "nvme",
+      "component": "disk-ser0007"
+    },
+    {
+      "id": "nvme1n1p3",
+      "type": "part",
+      "parents": [
+        "nvme1n1"
+      ],
+      "size": 998204886016,
+      "fstype": "zfs_member"
+    },
+    {
+      "id": "zfs:tank",
+      "type": "zpool",
+      "size": 2000397885440,
+      "parents": [
+        "zfs:tank/mirror-0"
+      ],
+      "zfs": {
+        "state": "DEGRADED"
+      }
+    },
+    {
+      "id": "zfs:tank/mirror-0",
+      "type": "vdev",
+      "vdev": "mirror",
+      "parents": [
+        "sdc1",
+        "sdd1"
+      ],
+      "zfs": {
+        "state": "DEGRADED"
+      }
+    },
+    {
+      "id": "zfs:tank/media",
+      "type": "dataset",
+      "parents": [
+        "zfs:tank"
+      ],
+      "mountpoint": "/tank/media"
+    },
+    {
+      "id": "zfs:rpool",
+      "type": "zpool",
+      "size": 998204886016,
+      "parents": [
+        "zfs:rpool/mirror-0"
+      ],
+      "zfs": {
+        "state": "ONLINE"
+      }
+    },
+    {
+      "id": "zfs:rpool/mirror-0",
+      "type": "vdev",
+      "vdev": "mirror",
+      "parents": [
+        "nvme0n1p3",
+        "nvme1n1p3"
+      ],
+      "zfs": {
+        "state": "ONLINE"
+      }
+    },
+    {
+      "id": "zfs:rpool/data/vm-101-disk-0",
+      "type": "zvol",
+      "kname": "zd0",
+      "size": 34359738368,
+      "parents": [
+        "zfs:rpool"
+      ]
+    },
+    {
+      "id": "zfs:rpool/data/vm-102-disk-0",
+      "type": "zvol",
+      "kname": "zd16",
+      "size": 68719476736,
+      "parents": [
+        "zfs:rpool"
+      ]
+    }
+  ],
+  "zfs_devices": [
+    {
+      "vdev": "zfs:tank/mirror-0",
+      "id": "sdc1",
+      "path": "/dev/disk/by-id/ata-EXAMPLE_SER0003-part1",
+      "state": "ONLINE",
+      "read": 0,
+      "write": 0,
+      "cksum": 0
+    },
+    {
+      "vdev": "zfs:tank/mirror-0",
+      "id": "sdd1",
+      "path": "/dev/disk/by-id/ata-EXAMPLE_SER0004-part1",
+      "state": "FAULTED",
+      "read": 0,
+      "write": 0,
+      "cksum": 12
+    },
+    {
+      "vdev": "zfs:rpool/mirror-0",
+      "id": "nvme0n1p3",
+      "path": "/dev/disk/by-id/nvme-EXAMPLE_SER0006-part3",
+      "state": "ONLINE",
+      "read": 0,
+      "write": 0,
+      "cksum": 0
+    },
+    {
+      "vdev": "zfs:rpool/mirror-0",
+      "id": "nvme1n1p3",
+      "path": "/dev/disk/by-id/nvme-EXAMPLE_SER0007-part3",
+      "state": "ONLINE",
+      "read": 0,
+      "write": 0,
+      "cksum": 0
+    }
+  ],
+  "mounts": [
+    {
+      "target": "/",
+      "device": "md0",
+      "fstype": "ext4",
+      "ro": false
+    },
+    {
+      "target": "/tank/media",
+      "device": "zfs:tank/media",
+      "fstype": "zfs",
+      "ro": false
+    }
+  ]
+}

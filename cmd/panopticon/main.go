@@ -1,0 +1,537 @@
+// Command panopticon runs the Panopticon server: ingest, state, API and the
+// embedded web UI.
+//
+//	panopticon -config panopticon.yaml
+//	panopticon -config panopticon.yaml -import-map outage-dependencies.json
+//	panopticon hash-password      reads a password on stdin, prints a bcrypt hash
+//	panopticon health [url]       exits 0 when /api/health answers 200 (container healthcheck)
+//	panopticon record -config panopticon.yaml -out week.jsonl [-until 2026-12-14T17:30:00Z]
+//	panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-json out.json]
+//	panopticon compare -replay out.json -alerts n8n.csv [-tolerance 10m]
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/giovi321/panopticon/internal/api"
+	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/demo"
+	"github.com/giovi321/panopticon/internal/disklayout"
+	"github.com/giovi321/panopticon/internal/disks"
+	"github.com/giovi321/panopticon/internal/docker"
+	"github.com/giovi321/panopticon/internal/engine"
+	"github.com/giovi321/panopticon/internal/history"
+	"github.com/giovi321/panopticon/internal/ingest"
+	"github.com/giovi321/panopticon/internal/integrations"
+	"github.com/giovi321/panopticon/internal/integrations/homeassistant"
+	"github.com/giovi321/panopticon/internal/maint"
+	"github.com/giovi321/panopticon/internal/mcptoken"
+	"github.com/giovi321/panopticon/internal/probe"
+	"github.com/giovi321/panopticon/internal/ruletest"
+	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/storage"
+	"github.com/giovi321/panopticon/internal/store"
+	"github.com/giovi321/panopticon/internal/topo"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "hash-password" {
+		if err := hashPassword(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 {
+		var err error
+		ran := true
+		switch os.Args[1] {
+		case "record":
+			err = record(os.Args[2:], slog.New(slog.NewTextHandler(os.Stderr, nil)))
+		case "replay":
+			err = runReplay(os.Args[2:], os.Stdout)
+		case "compare":
+			err = compare(os.Args[2:], os.Stdout)
+		case "vault-plan":
+			err = vaultPlan(os.Args[2:], os.Stdout)
+		default:
+			ran = false
+		}
+		if ran {
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
+	if len(os.Args) > 1 && os.Args[1] == "health" {
+		u := "http://127.0.0.1:8080/api/health"
+		if len(os.Args) > 2 {
+			u = os.Args[2]
+		}
+		c := &http.Client{Timeout: 4 * time.Second}
+		resp, err := c.Get(u)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			fmt.Fprintln(os.Stderr, "health answered", resp.Status)
+			os.Exit(1)
+		}
+		return
+	}
+	cfgPath := flag.String("config", "", "config file (YAML); without it the defaults apply: loopback only, no auth, MQTT off")
+	addr := flag.String("addr", "", "listen address, overrides the config")
+	demoMode := flag.Bool("demo", false, "serve fixed sample hosts and issues")
+	importMap := flag.String("import-map", "", "import this outage-dependencies.json into the map at start, then serve; safe to repeat, an import never applies the same entry twice")
+	flag.Parse()
+
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := run(*cfgPath, *addr, *demoMode, *importMap, log); err != nil {
+		log.Error("stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+// databaseSize is the size of the database file and of its write-ahead
+// log (0 when there is none).
+func databaseSize(path string) (db, wal int64, err error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	if wi, err := os.Stat(path + "-wal"); err == nil {
+		wal = wi.Size()
+	}
+	return fi.Size(), wal, nil
+}
+
+// snapshotDir is storage.snapshot.dir, or "snapshots" next to the database.
+func snapshotDir(cfg config.Config) string {
+	if cfg.Storage.Snapshot.Dir != "" {
+		return cfg.Storage.Snapshot.Dir
+	}
+	return filepath.Join(filepath.Dir(cfg.Database), "snapshots")
+}
+
+func hashPassword() error {
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return fmt.Errorf("read password from stdin: %w", err)
+	}
+	pw := strings.TrimRight(line, "\r\n")
+	if len(pw) < 12 {
+		return fmt.Errorf("password shorter than 12 characters")
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(h))
+	return nil
+}
+
+func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger) error {
+	cfg := config.Default()
+	if cfgPath != "" {
+		var err error
+		if cfg, err = config.Load(cfgPath, os.Getenv); err != nil {
+			return err
+		}
+	}
+	if addr != "" {
+		cfg.Listen = addr
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	authn, err := auth.New(ctx, cfg.Auth, log)
+	if err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
+	if demoMode {
+		authn.AnonymousName = "alex"
+	}
+	if !authn.Enabled() {
+		if !config.Loopback(cfg.Listen) {
+			return fmt.Errorf("auth is off and %s is not a loopback address; set auth.mode", cfg.Listen)
+		}
+		log.Warn("auth off: loopback only")
+	}
+
+	db, err := store.Open(cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	now := func() time.Time { return time.Now().UTC() }
+	st := state.New(now, cfg.StaleAfter.Duration)
+	st.SetShutdownGrace(cfg.MQTT.ServerStatus.ShutdownGrace.Duration)
+	nodes, items, err := db.Load()
+	if err != nil {
+		return err
+	}
+	st.Load(nodes, items)
+	log.Info("state loaded", "nodes", len(nodes), "items", len(items))
+
+	// Own rolling history: written from the flush below, off the ingest path.
+	var rec *history.Recorder
+	if cfg.History.Retention.Duration > 0 {
+		rec = history.NewRecorder(db, history.RecorderOptions{Retention: cfg.History.Retention.Duration,
+			SampleEvery: cfg.History.SampleEvery.Duration, Now: now, Log: log})
+		go rec.Run(ctx)
+	}
+	if demoMode && rec != nil {
+		if err := demo.SeedHistory(st, db, now()); err != nil {
+			return fmt.Errorf("demo history: %w", err)
+		}
+	}
+	flush := func() {
+		n, i := st.TakeDirty()
+		if err := db.Save(n, i); err != nil {
+			log.Error("save state", "err", err)
+		}
+		if err := db.DeleteItems(st.TakeGone()); err != nil {
+			log.Error("delete items", "err", err)
+		}
+		if rec != nil {
+			if err := rec.Record(i); err != nil {
+				log.Error("save history", "err", err)
+			}
+		}
+	}
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				flush()
+			}
+		}
+	}()
+
+	mp, err := topo.New(db, st, now)
+	if err != nil {
+		return fmt.Errorf("map: %w", err)
+	}
+	if importMap != "" {
+		body, err := os.ReadFile(importMap)
+		if err != nil {
+			return fmt.Errorf("import-map: %w", err)
+		}
+		res, err := mp.Import(body)
+		if err != nil {
+			return fmt.Errorf("import-map %s: %w", importMap, err)
+		}
+		log.Info("map imported", "file", importMap, "nodesCreated", len(res.NodesCreated), "nodesUpdated", len(res.NodesUpdated),
+			"linksCreated", len(res.LinksCreated), "alreadyImported", res.AlreadyImported, "skipped", len(res.Skipped))
+		for _, s := range res.Skipped {
+			log.Warn("map import skipped", "entry", s)
+		}
+	}
+
+	if demoMode && importMap == "" {
+		// The sample estate's map, so the service nodes, the uplink and the
+		// links of the sample issues exist without a file. Safe to repeat.
+		if _, err := mp.Import(demo.MapJSON); err != nil {
+			return fmt.Errorf("demo map: %w", err)
+		}
+	}
+
+	if demoMode {
+		// Sample issues for every stack light state, replaced at each start.
+		if err := db.SeedRules(engine.DefaultRules()); err != nil {
+			return fmt.Errorf("seed rules: %w", err)
+		}
+		if err := demo.SeedIssues(db, now()); err != nil {
+			return fmt.Errorf("demo issues: %w", err)
+		}
+		if err := demo.SeedHolds(db, now()); err != nil {
+			return fmt.Errorf("demo holds: %w", err)
+		}
+		if err := demo.SeedOverrides(db, now()); err != nil {
+			return fmt.Errorf("demo overrides: %w", err)
+		}
+	}
+	if demoMode {
+		if err := demo.SeedMCP(db, now()); err != nil {
+			return fmt.Errorf("demo mcp activity: %w", err)
+		}
+		if err := demo.SeedPages(db, now()); err != nil {
+			return fmt.Errorf("demo pages: %w", err)
+		}
+	}
+	eng := engine.New(db, st, now, cfg.StaleAfter.Duration, log)
+	eng.SetDeps(mp, cfg.SettleWindow.Duration)
+	eng.SetOverrideRepo(db)
+	eng.SetBootGrace(cfg.BootGrace.Duration)
+	if err := eng.Load(); err != nil {
+		return fmt.Errorf("engine: %w", err)
+	}
+	// The derived disk health score item of every disk the agents report.
+	go (&disks.Service{State: st}).Run(ctx)
+
+	// The disk and pool layout of every host, restored before ingest starts.
+	dl := &disklayout.Tracker{Repo: db, State: st, Now: now, Log: log, Acked: eng.AcknowledgedAt}
+	if err := dl.Load(); err != nil {
+		return fmt.Errorf("disk layouts: %w", err)
+	}
+	go dl.Run(ctx, time.Minute)
+
+	// Containers and compose stacks from the hosts' container lists.
+	dk := &docker.Tracker{State: st, Map: mp, Now: now, Log: log,
+		Forget: func(id string) error {
+			if err := eng.ForgetNode(id, db.DeleteNode); err != nil {
+				return err
+			}
+			mp.NodeForgotten(id)
+			dl.Forget(id)
+			return db.ForgetImportKeys("docker:" + id + ":")
+		}}
+	go dk.Run(ctx.Done(), 10*time.Minute)
+	if demoMode {
+		go demo.RunContainers(ctx, st, dk, now)
+		if rec != nil {
+			// RunMetrics refreshes the items SeedHistory loaded; without
+			// history there are none, and it would create them unnamed.
+			go demo.RunMetrics(ctx, st, now)
+		}
+		go demo.RunDisks(ctx, st, now)
+		go demo.RunLayouts(ctx, st, dl, now)
+	}
+
+	if cfg.Probes.Enabled() && !demoMode {
+		go probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log}).Run(ctx)
+	}
+
+	ver, rev, built := buildInfo()
+	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
+		Demo: demoMode, Auth: authn, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, Dashboards: db, Prefs: db,
+		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl}
+	srv.NoteLinkTemplate = cfg.Vault.NoteLink
+	if demoMode {
+		if srv.NoteLinkTemplate == "" {
+			srv.NoteLinkTemplate = "https://notes.example.invalid/Issues/{file}"
+		}
+		srv.NoteFields = demo.NoteFields
+	}
+
+	srv.MCPTokens = &mcptoken.Service{Store: db, Now: now}
+	if demoMode {
+		// Sample tokens for the Settings screen; the plain values are dropped.
+		for _, n := range []string{"ops-laptop", "triage"} {
+			_, _, _ = srv.MCPTokens.Create(n, "demo")
+		}
+	}
+
+	im, err := startIntegrations(ctx, cfg, db, st, mp, eng, dl, demoMode, log)
+	if err != nil {
+		return fmt.Errorf("integrations: %w", err)
+	}
+	srv.Integrations = im
+
+	bsvc, err := startBindings(db, st, im, demoMode, now, log)
+	if err != nil {
+		return fmt.Errorf("bindings: %w", err)
+	}
+	srv.Bindings = bsvc
+
+	disc := &history.Discovery{}
+	fetch, err := historySources(cfg.History, rec != nil, db, now, disc, im)
+	if err != nil {
+		return err
+	}
+	if len(fetch.Sources) > 0 {
+		srv.History = fetch
+		srv.RuleTest = &ruletest.Tester{State: st, Fetch: fetch, StaleAfter: cfg.StaleAfter.Duration, Now: now}
+	}
+	log.Info("rule test history", "sources", fetch.Configured(), "retention", cfg.History.Retention.Duration.String())
+
+	var mq *ingest.MQTT
+	if cfg.MQTT.Broker != "" {
+		ss := &ingest.ServerStatus{
+			Base:      cfg.MQTT.ServerStatus.BaseTopic,
+			Discovery: cfg.MQTT.ServerStatus.DiscoveryPrefix,
+			State:     st,
+			Now:       now,
+			Map:       mp,
+			Log:       log,
+			Docker:    dk,
+			Storage:   dl,
+		}
+		ss.Discovered = disc.Discovered
+		m := ingest.StartMQTT(ctx, ingest.MQTTOptions{
+			Broker:   cfg.MQTT.Broker,
+			Username: cfg.MQTT.Username,
+			Password: cfg.MQTT.Password,
+			ClientID: cfg.MQTT.ClientID,
+			Topics:   ss.Topics(),
+		}, ss.Handle, log)
+		srv.MQTT = m.Connected
+		srv.Refresh = func(node string) (string, error) {
+			topic := ss.CommandTopic(node, "refresh")
+			return topic, m.Publish(topic, []byte("1"), false)
+		}
+		mq = m
+		im.SetMQTT(m)
+	} else {
+		log.Warn("mqtt off: no broker in the config")
+	}
+
+	if len(cfg.Ingest.Senders) > 0 {
+		tokens := map[string]string{}
+		for _, s := range cfg.Ingest.Senders {
+			tokens[s.Token] = s.Name
+		}
+		wh := &ingest.Webhook{Tokens: tokens, State: st, Now: now}
+		srv.Ingest = wh
+		srv.SwitchSender = wh.Sender
+	}
+
+	zone, err := time.LoadLocation(cfg.Digest.Timezone)
+	if err != nil {
+		return fmt.Errorf("digest.timezone: %w", err)
+	}
+	// -demo keeps its windows in memory, seeded with sample ones.
+	var windows maint.Repo = db
+	if demoMode {
+		windows = demo.NewMaintRepo(now())
+	}
+	mm := maint.New(windows, st, now, nil, zone, cfg.Maintenance.SwitchFor.Duration, log)
+	if err := mm.Load(); err != nil {
+		return fmt.Errorf("maintenance: %w", err)
+	}
+	srv.Maint = mm
+	if err := startChannels(ctx, cfg, db, eng, mq, mm, now, log, srv); err != nil {
+		return err
+	}
+	// Started only now, so the first evaluation already has the hold notifier.
+	go eng.Run(ctx)
+	if err := startStackLight(ctx, cfg, db, eng, mq, mm, st, demoMode, now, log, srv); err != nil {
+		return err
+	}
+	if err := startTriage(ctx, cfg, db, eng, mp, mq, now, log, srv); err != nil {
+		return err
+	}
+	go mm.Run(ctx)
+
+	keeper, err := storage.New(db, storage.Options{
+		Dir:          snapshotDir(cfg),
+		Keep:         *cfg.Storage.Snapshot.Keep,
+		At:           cfg.Storage.Snapshot.At,
+		Zone:         zone,
+		ResolvedDays: *cfg.Storage.Retention.ResolvedDays,
+		Log:          log,
+	})
+	if err != nil {
+		return fmt.Errorf("storage: %w", err)
+	}
+	go keeper.Run(ctx)
+	if *cfg.Storage.Snapshot.Keep > 0 {
+		// With snapshots off the hook stays nil and the snapshot fields are left out.
+		srv.LastSnapshot = keeper.Last
+		srv.NextSnapshot = keeper.Next
+	}
+
+	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.Listen, "version", ver, "commit", rev, "demo", demoMode, "auth", authn.Describe())
+		errc <- hs.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := hs.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Warn("shutdown", "err", err)
+	}
+	im.Wait()
+	flush()
+	log.Info("stopped cleanly")
+	return nil
+}
+
+// historySources builds the history sources of the rule tests in the
+// configured order, skipping those that are not configured. The Home
+// Assistant source is a group: the running home_assistant integration
+// instances first (by id), then history.home_assistant when its url is
+// set; per item the first that covers it wins. disc is the MQTT discovery
+// index the ingest fills, which both map agent items with.
+func historySources(c config.History, own bool, db *store.Store, now func() time.Time, disc *history.Discovery,
+	im *integrations.Manager) (*history.Fetcher, error) {
+	f := &history.Fetcher{}
+	for _, name := range c.Sources {
+		switch name {
+		case history.SourceHA:
+			var legacy *history.HA
+			if h := c.HomeAssistant; h.URL != "" {
+				var err error
+				legacy, err = history.NewHA(history.HAConfig{URL: h.URL, Token: h.Token, Timeout: h.Timeout.Duration,
+					RegistryRefresh: h.RegistryRefresh.Duration, Discovery: disc}, now)
+				if err != nil {
+					return nil, err
+				}
+			}
+			f.Sources = append(f.Sources, &history.Group{SourceName: history.SourceHA, Parts: func() []history.Source {
+				var parts []history.Source
+				if im != nil {
+					for _, h := range im.Histories(homeassistant.ID) {
+						parts = append(parts, intHistory{h: h, disc: disc})
+					}
+				}
+				if legacy != nil {
+					parts = append(parts, legacy)
+				}
+				return parts
+			}})
+		case history.SourceO2:
+			o := c.OpenObserve
+			if o.URL == "" {
+				continue
+			}
+			m := make([]history.O2Map, len(o.Map))
+			for i, e := range o.Map {
+				m[i] = history.O2Map{Key: e.Key, Query: e.Query}
+			}
+			src, err := history.NewO2(history.O2Config{URL: o.URL, Org: o.Org, Stream: o.Stream, User: o.User,
+				Password: o.Password, Token: o.Token, Step: o.Step.Duration, Timeout: o.Timeout.Duration, Map: m})
+			if err != nil {
+				return nil, err
+			}
+			f.Sources = append(f.Sources, src)
+		case history.SourceOwn:
+			if own {
+				f.Sources = append(f.Sources, &history.Own{R: db, SampleEvery: c.SampleEvery.Duration})
+			}
+		}
+	}
+	return f, nil
+}

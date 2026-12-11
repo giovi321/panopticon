@@ -1,0 +1,108 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func load(t *testing.T, body string, env map[string]string) (Config, error) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(p, func(k string) string { return env[k] })
+}
+
+func TestLoad(t *testing.T) {
+	full := `
+listen: ":8080"
+stale_after: 3m
+mqtt:
+  broker: tcp://198.51.100.65:1883
+  username: panopticon
+  password_env: MQTT_PW
+ingest:
+  senders:
+    - {name: n8n, token_env: TOK_N8N}
+auth:
+  session_key_env: KEY
+  basic:
+    users: [{name: alex, password_hash_env: HASH}]
+  oidc:
+    issuer: https://auth.example/application/o/panopticon/
+    client_id: panopticon
+    client_secret_env: SECRET
+    redirect_url: https://panopticon.example/auth/callback
+    allowed_groups: [monitoring-users]
+`
+	env := map[string]string{"MQTT_PW": "pw", "TOK_N8N": "0123456789abcdef", "KEY": strings.Repeat("k", 32), "HASH": "$2a$12$abc", "SECRET": "s"}
+	c, err := load(t, full, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.StaleAfter.Minutes() != 3 || c.MQTT.Password != "pw" || c.Ingest.Senders[0].Token != env["TOK_N8N"] ||
+		c.Auth.OIDC.ClientSecret != "s" || c.Auth.Basic.Users[0].PasswordHash != "$2a$12$abc" || c.MQTT.ServerStatus.BaseTopic != "server-status" {
+		t.Fatalf("%+v", c)
+	}
+	if c.SettleWindow.Duration != 180*time.Second {
+		t.Errorf("settle window default = %s, want 180s", c.SettleWindow.Duration)
+	}
+	if c, err := load(t, "auth: {mode: none}\nsettle_window: 0s\n", env); err != nil || c.SettleWindow.Duration != 0 {
+		t.Errorf("settle_window 0s: %v %+v", err, c.SettleWindow)
+	}
+
+	bad := []struct{ name, body, want string }{
+		{"no auth", "listen: ':8080'\n", "configure auth.basic or auth.oidc"},
+		{"bad mode", "auth: {mode: off}\n", "not valid"},
+		{"hash missing", "auth:\n  basic:\n    users: [{name: alex, password_hash_env: NOPE}]\n", "bcrypt hash"},
+		{"short key", "auth:\n  session_key_env: SHORT\n  oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r}\n", "shorter than 32"},
+		{"mqtt pw missing", "auth: {mode: none}\nmqtt: {broker: tcp://x:1, username: u, password_env: NOPE}\n", "NOPE is empty"},
+		{"short token", "auth: {mode: none}\ningest: {senders: [{name: a, token_env: SHORTTOK}]}\n", "shorter than 16"},
+	}
+	env["SHORT"], env["SHORTTOK"] = "x", "x"
+	for _, b := range bad {
+		if _, err := load(t, b.body, env); err == nil || !strings.Contains(err.Error(), b.want) {
+			t.Errorf("%s: %v, want %q", b.name, err, b.want)
+		}
+	}
+}
+
+func TestLoopback(t *testing.T) {
+	for addr, want := range map[string]bool{"127.0.0.1:8080": true, "localhost:1": true, "[::1]:8080": true, ":8080": false, "0.0.0.0:8080": false, "198.51.100.5:80": false} {
+		if Loopback(addr) != want {
+			t.Errorf("Loopback(%q) != %v", addr, want)
+		}
+	}
+}
+
+func TestStorageDefaultsAndValidation(t *testing.T) {
+	c := Default()
+	if *c.Storage.Snapshot.Keep != 7 || c.Storage.Snapshot.At != "03:30" || *c.Storage.Retention.ResolvedDays != 400 {
+		t.Fatalf("defaults: %+v", c.Storage)
+	}
+	load := func(body string) (Config, error) {
+		p := filepath.Join(t.TempDir(), "c.yaml")
+		if err := os.WriteFile(p, []byte("auth:\n  mode: none\n"+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p, func(string) string { return "" })
+	}
+	c, err := load("storage:\n  snapshot:\n    keep: 0\n    at: \"23:05\"\n  retention:\n    resolved_days: 0\n")
+	if err != nil || *c.Storage.Snapshot.Keep != 0 || *c.Storage.Retention.ResolvedDays != 0 || c.Storage.Snapshot.At != "23:05" {
+		t.Fatalf("zero values: %+v %v", c.Storage, err)
+	}
+	for _, bad := range []string{
+		"storage:\n  snapshot:\n    keep: -1\n",
+		"storage:\n  snapshot:\n    at: \"25:00\"\n",
+		"storage:\n  snapshot:\n    at: \"3:30\"\n",
+		"storage:\n  retention:\n    resolved_days: -5\n",
+	} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
