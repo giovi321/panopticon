@@ -1,0 +1,243 @@
+// Package settings holds the registry of every Panopticon setting. The
+// registry is the one table the loader, the config API schema and the
+// Settings screen read.
+package settings
+
+import "strings"
+
+// Class says when a changed value takes effect.
+type Class int
+
+const (
+	// Bootstrap keys come from the config file or the environment only.
+	Bootstrap Class = iota
+	// Restart keys are stored in the database and read at the next start.
+	Restart
+	// Hot keys take effect within seconds of saving.
+	Hot
+)
+
+// Key is one setting. Path is the dotted yaml path of the config file.
+// Type is one of string, int, float, bool, duration, enum, secret, strings
+// (a list of plain values), list (a list of objects, handled as rows of
+// their own) and map. Min and Max bound int and float values, and durations
+// in seconds. Default is nil when the setting has none, or when the loader
+// derives it from another setting. A secret key is the *_env field: it names
+// the variable that holds the secret. Env is a fixed variable name that
+// replaces the one derived from Path.
+type Key struct {
+	Path, Section, Label, Type string
+	Class                      Class
+	Secret                     bool
+	Env                        string
+	Min, Max                   *float64
+	Pattern                    string
+	Default                    any
+	Enum                       []string
+}
+
+// Sections, in the order of the Settings screen.
+var Sections = []string{
+	"general", "maintenance", "data", "channels", "vault", "probes",
+	"history", "integrations", "ai-targets", "ai-tasks", "network",
+}
+
+// Registry returns every key. The slice is a copy.
+func Registry() []Key { return append([]Key(nil), keys...) }
+
+// Lookup returns the key at path.
+func Lookup(path string) (Key, bool) {
+	k, ok := byPath[path]
+	return k, ok
+}
+
+// EnvName returns the environment variable that sets k: the fixed name when
+// the registry has one, else PANOPTICON_ plus the path in upper case with
+// dots as underscores. A secret's trailing _env is dropped
+// (mqtt.password_env gives PANOPTICON_MQTT_PASSWORD). Lists and maps have no
+// environment form and give "".
+func EnvName(k Key) string {
+	switch k.Type {
+	case "list", "strings", "map":
+		return ""
+	}
+	if k.Env != "" {
+		return k.Env
+	}
+	p := k.Path
+	if k.Secret {
+		p = strings.TrimSuffix(p, "_env")
+	}
+	return "PANOPTICON_" + strings.ToUpper(strings.NewReplacer(".", "_").Replace(p))
+}
+
+func num(v float64) *float64 { return &v }
+
+var byPath = func() map[string]Key {
+	m := make(map[string]Key, len(keys))
+	for _, k := range keys {
+		m[k.Path] = k
+	}
+	return m
+}()
+
+// k builds a key; the options adjust it.
+func k(path, section, label, typ string, class Class, opts ...func(*Key)) Key {
+	key := Key{Path: path, Section: section, Label: label, Type: typ, Class: class}
+	for _, o := range opts {
+		o(&key)
+	}
+	return key
+}
+
+func def(v any) func(*Key)          { return func(k *Key) { k.Default = v } }
+func rng(lo, hi float64) func(*Key) { return func(k *Key) { k.Min, k.Max = num(lo), num(hi) } }
+func atLeast(lo float64) func(*Key) { return func(k *Key) { k.Min = num(lo) } }
+func env(name string) func(*Key)    { return func(k *Key) { k.Env = name } }
+func pat(p string) func(*Key)       { return func(k *Key) { k.Pattern = p } }
+func enum(v ...string) func(*Key)   { return func(k *Key) { k.Enum = v } }
+
+// secret marks a *_env key. Its value is a variable name, never the secret.
+func secret(k *Key) { k.Secret = true }
+
+const (
+	hhmm = `^([01][0-9]|2[0-3]):[0-5][0-9]$`
+	hurl = `^https?://[^/\s]+`
+)
+
+var keys = []Key{
+	// general
+	k("listen", "general", "Listen address", "string", Bootstrap, def("127.0.0.1:8080")),
+	k("database", "general", "Database path", "string", Bootstrap, def("panopticon.db")),
+	k("stale_after", "general", "Stale after", "duration", Restart, def("5m"), atLeast(1)),
+	k("settle_window", "general", "Settle window", "duration", Restart, def("3m"), atLeast(0)),
+	k("boot_grace", "general", "Boot grace", "duration", Restart, def("5m"), atLeast(0)),
+	k("public_url", "general", "Public URL", "string", Restart, pat(hurl)),
+
+	k("mqtt.broker", "general", "MQTT broker", "string", Bootstrap),
+	k("mqtt.username", "general", "MQTT user name", "string", Bootstrap),
+	k("mqtt.password_env", "general", "MQTT password", "secret", Restart, secret),
+	k("mqtt.client_id", "general", "MQTT client id", "string", Bootstrap, def("panopticon")),
+	k("mqtt.server_status.base_topic", "general", "Agent base topic", "string", Restart, def("server-status")),
+	k("mqtt.server_status.discovery_prefix", "general", "Home Assistant discovery prefix", "string", Restart, def("homeassistant")),
+	k("mqtt.server_status.shutdown_grace", "general", "Shutdown grace", "duration", Restart, def("10m"), atLeast(0)),
+
+	k("auth.mode", "general", "Auth mode", "enum", Bootstrap, enum("none"), env("PANOPTICON_AUTH_MODE")),
+	k("auth.session_key_env", "general", "Session key", "secret", Restart, secret),
+	k("auth.session_ttl", "general", "Session lifetime", "duration", Restart, def("12h"), atLeast(1)),
+	k("auth.basic.users", "general", "Basic auth users", "list", Restart),
+	k("auth.oidc.issuer", "general", "OIDC issuer", "string", Restart, pat(hurl), env("PANOPTICON_OIDC_ISSUER")),
+	k("auth.oidc.client_id", "general", "OIDC client id", "string", Restart, env("PANOPTICON_OIDC_CLIENT_ID")),
+	k("auth.oidc.client_secret_env", "general", "OIDC client secret", "secret", Restart, secret, env("PANOPTICON_OIDC_CLIENT_SECRET")),
+	k("auth.oidc.redirect_url", "general", "OIDC redirect URL", "string", Restart, pat(hurl)),
+	k("auth.oidc.scopes", "general", "OIDC scopes", "strings", Restart),
+	k("auth.oidc.allowed_groups", "general", "OIDC allowed groups", "strings", Restart),
+
+	k("ingest.senders", "general", "Ingest senders", "list", Hot),
+
+	// maintenance
+	k("maintenance.paging_channels", "maintenance", "Paging channels", "strings", Hot),
+	k("maintenance.switch_for", "maintenance", "Maintenance switch duration", "duration", Hot, def("2h"), atLeast(60)),
+	k("digest.timezone", "maintenance", "Digest time zone", "string", Hot),
+
+	// data
+	k("storage.retention.resolved_days", "data", "Keep resolved issues for (days)", "int", Hot, def(400), atLeast(0)),
+	k("storage.retention.notices_days", "data", "Keep notices for (days)", "int", Hot, def(0), atLeast(0)),
+	k("storage.retention.mcp_audit_days", "data", "Keep MCP activity for (days)", "int", Hot, def(0), atLeast(0)),
+	k("storage.retention.spend_days", "data", "Keep triage spend for (days)", "int", Hot, def(0), atLeast(0)),
+	k("storage.retention.settings_audit_days", "data", "Keep settings activity for (days)", "int", Hot, def(0), atLeast(0)),
+	k("storage.snapshot.keep", "data", "Snapshots to keep", "int", Hot, def(7), atLeast(0)),
+	k("storage.snapshot.at", "data", "Snapshot and retention time", "string", Hot, def("03:30"), pat(hhmm)),
+	k("storage.snapshot.dir", "data", "Snapshot folder", "string", Hot),
+
+	// channels
+	k("channels", "channels", "Channels", "list", Hot),
+
+	// vault and outbox
+	k("vault.issues_dir", "vault", "Issue notes folder", "string", Restart),
+	k("vault.poll_every", "vault", "Read notes back every", "duration", Hot, def("1m"), atLeast(1)),
+	k("vault.timezone", "vault", "Vault time zone", "string", Restart, def("Europe/Zurich")),
+	k("vault.grace", "vault", "Note grace", "duration", Hot, def("10m"), rng(60, 86400)),
+	k("vault.note_link", "vault", "Note link template", "string", Restart),
+	k("outbox.backoff_base", "vault", "Retry backoff, first", "duration", Hot, def("30s"), atLeast(1)),
+	k("outbox.backoff_max", "vault", "Retry backoff, longest", "duration", Hot, def("30m"), atLeast(1)),
+	k("outbox.max_attempts", "vault", "Delivery attempts", "int", Hot, def(20), atLeast(1)),
+
+	// probes
+	k("probes.from_map", "probes", "Probe map nodes", "bool", Hot, def(false)),
+	k("probes.from_map_port", "probes", "Map probe port", "int", Hot, def(22), rng(1, 65535)),
+	k("probes.defaults.interval", "probes", "Default interval", "duration", Hot, def("1m"), atLeast(5)),
+	k("probes.defaults.timeout", "probes", "Default timeout", "duration", Hot, def("5s"), atLeast(1)),
+	k("probes.defaults.down_after", "probes", "Down after failures", "int", Hot, def(2), atLeast(1)),
+	k("probes.defaults.back_after", "probes", "Up after successes", "int", Hot, def(2), atLeast(1)),
+	k("probes.concurrency", "probes", "Concurrent probes", "int", Restart, def(16), atLeast(1)),
+	k("probes.checks", "probes", "Probe checks", "list", Hot),
+	k("probes.groups", "probes", "Probe groups", "list", Hot),
+
+	// history
+	k("history.retention", "history", "Own history retention", "duration", Hot, def("168h"), atLeast(0)),
+	k("history.sample_every", "history", "Sample at least every", "duration", Hot, def("5m"), atLeast(10)),
+	k("history.sources", "history", "Source order", "strings", Hot, def([]string{"home_assistant", "own"})),
+	k("history.home_assistant.url", "history", "Home Assistant URL", "string", Hot, pat(hurl)),
+	k("history.home_assistant.token_env", "history", "Home Assistant token", "secret", Hot, secret, env("PANOPTICON_HA_TOKEN")),
+	k("history.home_assistant.timeout", "history", "Home Assistant timeout", "duration", Hot, def("10s"), atLeast(1)),
+	k("history.home_assistant.registry_refresh", "history", "Home Assistant registry refresh", "duration", Hot, def("10m"), atLeast(60)),
+	k("history.openobserve.url", "history", "OpenObserve URL", "string", Hot, pat(hurl)),
+	k("history.openobserve.org", "history", "OpenObserve organisation", "string", Hot, def("default")),
+	k("history.openobserve.stream", "history", "OpenObserve stream", "string", Hot),
+	k("history.openobserve.user", "history", "OpenObserve user", "string", Hot),
+	k("history.openobserve.password_env", "history", "OpenObserve password", "secret", Hot, secret),
+	k("history.openobserve.token_env", "history", "OpenObserve token", "secret", Hot, secret),
+	k("history.openobserve.step", "history", "OpenObserve query step", "duration", Hot, def("1m"), atLeast(1)),
+	k("history.openobserve.timeout", "history", "OpenObserve timeout", "duration", Hot, def("15s"), atLeast(1)),
+	k("history.openobserve.map", "history", "OpenObserve key map", "list", Hot),
+
+	// integrations
+	k("integrations.secrets_dir", "integrations", "Secrets folder", "string", Restart),
+	k("integrations.allow_networks", "integrations", "Allowed networks", "strings", Hot),
+	k("integrations.instances", "integrations", "Integration instances", "list", Hot),
+
+	// ai-targets: the four fixed triage targets, until targets are rows
+	k("triage.claudecode.enabled", "ai-targets", "Claude Code on", "bool", Hot, def(false)),
+	k("triage.claudecode.host", "ai-targets", "Claude Code host", "string", Hot),
+	k("triage.claudecode.port", "ai-targets", "Claude Code SSH port", "int", Hot, def(22), rng(1, 65535)),
+	k("triage.claudecode.user", "ai-targets", "Claude Code SSH user", "string", Hot, def("triage")),
+	k("triage.claudecode.key_file", "ai-targets", "Claude Code key file", "string", Hot),
+	k("triage.claudecode.known_hosts", "ai-targets", "Claude Code known_hosts line", "string", Hot),
+	k("triage.claudecode.command", "ai-targets", "Claude Code command", "string", Hot, def("/home/ops/bin/triage-run.sh --panopticon")),
+	k("triage.claudecode.model", "ai-targets", "Claude Code model", "enum", Hot, def("opus"), enum("sonnet", "opus")),
+	k("triage.claudecode.timeout", "ai-targets", "Claude Code timeout", "duration", Hot, def("5m30s"), atLeast(1)),
+	k("triage.claudecode.daily_cap_usd", "ai-targets", "Claude Code daily cap (USD)", "float", Hot, def(0.0), atLeast(0)),
+
+	k("triage.claudeapi.enabled", "ai-targets", "Claude API on", "bool", Hot, def(false)),
+	k("triage.claudeapi.api_key_env", "ai-targets", "Claude API key", "secret", Hot, secret, env("ANTHROPIC_API_KEY")),
+	k("triage.claudeapi.base_url", "ai-targets", "Claude API base URL", "string", Hot, pat(hurl)),
+	k("triage.claudeapi.model", "ai-targets", "Claude API model", "string", Hot, def("claude-opus-5-5")),
+	k("triage.claudeapi.effort", "ai-targets", "Claude API effort", "enum", Hot, def("high"), enum("low", "medium", "high", "xhigh", "max")),
+	k("triage.claudeapi.timeout", "ai-targets", "Claude API timeout", "duration", Hot, def("10m"), atLeast(1)),
+	k("triage.claudeapi.tokens_per_issue", "ai-targets", "Claude API tokens per issue", "int", Hot, atLeast(1)),
+	k("triage.claudeapi.daily_cap_usd", "ai-targets", "Claude API daily cap (USD)", "float", Hot, atLeast(0)),
+	k("triage.claudeapi.input_usd_per_mtok", "ai-targets", "Claude API input price (USD per million tokens)", "float", Hot, def(4.0), atLeast(0)),
+	k("triage.claudeapi.output_usd_per_mtok", "ai-targets", "Claude API output price (USD per million tokens)", "float", Hot, def(20.0), atLeast(0)),
+	k("triage.claudeapi.fallbacks", "ai-targets", "Claude API refusal fallback", "bool", Hot, def(true)),
+
+	k("triage.webhook.enabled", "ai-targets", "Webhook on", "bool", Hot, def(false)),
+	k("triage.webhook.url", "ai-targets", "Webhook URL", "string", Hot, pat(hurl)),
+	k("triage.webhook.secret_env", "ai-targets", "Webhook signing secret", "secret", Hot, secret),
+	k("triage.webhook.timeout", "ai-targets", "Webhook timeout", "duration", Hot, def("1m"), atLeast(1)),
+
+	k("triage.mqtt.enabled", "ai-targets", "MQTT target on", "bool", Hot, def(false)),
+	k("triage.mqtt.prefix", "ai-targets", "MQTT target topic prefix", "string", Hot, def("homelab/triage")),
+	k("triage.mqtt.timeout", "ai-targets", "MQTT target timeout", "duration", Hot, def("10m"), atLeast(1)),
+
+	// ai-tasks: what a triage run sees and the order of the targets
+	k("triage.order", "ai-tasks", "Target order", "strings", Hot, def([]string{"claudecode", "claudeapi", "webhook", "mqtt"})),
+	k("triage.min_interval", "ai-tasks", "Shortest time between runs of one issue", "duration", Hot, def("5m"), atLeast(0)),
+	k("triage.max_bundle_bytes", "ai-tasks", "Context bundle limit (bytes)", "int", Hot, def(120000), atLeast(8000)),
+	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),
+	k("triage.docs_dir", "ai-tasks", "Docs folder", "string", Restart),
+	k("triage.issues_dir", "ai-tasks", "Issue notes folder", "string", Restart),
+
+	// network
+	k("network.allow", "network", "Outbound allowlist", "strings", Hot),
+}
