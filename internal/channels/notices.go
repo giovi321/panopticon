@@ -120,6 +120,8 @@ type NoticeStore interface {
 // and digests collect for. By default every Telegram and webhook channel.
 // Only those two types can page; others are refused.
 func (o *Outbox) SetPaging(ids []string) error {
+	o.setMu.Lock()
+	defer o.setMu.Unlock()
 	ss, err := o.cur.Load().withPaging(ids)
 	if err != nil {
 		return err

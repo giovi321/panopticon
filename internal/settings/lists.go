@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/sealing"
@@ -181,7 +185,30 @@ func listLabel(path, id string) string { return path + "[" + id + "]" }
 
 // ---- references ----
 
-var secretRefName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+// RowSecretName is the name under which a secret of a list item is stored: a
+// stored secret named in a row (secret:NAME) must be this name, so a row
+// cannot read the secrets of other settings. list is the list setting's path,
+// id the item's id and field the path of the *_env field in the item (for
+// example settings.token_env).
+func RowSecretName(list, id, field string) string { return "list:" + list + "/" + id + "/" + field }
+
+// IsRowSecretName reports whether name is in the namespace of the secrets of
+// list items.
+func IsRowSecretName(name string) bool { return strings.HasPrefix(name, "list:") }
+
+// ValidSecretName reports whether name can be a secret's name: not empty, at
+// most 256 bytes, no control characters.
+func ValidSecretName(name string) bool {
+	if name == "" || len(name) > 256 || !utf8.ValidString(name) {
+		return false
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // errNotRef is the message for a secret field that does not hold a reference.
 // It never repeats the value: what a user typed there may be the secret.
@@ -195,7 +222,7 @@ func parseRowRef(s string) (kind, name string, err error) {
 	}
 	switch kind {
 	case "secret":
-		if !secretRefName.MatchString(name) {
+		if !ValidSecretName(name) {
 			return "", "", errNotRef
 		}
 	case "env", "file":
@@ -210,12 +237,15 @@ func parseRowRef(s string) (kind, name string, err error) {
 
 // checkRowSecrets walks a saved item. A field that holds a secret itself with
 // a value is refused whatever its shape; a field named *_env must hold a
-// reference. Errors name the field and never repeat the value.
-func checkRowSecrets(v any, path string) error {
+// reference, and a stored-secret reference must name the secret of that field
+// of this item (RowSecretName with ns, the "list/id/" part, and the field's
+// path); a URL that carries a password is refused. Errors name the field and
+// never repeat the value.
+func checkRowSecrets(v any, path, ns, field string) error {
 	switch x := v.(type) {
 	case map[string]any:
 		for _, name := range slices.Sorted(maps.Keys(x)) {
-			val, p := x[name], joinPath(path, name)
+			val, p, f := x[name], joinPath(path, name), joinPath(field, name)
 			switch {
 			case strings.HasSuffix(name, "_env"):
 				if val == nil {
@@ -228,25 +258,46 @@ func checkRowSecrets(v any, path string) error {
 				if s == "" {
 					continue
 				}
-				if _, _, err := parseRowRef(s); err != nil {
+				kind, ref, err := parseRowRef(s)
+				if err != nil {
 					return fmt.Errorf("%s: %w", p, err)
+				}
+				if kind == "secret" && ref != ns+f {
+					return fmt.Errorf("%s: a stored secret of an item must be named %s%s", p, ns, f)
 				}
 			case looksSecret(name) && !emptyValue(val):
 				return fmt.Errorf("%s: a secret value cannot be stored in a row; store it as a secret and name it with a reference (secret:NAME)", p)
 			default:
-				if err := checkRowSecrets(val, p); err != nil {
+				if err := checkRowSecrets(val, p, ns, f); err != nil {
 					return err
 				}
 			}
 		}
 	case []any:
 		for i, it := range x {
-			if err := checkRowSecrets(it, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+			if err := checkRowSecrets(it, fmt.Sprintf("%s[%d]", path, i), ns, fmt.Sprintf("%s[%d]", field, i)); err != nil {
 				return err
 			}
 		}
+	case string:
+		if urlHasPassword(x) {
+			return fmt.Errorf("%s: a URL must not carry a password; use a secret reference (secret:NAME) for it", path)
+		}
 	}
 	return nil
+}
+
+// urlHasPassword reports whether s is a URL with a password in its user info.
+func urlHasPassword(s string) bool {
+	if !strings.Contains(s, "://") {
+		return false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.User == nil {
+		return false
+	}
+	_, has := u.User.Password()
+	return has
 }
 
 func emptyValue(v any) bool {
@@ -283,7 +334,7 @@ func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.
 	if id == "" {
 		return "", nil, fmt.Errorf("%s: the row has no id (%s)", label, idFields(k))
 	}
-	if err := checkRowSecrets(m, listLabel(k.path, id)); err != nil {
+	if err := checkRowSecrets(m, listLabel(k.path, id), rowNS(k, id), ""); err != nil {
 		return "", nil, err
 	}
 	norm, err = json.Marshal(m)
@@ -292,6 +343,9 @@ func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.
 	}
 	return id, norm, nil
 }
+
+// rowNS is the start of the names of an item's stored secrets.
+func rowNS(k listKind, id string) string { return RowSecretName(k.path, id, "") }
 
 func idFields(k listKind) string {
 	switch k.path {
@@ -486,7 +540,7 @@ func decodeRow(k listKind, row store.ListRow, env *rowEnv) (any, error) {
 	if id := k.id(m); id != row.ID {
 		return nil, errors.New("the stored item does not match its id")
 	}
-	if err := checkRowSecrets(m, ""); err != nil {
+	if err := checkRowSecrets(m, "", rowNS(k, row.ID), ""); err != nil {
 		return nil, err
 	}
 	t, err := env.translate(m)
@@ -542,12 +596,21 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 		return Effective{}, nil, fmt.Errorf("%s: unknown list setting", list)
 	}
 	type parsed struct {
-		id   string
-		norm json.RawMessage
+		id      string
+		norm    json.RawMessage
+		dropped *droppedList // set for a row equal to a saved row the loader refuses
 	}
 	var items []parsed
 	seen := map[string]bool{}
 	for i, raw := range rows {
+		if id, d, ok := sameAsDropped(k, cur, raw); ok {
+			if seen[id] {
+				return Effective{}, nil, fmt.Errorf("%s: id %q appears twice", list, id)
+			}
+			seen[id] = true
+			items = append(items, parsed{id: id, norm: d.row.Config, dropped: &d})
+			continue
+		}
 		id, norm, err := parseRow(k, i, raw)
 		if err != nil {
 			return Effective{}, nil, err
@@ -556,7 +619,7 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 			return Effective{}, nil, fmt.Errorf("%s: id %q appears twice", list, id)
 		}
 		seen[id] = true
-		items = append(items, parsed{id, norm})
+		items = append(items, parsed{id: id, norm: norm})
 	}
 	fileIDs := map[string]bool{}
 	for _, f := range k.fileItems(cur.file) {
@@ -565,6 +628,11 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 	old := map[string]store.ListRow{}
 	for _, r := range cur.lists[list] {
 		old[r.ID] = r
+	}
+	for key, d := range cur.droppedLists {
+		if strings.HasPrefix(key, list+"[") {
+			old[d.row.ID] = d.row
+		}
 	}
 	var blocked []string
 	for _, it := range items {
@@ -578,25 +646,66 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 	}
 	now := time.Now().UTC()
 	out := make([]store.ListRow, 0, len(items))
+	use := make([]store.ListRow, 0, len(items))
+	droppedNow := withoutDropped(cur.droppedLists, list)
 	for i, it := range items {
+		if it.dropped != nil {
+			// The row the loader refuses stays as it is, still refused and
+			// outside the loader run, so the list can be saved with it.
+			row := it.dropped.row
+			row.Position = i
+			out = append(out, row)
+			droppedNow = maps.Clone(droppedNow)
+			if droppedNow == nil {
+				droppedNow = map[string]droppedList{}
+			}
+			droppedNow[listLabel(list, it.id)] = droppedList{row: row, msg: it.dropped.msg}
+			continue
+		}
 		row := store.ListRow{ID: it.id, Position: i, Config: it.norm, ManagedBy: "ui", UpdatedAt: now}
 		if prev, ok := old[it.id]; ok && bytes.Equal(prev.Config, it.norm) {
 			row.UpdatedAt, row.UpdatedBy = prev.UpdatedAt, prev.UpdatedBy
 		}
 		out = append(out, row)
+		use = append(use, row)
 	}
 	lists := maps.Clone(cur.lists)
 	if lists == nil {
 		lists = listSet{}
 	}
-	lists[list] = out
+	lists[list] = use
 	next := cur
-	next.droppedLists = withoutDropped(cur.droppedLists, list)
+	next.droppedLists = droppedNow
 	next, err := rebuildWith(next, cur.rows, lists)
 	if err != nil {
 		return Effective{}, nil, err
 	}
 	return next, out, nil
+}
+
+// sameAsDropped finds the saved row the loader refuses that raw repeats: the
+// same item as stored, or as the page shows it (secrets withheld). The page
+// sends every row back, so such a row is kept as it is and not read again.
+func sameAsDropped(k listKind, cur Effective, raw json.RawMessage) (string, droppedList, bool) {
+	m, err := decodeJSONObject(raw)
+	if err != nil {
+		return "", droppedList{}, false
+	}
+	id := k.id(m)
+	d, ok := cur.droppedLists[listLabel(k.path, id)]
+	if !ok || id == "" {
+		return "", droppedList{}, false
+	}
+	got, err := json.Marshal(m)
+	if err != nil {
+		return "", droppedList{}, false
+	}
+	for _, have := range []json.RawMessage{d.row.Config, RedactRow(d.row.Config)} {
+		if want, err := normalizeObject(have); err == nil && bytes.Equal(want, got) {
+			return id, d, true
+		}
+	}
+	return "", droppedList{}, false
 }
 
 // withoutDropped returns d without the dropped items of one list.
@@ -665,7 +774,7 @@ func markDroppedLists(view map[string][]ListItem, dropped map[string]droppedList
 	for _, key := range slices.Sorted(maps.Keys(dropped)) {
 		d := dropped[key]
 		path, _, _ := strings.Cut(key, "[")
-		it := ListItem{ID: d.row.ID, Source: "db", Error: d.msg, Config: redactRow(d.row.Config), UpdatedBy: d.row.UpdatedBy}
+		it := ListItem{ID: d.row.ID, Source: "db", Error: d.msg, Config: RedactRow(d.row.Config), UpdatedBy: d.row.UpdatedBy}
 		if !d.row.UpdatedAt.IsZero() {
 			it.UpdatedAt = d.row.UpdatedAt.UTC().Format(time.RFC3339)
 		}
@@ -687,11 +796,12 @@ func WithLists(lists map[string][]store.ListRow) Option {
 // withheld stands in for a value that may be a secret.
 const withheld = "(withheld)"
 
-// redactRow returns a saved item with every field that could hold a secret
-// itself replaced: a secret-named field with a value, and a *_env field that
-// is not a reference. Used for items the loader refused, which may have been
-// written by hand.
-func redactRow(raw json.RawMessage) json.RawMessage {
+// RedactRow returns a saved item with every field that could hold a secret
+// itself replaced: a secret-named field with a value, a *_env field that is
+// not a reference, and a URL that carries a password. Used for items the
+// loader refused, which may have been written by hand, and for the copies of
+// items in the audit.
+func RedactRow(raw json.RawMessage) json.RawMessage {
 	m, err := decodeJSONObject(raw)
 	if err != nil {
 		return json.RawMessage(`{}`)
@@ -720,6 +830,10 @@ func redactRow(raw json.RawMessage) json.RawMessage {
 		case []any:
 			for i := range x {
 				x[i] = walk(x[i])
+			}
+		case string:
+			if urlHasPassword(x) {
+				return withheld
 			}
 		}
 		return v
@@ -756,4 +870,25 @@ func (e Effective) SavedItems(list string) []store.ListRow {
 	rows := slices.Clone(e.lists[list])
 	sort.SliceStable(rows, func(a, b int) bool { return rows[a].Position < rows[b].Position })
 	return rows
+}
+
+// checkSavedChannels runs the checks that building a channel makes on the
+// saved channels in use, so a channel that cannot be built is refused here
+// and not at the next start. The error names the channel and the field.
+func checkSavedChannels(cfg config.Config, view map[string][]ListItem) error {
+	saved := map[string]bool{}
+	for _, it := range view["channels"] {
+		if it.Source == "db" && !it.Hidden {
+			saved[it.ID] = true
+		}
+	}
+	for _, c := range cfg.Channels {
+		if !saved[c.ID] {
+			continue
+		}
+		if err := channels.Check(c, cfg.MQTT.Broker != ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }

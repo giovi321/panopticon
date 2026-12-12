@@ -187,6 +187,9 @@ type Outbox struct {
 	// are not touched.
 	cur    atomic.Pointer[specSet]
 	reload chan struct{}
+	// setMu makes each change of cur (Reload, SetPaging) one step, so two
+	// changes cannot overwrite each other.
+	setMu sync.Mutex
 
 	dmu sync.Mutex // one dispatch at a time
 
@@ -250,6 +253,8 @@ func (ss *specSet) withPaging(ids []string) (*specSet, error) {
 // already waiting in the database go to the channel of the same id, as
 // configured now; the workers follow the new set within a moment.
 func (o *Outbox) Reload(specs []Spec, paging []string) error {
+	o.setMu.Lock()
+	defer o.setMu.Unlock()
 	ss, err := newSpecSet(specs, o.cur.Load())
 	if err != nil {
 		return err
@@ -668,7 +673,17 @@ func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
 			if ctx.Err() != nil {
 				return sent, ctx.Err()
 			}
-			if o.attempt(ctx, s, p) {
+			// Each attempt goes through the channel as configured now: a
+			// reload that changed it is used for the rest of the batch, and
+			// one that removed or disabled it ends the batch.
+			cur, ok := o.cur.Load().byID[channel]
+			if !ok {
+				return sent, ErrUnknownChannel
+			}
+			if !cur.Enabled {
+				return sent, nil
+			}
+			if o.attempt(ctx, cur, p) {
 				sent++
 				progressed = true
 			}
@@ -764,25 +779,42 @@ func (o *Outbox) reopenOf(issueID int64) (int64, bool) {
 // now.
 func (o *Outbox) Run(ctx context.Context, changed <-chan struct{}) {
 	var wg sync.WaitGroup
-	stops := map[string]chan struct{}{}
+	// A channel has at most one worker at a time: a worker stopped by a
+	// reload may still be finishing an attempt, and a new worker for the
+	// same id waits for it to end before it starts.
+	type worker struct{ stop, done chan struct{} }
+	workers := map[string]*worker{}
+	ending := map[string]chan struct{}{} // done channel of the last stopped worker, by id
 	reconcile := func() {
 		ss := o.cur.Load()
-		for id, stop := range stops {
+		for id, w := range workers {
 			if s := ss.byID[id]; s == nil || !s.Enabled {
-				close(stop)
-				delete(stops, id)
+				close(w.stop)
+				ending[id] = w.done
+				delete(workers, id)
 			}
 		}
 		for i := range ss.specs {
 			s := &ss.specs[i]
-			if !s.Enabled || stops[s.ID] != nil {
+			if !s.Enabled || workers[s.ID] != nil {
 				continue
 			}
-			stop := make(chan struct{})
-			stops[s.ID] = stop
+			w := &worker{stop: make(chan struct{}), done: make(chan struct{})}
+			workers[s.ID] = w
+			stop, prev := w.stop, ending[s.ID]
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				defer close(w.done)
+				if prev != nil {
+					select {
+					case <-prev:
+					case <-stop:
+						return
+					case <-ctx.Done():
+						return
+					}
+				}
 				t := time.NewTicker(deliverEvery)
 				defer t.Stop()
 				for {

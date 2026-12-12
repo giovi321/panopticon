@@ -419,6 +419,9 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 	if err := cfg.Resolve(read); err != nil {
 		return config.Config{}, nil, nil, env.rewrite(hideStandIns(err, standIn))
 	}
+	if err := checkSavedChannels(cfg, view); err != nil {
+		return config.Config{}, nil, nil, err
+	}
 	for _, k := range keys {
 		if k.Type == "list" || k.Type == "map" {
 			continue

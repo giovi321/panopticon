@@ -437,6 +437,65 @@ func (s *Scheduler) updateNodes(at time.Time) {
 			s.d.State.Heartbeat(n, at)
 		}
 	}
+	s.releaseUncovered()
+}
+
+// covered reports whether a check that decides about the node, or a group
+// for it, is configured.
+func (s *Scheduler) covered(node string) bool {
+	for _, ps := range s.probes {
+		if ps.spec.Node == node && ps.spec.Affects {
+			return true
+		}
+	}
+	for _, g := range s.cfg.Groups {
+		if g.Node == node {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseUncovered sets a node back online when this scheduler holds it
+// offline and no check or group decides about it any more (the one that did
+// was removed), and drops the items of removed checks that still say down.
+func (s *Scheduler) releaseUncovered() {
+	nodes := make([]string, 0, len(s.owned))
+	for n, owned := range s.owned {
+		if owned {
+			nodes = append(nodes, n)
+		}
+	}
+	sort.Strings(nodes)
+	for _, n := range nodes {
+		if s.covered(n) {
+			continue
+		}
+		s.d.State.SetAvailability(n, state.SourceProbe, true)
+		s.owned[n] = false
+		s.d.Log.Info("node back online by probe: no check decides about it any more", "node", n)
+		s.dropStaleItems(n)
+	}
+}
+
+// dropStaleItems removes the probe items of checks (and of a group) that are
+// no longer configured for the node and say down.
+func (s *Scheduler) dropStaleItems(node string) {
+	for _, it := range s.d.State.Items(node) {
+		if it.Source != state.SourceProbe || !strings.HasPrefix(it.Key, "probe/") || !strings.HasSuffix(it.Key, "/up") || it.Value != "false" {
+			continue
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(it.Key, "probe/"), "/up")
+		if _, scheduled := s.probes[key(node, id)]; scheduled {
+			continue
+		}
+		prefix := "probe/" + id + "/"
+		for _, other := range s.d.State.Items(node) {
+			if other.Source == state.SourceProbe && strings.HasPrefix(other.Key, prefix) {
+				s.d.State.ForgetItem(node, other.Key)
+			}
+		}
+	}
 }
 
 // Run ticks until ctx ends, sleeping until the next probe is due (at most 5 s,

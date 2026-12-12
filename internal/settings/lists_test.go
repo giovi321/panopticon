@@ -22,6 +22,9 @@ func lrowOf(id, cfg string) store.ListRow {
 // binary starts.
 func startLists(t *testing.T, body string, env map[string]string, lists map[string][]store.ListRow, open Opener) (Effective, error) {
 	t.Helper()
+	if !strings.Contains(body, "broker:") {
+		body = testBroker + body
+	}
 	f, src := loadFile(t, body)
 	return Resolve(f, src, envOf(env), nil, open, WithLists(lists))
 }
@@ -43,7 +46,10 @@ func rawRows(rows ...string) []json.RawMessage {
 	return out
 }
 
-const fileChannel = "channels:\n  - id: tg\n    type: telegram\n    settings: {chat_id: '1', token_env: TGTOK}\n"
+// testBroker gives the rows that name an mqtt channel the broker it needs.
+const testBroker = "mqtt: {broker: 'tcp://host1:1883'}\n"
+
+const fileChannel = testBroker + "channels:\n  - id: tg\n    type: telegram\n    settings: {chat_id: '1', token_env: TGTOK}\n"
 
 var tgEnv = map[string]string{"TGTOK": "tok"}
 
@@ -207,7 +213,7 @@ func TestRowRefusesLiteralSecret(t *testing.T) {
 		}
 	}
 	for name, row := range map[string]string{
-		"secret ref": `{"id":"a","type":"telegram","enabled":false,"settings":{"chat_id":"1","token_env":"secret:tg-a"}}`,
+		"secret ref": `{"id":"a","type":"telegram","enabled":false,"settings":{"chat_id":"1","token_env":"secret:list:channels/a/settings.token_env"}}`,
 		"env ref":    `{"id":"b","type":"telegram","enabled":false,"settings":{"chat_id":"1","token_env":"env:PANOPTICON_INT_TG"}}`,
 		"file ref":   `{"id":"c","type":"telegram","enabled":false,"settings":{"chat_id":"1","token_env":"file:tg-token"}}`,
 		"empty":      `{"id":"d","type":"mqtt","settings":{"token":""}}`,
@@ -243,8 +249,8 @@ func openerOf(m map[string]string, bad map[string]error) Opener {
 }
 
 func TestRowSecretFromTable(t *testing.T) {
-	row := lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"secret:tg2-token"}}`)
-	e := mustStart(t, "", nil, map[string][]store.ListRow{"channels": {row}}, openerOf(map[string]string{"tg2-token": "tok2"}, nil))
+	row := lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"secret:list:channels/tg2/settings.token_env"}}`)
+	e := mustStart(t, "", nil, map[string][]store.ListRow{"channels": {row}}, openerOf(map[string]string{"list:channels/tg2/settings.token_env": "tok2"}, nil))
 	if len(e.Config.Channels) != 1 || e.Config.Channels[0].Secrets["token"] != "tok2" {
 		t.Fatalf("channels = %+v", e.Config.Channels)
 	}
@@ -259,12 +265,12 @@ func TestRowSecretFromTable(t *testing.T) {
 func toStr(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestRowSecretUnreadableIsSkippedAndReported(t *testing.T) {
-	row := lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"secret:tg2-token"}}`)
+	row := lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"secret:list:channels/tg2/settings.token_env"}}`)
 	ok := lrowOf("mq", `{"id":"mq","type":"mqtt"}`)
 	for name, open := range map[string]Opener{
-		"wrong key": openerOf(nil, map[string]error{"tg2-token": sealing.ErrWrongKey}),
-		"no key":    openerOf(nil, map[string]error{"tg2-token": sealing.ErrNoKey}),
-		"damaged":   openerOf(nil, map[string]error{"tg2-token": sealing.ErrCorrupt}),
+		"wrong key": openerOf(nil, map[string]error{"list:channels/tg2/settings.token_env": sealing.ErrWrongKey}),
+		"no key":    openerOf(nil, map[string]error{"list:channels/tg2/settings.token_env": sealing.ErrNoKey}),
+		"damaged":   openerOf(nil, map[string]error{"list:channels/tg2/settings.token_env": sealing.ErrCorrupt}),
 		"not set":   openerOf(nil, nil),
 		"nil":       nil,
 	} {
@@ -285,12 +291,12 @@ func TestRowSecretUnreadableIsSkippedAndReported(t *testing.T) {
 				msg = it.Error
 			}
 		}
-		if !strings.Contains(msg, "secret:tg2-token") || strings.Contains(msg, "panopticon-stored-secret") {
+		if !strings.Contains(msg, "secret:list:channels/tg2/settings.token_env") || strings.Contains(msg, "panopticon-stored-secret") {
 			t.Errorf("%s: message = %q", name, msg)
 		}
 	}
 	// A disabled row does not need its secret.
-	off := lrowOf("tg3", `{"id":"tg3","type":"telegram","enabled":false,"settings":{"chat_id":"2","token_env":"secret:gone"}}`)
+	off := lrowOf("tg3", `{"id":"tg3","type":"telegram","enabled":false,"settings":{"chat_id":"2","token_env":"secret:list:channels/tg3/settings.token_env"}}`)
 	e := mustStart(t, "", nil, map[string][]store.ListRow{"channels": {off}}, openerOf(nil, nil))
 	if len(e.Config.Channels) != 1 || len(e.BadLists()) != 0 {
 		t.Errorf("disabled row: %+v bad %v", e.Config.Channels, e.BadLists())
@@ -385,9 +391,9 @@ func TestProbesAndSendersFromRows(t *testing.T) {
 		"probes.groups": {lrowOf("sw1", `{"node":"sw1","min_down":2}`)},
 		"ingest.senders": {
 			lrowOf("a", `{"name":"a","token_env":"env:PANOPTICON_INT_SEND"}`),
-			lrowOf("b", `{"name":"b","token_env":"secret:b-token"}`),
+			lrowOf("b", `{"name":"b","token_env":"secret:list:ingest.senders/b/token_env"}`),
 		},
-	}, openerOf(map[string]string{"b-token": "abcdefghijklmnopqrstuvwxyz"}, nil))
+	}, openerOf(map[string]string{"list:ingest.senders/b/token_env": "abcdefghijklmnopqrstuvwxyz"}, nil))
 	if n := len(e.Config.Probes.Checks); n != 1 || e.Config.Probes.Checks[0].Interval.Duration.Seconds() != 30 || e.Config.Probes.Checks[0].ExpectStatus != 200 {
 		t.Errorf("checks = %+v", e.Config.Probes.Checks)
 	}
@@ -399,7 +405,7 @@ func TestProbesAndSendersFromRows(t *testing.T) {
 	}
 	// A file sender with the name of a row hides the row.
 	e = mustStart(t, "ingest: {senders: [{name: a, token_env: FT}]}\n", map[string]string{"FT": "0123456789abcdef0123"}, map[string][]store.ListRow{
-		"ingest.senders": {lrowOf("a", `{"name":"a","token_env":"secret:none"}`)}}, nil)
+		"ingest.senders": {lrowOf("a", `{"name":"a","token_env":"secret:list:ingest.senders/a/token_env"}`)}}, nil)
 	if len(e.Config.Ingest.Senders) != 1 || len(e.BadLists()) != 0 {
 		t.Errorf("senders = %+v bad %v", e.Config.Ingest.Senders, e.BadLists())
 	}
@@ -439,7 +445,7 @@ func TestCandidateListReturnsRowsToStore(t *testing.T) {
 }
 
 func TestRefreshReadmitsRowWhenSecretAppears(t *testing.T) {
-	row := lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"secret:tg2-token"}}`)
+	row := lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"secret:list:channels/tg2/settings.token_env"}}`)
 	secrets := map[string]string{}
 	e := mustStart(t, "", nil, map[string][]store.ListRow{"channels": {row}}, func(n string) (string, bool, error) {
 		v, ok := secrets[n]
@@ -448,8 +454,8 @@ func TestRefreshReadmitsRowWhenSecretAppears(t *testing.T) {
 	if len(e.Config.Channels) != 0 || len(e.BadLists()) != 1 {
 		t.Fatalf("channels = %+v bad %v", e.Config.Channels, e.BadLists())
 	}
-	secrets["tg2-token"] = "tok2"
-	next, err := Refresh(e, "tg2-token")
+	secrets["list:channels/tg2/settings.token_env"] = "tok2"
+	next, err := Refresh(e, "list:channels/tg2/settings.token_env")
 	if err != nil {
 		t.Fatal(err)
 	}

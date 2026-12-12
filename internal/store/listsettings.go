@@ -28,11 +28,14 @@ type ListRow struct {
 }
 
 // ListPut replaces the saved items of one list with Rows, in order. With Keep
-// set the items Rows does not name stay as they are.
+// set the items Rows does not name stay as they are. Redact, when set, is
+// applied to an item's JSON before it is copied to the audit, so a literal
+// secret in a hand-written item never reaches it.
 type ListPut struct {
-	List string
-	Rows []ListRow
-	Keep bool
+	List   string
+	Rows   []ListRow
+	Keep   bool
+	Redact func(json.RawMessage) json.RawMessage
 }
 
 // ListRows returns the saved items of a list in their saved order.
@@ -131,6 +134,12 @@ func (s *Store) PutConfig(rows []SettingRow, lists []ListPut, actor, via string)
 			return err
 		}
 		cur.Close()
+		redact := func(v string) string {
+			if p.Redact == nil {
+				return v
+			}
+			return string(p.Redact(json.RawMessage(v)))
+		}
 		keep := map[string]bool{}
 		for i, r := range p.Rows {
 			if p.Keep {
@@ -157,9 +166,11 @@ func (s *Store) PutConfig(rows []SettingRow, lists []ListPut, actor, via string)
 			}
 			var o *string
 			if had {
-				o = &prev
+				rp := redact(prev)
+				o = &rp
 			}
-			if err := insertAudit(tx, now, actor, via, p.List+"["+r.ID+"]", o, &next); err != nil {
+			rn := redact(next)
+			if err := insertAudit(tx, now, actor, via, p.List+"["+r.ID+"]", o, &rn); err != nil {
 				return err
 			}
 		}
@@ -170,7 +181,7 @@ func (s *Store) PutConfig(rows []SettingRow, lists []ListPut, actor, via string)
 			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE id = ?`, id); err != nil {
 				return err
 			}
-			prev := prev
+			prev = redact(prev)
 			if err := insertAudit(tx, now, actor, via, p.List+"["+id+"]", &prev, nil); err != nil {
 				return err
 			}

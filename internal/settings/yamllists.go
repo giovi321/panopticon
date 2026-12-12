@@ -242,8 +242,18 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 	existing := map[string]store.ListRow{}
 	rows := slices.Clone(cur.lists[list])
 	sort.SliceStable(rows, func(a, b int) bool { return rows[a].Position < rows[b].Position })
+	// Saved items the loader refuses are part of the list: they stay, and an
+	// imported item with their id replaces them.
+	for key, d := range cur.droppedLists {
+		if strings.HasPrefix(key, list+"[") {
+			rows = append(rows, d.row)
+		}
+	}
+	sort.SliceStable(rows, func(a, b int) bool { return rows[a].Position < rows[b].Position })
+	nextPos := 0
 	for _, r := range rows {
 		existing[r.ID] = r
+		nextPos = max(nextPos, r.Position+1)
 	}
 	replaced := map[string]json.RawMessage{}
 	var added []string
@@ -320,11 +330,16 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 	}
 	// Only the items that changed are written; the others, and saved items
 	// the loader does not use, stay as they are.
-	put := store.ListPut{List: list, Keep: true}
+	// A replaced item keeps its saved position; a new one goes after every
+	// saved item, so positions stay unique.
+	put := store.ListPut{List: list, Keep: true, Redact: RedactRow}
 	for _, r := range out {
 		if _, ok := replaced[r.ID]; ok {
+			r.Position = existing[r.ID].Position
 			put.Rows = append(put.Rows, r)
 		} else if _, ok := addedRaw[r.ID]; ok {
+			r.Position = nextPos
+			nextPos++
 			put.Rows = append(put.Rows, r)
 		}
 	}

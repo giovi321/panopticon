@@ -31,6 +31,7 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 	// logged, and the vault channel only works if the vault was set up at the
 	// start (its folder is a restart-class setting).
 	build := func(cfg config.Config, start bool) ([]channels.Spec, error) {
+		saved := savedChannelIDs(live.Get())
 		var specs []channels.Spec
 		for _, c := range cfg.Channels {
 			var vc channels.Channel
@@ -51,12 +52,11 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 				}
 				vc = vault
 			}
-			s, err := channels.Build(c, pub, vc)
+			s, ok, err := buildChannel(c, pub, vc, start, saved, log)
 			if err != nil {
-				if start {
-					return nil, err
-				}
-				log.Warn("channel not applied", "id", c.ID, "err", err)
+				return nil, err
+			}
+			if !ok {
 				continue
 			}
 			specs = append(specs, s)
@@ -133,6 +133,34 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 	}, log)
 	startVaultThenOutbox(ctx, run, func() { go ob.Run(ctx, changed) }, log)
 	return nil
+}
+
+// savedChannelIDs are the ids of the channels saved in Settings that are in
+// use.
+func savedChannelIDs(e *settings.Effective) map[string]bool {
+	saved := map[string]bool{}
+	for _, it := range e.Lists["channels"] {
+		if it.Source == "db" && !it.Hidden && it.Error == "" {
+			saved[it.ID] = true
+		}
+	}
+	return saved
+}
+
+// buildChannel builds one channel. A channel of the config file that cannot be
+// built stops the start (an error); a channel saved in Settings that cannot
+// be built, at the start or in a reload, is left out and logged (ok false), so
+// a saved row never keeps Panopticon from starting.
+func buildChannel(c config.Channel, pub channels.Publisher, vc channels.Channel, start bool, saved map[string]bool, log *slog.Logger) (s channels.Spec, ok bool, err error) {
+	s, err = channels.Build(c, pub, vc)
+	switch {
+	case err == nil:
+		return s, true, nil
+	case start && !saved[c.ID]:
+		return channels.Spec{}, false, err
+	}
+	log.Warn("channel not applied", "id", c.ID, "err", err)
+	return channels.Spec{}, false, nil
 }
 
 // vaultRunner is the vault as startVaultThenOutbox uses it.

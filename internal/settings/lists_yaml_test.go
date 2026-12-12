@@ -12,7 +12,7 @@ func listFixture(t *testing.T) Effective {
 	return mustStart(t, fileChannel, mergeEnv(tgEnv, map[string]string{"PANOPTICON_INT_SEND": "0123456789abcdef0123"}), map[string][]store.ListRow{
 		"channels": {
 			lrowOf("tg", `{"id":"tg","type":"mqtt"}`),
-			lrowOf("tg2", `{"id":"tg2","type":"telegram","enabled":false,"settings":{"chat_id":"2","token_env":"secret:tg2-token"}}`),
+			lrowOf("tg2", `{"id":"tg2","type":"telegram","enabled":false,"settings":{"chat_id":"2","token_env":"secret:list:channels/tg2/settings.token_env"}}`),
 			lrowOf("wh", `{"id":"wh","type":"webhook","enabled":false,"settings":{"url":"https://example.net/h","secret_env":"env:PANOPTICON_INT_WH"}}`),
 			lrowOf("fl", `{"id":"fl","type":"webhook","enabled":false,"settings":{"url":"https://example.net/f","secret_env":"file:wh-secret"}}`),
 		},
@@ -42,7 +42,7 @@ func TestExportListRows(t *testing.T) {
 			t.Errorf("export lacks %q:\n%s", want, got)
 		}
 	}
-	for _, not := range []string{"token_env:", "secret_env: ", "secret:tg2-token", "type: mqtt"} {
+	for _, not := range []string{"token_env:", "secret_env: ", "secret:list:channels/tg2/settings.token_env", "type: mqtt"} {
 		for _, line := range strings.Split(got, "\n") {
 			if strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
@@ -106,7 +106,7 @@ func TestExportImportRoundTripLists(t *testing.T) {
 			tg2 = r
 		}
 	}
-	if !strings.Contains(string(tg2.Config), `"token_env":"secret:tg2-token"`) || !strings.Contains(string(tg2.Config), `"chat_id":"9"`) {
+	if !strings.Contains(string(tg2.Config), `"token_env":"secret:list:channels/tg2/settings.token_env"`) || !strings.Contains(string(tg2.Config), `"chat_id":"9"`) {
 		t.Errorf("tg2 = %s", tg2.Config)
 	}
 	if len(plan.Lists[0].Rows) != 1 || !plan.Lists[0].Keep {
@@ -139,7 +139,7 @@ func TestImportAddsAndSkipsListRows(t *testing.T) {
     enabled: false
     settings:
       chat_id: "9"
-      token_env: secret:tg9-token
+      token_env: secret:list:channels/tg9/settings.token_env
 probes:
   checks:
     - id: web

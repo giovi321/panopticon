@@ -54,6 +54,16 @@ const (
 
 var secretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
+// validSecretName accepts the names of the registry's secrets and the names
+// of the secrets of list items (list:<list>/<id>/<field>, which carry the
+// item's id and so may hold other characters).
+func validSecretName(name string) bool {
+	if settings.IsRowSecretName(name) {
+		return settings.ValidSecretName(name)
+	}
+	return secretName.MatchString(name)
+}
+
 func (s *Server) configRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config/schema", s.configSchema)
 	mux.HandleFunc("GET /api/config/audit", s.configAudit)
@@ -396,7 +406,7 @@ func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section s
 	sort.Strings(pending)
 	if !dry {
 		who := actor.From(r.Context())
-		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: list, Rows: out}}, who, configVia); err != nil {
+		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: list, Rows: out, Redact: settings.RedactRow}}, who, configVia); err != nil {
 			configError(w, http.StatusInternalServerError, err.Error(), nil)
 			return
 		}
@@ -553,7 +563,7 @@ func (s *Server) configDelete(w http.ResponseWriter, r *http.Request) {
 			configError(w, http.StatusBadRequest, err.Error(), nil)
 			return
 		}
-		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: key}}, actor.From(r.Context()), configVia); err != nil {
+		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: key, Redact: settings.RedactRow}}, actor.From(r.Context()), configVia); err != nil {
 			configError(w, http.StatusInternalServerError, err.Error(), nil)
 			return
 		}
@@ -581,7 +591,7 @@ func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if !secretName.MatchString(name) {
+	if !validSecretName(name) {
 		configError(w, http.StatusBadRequest, "invalid secret name", nil)
 		return
 	}
@@ -627,7 +637,7 @@ func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if !secretName.MatchString(name) {
+	if !validSecretName(name) {
 		configError(w, http.StatusBadRequest, "invalid secret name", nil)
 		return
 	}
@@ -648,7 +658,7 @@ func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
 // and tells the subscribers of the section. The caller holds the save lock.
 // It answers false after writing an error.
 func (s *Server) secretChanged(w http.ResponseWriter, name string) bool {
-	// A list item can name any stored secret (secret:NAME), so the settings
+	// A list item names its own stored secrets (secret:list:...), so the settings
 	// are built again whatever the name, and the pages of the lists hear of it.
 	var sections []string
 	if k, ok := settings.Lookup(name); ok && k.Secret {

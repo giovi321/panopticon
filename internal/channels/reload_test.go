@@ -9,14 +9,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/api"
+	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
+	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
+	"github.com/giovi321/panopticon/internal/state"
 )
 
 // pubStub is the MQTT connection a channel set shares.
@@ -28,14 +33,15 @@ func (p *pubStub) Publish(topic string, payload []byte, retain bool) error {
 }
 func (p *pubStub) Connected() bool { return true }
 
-// specsOf builds the channels of a config the way the binary does.
+// specsOf builds the channels of a config the way the binary does; a channel
+// that cannot be built fails the test.
 func specsOf(t *testing.T, pub channels.Publisher) func(cfg config.Config) []channels.Spec {
 	return func(cfg config.Config) []channels.Spec {
 		var out []channels.Spec
 		for _, c := range cfg.Channels {
 			s, err := channels.Build(c, pub, nil)
 			if err != nil {
-				t.Logf("channel %s skipped: %v", c.ID, err)
+				t.Errorf("channel %s cannot be built: %v", c.ID, err)
 				continue
 			}
 			out = append(out, s)
@@ -75,13 +81,13 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 func TestChannelFromDBDelivers(t *testing.T) {
 	var hits atomic.Int32
 	var gotPath atomic.Value
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tgStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
 		gotPath.Store(r.URL.Path)
 		hits.Add(1)
 		w.Write([]byte(`{"ok":true}`))
 	}))
-	defer api.Close()
+	defer tgStub.Close()
 
 	r := newRig(t)
 	pub := &pubStub{}
@@ -102,13 +108,22 @@ func TestChannelFromDBDelivers(t *testing.T) {
 	if o.Known("tg2") {
 		t.Fatal("tg2 is known before it is saved")
 	}
-	// Add a telegram channel as the config API does, then swap.
-	row := `{"id":"tg2","type":"telegram","settings":{"chat_id":"42","token_env":"env:PANOPTICON_INT_TG","api_url":` + jsonString(api.URL) + `}}`
-	next, _, err := settings.CandidateList(eff, "channels", []json.RawMessage{json.RawMessage(row)})
-	if err != nil {
-		t.Fatal(err)
+	// Add a telegram channel through the config API, as the page does.
+	getenv := func(k string) string { return map[string]string{"PANOPTICON_INT_TG": "123:abc"}[k] }
+	srv := &api.Server{State: state.New(r.clock, time.Hour), Now: r.clock, Config: live, ConfigStore: r.db, Getenv: getenv,
+		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) }}
+	h := srv.Handler()
+	row := `{"id":"tg2","type":"telegram","settings":{"chat_id":"42","token_env":"env:PANOPTICON_INT_TG","api_url":` + jsonString(tgStub.URL) + `}}`
+	req := httptest.NewRequest("PUT", "/api/config/channels", strings.NewReader(`{"rows":[`+row+`]}`))
+	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: "sam", Method: "basic"}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("PUT = %d %s", w.Code, w.Body)
 	}
-	live.Swap(&next, []string{"channels"})
+	if rows, _ := r.db.ListRows("channels"); len(rows) != 1 || rows[0].ID != "tg2" {
+		t.Fatalf("saved rows = %+v", rows)
+	}
 	waitFor(t, "the dispatcher to know tg2", func() bool { return o.Known("tg2") })
 
 	r.rule("disk", engine.SevWarning, engine.TrackNever, nil)

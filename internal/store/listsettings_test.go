@@ -161,3 +161,35 @@ func TestPutListKeepLeavesOtherRows(t *testing.T) {
 		t.Fatalf("rows = %s, want c", got)
 	}
 }
+
+// The copies of items in the audit pass through Redact, so a secret written
+// into a saved item by hand never reaches the audit when the item is replaced,
+// removed or added.
+func TestListAuditCopiesAreRedacted(t *testing.T) {
+	s := openTemp(t)
+	mustExec(t, s.db, `INSERT INTO channels_cfg (id, position, config, updated_at, updated_by) VALUES ('old', 0, '{"id":"old","token":"sk-live-1"}', 't', 'u')`)
+	mustExec(t, s.db, `INSERT INTO channels_cfg (id, position, config, updated_at, updated_by) VALUES ('gone', 1, '{"id":"gone","token":"sk-live-2"}', 't', 'u')`)
+	redact := func(raw json.RawMessage) json.RawMessage {
+		return json.RawMessage(strings.ReplaceAll(string(raw), "sk-live", "(withheld)"))
+	}
+	err := s.PutConfig(nil, []ListPut{{List: "channels", Redact: redact, Rows: []ListRow{
+		lrow("old", `{"id":"old","token":"sk-live-3"}`)}}}, "ann", "ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, err := s.SettingsAudit(10, 0)
+	if err != nil || len(audit) != 2 {
+		t.Fatalf("audit = %+v %v", audit, err)
+	}
+	for _, a := range audit {
+		for _, v := range []*string{a.Old, a.New} {
+			if v != nil && strings.Contains(*v, "sk-live") {
+				t.Errorf("%s: the audit holds a secret: %s", a.Key, *v)
+			}
+		}
+	}
+	rows, _ := s.ListRows("channels")
+	if len(rows) != 1 || !strings.Contains(string(rows[0].Config), "sk-live-3") {
+		t.Errorf("the stored row is changed by the redaction: %+v", rows)
+	}
+}
