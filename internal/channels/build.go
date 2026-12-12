@@ -1,6 +1,7 @@
 package channels
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -96,4 +97,26 @@ func Build(c config.Channel, pub Publisher, vault Channel) (Spec, error) {
 		return fail(fmt.Errorf("unknown type %q", c.Type))
 	}
 	return s, nil
+}
+
+type noPublisher struct{}
+
+func (noPublisher) Publish(string, []byte, bool) error { return nil }
+
+type noChannel struct{}
+
+func (noChannel) Send(context.Context, Delivery) error { return nil }
+
+// Check runs the checks Build makes on a channel's settings, without
+// building anything: the chat id and thread of a telegram channel, the URL of
+// a webhook, the broker of an mqtt channel. broker says whether an MQTT
+// broker is configured. The vault channel is not checked here (it depends on
+// the vault being set up at the start).
+func Check(c config.Channel, broker bool) error {
+	var pub Publisher
+	if broker {
+		pub = noPublisher{}
+	}
+	_, err := Build(c, pub, noChannel{})
+	return err
 }

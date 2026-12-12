@@ -45,7 +45,7 @@ func (s *Server) testRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) noRuleTest(w http.ResponseWriter) bool {
-	if s.RuleTest == nil {
+	if !s.RuleTest.Available() {
 		http.Error(w, ruleops.ErrNoTests.Error(), http.StatusServiceUnavailable)
 		return true
 	}

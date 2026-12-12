@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { AboutSection } from "@/about"
 import { ChannelsSection } from "@/channels"
 import { DashboardSection } from "@/dashboard-settings"
@@ -6,19 +6,83 @@ import { StackLightSection } from "@/stacklight-settings"
 import { IntegrationsSection } from "@/integrations"
 import { McpSection } from "@/mcp-settings"
 import { McpActivitySection } from "@/mcp-activity"
+import { ConfigSection } from "@/settings-config"
+import { DataRetentionSection } from "@/data-retention"
+import { SettingsActivitySection } from "@/settings-activity"
+import { LaterSection } from "@/settings-later"
+import { SettingsImport } from "@/settings-import"
 import { cn } from "@/lib/utils"
 
 // Settings sections, in menu order. A new section is one entry here: its
 // slug opens at #/settings/<slug>.
 type Section = { slug: string; label: string; render: (tick: number) => ReactNode }
 
+// Sections that hold configuration, the only ones Import YAML applies to.
+const CONFIG_SLUGS = ["general", "maintenance", "data", "vault", "probes", "history", "integrations"]
+
+export function holdsConfig(slug: string): boolean {
+  return CONFIG_SLUGS.includes(slug)
+}
+
 const SECTIONS: Section[] = [
+  {
+    slug: "general",
+    label: "General",
+    render: (tick) => <ConfigSection section="general" title="General" intro="Timing, the public address, the broker and sign-in." tick={tick} />,
+  },
+  {
+    slug: "maintenance",
+    label: "Maintenance and digest",
+    render: (tick) => <ConfigSection section="maintenance" title="Maintenance and digest" intro="Maintenance mode and the daily digest." tick={tick} />,
+  },
+  { slug: "data", label: "Data and retention", render: (tick) => <DataRetentionSection tick={tick} /> },
   { slug: "channels", label: "Channels", render: (tick) => <ChannelsSection tick={tick} /> },
-  { slug: "status-light", label: "Status light", render: (tick) => <StackLightSection tick={tick} /> },
-  { slug: "integrations", label: "Integrations", render: (tick) => <IntegrationsSection tick={tick} /> },
+  {
+    slug: "vault",
+    label: "Vault and outbox",
+    render: (tick) => <ConfigSection section="vault" title="Vault and outbox" intro="Issue notes in the vault and the retry of deliveries." tick={tick} />,
+  },
+  {
+    slug: "probes",
+    label: "Probes",
+    render: (tick) => <ConfigSection section="probes" title="Probes" intro="Defaults for the checks Panopticon runs itself." tick={tick} />,
+  },
+  {
+    slug: "history",
+    label: "History sources",
+    render: (tick) => <ConfigSection section="history" title="History sources" intro="Where series come from, and how long Panopticon keeps its own." tick={tick} />,
+  },
+  {
+    slug: "integrations",
+    label: "Integrations",
+    render: (tick) => (
+      <div className="max-w-[60rem] space-y-8">
+        <IntegrationsSection tick={tick} />
+        <ConfigSection section="integrations" title="Integration settings" tick={tick} embedded hide={["integrations.instances"]} />
+        <ConfigSection section="network" title="Outbound allowlist" intro="Hosts Panopticon may call out to." tick={tick} embedded />
+      </div>
+    ),
+  },
+  {
+    slug: "ai-targets",
+    label: "AI targets",
+    render: () => <LaterSection id="ai-targets" title="AI targets" text="AI targets are configured here in a later release." />,
+  },
+  {
+    slug: "ai-tasks",
+    label: "AI tasks",
+    render: () => <LaterSection id="ai-tasks" title="AI tasks" text="AI tasks are configured here in a later release." />,
+  },
+  {
+    slug: "agents",
+    label: "Agents",
+    render: () => <LaterSection id="agents" title="Agents" text="The configuration each host publishes is shown here in a later release." />,
+  },
   { slug: "dashboard", label: "Dashboard", render: (tick) => <DashboardSection tick={tick} /> },
+  { slug: "status-light", label: "Status light", render: (tick) => <StackLightSection tick={tick} /> },
   { slug: "mcp", label: "MCP", render: (tick) => <McpSection tick={tick} /> },
   { slug: "mcp-activity", label: "MCP activity", render: (tick) => <McpActivitySection tick={tick} /> },
+  { slug: "settings-activity", label: "Settings activity", render: (tick) => <SettingsActivitySection tick={tick} /> },
   { slug: "about", label: "About", render: (tick) => <AboutSection tick={tick} /> },
 ]
 
@@ -30,17 +94,28 @@ export function sectionFromHash(hash: string): Section {
 
 export function SettingsScreen({ tick }: { tick: number }) {
   const current = sectionFromHash(location.hash)
+  // An import changes any page, so the open one loads again afterwards.
+  const [version, setVersion] = useState(0)
+  const here = useRef<HTMLAnchorElement>(null)
+  // On a phone the menu is one scrolling row: bring the current entry in view.
+  useEffect(() => {
+    const show = () => here.current?.scrollIntoView({ inline: "center", block: "nearest" })
+    show()
+    // The labels widen when the fonts arrive: centre again.
+    void document.fonts?.ready.then(show)
+  }, [current.slug])
   return (
     <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
       <h1 className="sr-only">Settings</h1>
       <div className="grid gap-x-8 gap-y-4 lg:grid-cols-[11rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="min-w-0">
-          <ul className="flex flex-wrap gap-2 lg:flex-col lg:gap-0.5">
+          <ul className="flex gap-1 overflow-x-auto whitespace-nowrap lg:flex-col lg:gap-0.5 lg:overflow-visible lg:whitespace-normal">
             {SECTIONS.map((s) => {
               const on = s.slug === current.slug
               return (
                 <li key={s.slug}>
                   <a
+                    ref={on ? here : undefined}
                     href={`#/settings/${s.slug}`}
                     aria-current={on ? "page" : undefined}
                     className={cn(
@@ -55,7 +130,10 @@ export function SettingsScreen({ tick }: { tick: number }) {
             })}
           </ul>
         </nav>
-        <div className="min-w-0">{current.render(tick)}</div>
+        <div className="min-w-0">
+          {holdsConfig(current.slug) && <SettingsImport onApplied={() => setVersion((v) => v + 1)} />}
+          <div key={version}>{current.render(tick)}</div>
+        </div>
       </div>
     </main>
   )

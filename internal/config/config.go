@@ -28,6 +28,9 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// MarshalYAML writes the duration as text, the form the file reads.
+func (d Duration) MarshalYAML() (any, error) { return d.Duration.String(), nil }
+
 type Config struct {
 	Listen     string   `yaml:"listen"`
 	Database   string   `yaml:"database"`
@@ -51,7 +54,9 @@ type Config struct {
 	History     History     `yaml:"history"`
 	// Integrations are the integration instances and their limits.
 	Integrations Integrations `yaml:"integrations"`
-	Notify       `yaml:",inline"`
+	// Network is the outbound allowlist (network.allow).
+	Network Network `yaml:"network"`
+	Notify  `yaml:",inline"`
 }
 
 // Maintenance configures the maintenance windows.
@@ -203,76 +208,118 @@ func (c *Config) applyDefaults() {
 // A named variable that is empty is an error: a sender without a token or a
 // broker user without a password would fail later and less clearly.
 func Load(path string, getenv func(string) string) (Config, error) {
+	c, _, err := LoadWithSources(path, getenv)
+	return c, err
+}
+
+// LoadWithSources is Load plus a record of which keys the file sets.
+func LoadWithSources(path string, getenv func(string) string) (Config, Sources, error) {
+	c, src, err := LoadFile(path)
+	if err != nil {
+		return Config{}, Sources{}, err
+	}
+	if err := c.Resolve(getenv); err != nil {
+		return Config{}, Sources{}, err
+	}
+	return c, src, nil
+}
+
+// LoadFile reads the file at path, records which keys it sets and applies the
+// defaults. It reads no secret and runs no check: a secret may come from a
+// fixed variable or from the database, so the caller finishes with Resolve
+// once every source is known.
+func LoadFile(path string) (Config, Sources, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, err
+		return Config{}, Sources{}, err
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return Config{}, Sources{}, fmt.Errorf("%s: %w", path, err)
+	}
+	src := Sources{paths: map[string]bool{}}
+	collectSources(&doc, "", src.paths)
 	var c Config
-	if err := yaml.Unmarshal(raw, &c); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+	if doc.Kind != 0 {
+		if err := doc.Decode(&c); err != nil {
+			return Config{}, Sources{}, fmt.Errorf("%s: %w", path, err)
+		}
 	}
+	src.moveAllowNetworks(&c)
+	c.applyDefaults()
+	return c, src, nil
+}
+
+// Resolve applies the defaults, reads the secrets the config names through
+// getenv, and runs every check the loader runs. It is safe to run on a
+// config that is already resolved, so a caller can change fields and resolve
+// again.
+func (c *Config) Resolve(getenv func(string) string) error {
 	c.applyDefaults()
 	if c.SettleWindow.Duration < 0 {
-		return Config{}, fmt.Errorf("settle_window: must not be negative")
+		return fmt.Errorf("settle_window: must not be negative")
 	}
 	if c.MQTT.ServerStatus.ShutdownGrace.Duration < 0 {
-		return Config{}, fmt.Errorf("mqtt.server_status.shutdown_grace: must not be negative")
+		return fmt.Errorf("mqtt.server_status.shutdown_grace: must not be negative")
 	}
 	if c.BootGrace.Duration < 0 {
-		return Config{}, fmt.Errorf("boot_grace: must not be negative")
+		return fmt.Errorf("boot_grace: must not be negative")
 	}
 	if c.Maintenance.SwitchFor.Duration < time.Minute {
-		return Config{}, fmt.Errorf("maintenance.switch_for: at least 1m")
+		return fmt.Errorf("maintenance.switch_for: at least 1m")
 	}
 	if err := c.Storage.validate(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if c.MQTT.Username != "" {
 		if c.MQTT.PasswordEnv == "" {
-			return Config{}, fmt.Errorf("mqtt.username is set but mqtt.password_env is not")
+			return fmt.Errorf("mqtt.username is set but mqtt.password_env is not")
 		}
 		c.MQTT.Password = getenv(c.MQTT.PasswordEnv)
 		if c.MQTT.Password == "" {
-			return Config{}, fmt.Errorf("mqtt password: environment variable %s is empty", c.MQTT.PasswordEnv)
+			return fmt.Errorf("mqtt password: environment variable %s is empty", c.MQTT.PasswordEnv)
 		}
 	}
 	seen := map[string]bool{}
 	for i := range c.Ingest.Senders {
 		s := &c.Ingest.Senders[i]
 		if s.Name == "" || s.TokenEnv == "" {
-			return Config{}, fmt.Errorf("ingest.senders[%d]: name and token_env are required", i)
+			return fmt.Errorf("ingest.senders[%d]: name and token_env are required", i)
 		}
 		if seen[s.Name] {
-			return Config{}, fmt.Errorf("ingest.senders: %q appears twice", s.Name)
+			return fmt.Errorf("ingest.senders: %q appears twice", s.Name)
 		}
 		seen[s.Name] = true
 		s.Token = getenv(s.TokenEnv)
 		if len(s.Token) < 16 {
-			return Config{}, fmt.Errorf("ingest sender %q: environment variable %s is empty or shorter than 16 characters", s.Name, s.TokenEnv)
+			return fmt.Errorf("ingest sender %q: environment variable %s is empty or shorter than 16 characters", s.Name, s.TokenEnv)
 		}
 	}
 	if err := c.Auth.resolve(getenv); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.Probes.validate(); err != nil {
-		return Config{}, err
+		return err
+	}
+	if err := c.Network.validate(); err != nil {
+		return err
 	}
 	if err := c.Integrations.validate(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.History.resolve(getenv); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.Notify.resolve(getenv); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.resolveParity(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if err := c.Triage.resolve(c.Vault.IssuesDir, getenv); err != nil {
-		return Config{}, err
+		return err
 	}
-	return c, nil
+	return nil
 }
 
 // resolveParity checks the paging channels and the digest time zone.

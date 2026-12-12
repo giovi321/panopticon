@@ -3,6 +3,11 @@ import { X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
+// focusBack puts focus on el again, when it is still on the page.
+export function focusBack(el: { isConnected?: boolean; focus?: () => void } | null) {
+  if (el && el.isConnected && typeof el.focus === "function") el.focus()
+}
+
 // Dialog on the native <dialog> element opened with showModal(): the
 // browser traps focus, makes the page behind inert and closes on Escape.
 // side "center" is a dialog, "right" a sheet from the right edge; on a
@@ -30,9 +35,15 @@ export function Dialog({
   const titleId = useId()
   useEffect(() => {
     const d = ref.current
-    if (!d) return
-    if (open && !d.open) d.showModal()
-    if (!open && d.open) d.close()
+    if (!open || !d) return
+    // Remember what had focus before the dialog took it, and give it back
+    // when the dialog closes (Cancel, the action, Escape, or unmount).
+    const opener = document.activeElement
+    if (!d.open) d.showModal()
+    return () => {
+      if (d.open) d.close()
+      focusBack(opener)
+    }
   }, [open])
   if (!open) return null
   return (

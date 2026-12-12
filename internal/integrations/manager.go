@@ -348,6 +348,10 @@ func (m *Manager) notify() {
 	}
 }
 
+// Guard is the outbound guard every instance's connections go through; its
+// allowlist (network.allow) can be replaced while instances run.
+func (m *Manager) Guard() *Guard { return m.guard }
+
 // env builds the Env of an instance: its resolved secrets and guarded
 // clients. keyPrefix is the instance's item key prefix (ItemKeyPrefix).
 func (m *Manager) env(id, keyPrefix string, s Schema, cfg Config, bound map[string]string) (Env, error) {

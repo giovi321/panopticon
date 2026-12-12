@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/auth"
@@ -19,6 +20,8 @@ import (
 	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/mcptoken"
 	"github.com/giovi321/panopticon/internal/ruletest"
+	"github.com/giovi321/panopticon/internal/sealing"
+	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/stacklight"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/topo"
@@ -92,6 +95,10 @@ type Server struct {
 	// the error of the last attempt, if any. nil leaves the snapshot fields
 	// out. main.go wires it to the snapshotter.
 	LastSnapshot func() (time.Time, error)
+	// SnapshotsOn reports whether snapshots are on now (storage.snapshot.keep
+	// above 0), so the hooks above can stay wired while the setting changes;
+	// nil means they are on whenever LastSnapshot is set.
+	SnapshotsOn func() bool
 	// RuleTest replays rules over history (POST /api/rules/{id}/test); nil
 	// switches the tests off.
 	RuleTest *ruletest.Tester
@@ -121,6 +128,27 @@ type Server struct {
 	// Storage is the disk layout tracker; nil when not wired. Forgetting a
 	// node drops its layout.
 	Storage *disklayout.Tracker
+	// Config is the live effective settings; with ConfigStore it serves
+	// /api/config. nil switches the endpoints off.
+	Config      *settings.Live
+	ConfigStore ConfigStore
+	// Sealer opens the secrets key; nil or an error means no secret can be
+	// stored (412).
+	Sealer func() (*sealing.Sealer, error)
+	// Getenv reads the environment; nil uses os.Getenv.
+	Getenv func(string) string
+	// Data lists the stores of the Data and retention page and compacts the
+	// database; Housekeeping applies retention and takes snapshots on demand.
+	// nil switches /api/data off.
+	Data         DataStore
+	Housekeeping Housekeeper
+	// Stop stops the services cleanly and Exit ends the process, for
+	// POST /api/config/restart; a nil Exit switches the endpoint off.
+	Stop func()
+	Exit func(code int)
+
+	restartOnce sync.Once
+	keyExports  exportLimiter
 }
 
 func (s *Server) Handler() http.Handler {
@@ -206,6 +234,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/mcp/tokens/{id}", s.mcpTokensDelete)
 	s.integrationRoutes(mux)
 	s.bindingRoutes(mux)
+	s.configRoutes(mux)
+	s.dataRoutes(mux)
 	if s.MCP != nil {
 		mux.Handle("/mcp", s.MCP)
 	}

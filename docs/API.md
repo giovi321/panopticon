@@ -1226,7 +1226,7 @@ An item no source covers is listed with `source: "none"` and a note. Answer, `20
 - `notes`: a source that could not be read (its error, never a credential), or more matched items than one test replays (60; narrow the selector)
 - Evaluation follows the live engine's 15 s tick, so times are exact to 15 s. Root-cause folding, the settle window and the boot grace are not replayed: each item is judged on its own values. Item freshness uses the global `stale_after` unless the rule sets its own
 
-Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is configured; `504` after 2 minutes.
+Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is available (none configured, or the Home Assistant source has no running instance); `504` after 2 minutes.
 
 ### GET /api/history/sources
 
@@ -1606,7 +1606,7 @@ Every type also has these common fields, in the group `Panopticon`:
 | `merge` | the type's | `auto`: an object whose name or address matches a node binds to it; `off`: the match waits in the inbox |
 | `forget_after` | `7d` | A gone object's node is forgotten after this; `0s` never. Nodes with edits on the map are kept as manual nodes |
 | `attach_node` | none | A node (type `node`) that gets the items `integration/<id>/up`, `integration/<id>/last_success_age` and `integration/<id>/failing` |
-| `allow_networks` | none | CIDRs this instance may reach besides `integrations.allow_networks`; the only way to reach loopback, link-local or the host's own addresses |
+| `allow_networks` | none | CIDRs this instance may reach besides `network.allow`; the only way to reach loopback, link-local or the host's own addresses |
 
 The instance's own node and the failing flag: an instance writes `integration/<id>/failing` (a bool, `true` while its health status is `error`; `degraded` and `starting` are `false`). It sits on `attach_node` when that node exists, else on a node of kind `service` with the id `integration.<id>` and the name `Integration <name>`, made with the instance and forgotten with it when the instance is deleted. The flag turns `false` when the instance is disabled or deleted, so its issue closes. The flag is not counted in `health.items`.
 
@@ -1947,7 +1947,7 @@ Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later 
 Every connection an instance makes goes through one guarded dialer:
 
 - The resolved address is checked at dial time and the checked address itself is dialled, so a DNS answer that changes between check and connect cannot reach another address; the socket's control hook checks again
-- Allowed: addresses in `integrations.allow_networks` (default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
+- Allowed: addresses in `network.allow` (old name `integrations.allow_networks`, still read from the file with a deprecation log line; default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
 - Refused unless the instance lists them itself: loopback, link-local (including `169.254.169.254`), unspecified and multicast addresses, the host's own interface addresses and its default gateway (the Docker bridge in a container)
 - No proxy from the environment. Redirects only to the same host and port, at most 3
 - Connect timeout 5 s, request timeout 15 s, response bodies capped at 4 MiB; websocket clients cap a message at 16 MiB (`integrations.MaxMessage`)
@@ -2054,3 +2054,37 @@ Deletes the stored layout and answers like GET with the default layout. The page
 ### GET /api/settings/dashboard and PUT /api/settings/dashboard
 
 `{"advanced": false}`. Advanced mode adds the Advanced tab to card settings and applies the stored CSS. Off by default. Stored in the generic settings table under `dashboard`. Unknown fields answer 400.
+
+## Settings
+
+The endpoints below read and write the settings described in Configuration (`docs/src/content/docs/admin-guide/configuration.md`). Any signed-in user may use them. Errors are JSON, `{"error": "...", "keys": [...]}`, with `keys` present when the message names settings. Every endpoint answers `503` when settings are off. No secret value is part of any response. The MCP tools do not read or write settings, secrets or the activity list.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/config/schema` | The registry: `sections` and `keys` with `path`, `section`, `label`, `type`, `class` (`bootstrap`, `restart` or `hot`), `secret`, `envName`, `min`, `max`, `pattern`, `default`, `enum` |
+| `GET /api/config` | `values` (per key: `value`, `source` of `env`, `file`, `db` or `default`, `envName`, `filePath`, `updatedAt`, `updatedBy`, `restartPending`, `overridden`), `secrets` (per secret: `set`, `source`, `envName`, `updatedAt`, `updatedBy`, `unreadable`, `restartPending`), `lists` (items of each list setting, with their source), `secretsAvailable` and `secretsReason` (`unset` or `invalid` when secrets cannot be stored) |
+| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message; `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB |
+| `PUT /api/config/{section}` with `rows` | Saves a list setting. Body `{"rows": [...]}`, plus `"list": "<path>"` when the page has several lists (probes). The save replaces the saved rows of that list, so send every row to keep. Rows use the field names of the config file. Rows cannot be combined with scalar keys (`400`). Same answer and status codes as above |
+| `DELETE /api/config/{key}` | Clears the stored value of a key, back to the file, the environment or the default. For a list setting it removes every saved row (file rows stay). `204`; `404` for an unknown key |
+| `PUT /api/config/secrets/{name}` | Stores a secret. Body `{"value": "..."}`. `204`; `400` for an invalid name or an empty value; `412` when `PANOPTICON_SECRETS_KEY` is unset or shorter than 32 bytes; `413` over 64 KiB. Names are registry paths such as `triage.claudeapi.api_key_env`, or `list:<list>/<id>/<field>` for a row |
+| `DELETE /api/config/secrets/{name}` | Clears a stored secret. `204`, also when none was stored |
+| `GET /api/config/audit` | Settings changes, newest first: `id`, `at`, `actor`, `via` (`ui`, `api`, `import` or `cli`), `key`, `old`, `new`, `note`. A secret shows only as set, replaced or cleared. Query `limit` (default 100, at most 500) and `before` (an id: older rows only) |
+| `GET /api/config/export` | The database values as one YAML document (`text/yaml`). `?section=` limits it to one page; `400` for an unknown section. Secret values are never exported |
+| `POST /api/config/import` | Body: a YAML document, at most 256 KiB. `?dry_run=1` plans without writing. Answers `{"dryRun", "added", "changed", "unchanged", "skipped", "skippedWhy", "restartPending"}`. `skippedWhy` maps a skipped key to `file`, `env`, `bootstrap`, or "config-file setting: name the variable in panopticon.yaml" for a `*_env` name. `400` for a document that holds a secret value, an unknown key or a duplicate key, with nothing written. List rows are merged by id and never deleted |
+| `POST /api/config/restart` | Answers `200 {"restarting": true}`, then stops the services and exits with code 75 after 250 ms. Needs a container restart policy. `503` when restart is not wired |
+| `POST /api/config/secrets-key/export` | Body `{"confirm": true}`. Answers the secrets key as a `text/plain` attachment `panopticon-secrets-key-<key id>.txt` with `Cache-Control: no-store`. `400` without the flag, `403` unless Origin or Referer names the request's host (or the host of `public_url`) and when `auth.mode` is `none`, `405` for other methods, `412` without a usable key, `429` after three in an hour (`Retry-After`). Audited as `secrets-key-export`, never logged. `GET /api/config` carries `secretsKey` (`set`, `keyId`, `reason`, `lastBackup`, `signInRequired`), never the key |
+
+A key saved in the `restart` class keeps its running value until the next start and appears in `restartPending`.
+
+## Data and retention
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/data/stores` | One row per store: `id`, `label`, `tables`, `rows`, `bytes`, `oldest`, `retentionKey`, `retention` (effective value and source, as in `GET /api/config`), `lastRun` and `lastResult` (last retention run since the start) |
+| `POST /api/data/stores/{id}/apply-retention` | Runs the nightly deletion for that store now. Answers `{"deleted": n}`; a retention of `0` deletes nothing. `404` for an unknown store |
+| `POST /api/data/compact` | Runs `VACUUM`. Reads and writes wait until it ends. Answers `{"before": bytes, "after": bytes}`; `409` when the free disk space in the database folder is below twice the size of the database plus its write-ahead log, or cannot be read. SQLite writes its temporary files to a `tmp` folder next to the database, so a read-only root file system does not stop it |
+| `POST /api/data/snapshot` | Takes a snapshot now and answers `{"name": file}`; `409` when `storage.snapshot.keep` is `0` |
+
+Sizes come from SQLite's `dbstat` table; when it is missing, from the share of the database pages that the rows of the store make. Each manual action is logged with the signed-in user.
+
+All data endpoints answer `503` when data and retention are off and `500` with a generic message when an action fails (the detail is in the log).

@@ -232,3 +232,88 @@ func TestNext(t *testing.T) {
 		t.Error("accepted a bad time")
 	}
 }
+
+// blockDB holds each Snapshot until released and counts how many run at once.
+type blockDB struct {
+	fakeDB
+	mu      sync.Mutex
+	running int
+	max     int
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockDB) Snapshot(dest string) error {
+	b.mu.Lock()
+	b.running++
+	if b.running > b.max {
+		b.max = b.running
+	}
+	b.mu.Unlock()
+	b.entered <- struct{}{}
+	<-b.release
+	b.mu.Lock()
+	b.running--
+	b.mu.Unlock()
+	return os.WriteFile(dest, []byte("db"), 0o600)
+}
+
+// Two snapshots started together do not write the same temp file at once.
+func TestConcurrentSnapshotsDoNotOverlap(t *testing.T) {
+	dir := t.TempDir()
+	b := &blockDB{entered: make(chan struct{}, 2), release: make(chan struct{}, 2)}
+	fc := &fakeClock{now: time.Date(2026, 12, 7, 3, 30, 0, 0, time.UTC)}
+	k, err := New(b, Options{Dir: dir, Keep: 7, At: "03:30", Clock: fc.clock(), Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := k.SnapshotNow(); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	<-b.entered
+	time.Sleep(100 * time.Millisecond) // the second call has had its chance to enter
+	b.release <- struct{}{}
+	b.release <- struct{}{}
+	wg.Wait()
+	if b.max != 1 {
+		t.Errorf("%d snapshots ran at once", b.max)
+	}
+	if got := names(t, dir); len(got) != 1 || got[0] != "panopticon-2026-12-07.db" {
+		t.Errorf("files %v", got)
+	}
+}
+
+// The name SnapshotNow returns is the file the snapshot wrote, even when the
+// clock crosses midnight meanwhile.
+func TestSnapshotNowNameFromOneClockRead(t *testing.T) {
+	dir := t.TempDir()
+	reads := 0
+	clock := Clock{
+		Now: func() time.Time {
+			reads++
+			if reads == 1 {
+				return time.Date(2026, 12, 7, 23, 59, 59, 0, time.UTC)
+			}
+			return time.Date(2026, 12, 8, 0, 0, 1, 0, time.UTC)
+		},
+		After: time.After,
+	}
+	k, err := New(&fakeDB{}, Options{Dir: dir, Keep: 7, At: "03:30", Clock: clock, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := k.SnapshotNow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, dir); len(got) != 1 || got[0] != name {
+		t.Errorf("returned %q, wrote %v", name, got)
+	}
+}

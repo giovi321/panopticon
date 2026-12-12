@@ -43,6 +43,8 @@ import (
 	"github.com/giovi321/panopticon/internal/mcptoken"
 	"github.com/giovi321/panopticon/internal/probe"
 	"github.com/giovi321/panopticon/internal/ruletest"
+	"github.com/giovi321/panopticon/internal/sealing"
+	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/storage"
 	"github.com/giovi321/panopticon/internal/store"
@@ -105,10 +107,13 @@ func main() {
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(*cfgPath, *addr, *demoMode, *importMap, log); err != nil {
+	err := run(*cfgPath, *addr, *demoMode, *importMap, log)
+	if errors.Is(err, errRestart) {
+		log.Info("restarting")
+	} else if err != nil {
 		log.Error("stopped", "err", err)
-		os.Exit(1)
 	}
+	os.Exit(exitCode(err))
 }
 
 // databaseSize is the size of the database file and of its write-ahead
@@ -150,19 +155,86 @@ func hashPassword() error {
 }
 
 func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger) error {
+	var rs restarter
 	cfg := config.Default()
+	var src config.Sources
 	if cfgPath != "" {
+		// The file is read without its secrets and checks: a secret may come
+		// from a fixed variable or from the database, so settings.Resolve
+		// below runs every check once all sources are known.
 		var err error
-		if cfg, err = config.Load(cfgPath, os.Getenv); err != nil {
+		if cfg, src, err = config.LoadFile(cfgPath); err != nil {
 			return err
 		}
 	}
+	// The flag replaces the file's value; PANOPTICON_LISTEN, when set, wins
+	// over both (environment first).
 	if addr != "" {
 		cfg.Listen = addr
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// stopped closes when run has finished, after the final flush and the
+	// database close, so a restart from Settings waits for a clean stop.
+	stopped := make(chan struct{})
+	defer close(stopped)
+
+	// The database holds the settings saved in the UI, so it opens before
+	// anything reads the config. Its path is a bootstrap key (file or
+	// environment), so the environment is applied first and the store opens at
+	// the effective path; the settings then resolve again with the stored rows.
+	boot, err := settings.ApplyBootstrapEnv(cfg, os.Getenv)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	db, err := store.Open(boot.Database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	rows, err := db.SettingRows("")
+	if err != nil {
+		return fmt.Errorf("read stored settings: %w", err)
+	}
+	// Without a usable key, stored secrets read as unreadable.
+	sealer, sealErr := sealing.FromEnv(os.Getenv)
+	if sealErr != nil && !errors.Is(sealErr, sealing.ErrNoKey) {
+		log.Warn("stored secrets cannot be read", "variable", sealing.KeyEnv, "err", sealErr)
+	}
+	lists, err := settings.StoredLists(db)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	eff, err := settings.Resolve(cfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	cfg = eff.Config
+	live := settings.NewLive(&eff)
+	logDeprecated(log, src)
+	if keys := eff.DBKeys(); len(keys) > 0 {
+		log.Info("settings from the database", "keys", keys)
+	}
+	if bad := eff.BadLists(); len(bad) > 0 {
+		msgs := make([]string, 0, len(bad))
+		for _, key := range bad {
+			path, _, _ := strings.Cut(key, "[")
+			for _, it := range eff.Lists[path] {
+				if it.Error != "" && key == path+"["+it.ID+"]" {
+					msgs = append(msgs, it.Error)
+				}
+			}
+		}
+		log.Warn("saved list items not used; the other items and the file's apply", "items", bad, "errors", msgs)
+	}
+	if bad := eff.BadRows(); len(bad) > 0 {
+		msgs := make([]string, 0, len(bad))
+		for _, k := range bad {
+			msgs = append(msgs, eff.Values[k].Error)
+		}
+		log.Warn("stored or environment settings not used; the next source or the default applies", "keys", bad, "errors", msgs)
+	}
 
 	authn, err := auth.New(ctx, cfg.Auth, log)
 	if err != nil {
@@ -178,12 +250,6 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		log.Warn("auth off: loopback only")
 	}
 
-	db, err := store.Open(cfg.Database)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-
 	now := func() time.Time { return time.Now().UTC() }
 	st := state.New(now, cfg.StaleAfter.Duration)
 	st.SetShutdownGrace(cfg.MQTT.ServerStatus.ShutdownGrace.Duration)
@@ -195,13 +261,13 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	log.Info("state loaded", "nodes", len(nodes), "items", len(items))
 
 	// Own rolling history: written from the flush below, off the ingest path.
-	var rec *history.Recorder
-	if cfg.History.Retention.Duration > 0 {
-		rec = history.NewRecorder(db, history.RecorderOptions{Retention: cfg.History.Retention.Duration,
-			SampleEvery: cfg.History.SampleEvery.Duration, Now: now, Log: log})
-		go rec.Run(ctx)
-	}
-	if demoMode && rec != nil {
+	// The recorder always exists: a retention of 0 switches it off, and a
+	// retention saved in Settings switches it on without a restart.
+	rec := history.NewRecorder(db, history.RecorderOptions{Retention: cfg.History.Retention.Duration,
+		SampleEvery: cfg.History.SampleEvery.Duration, Now: now, Log: log})
+	rec.SetLimits(cfg.History.Retention.Duration, cfg.History.SampleEvery.Duration)
+	go rec.Run(ctx)
+	if demoMode && rec.Retention() > 0 {
 		if err := demo.SeedHistory(st, db, now()); err != nil {
 			return fmt.Errorf("demo history: %w", err)
 		}
@@ -214,10 +280,8 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		if err := db.DeleteItems(st.TakeGone()); err != nil {
 			log.Error("delete items", "err", err)
 		}
-		if rec != nil {
-			if err := rec.Record(i); err != nil {
-				log.Error("save history", "err", err)
-			}
+		if err := rec.Record(i); err != nil {
+			log.Error("save history", "err", err)
 		}
 	}
 	go func() {
@@ -314,7 +378,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	go dk.Run(ctx.Done(), 10*time.Minute)
 	if demoMode {
 		go demo.RunContainers(ctx, st, dk, now)
-		if rec != nil {
+		if rec.Retention() > 0 {
 			// RunMetrics refreshes the items SeedHistory loaded; without
 			// history there are none, and it would create them unnamed.
 			go demo.RunMetrics(ctx, st, now)
@@ -323,14 +387,24 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		go demo.RunLayouts(ctx, st, dl, now)
 	}
 
-	if cfg.Probes.Enabled() && !demoMode {
-		go probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log}).Run(ctx)
+	if !demoMode {
+		// Always running: checks saved in Settings start and stop without a
+		// restart. Without checks a tick does nothing.
+		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log})
+		go ps.Run(ctx)
+		onChange(ctx, live, func(c config.Config) { ps.SetConfig(c.Probes) }, probeSections...)
 	}
 
 	ver, rev, built := buildInfo()
 	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
 		Demo: demoMode, Auth: authn, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, Dashboards: db, Prefs: db,
-		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl}
+		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl,
+		Config: live, ConfigStore: db, Getenv: os.Getenv,
+		Sealer: func() (*sealing.Sealer, error) { return sealer, sealErr },
+		Stop:   rs.stopFunc(stop, stopped, 10*time.Second, log),
+		// Exit is the fallback when the stop does not finish in time; a stop
+		// that finishes makes run return errRestart and main exit with 75.
+		Exit: os.Exit}
 	srv.NoteLinkTemplate = cfg.Vault.NoteLink
 	if demoMode {
 		if srv.NoteLinkTemplate == "" {
@@ -352,6 +426,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("integrations: %w", err)
 	}
 	srv.Integrations = im
+	followNetwork(ctx, live, im.Guard(), log)
 
 	bsvc, err := startBindings(db, st, im, demoMode, now, log)
 	if err != nil {
@@ -360,14 +435,24 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	srv.Bindings = bsvc
 
 	disc := &history.Discovery{}
-	fetch, err := historySources(cfg.History, rec != nil, db, now, disc, im)
+	// The fetcher is always served: the history setting can add a source
+	// later, and until then the endpoints answer that none is configured.
+	buildSources := func(h config.History) ([]history.Source, error) {
+		f, err := historySources(h, h.Retention.Duration > 0, db, now, disc, im)
+		if err != nil {
+			return nil, err
+		}
+		return f.Sources, nil
+	}
+	first, err := buildSources(cfg.History)
 	if err != nil {
 		return err
 	}
-	if len(fetch.Sources) > 0 {
-		srv.History = fetch
-		srv.RuleTest = &ruletest.Tester{State: st, Fetch: fetch, StaleAfter: cfg.StaleAfter.Duration, Now: now}
-	}
+	fetch := &history.Fetcher{}
+	fetch.SetSources(first)
+	srv.History = fetch
+	srv.RuleTest = &ruletest.Tester{State: st, Fetch: fetch, StaleAfter: cfg.StaleAfter.Duration, Now: now}
+	followHistory(ctx, live, rec, fetch, buildSources, log)
 	log.Info("rule test history", "sources", fetch.Configured(), "retention", cfg.History.Retention.Duration.String())
 
 	var mq *ingest.MQTT
@@ -401,14 +486,21 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		log.Warn("mqtt off: no broker in the config")
 	}
 
-	if len(cfg.Ingest.Senders) > 0 {
-		tokens := map[string]string{}
-		for _, s := range cfg.Ingest.Senders {
-			tokens[s.Token] = s.Name
+	{
+		// Always set up: senders saved in Settings take effect without a
+		// restart, and the endpoint answers 404 while there are none.
+		senderTokens := func(c config.Config) map[string]string {
+			tokens := map[string]string{}
+			for _, s := range c.Ingest.Senders {
+				tokens[s.Token] = s.Name
+			}
+			return tokens
 		}
-		wh := &ingest.Webhook{Tokens: tokens, State: st, Now: now}
+		wh := &ingest.Webhook{State: st, Now: now}
+		wh.SetTokens(senderTokens(cfg))
 		srv.Ingest = wh
 		srv.SwitchSender = wh.Sender
+		onChange(ctx, live, func(c config.Config) { wh.SetTokens(senderTokens(c)) }, senderSections...)
 	}
 
 	zone, err := time.LoadLocation(cfg.Digest.Timezone)
@@ -425,7 +517,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("maintenance: %w", err)
 	}
 	srv.Maint = mm
-	if err := startChannels(ctx, cfg, db, eng, mq, mm, now, log, srv); err != nil {
+	if err := startChannels(ctx, cfg, live, db, eng, mq, mm, now, log, srv); err != nil {
 		return err
 	}
 	// Started only now, so the first evaluation already has the hold notifier.
@@ -433,28 +525,30 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err := startStackLight(ctx, cfg, db, eng, mq, mm, st, demoMode, now, log, srv); err != nil {
 		return err
 	}
-	if err := startTriage(ctx, cfg, db, eng, mp, mq, now, log, srv); err != nil {
+	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, now, log, srv); err != nil {
 		return err
 	}
 	go mm.Run(ctx)
 
-	keeper, err := storage.New(db, storage.Options{
-		Dir:          snapshotDir(cfg),
-		Keep:         *cfg.Storage.Snapshot.Keep,
-		At:           cfg.Storage.Snapshot.At,
-		Zone:         zone,
-		ResolvedDays: *cfg.Storage.Retention.ResolvedDays,
-		Log:          log,
-	})
+	opts, err := storageOptions(cfg)
+	if err != nil {
+		return err
+	}
+	opts.Log = log
+	keeper, err := storage.New(db, opts)
 	if err != nil {
 		return fmt.Errorf("storage: %w", err)
 	}
 	go keeper.Run(ctx)
-	if *cfg.Storage.Snapshot.Keep > 0 {
-		// With snapshots off the hook stays nil and the snapshot fields are left out.
-		srv.LastSnapshot = keeper.Last
-		srv.NextSnapshot = keeper.Next
-	}
+	followStorage(ctx, live, keeper, log)
+	followRetention(live, keeper)
+	db.SetSnapshotInfo(keeper.SnapshotInfo)
+	srv.Data, srv.Housekeeping = db, keeper
+	// Always wired: with snapshots off the snapshot fields are left out of
+	// the answer, and they appear when the setting turns snapshots on.
+	srv.LastSnapshot = keeper.Last
+	srv.NextSnapshot = keeper.Next
+	srv.SnapshotsOn = func() bool { return *live.Get().Config.Storage.Snapshot.Keep > 0 }
 
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
@@ -476,7 +570,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	im.Wait()
 	flush()
 	log.Info("stopped cleanly")
-	return nil
+	return rs.result(nil)
 }
 
 // historySources builds the history sources of the rule tests in the

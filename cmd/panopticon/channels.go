@@ -12,39 +12,64 @@ import (
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/maint"
+	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/tracker"
 )
 
 // startChannels builds the configured channels, the vault issue notes and
 // the outbox, and runs them until ctx ends. Without channels nothing runs.
-func startChannels(ctx context.Context, cfg config.Config, db *store.Store, eng *engine.Engine, mq *ingest.MQTT,
+func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mq *ingest.MQTT,
 	mm *maint.Manager, now func() time.Time, log *slog.Logger, srv *api.Server) error {
 	var pub channels.Publisher
 	if mq != nil {
 		pub = mq
 	}
 	var vault *tracker.Vault
-	var specs []channels.Spec
-	for _, c := range cfg.Channels {
-		var vc channels.Channel
-		if c.Type == "vault" {
-			loc, err := time.LoadLocation(cfg.Vault.Timezone)
-			if err != nil {
-				return fmt.Errorf("vault.timezone: %w", err)
+	// build makes the specs of a config. At the start a channel of the config
+	// file that cannot be built stops the start, and a saved one is skipped
+	// and reported; later, in a reload, a channel that cannot be built is left
+	// out and logged, and the vault channel only works if the vault was set up at the
+	// start (its folder is a restart-class setting).
+	build := func(cfg config.Config, start bool) ([]channels.Spec, error) {
+		saved := savedChannelIDs(live.Get())
+		var specs []channels.Spec
+		for _, c := range cfg.Channels {
+			var vc channels.Channel
+			if c.Type == "vault" {
+				if start {
+					loc, err := time.LoadLocation(cfg.Vault.Timezone)
+					if err != nil {
+						return nil, fmt.Errorf("vault.timezone: %w", err)
+					}
+					vault = tracker.New(cfg.Vault.IssuesDir, loc, db, eng, now, log)
+					vault.Nodes = srv.State.Nodes
+					vault.PollEvery = cfg.Vault.PollEvery.Duration
+					vault.PublicURL = cfg.PublicURL
+				}
+				if vault == nil {
+					log.Warn("vault channel not applied: it needs a restart", "id", c.ID)
+					continue
+				}
+				vc = vault
 			}
-			vault = tracker.New(cfg.Vault.IssuesDir, loc, db, eng, now, log)
-			vault.Nodes = srv.State.Nodes
-			vault.PollEvery = cfg.Vault.PollEvery.Duration
-			vault.PublicURL = cfg.PublicURL
-			vc = vault
+			s, ok, err := buildChannel(c, pub, vc, start, saved, log)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			specs = append(specs, s)
+			if start {
+				log.Info("channel", "id", s.ID, "type", s.Type, "enabled", s.Enabled, "events", s.Events)
+			}
 		}
-		s, err := channels.Build(c, pub, vc)
-		if err != nil {
-			return err
-		}
-		specs = append(specs, s)
-		log.Info("channel", "id", s.ID, "type", s.Type, "enabled", s.Enabled, "events", s.Events)
+		return specs, nil
+	}
+	specs, err := build(cfg, true)
+	if err != nil {
+		return err
 	}
 	b := channels.Backoff{Base: cfg.Outbox.BackoffBase.Duration, Max: cfg.Outbox.BackoffMax.Duration, MaxAttempts: cfg.Outbox.MaxAttempts}
 	ob, err := channels.New(db, specs, cfg.PublicURL, b, now, log)
@@ -72,8 +97,8 @@ func startChannels(ctx context.Context, cfg config.Config, db *store.Store, eng 
 	mm.SetNotifier(ob)
 	log.Info("paging channels", "ids", ob.Paging())
 	if len(specs) == 0 {
-		log.Warn("no channels configured: issues stay in Panopticon")
-		return nil
+		// The outbox still runs: channels saved in Settings join it.
+		log.Warn("no channels configured: issues stay in Panopticon until one is added")
 	}
 	changed, _ := eng.Subscribe()
 	if mq != nil {
@@ -100,8 +125,50 @@ func startChannels(ctx context.Context, cfg config.Config, db *store.Store, eng 
 			}
 		}
 	}
+	// Channels saved in Settings join the running outbox: the connections
+	// and the waiting deliveries stay.
+	// The paging channels are a maintenance setting, so both sections reload.
+	channels.Follow(ctx, subscribeAll(ctx, live, channelSections), ob, func() ([]channels.Spec, []string) {
+		c := live.Get().Config
+		specs, _ := build(c, false)
+		return specs, c.Maintenance.PagingChannels
+	}, log)
+	var poll pollSetter
+	if vault != nil {
+		poll = vault
+	}
+	followOutbox(ctx, live, ob, poll, log)
+	followMaintenance(ctx, live, mm, ob, log)
 	startVaultThenOutbox(ctx, run, func() { go ob.Run(ctx, changed) }, log)
 	return nil
+}
+
+// savedChannelIDs are the ids of the channels saved in Settings that are in
+// use.
+func savedChannelIDs(e *settings.Effective) map[string]bool {
+	saved := map[string]bool{}
+	for _, it := range e.Lists["channels"] {
+		if it.Source == "db" && !it.Hidden && it.Error == "" {
+			saved[it.ID] = true
+		}
+	}
+	return saved
+}
+
+// buildChannel builds one channel. A channel of the config file that cannot be
+// built stops the start (an error); a channel saved in Settings that cannot
+// be built, at the start or in a reload, is left out and logged (ok false), so
+// a saved row never keeps Panopticon from starting.
+func buildChannel(c config.Channel, pub channels.Publisher, vc channels.Channel, start bool, saved map[string]bool, log *slog.Logger) (s channels.Spec, ok bool, err error) {
+	s, err = channels.Build(c, pub, vc)
+	switch {
+	case err == nil:
+		return s, true, nil
+	case start && !saved[c.ID]:
+		return channels.Spec{}, false, err
+	}
+	log.Warn("channel not applied", "id", c.ID, "err", err)
+	return channels.Spec{}, false, nil
 }
 
 // vaultRunner is the vault as startVaultThenOutbox uses it.

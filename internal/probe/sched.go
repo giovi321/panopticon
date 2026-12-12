@@ -52,9 +52,13 @@ type probeState struct {
 // Scheduler runs the probes. Tick is not safe for concurrent use; Run calls
 // it from one goroutine.
 type Scheduler struct {
-	cfg config.Probes
-	d   Deps
-	run *runner
+	// cfg is read by the goroutine that ticks only; SetConfig hands a new
+	// one over through pending.
+	cfg     config.Probes
+	mu      sync.Mutex
+	pending *config.Probes
+	d       Deps
+	run     *runner
 
 	probes map[string]*probeState // key node + "\x00" + id
 	owned  map[string]bool        // nodes this scheduler set offline
@@ -85,6 +89,28 @@ func New(cfg config.Probes, d Deps) *Scheduler {
 		run:    &runner{dialer: d.Dialer, tls: d.TLSConfig, now: d.Now},
 		probes: map[string]*probeState{},
 		owned:  map[string]bool{},
+	}
+}
+
+// SetConfig makes cfg the config from the next tick on: new checks start, gone
+// ones stop, a check that stays keeps its state. The concurrency is read once,
+// at the start. Safe to call while Run is running.
+func (s *Scheduler) SetConfig(cfg config.Probes) {
+	s.mu.Lock()
+	s.pending = &cfg
+	s.mu.Unlock()
+}
+
+// adopt takes the config handed over by SetConfig.
+func (s *Scheduler) adopt() {
+	s.mu.Lock()
+	p := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	if p != nil {
+		conc := s.cfg.Concurrency
+		s.cfg = *p
+		s.cfg.Concurrency = conc
 	}
 }
 
@@ -187,6 +213,7 @@ func (s *Scheduler) seed() {
 // Tick runs every probe that is due, with at most Concurrency at a time,
 // applies the results and updates node availability.
 func (s *Scheduler) Tick(ctx context.Context) {
+	s.adopt()
 	now := s.d.Now()
 	if !s.seeded {
 		s.seed()
@@ -410,11 +437,71 @@ func (s *Scheduler) updateNodes(at time.Time) {
 			s.d.State.Heartbeat(n, at)
 		}
 	}
+	s.releaseUncovered()
+}
+
+// covered reports whether a check that decides about the node, or a group
+// for it, is configured.
+func (s *Scheduler) covered(node string) bool {
+	for _, ps := range s.probes {
+		if ps.spec.Node == node && ps.spec.Affects {
+			return true
+		}
+	}
+	for _, g := range s.cfg.Groups {
+		if g.Node == node {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseUncovered sets a node back online when this scheduler holds it
+// offline and no check or group decides about it any more (the one that did
+// was removed), and drops the items of removed checks that still say down.
+func (s *Scheduler) releaseUncovered() {
+	nodes := make([]string, 0, len(s.owned))
+	for n, owned := range s.owned {
+		if owned {
+			nodes = append(nodes, n)
+		}
+	}
+	sort.Strings(nodes)
+	for _, n := range nodes {
+		if s.covered(n) {
+			continue
+		}
+		s.d.State.SetAvailability(n, state.SourceProbe, true)
+		s.owned[n] = false
+		s.d.Log.Info("node back online by probe: no check decides about it any more", "node", n)
+		s.dropStaleItems(n)
+	}
+}
+
+// dropStaleItems removes the probe items of checks (and of a group) that are
+// no longer configured for the node and say down.
+func (s *Scheduler) dropStaleItems(node string) {
+	for _, it := range s.d.State.Items(node) {
+		if it.Source != state.SourceProbe || !strings.HasPrefix(it.Key, "probe/") || !strings.HasSuffix(it.Key, "/up") || it.Value != "false" {
+			continue
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(it.Key, "probe/"), "/up")
+		if _, scheduled := s.probes[key(node, id)]; scheduled {
+			continue
+		}
+		prefix := "probe/" + id + "/"
+		for _, other := range s.d.State.Items(node) {
+			if other.Source == state.SourceProbe && strings.HasPrefix(other.Key, prefix) {
+				s.d.State.ForgetItem(node, other.Key)
+			}
+		}
+	}
 }
 
 // Run ticks until ctx ends, sleeping until the next probe is due (at most 5 s,
 // so map and config changes are picked up).
 func (s *Scheduler) Run(ctx context.Context) {
+	s.adopt()
 	s.d.Log.Info("probes started", "from_map", s.cfg.FromMap, "checks", len(s.cfg.Checks), "groups", len(s.cfg.Groups))
 	for {
 		s.Tick(ctx)

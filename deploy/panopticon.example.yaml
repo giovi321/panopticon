@@ -1,5 +1,10 @@
 # Panopticon config. No secret values here: each *_env field names a variable
 # set in .env next to compose.yaml.
+#
+# Settings can also be edited in the UI (Settings). Precedence: environment, this
+# file, database, default. Secrets saved in the UI are sealed with a key derived from
+# PANOPTICON_SECRETS_KEY in .env (32 bytes or more, random: openssl rand -base64 48).
+# Without it no secret can be stored; if it changes, stored secrets must be entered again.
 
 listen: ":8080"            # inside the container; compose publishes it
 database: /data/panopticon.db

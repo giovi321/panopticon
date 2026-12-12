@@ -70,3 +70,42 @@ func TestWebhook(t *testing.T) {
 		t.Errorf("half a bad batch stored %d items", n)
 	}
 }
+
+func TestSetTokensSwitchesTheSenders(t *testing.T) {
+	st := state.New(func() time.Time { return time.Now() }, time.Hour)
+	h := &Webhook{State: st, Now: time.Now}
+	req := func(tok string) *http.Request {
+		r := httptest.NewRequest("POST", "/api/ingest", strings.NewReader(`{"entries":[]}`))
+		if tok != "" {
+			r.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return r
+	}
+	// No sender: the endpoint does not exist.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req("a-token-0123456789"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("no senders = %d", w.Code)
+	}
+	if h.HasSenders() {
+		t.Error("HasSenders with none")
+	}
+	h.SetTokens(map[string]string{"a-token-0123456789": "a"})
+	if name, ok := h.Sender(req("a-token-0123456789")); !ok || name != "a" || !h.HasSenders() {
+		t.Fatalf("sender = %q %v", name, ok)
+	}
+	h.SetTokens(map[string]string{"b-token-0123456789": "b"})
+	if _, ok := h.Sender(req("a-token-0123456789")); ok {
+		t.Error("the old token still works")
+	}
+	if name, ok := h.Sender(req("b-token-0123456789")); !ok || name != "b" {
+		t.Errorf("sender = %q %v", name, ok)
+	}
+	// The map a caller passes is copied.
+	m := map[string]string{"c-token-0123456789": "c"}
+	h.SetTokens(m)
+	m["d-token-0123456789"] = "d"
+	if _, ok := h.Sender(req("d-token-0123456789")); ok {
+		t.Error("a later change of the caller's map reached the webhook")
+	}
+}

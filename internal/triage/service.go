@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
@@ -67,6 +68,8 @@ type Service struct {
 	Engine  Engine
 	Store   Store
 	Builder *Builder
+	// Targets and MinInterval are the initial values; SetTargets replaces
+	// them while the service runs. Do not write them after Run starts.
 	Targets []TargetSpec
 	// MinInterval is the shortest time between two runs for one issue.
 	MinInterval time.Duration
@@ -84,6 +87,40 @@ type Service struct {
 	last    map[int64]time.Time
 	wg      sync.WaitGroup
 	ctx     context.Context
+	// live holds what SetTargets set; it replaces Targets and MinInterval.
+	live atomic.Pointer[tuning]
+}
+
+// tuning is the targets and the interval at one moment; never changed once
+// stored.
+type tuning struct {
+	targets     []TargetSpec
+	minInterval time.Duration
+}
+
+// SetTargets replaces the targets (in fallback order) and the shortest time
+// between two runs for one issue. A run that has started keeps the targets it
+// began with; the next request uses the new ones. It is safe to call while the
+// service runs.
+func (s *Service) SetTargets(targets []TargetSpec, minInterval time.Duration) {
+	if minInterval < 0 {
+		minInterval = 0
+	}
+	s.live.Store(&tuning{targets: append([]TargetSpec(nil), targets...), minInterval: minInterval})
+}
+
+func (s *Service) targetList() []TargetSpec {
+	if t := s.live.Load(); t != nil {
+		return t.targets
+	}
+	return s.Targets
+}
+
+func (s *Service) interval() time.Duration {
+	if t := s.live.Load(); t != nil {
+		return t.minInterval
+	}
+	return s.MinInterval
 }
 
 func (s *Service) init() {
@@ -105,7 +142,7 @@ func (s *Service) init() {
 // TargetNames lists the targets in fallback order.
 func (s *Service) TargetNames() []string {
 	out := []string{}
-	for _, t := range s.Targets {
+	for _, t := range s.targetList() {
 		out = append(out, t.Target.Name())
 	}
 	return out
@@ -126,7 +163,7 @@ func (s *Service) ruleOf(p engine.Issue) (engine.Rule, bool) {
 
 // check says whether a run may start now for the issue.
 func (s *Service) checkLocked(p engine.Issue) error {
-	if len(s.Targets) == 0 {
+	if len(s.targetList()) == 0 {
 		return ErrNoTargets
 	}
 	if r, ok := s.ruleOf(p); ok && r.Triage == engine.TriageOff {
@@ -135,8 +172,8 @@ func (s *Service) checkLocked(p engine.Issue) error {
 	if s.running[p.ID] {
 		return ErrBusy
 	}
-	if t, ok := s.last[p.ID]; ok && s.MinInterval > 0 {
-		if wait := t.Add(s.MinInterval).Sub(s.Now()); wait > 0 {
+	if t, ok := s.last[p.ID]; ok && s.interval() > 0 {
+		if wait := t.Add(s.interval()).Sub(s.Now()); wait > 0 {
 			return TooSoonError{RetryAfter: wait}
 		}
 	}
@@ -179,7 +216,7 @@ func (s *Service) TargetStates() []TargetState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []TargetState{}
-	for _, t := range s.Targets {
+	for _, t := range s.targetList() {
 		n := t.Target.Name()
 		st := "untested"
 		if ok, ran := s.outcome[n]; ran {
@@ -212,7 +249,7 @@ func (s *Service) State() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
-	st := State{Targets: s.TargetNames(), MinInterval: s.MinInterval.String(), Running: []int64{}}
+	st := State{Targets: s.TargetNames(), MinInterval: s.interval().String(), Running: []int64{}}
 	for id, on := range s.running {
 		if on {
 			st.Running = append(st.Running, id)
@@ -336,7 +373,7 @@ func (s *Service) opened(ev channels.Event) {
 		return
 	}
 	r, ok := s.ruleOf(p)
-	if !ok || r.Triage != engine.TriageOnOpen || len(s.Targets) == 0 {
+	if !ok || r.Triage != engine.TriageOnOpen || len(s.targetList()) == 0 {
 		return
 	}
 	if s.checkLocked(p) != nil {
@@ -380,7 +417,7 @@ func (s *Service) run(ctx context.Context, id int64, question string) {
 	}
 	req := Request{Session: NewSession(), Bundle: bd, Question: question}
 	var why []string
-	for _, ts := range s.Targets {
+	for _, ts := range s.targetList() {
 		name := ts.Target.Name()
 		day := s.Now().UTC().Format("2006-01-02")
 		if ts.DailyCapUSD > 0 {

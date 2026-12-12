@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata" // the runtime image has no zoneinfo
 
@@ -107,7 +108,8 @@ type Vault struct {
 	PublicURL string
 	// Nodes lists the map's nodes, for the vault's host naming (display.go).
 	Nodes func() []state.Node
-	// PollEvery is the read-back interval (60 s).
+	// PollEvery is the read-back interval (60 s). Set it before Run;
+	// SetPollEvery changes it later.
 	PollEvery time.Duration
 	// RecentFor bounds read-back to notes whose latest issue is open or
 	// resolved within this time (30 days).
@@ -118,6 +120,9 @@ type Vault struct {
 	status string
 	reason string
 	poke   chan struct{}
+	// livePoll is the interval SetPollEvery set; retick tells Run.
+	livePoll atomic.Int64
+	retick   chan struct{}
 
 	nmu      sync.Mutex
 	docNames map[string]string // lower-case note name to its name, no .md
@@ -131,7 +136,7 @@ func New(dir string, loc *time.Location, store Store, dec Decider, now func() ti
 		loc = time.UTC
 	}
 	return &Vault{Dir: dir, Loc: loc, Store: store, Decider: dec, Now: now, Log: log,
-		PollEvery: time.Minute, RecentFor: 30 * 24 * time.Hour, poke: make(chan struct{}, 1), status: "unknown"}
+		PollEvery: time.Minute, RecentFor: 30 * 24 * time.Hour, poke: make(chan struct{}, 1), retick: make(chan struct{}, 1), status: "unknown"}
 }
 
 func (v *Vault) TrackedOnly() bool { return true }
@@ -741,7 +746,7 @@ func (v *Vault) Poke() {
 
 // Run reads the notes back every PollEvery and after each own write.
 func (v *Vault) Run(ctx context.Context) {
-	t := time.NewTicker(v.PollEvery)
+	t := time.NewTicker(v.Interval())
 	defer t.Stop()
 	for {
 		if err := v.Poll(); err != nil {
@@ -752,7 +757,30 @@ func (v *Vault) Run(ctx context.Context) {
 			return
 		case <-t.C:
 		case <-v.poke:
+		case <-v.retick:
+			t.Reset(v.Interval())
 		}
+	}
+}
+
+// Interval is the read-back interval in force.
+func (v *Vault) Interval() time.Duration {
+	if d := time.Duration(v.livePoll.Load()); d > 0 {
+		return d
+	}
+	return v.PollEvery
+}
+
+// SetPollEvery changes the read-back interval of the running loop; a value of
+// 0 or less keeps the one in force.
+func (v *Vault) SetPollEvery(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	v.livePoll.Store(int64(d))
+	select {
+	case v.retick <- struct{}{}:
+	default:
 	}
 }
 
