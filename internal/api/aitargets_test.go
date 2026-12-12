@@ -381,6 +381,9 @@ func TestTargetsResponseHasNoSecret(t *testing.T) {
 	if !r.targets()["cloud1"].APIKeySet {
 		t.Error("apiKeySet is false")
 	}
+	if exp := r.ok("GET", "/api/config/export?section=ai-targets", ""); !strings.Contains(exp, "# ai.targets[cloud1].api_key: set PANOPTICON_AI_CLOUD1_KEY") {
+		t.Errorf("export lacks the key comment:\n%s", exp)
+	}
 	if strings.Contains(r.auditText(), apiSecret) {
 		t.Error("audit holds the key")
 	}
