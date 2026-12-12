@@ -5,7 +5,6 @@ import { Field, Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { CopyButton } from "@/components/copy-button"
 import { NO_SECRETS_KEY, BAD_SECRETS_KEY } from "@/lib/config"
-import { rowSecretName } from "@/lib/lists"
 import {
   TYPE_LABEL,
   call,
@@ -21,6 +20,7 @@ import {
   keyWillClear,
   pinHostKey,
   rowOf,
+  saveTarget,
   targetHost,
   targetUrl,
   hostOf,
@@ -297,29 +297,17 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
   const save = async () => {
     setSaving(true)
     setError(null)
-    let row = rowOf(type, base, form)
-    // A webhook's signing secret is stored under its row-secret name first.
-    // The typed value stays in the form until the row is saved.
-    let secretName = ""
-    if (type === "webhook" && apiKey !== "") {
-      secretName = rowSecretName("ai.targets", id, "secret_env")
-      const r = await call(fetch, "PUT", `/api/config/secrets/${encodeURIComponent(secretName)}`, { value: apiKey })
-      if (!r.ok) {
-        setSaving(false)
-        return setError(r.message)
-      }
-      row = { ...row, webhook: { ...(row.webhook as Record<string, unknown>), secret_env: `secret:${secretName}` } }
-    }
-    const body = type !== "webhook" && apiKey !== "" ? { ...row, apiKey } : row
-    const r = await call<{ changed: string[]; keyCleared: boolean }>(fetch, "PUT", targetUrl(id), body)
+    const row = rowOf(type, base, form)
+    const r = await saveTarget(fetch, { type, id, row, typed: apiKey, oldRef: String(webhookCfg.secret_env ?? "") })
     setSaving(false)
-    if (!r.ok) {
-      // A secret stored for a target that was not saved would be left behind.
-      if (secretName && !webhookCfg.secret_env) await call(fetch, "DELETE", `/api/config/secrets/${encodeURIComponent(secretName)}`)
-      return setError(r.message)
-    }
+    if (!r.ok) return setError(r.message)
     setApiKey("")
-    onSaved(id, hostOf(type, form) || targetHost(row), r.data.keyCleared ? "The stored key was cleared because the endpoint host changed. Enter the key again before enabling" : undefined)
+    const message = r.secretError
+      ? `${id} saved, but the signing secret was not replaced: ${r.secretError}. Enter it again`
+      : r.keyCleared
+        ? "The stored key was cleared because the endpoint changed. Enter the key again before enabling"
+        : undefined
+    onSaved(id, hostOf(type, form) || targetHost(row), message)
   }
 
   const keyHint = keyHintText(clears, apiKey !== "", view?.apiKeySet === true)

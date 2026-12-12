@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { PAID_CAP_MESSAGE, aliasNotes, allowProposal, allowQuestion, applyToolsChoice, candidates, capNote, checkTarget, formOf, hostKeyChanged, hostOf, keyHint, keyWillClear, move, movedText, needsWriteConfirm, pinHostKey, reorderFocus, rowOf, type TargetView } from "@/lib/ai"
+import { PAID_CAP_MESSAGE, aliasNotes, allowProposal, allowQuestion, applyToolsChoice, candidates, capNote, checkTarget, endpointKey, formOf, hostKeyChanged, hostOf, keyHint, keyWillClear, move, movedText, needsWriteConfirm, pinHostKey, reorderFocus, rowOf, saveTarget, type TargetView } from "@/lib/ai"
 
 const ctx = { hasKey: true, typedKey: false, pinned: true }
 const view = (id: string, type: string, extra: Partial<TargetView> = {}): TargetView => ({ id, source: "db", hidden: false, config: { type }, apiKeySet: false, sshKeySet: false, ...extra })
@@ -147,6 +147,22 @@ describe("stored key and endpoint", () => {
     expect(keyWillClear("anthropic", own, { ...formOf(own), api_endpoint: "https://proxy.example.net" }, true)).toBe(true)
     expect(keyWillClear("anthropic", own, { ...formOf(own), api_endpoint: "https://api.anthropic.com/v1" }, true)).toBe(false)
   })
+  it("compares scheme and authority as the server does, with the port as typed", () => {
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "http://llm.example.net/v1" }, true)).toBe(true)
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "https://llm.example.net:443/v1" }, true)).toBe(true)
+    const own = { type: "anthropic", api: { model: "m" } }
+    expect(keyWillClear("anthropic", own, { ...formOf(own), api_endpoint: "https://api.anthropic.com:443" }, true)).toBe(true)
+    const port = { type: "openai-compatible", api: { endpoint: "https://llm.example.net:443/v1", model: "m" } }
+    expect(keyWillClear("openai-compatible", port, { ...formOf(port), api_endpoint: "https://llm.example.net/v1" }, true)).toBe(true)
+  })
+  it("keeps the key when only the case, the path or the user part changes", () => {
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "HTTPS://LLM.example.net/v2?x=1" }, true)).toBe(false)
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "https://user@llm.example.net/v1" }, true)).toBe(false)
+    expect(endpointKey("openai-compatible", formOf(base))).toBe("https://llm.example.net")
+    expect(endpointKey("anthropic", formOf({ type: "anthropic" }))).toBe("https://api.anthropic.com")
+    expect(endpointKey("openai-compatible", formOf({ api: { endpoint: "http://[2001:db8::1]:8080/v1" } }))).toBe("http://[2001:db8::1]:8080")
+    expect(endpointKey("openai-compatible", formOf({ api: { endpoint: "llm.example.net/v1" } }))).toBe("llm.example.net/v1")
+  })
   it("tells the user before save that the key will be cleared", () => {
     expect(keyHint(true, false, true)).toContain("saving clears the stored key. Enter the key again")
     expect(keyHint(true, true, true)).toContain("stores the one you typed")
@@ -213,5 +229,60 @@ describe("alias note", () => {
   })
   it("says nothing for a stored value, which both names carry alike", () => {
     expect(aliasNotes({ "triage.min_interval": val("db", "10m"), "ai.tasks.triage.min_interval": val("db", "10m") })).toEqual({})
+  })
+})
+
+describe("host names network.allow accepts", () => {
+  it("proposes no entry for a name the allowlist cannot hold", () => {
+    expect(allowProposal("a_b.example.net", [])).toMatchObject({ entry: null })
+    expect(allowProposal("bücher.example", [])).toMatchObject({ entry: null })
+    expect(allowProposal("-x.example.net", [])).toMatchObject({ entry: null })
+    expect(allowProposal("a_b.example.net", [])?.reason).toMatch(/letters, digits and hyphens/)
+    expect(allowProposal("api-2.example.net", [])?.entry).toBe("api-2.example.net")
+  })
+  it("takes the host name as typed, not converted", () => {
+    expect(hostOf("openai-compatible", formOf({ api: { endpoint: "https://bücher.example/v1" } }))).toBe("bücher.example")
+    expect(hostOf("webhook", formOf({ type: "webhook", webhook: { url: "https://user@Hook.example.net:8443/x" } }))).toBe("hook.example.net")
+    expect(hostOf("openai-compatible", formOf({ api: { endpoint: "http://[2001:db8::1]:8080/v1" } }))).toBe("[2001:db8::1]")
+  })
+})
+
+describe("saveTarget", () => {
+  type Call = [string, RequestInit]
+  const fake = (fail: (url: string, method: string) => boolean) =>
+    vi.fn(async (url: string, init: RequestInit) => (fail(url, String(init.method)) ? new Response(JSON.stringify({ error: "no" }), { status: 400 }) : new Response(JSON.stringify({ changed: [], keyCleared: false }), { status: 200 })))
+  const steps = (f: ReturnType<typeof fake>) => (f.mock.calls as unknown as Call[]).map(([u, i]) => `${i.method} ${u}`)
+  const row = { type: "webhook", enabled: true, webhook: { url: "https://hook.example.net/x" } }
+  const secret = "/api/config/secrets/" + encodeURIComponent("list:ai.targets/hook1/secret_env")
+  it("stores a new secret before the row and deletes it when the row fails", async () => {
+    const f = fake((u) => u.startsWith("/api/ai/"))
+    const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "" })
+    expect(r).toMatchObject({ ok: false, message: "no" })
+    expect(steps(f)).toEqual([`PUT ${secret}`, "PUT /api/ai/targets/hook1", `DELETE ${secret}`])
+  })
+  it("deletes the new secret when the old reference was a variable name", async () => {
+    const f = fake((u) => u.startsWith("/api/ai/"))
+    await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "PANOPTICON_INT_HOOK" })
+    expect(steps(f)).toEqual([`PUT ${secret}`, "PUT /api/ai/targets/hook1", `DELETE ${secret}`])
+  })
+  it("leaves a stored secret alone when the row fails", async () => {
+    const f = fake((u) => u.startsWith("/api/ai/"))
+    const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "secret:list:ai.targets/hook1/secret_env" })
+    expect(r.ok).toBe(false)
+    expect(steps(f)).toEqual(["PUT /api/ai/targets/hook1"])
+  })
+  it("replaces a stored secret after the row is saved, and says so when that fails", async () => {
+    const f = fake((u) => u.startsWith("/api/config/"))
+    const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "secret:list:ai.targets/hook1/secret_env" })
+    expect(steps(f)).toEqual(["PUT /api/ai/targets/hook1", `PUT ${secret}`])
+    expect(r).toMatchObject({ ok: true, secretError: "no" })
+    const body = JSON.parse(String((f.mock.calls[0] as unknown as Call)[1].body))
+    expect(body.webhook.secret_env).toBe("secret:list:ai.targets/hook1/secret_env")
+  })
+  it("sends an API key with the row", async () => {
+    const f = fake(() => false)
+    const r = await saveTarget(f as unknown as typeof fetch, { type: "openai", id: "cloud1", row: { type: "openai" }, typed: "k", oldRef: "" })
+    expect(r).toMatchObject({ ok: true, keyCleared: false })
+    expect(JSON.parse(String((f.mock.calls[0] as unknown as Call)[1].body))).toEqual({ type: "openai", apiKey: "k" })
   })
 })

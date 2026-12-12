@@ -83,7 +83,7 @@ export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, onEdi
           <p className="break-all font-mono text-[0.8125rem] font-semibold">{v.id}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[0.75rem] text-ink-2">
             {isType(type) ? TYPE_LABEL[type] : type}
-            {on ? <Badge>on</Badge> : <span className="font-mono text-ink-3">off</span>}
+            {on ? <Badge>on</Badge> : <Badge className="border-rule text-ink-3">off</Badge>}
           </p>
         </div>
         <div className="min-w-0">
@@ -151,13 +151,20 @@ export function AllowDialog({ proposal, allow, onClose, onAdded }: { proposal: P
     setError(null)
     onAdded()
   }
+  const close = () => {
+    setError(null)
+    onClose()
+  }
+  return <AllowDialogView proposal={proposal} allow={allow} busy={busy} error={error} onClose={close} onAdd={add} />
+}
+
+// AllowDialogView is the dialog itself. Cancel, Escape and the close button
+// all leave through onClose.
+export function AllowDialogView({ proposal, allow, busy, error, onClose, onAdd }: { proposal: Proposal | null; allow: Allow; busy: boolean; error: string | null; onClose: () => void; onAdd: () => void }) {
   return (
     <Dialog
       open={proposal !== null}
-      onClose={() => {
-        setError(null)
-        onClose()
-      }}
+      onClose={onClose}
       title={proposal?.entry ? allowQuestion(proposal.entry) : ""}
       footer={
         <div className="ml-auto flex gap-2">
@@ -165,7 +172,7 @@ export function AllowDialog({ proposal, allow, onClose, onAdded }: { proposal: P
             {allow.editable ? "Cancel" : "Close"}
           </Button>
           {allow.editable && (
-            <Button type="button" size="sm" disabled={busy} onClick={add}>
+            <Button type="button" size="sm" disabled={busy} onClick={onAdd}>
               Add to network.allow
             </Button>
           )}

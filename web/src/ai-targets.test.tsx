@@ -1,7 +1,7 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { TargetRow, TargetsPage, capLine, storedLine } from "@/ai-targets"
+import { AllowDialogView, TargetRow, TargetsPage, capLine, storedLine } from "@/ai-targets"
 import { TargetEditor, ToolsConfirm } from "@/ai-target-editor"
 import type { TargetView } from "@/lib/ai"
 
@@ -139,5 +139,25 @@ describe("TargetEditor", () => {
     const html = renderToStaticMarkup(<ToolsConfirm open onCancel={() => {}} onConfirm={() => {}} />)
     expect(html).toContain("Allow this target to write?")
     expect(html.indexOf(">Cancel<")).toBeLessThan(html.indexOf(">Allow writes<"))
+  })
+})
+
+describe("on and off marks", () => {
+  it("marks off with the same badge shape as on", () => {
+    const row = (enabled: boolean) => renderToStaticMarkup(<TargetRow v={{ ...stored, config: { ...stored.config, enabled } }} shadowed={false} open={false} proposal={null} secretsAvailable onEdit={() => {}} onRemove={() => {}} onMove={() => {}} onAllow={() => {}} />)
+    const shape = (html: string, word: string) => new RegExp(`<span class="[^"]*rounded-sm[^"]*">${word}</span>`).test(html)
+    expect(shape(row(true), "on")).toBe(true)
+    expect(shape(row(false), "off")).toBe(true)
+  })
+})
+
+describe("AllowDialogView", () => {
+  it("closes through the same handler from Cancel and from the dialog, so the error is cleared both ways", () => {
+    const close = vi.fn()
+    const tree = AllowDialogView({ proposal: { host: "api.example.net", entry: "api.example.net", reason: "" }, allow: { list: [], editable: true, source: "db" }, busy: false, error: "the request answered 500", onClose: close, onAdd: () => {} })
+    const [cancel] = find(tree, buttonText("Cancel"))
+    ;(cancel.props.onClick as () => void)()
+    ;((tree as ReactElement<{ onClose: () => void }>).props.onClose)()
+    expect(close).toHaveBeenCalledTimes(2)
   })
 })

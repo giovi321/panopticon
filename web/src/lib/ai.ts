@@ -3,6 +3,7 @@
 // the pages word (cap, allowlist, task lists).
 
 import { durationText, parseGoDuration, type Raw } from "@/lib/config"
+import { rowSecretName } from "@/lib/lists"
 
 export const TARGET_TYPES = ["ssh-agent", "anthropic", "openai", "openrouter", "ollama", "openai-compatible", "webhook", "mqtt"] as const
 export type TargetType = (typeof TARGET_TYPES)[number]
@@ -35,7 +36,7 @@ export type TargetView = {
   updatedAt?: string
   updatedBy?: string
   // Not sent by every Panopticon version.
-  spendTodayUsd?: number
+  spendTodayUsd?: number | null
 }
 
 export type TaskView = { task: string; targets: string[]; saved: boolean; accepts: string[] }
@@ -225,39 +226,55 @@ export function applyToolsChoice(was: string, now: string, set: (v: string) => v
   else set(now)
 }
 
+// urlParts reads a URL as the server's parser does for what it compares: the
+// scheme and the authority (host and port as typed), without a user part and
+// without converting the host. Null when the URL has no authority.
+function urlParts(raw: string): { scheme: string; authority: string } | null {
+  const m = /^(?:([a-z][a-z0-9+.-]*):)?\/\/([^/?#]*)/i.exec(raw.trim())
+  if (!m) return null
+  const authority = m[2].slice(m[2].lastIndexOf("@") + 1).toLowerCase()
+  return authority === "" ? null : { scheme: (m[1] ?? "").toLowerCase(), authority }
+}
+
+// withoutPort is the host of an authority; an IPv6 address keeps its brackets.
+function withoutPort(authority: string): string {
+  if (authority.startsWith("[")) {
+    const end = authority.indexOf("]")
+    return end < 0 ? authority : authority.slice(0, end + 1)
+  }
+  const colon = authority.lastIndexOf(":")
+  return colon < 0 ? authority : authority.slice(0, colon)
+}
+
 // hostOf is the host the target talks to over HTTP, for the allowlist; empty
 // for the types that do not use the outbound guard.
 export function hostOf(type: string, f: Form): string {
   const url = isApiType(type) ? t(f, "api_endpoint") : type === "webhook" ? t(f, "webhook_url") : ""
   if (url === "") return isApiType(type) ? (PROVIDER_HOST[type] ?? "") : ""
-  try {
-    return new URL(url).hostname.toLowerCase()
-  } catch {
-    return ""
-  }
+  const u = urlParts(url)
+  return u ? withoutPort(u.authority) : ""
 }
 
 // endpointKey is what the server compares to see whether the endpoint changed:
-// the host with its port, or the provider's address when the endpoint is empty.
+// the scheme and the host with the port as typed, or the provider's address
+// when the endpoint is empty. So http for https, or an explicit :443, is a
+// change.
 export function endpointKey(type: string, f: Form): string {
   const ep = t(f, "api_endpoint")
-  if (ep === "") return PROVIDER_HOST[type] ?? ""
-  try {
-    return new URL(ep).host.toLowerCase()
-  } catch {
-    return ep.toLowerCase()
-  }
+  if (ep === "") return PROVIDER_HOST[type] ? `https://${PROVIDER_HOST[type]}` : ""
+  const u = urlParts(ep)
+  return u ? `${u.scheme}://${u.authority}` : ep.toLowerCase()
 }
 
 // keyWillClear is whether saving the form drops the stored key: a key does not
-// survive a change of the endpoint host.
+// survive a change of the endpoint.
 export function keyWillClear(type: string, base: Record<string, unknown>, f: Form, keyStored: boolean): boolean {
   return keyStored && isApiType(type) && endpointKey(type, formOf(base)) !== endpointKey(type, f)
 }
 
 // keyHint is the line under the API key field.
 export function keyHint(clears: boolean, typed: boolean, stored: boolean): string | undefined {
-  if (clears) return typed ? "The endpoint host changed: saving clears the stored key and stores the one you typed" : "The endpoint host changed: saving clears the stored key. Enter the key again"
+  if (clears) return typed ? "The endpoint changed: saving clears the stored key and stores the one you typed" : "The endpoint changed: saving clears the stored key. Enter the key again"
   return stored ? "A key is stored. Leave empty to keep it; a new value replaces it" : undefined
 }
 
@@ -392,6 +409,9 @@ function ipText(ip: Ip): string {
   return `${h.slice(0, best.at).join(":")}::${h.slice(best.at + best.len).join(":")}`
 }
 
+// HOST_NAME is the rule network.allow applies to a host name.
+const HOST_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
+
 export type Proposal = {
   host: string
   // The entry to add; null when no entry can make the address reachable.
@@ -410,7 +430,10 @@ export function allowProposal(rawHost: string, allow: string[]): Proposal | null
   const nets = allow.map(parseEntry).filter((x): x is Net => x !== null)
   const names = allow.filter((e) => parseEntry(e) === null).map((e) => e.trim().toLowerCase().replace(/\.$/, ""))
   const ip = host === "localhost" ? ({ v: 4, n: 0x7f000001n } as Ip) : parseIp(host)
-  if (!ip) return names.includes(host) ? null : { host, entry: host, reason: `${host} is not named in network.allow` }
+  if (!ip) {
+    if (host.length > 253 || !HOST_NAME.test(host)) return { host, entry: null, reason: `${host} is not a host name network.allow accepts (letters, digits and hyphens, separated by dots)` }
+    return names.includes(host) ? null : { host, entry: host, reason: `${host} is not named in network.allow` }
+  }
   const special = isSpecialIp(ip)
   const text = ipText(ip)
   if (special === "unspecified" || special === "multicast") return { host, entry: null, reason: `${text} is a ${special} address, which Panopticon never calls` }
@@ -466,6 +489,40 @@ export async function call<T>(f: typeof fetch, method: string, url: string, body
 }
 
 export const targetUrl = (id: string, tail = "") => `/api/ai/targets/${encodeURIComponent(id)}${tail}`
+
+export type SaveAnswer = { ok: true; keyCleared: boolean; secretError?: string } | { ok: false; message: string }
+
+// saveTarget writes a target row with the key the user typed. A webhook's
+// signing secret is stored under the row's secret name: a secret already
+// stored there is replaced only after the row is saved, so a refused row
+// leaves it as it was; a new one is stored first, because the row names it,
+// and deleted again when the row is refused.
+export async function saveTarget(f: typeof fetch, s: { type: string; id: string; row: Record<string, unknown>; typed: string; oldRef: string }): Promise<SaveAnswer> {
+  const put = (body: unknown) => call<{ keyCleared?: boolean }>(f, "PUT", targetUrl(s.id), body)
+  if (s.type !== "webhook" || s.typed === "") {
+    const r = await put(s.typed !== "" ? { ...s.row, apiKey: s.typed } : s.row)
+    return r.ok ? { ok: true, keyCleared: r.data.keyCleared === true } : { ok: false, message: r.message }
+  }
+  const name = rowSecretName("ai.targets", s.id, "secret_env")
+  const ref = `secret:${name}`
+  const secretUrl = `/api/config/secrets/${encodeURIComponent(name)}`
+  const replacing = s.oldRef.trim() === ref
+  if (!replacing) {
+    const w = await call(f, "PUT", secretUrl, { value: s.typed })
+    if (!w.ok) return { ok: false, message: w.message }
+  }
+  const r = await put({ ...s.row, webhook: { ...(s.row.webhook as Record<string, unknown>), secret_env: ref } })
+  if (!r.ok) {
+    if (!replacing) await call(f, "DELETE", secretUrl)
+    return { ok: false, message: r.message }
+  }
+  const keyCleared = r.data.keyCleared === true
+  if (replacing) {
+    const w = await call(f, "PUT", secretUrl, { value: s.typed })
+    if (!w.ok) return { ok: true, keyCleared, secretError: w.message }
+  }
+  return { ok: true, keyCleared }
+}
 
 // ---- the old names of the triage limits ----
 
