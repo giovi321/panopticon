@@ -98,19 +98,19 @@ func TestOpenIssueContinuesUnderOverride(t *testing.T) {
 	if !ok {
 		t.Fatal("no issue at 91")
 	}
-	e.override(r.ID, engine.Override{Node: "orion", Raise: "[VALUE] > 95", Clear: "[VALUE] < 92"})
+	e.override(r.ID, engine.Override{Node: "orion", Raise: "[VALUE] > 89", Clear: "[VALUE] < 85"})
 	p2, ok := e.issueOn("orion")
 	if !ok || p2.ID != p.ID {
 		t.Fatalf("issue changed: %+v", p2)
 	}
 	got := ruleChanged(p2)
-	want := "alex: Limit for orion changed: raise > 95 for 10m (was > 90), clear < 92 for 10m (was < 80)"
+	want := "alex: Limit for orion changed: raise > 89 for 10m (was > 90), clear < 85 for 10m (was < 80)"
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("events = %q, want %q", got, want)
 	}
-	e.runAll("memory_used", 11*time.Minute, vals)
+	e.runAll("memory_used", 11*time.Minute, map[string]string{"orion": "84"})
 	if _, ok := e.issueOn("orion"); ok {
-		t.Error("issue still open: 91 is below the override's clear 92")
+		t.Error("issue still open: 84 is below the override's clear 85")
 	}
 	all := e.issues(true)
 	if len(all) != 1 || all[0].ID != p.ID || all[0].State != engine.StateResolved {
@@ -302,8 +302,13 @@ func TestRemoveOverrideEvent(t *testing.T) {
 	if _, err := e.eng.RemoveOverride(r.ID, "orion", "", "alex"); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := e.issueOn("orion")
-	got := ruleChanged(p)
+	// The rule's > 90 no longer holds at 85, so the issue resolves; its
+	// events keep the change.
+	all := e.issues(true)
+	if len(all) != 1 {
+		t.Fatalf("issues = %+v", all)
+	}
+	got := ruleChanged(all[0])
 	want := "alex: Own limit for orion removed: back to raise > 90 for 10m, clear < 80 for 10m"
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("events = %q", got)
@@ -365,8 +370,11 @@ func TestIdenticalOverrideResaveAddsNoEvent(t *testing.T) {
 	e.override(r.ID, o)
 	e.now = e.now.Add(time.Hour)
 	got := e.override(r.ID, o)
-	p, _ := e.issueOn("orion")
-	if ev := ruleChanged(p); len(ev) != 1 {
+	all := e.issues(true)
+	if len(all) != 1 {
+		t.Fatalf("issues = %+v", all)
+	}
+	if ev := ruleChanged(all[0]); len(ev) != 1 {
 		t.Errorf("events = %q, want only the first save", ev)
 	}
 	// The save itself still stores who and when.

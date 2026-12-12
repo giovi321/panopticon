@@ -60,6 +60,10 @@ type Engine struct {
 	track   map[string]*tracker
 	folds   map[string]*Fold // active folds by child fingerprint
 	pending []pending        // raises waiting in the settle window, this evaluation
+	// recheck holds, by rule, the rule as it was before a change of its
+	// limits, for the next evaluation only: an open issue whose raise
+	// condition changed and no longer holds on a fresh value resolves there.
+	recheck map[int64]*compiled
 	subs    map[chan struct{}]struct{}
 
 	// Node holds: the repo (nil when it cannot store them), active holds by
@@ -306,6 +310,7 @@ func (e *Engine) evaluateLocked() {
 				var v float64
 				if fresh {
 					v = *it.Num
+					s.fresh = true
 					s.raise, s.clear = lim.raise.Holds(v), lim.clear.Holds(v)
 					s.worse = lim.worse != nil && lim.worse.Holds(v)
 				}
@@ -377,6 +382,7 @@ func (e *Engine) evaluateLocked() {
 			changed = true
 		}
 	}
+	e.recheck = nil
 	for fp := range e.track {
 		if !visited[fp] {
 			delete(e.track, fp)
@@ -409,6 +415,7 @@ func (e *Engine) evaluateLocked() {
 
 type signal struct {
 	raise, clear, worse bool
+	fresh               bool // the value is a current number
 	title               func() string
 	value               string
 	class               string   // item class, for the boot grace
@@ -465,6 +472,14 @@ func (e *Engine) step(now time.Time, r *compiled, fp string, n state.Node, key s
 		return e.openLocked(now, r, fp, n, key, s, note) != nil
 	}
 
+	if old := e.recheck[r.ID]; old != nil && s.fresh && !s.raise &&
+		(p.State == StateOpen || p.State == StateSnoozed) && old.forItem(n.ID, key).Raise != r.Raise {
+		// The raise condition of this item changed and no longer holds.
+		e.closeLocked(p, now, fmt.Sprintf("rule changed: %s no longer holds (now %s)", r.Raise, s.value))
+		*t = tracker{}
+		return true
+	}
+
 	changed := false
 	if p.State == StateOpen || p.State == StateSnoozed {
 		if p.Severity == SevWarning && r.worse != nil && hold(&t.worseSince, s.worse, r.worseFor) {
@@ -517,6 +532,17 @@ func (e *Engine) openLocked(now time.Time, r *compiled, fp string, n state.Node,
 			Text: "Opened while " + nodeName(n) + " is held until " + holdTime(h.Until)})
 	}
 	return &saved
+}
+
+// markRecheckLocked keeps the rule as it was before a change of its limits
+// for the next evaluation. The first mark before a pass wins.
+func (e *Engine) markRecheckLocked(old *compiled) {
+	if e.recheck == nil {
+		e.recheck = map[int64]*compiled{}
+	}
+	if _, ok := e.recheck[old.ID]; !ok {
+		e.recheck[old.ID] = old
+	}
 }
 
 func nodeName(n state.Node) string {

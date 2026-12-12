@@ -107,6 +107,13 @@ func TestCheckOtherVerdicts(t *testing.T) {
 func TestCheckOwnOverride(t *testing.T) {
 	e, r := checkEnv(t)
 	e.override(r.ID, engine.Override{Node: "orion", Raise: "[VALUE] > 95"})
+	// The own limit closed orion's issue at 91; let it raise at 96 under the
+	// limit, then fall back to 91.
+	e.runAll("memory_used", 11*time.Minute, map[string]string{"orion": "96"})
+	if _, ok := e.issueOn("orion"); !ok {
+		t.Fatal("no issue at 96 under the own limit")
+	}
+	e.feedAll("memory_used", map[string]string{"orion": "91", "nimbus": "96", "kestrel": "70"})
 	draft := r
 	draft.Raise = "[VALUE] > 85"
 	draft.Overrides = []engine.Override{{Node: "orion", Raise: "[VALUE] > 95"}}
