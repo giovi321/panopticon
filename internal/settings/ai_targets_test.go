@@ -102,3 +102,56 @@ func TestTriageLimitAliases(t *testing.T) {
 		t.Errorf("defaults: %+v %+v", e.Config.Triage, e.Config.AI.Tasks)
 	}
 }
+
+// A saved row hidden behind a file target of the same id does not shift the
+// pairing of the other saved rows with their own config.
+func TestHiddenSavedRowKeepsOtherRowsConfig(t *testing.T) {
+	file := "ai:\n  targets:\n    - id: host1\n      type: ssh-agent\n      ssh:\n        host: host1.example.net\n        key_env: env:PANOPTICON_INT_K\n        pinned_host: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\n"
+	hidden := `{"id":"host1","type":"ssh-agent","ssh":{"host":"old.example.net","key_env":"env:PANOPTICON_INT_K","pinned_host":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5"}}`
+	second := `{"id":"host2","type":"ssh-agent","ssh":{"host":"host2.example.net","key_env":"env:PANOPTICON_INT_K","pinned_host":"ssh-ed25519 BBBB"}}`
+	e := mustStart(t, file, aiEnv, map[string][]store.ListRow{"ai.targets": {lrowOf("host1", hidden), lrowOf("host2", second)}}, nil)
+	var got []string
+	for _, it := range e.Lists["ai.targets"] {
+		got = append(got, it.ID+"/"+it.Source+"/"+map[bool]string{true: "hidden", false: "shown"}[it.Hidden])
+	}
+	if want := "host1/file/shown host1/db/hidden host2/db/shown"; strings.Join(got, " ") != want {
+		t.Errorf("view = %v, want %s", got, want)
+	}
+	hosts := map[string]string{}
+	for _, tg := range e.Config.AI.Targets {
+		hosts[tg.ID] = tg.SSH.Host
+	}
+	if len(hosts) != 2 || hosts["host1"] != "host1.example.net" || hosts["host2"] != "host2.example.net" {
+		t.Errorf("targets = %v", hosts)
+	}
+}
+
+const keyedRow = `{"id":"cloud1","type":"anthropic","api":{"endpoint":"https://api.example.net/v1","model":"m1","key_env":"secret:ai.cloud1.api_key"}}`
+
+// A stored key reference of a target follows its endpoint: it is refused with
+// another host or scheme, or on a row that did not have it.
+func TestStoredKeyFollowsEndpoint(t *testing.T) {
+	e := mustStart(t, "", aiEnv, map[string][]store.ListRow{"ai.targets": {lrowOf("cloud1", keyedRow)}}, nil)
+	for name, row := range map[string]string{
+		"other host":   strings.Replace(keyedRow, "api.example.net", "other.example.net", 1),
+		"other scheme": strings.Replace(keyedRow, "https://", "http://", 1),
+		"plan 1 name":  strings.Replace(keyedRow, "secret:ai.cloud1.api_key", "secret:list:ai.targets/cloud1/api.key_env", 1),
+	} {
+		if _, _, err := CandidateList(e, "ai.targets", rawRows(row)); err == nil {
+			t.Errorf("%s: saved", name)
+		} else if !strings.Contains(err.Error(), "cloud1") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, _, err := CandidateList(e, "ai.targets", rawRows(strings.Replace(keyedRow, "/v1", "/v2", 1))); err != nil {
+		t.Errorf("path change: %v", err)
+	}
+	// a new id cannot name a key it did not store
+	if _, _, err := CandidateList(e, "ai.targets", rawRows(keyedRow, strings.Replace(keyedRow, "cloud1", "cloud2", 2))); err == nil {
+		t.Error("a new row named a stored key")
+	}
+	// unless the caller stores the key in the same request
+	if _, _, err := CandidateListWithKeys(e, "ai.targets", rawRows(keyedRow, strings.Replace(keyedRow, "cloud1", "cloud2", 2)), []string{"cloud2"}); err != nil {
+		t.Errorf("fresh key: %v", err)
+	}
+}

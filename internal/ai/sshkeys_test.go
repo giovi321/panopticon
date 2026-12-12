@@ -34,7 +34,10 @@ func TestGenerateKeyPair(t *testing.T) {
 }
 
 func TestAuthorizedKeysLineQuotesCommand(t *testing.T) {
-	line := ai.AuthorizedKeysLine(`/home/triage/bin/run.sh --opt "x"`, "ssh-ed25519 AAAA host")
+	line, err := ai.AuthorizedKeysLine(`/home/triage/bin/run.sh --opt "x"`, "ssh-ed25519 AAAA host")
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := `command="/home/triage/bin/run.sh --opt \"x\"",restrict ssh-ed25519 AAAA host`
 	if line != want {
 		t.Errorf("line = %q", line)
@@ -76,5 +79,27 @@ func TestHostKeyFromKnownHosts(t *testing.T) {
 	one := knownhosts.Line([]string{"other"}, ka) + "\n"
 	if got, err := ai.HostKeyFromKnownHosts(one, "host9", 22); err != nil || got == "" {
 		t.Errorf("single-line file = %q, %v", got, err)
+	}
+}
+
+func TestAuthorizedKeysLineRefusesControlCharacters(t *testing.T) {
+	for _, cmd := range []string{"run.sh\nssh-ed25519 AAAA", "run.sh\r", "run.sh\x00", "run.sh\t-x"} {
+		if line, err := ai.AuthorizedKeysLine(cmd, "ssh-ed25519 AAAA host"); err == nil {
+			t.Errorf("command %q gave %q", cmd, line)
+		}
+	}
+}
+
+func TestHostKeyFromKnownHostsRefusesRevokedKey(t *testing.T) {
+	_, a, _ := ai.GenerateKey("")
+	_, b, _ := ai.GenerateKey("")
+	ka, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(a))
+	kb, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(b))
+	file := "@revoked " + knownhosts.Line([]string{"host9"}, ka) + "\n" + knownhosts.Line([]string{"host1"}, ka) + "\n" + knownhosts.Line([]string{"host2"}, kb) + "\n"
+	if got, err := ai.HostKeyFromKnownHosts(file, "host1", 22); err == nil {
+		t.Errorf("a revoked key was picked: %q", got)
+	}
+	if _, err := ai.HostKeyFromKnownHosts(file, "host2", 22); err != nil {
+		t.Errorf("an unrevoked key: %v", err)
 	}
 }
