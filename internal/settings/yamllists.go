@@ -353,7 +353,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 	// the loader does not use, stay as they are.
 	// A replaced item keeps its saved position; a new one goes after every
 	// saved item, so positions stay unique.
-	put := store.ListPut{List: list, Keep: true, Redact: RedactRow}
+	put := store.ListPut{List: list, Keep: true, Redact: RedactListRow(list)}
 	for _, r := range out {
 		if _, ok := replaced[r.ID]; ok {
 			r.Position = existing[r.ID].Position

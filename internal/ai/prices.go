@@ -82,3 +82,17 @@ func EndpointOrigin(typ, endpoint string) string {
 	}
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
+
+// RedactEndpoint is an endpoint without credentials, fragment or query, for
+// records that must not carry a key a URL holds.
+func RedactEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return Redact(endpoint, nil, endpoint)
+	}
+	u.User, u.Fragment = nil, ""
+	if u.RawQuery != "" {
+		u.RawQuery = "..."
+	}
+	return u.String()
+}

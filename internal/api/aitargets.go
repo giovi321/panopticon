@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,7 +231,7 @@ func (s *Server) commitRows(r *http.Request, cur *settings.Effective, ch rowChan
 		return settings.Effective{}, http.StatusBadRequest, err
 	}
 	who := actor.From(r.Context())
-	if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: aiTargetsList, Rows: out, Redact: settings.RedactRow}}, who, configVia); err != nil {
+	if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: aiTargetsList, Rows: out, Redact: settings.RedactListRow(aiTargetsList)}}, who, configVia); err != nil {
 		return settings.Effective{}, http.StatusInternalServerError, errors.New("the target could not be stored")
 	}
 	next = next.WithListActor(aiTargetsList, who)
@@ -425,17 +425,7 @@ func (s *Server) aiTargetPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // redactEndpoint is an endpoint for the audit: no credentials, no query.
-func redactEndpoint(endpoint string) string {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" {
-		return ai.Redact(endpoint, nil, endpoint)
-	}
-	u.User, u.Fragment = nil, ""
-	if u.RawQuery != "" {
-		u.RawQuery = "..."
-	}
-	return u.String()
-}
+func redactEndpoint(endpoint string) string { return ai.RedactEndpoint(endpoint) }
 
 // auditTargetChange writes one audit row for each of endpoint, model, tools
 // and key reference that differ between the old and the new row of a target
@@ -481,6 +471,25 @@ func (s *Server) auditTargetRows(r *http.Request, cur *settings.Effective, rows 
 	}
 }
 
+// dropTargetSecrets deletes the sealed keys a removed target held, under all
+// three names. The row is already gone, so a key that cannot be deleted is
+// logged and noted in the audit instead of failing the request; it stays
+// unreachable because no row can adopt a key left under an id.
+func (s *Server) dropTargetSecrets(r *http.Request, id string) {
+	who := actor.From(r.Context())
+	names := []string{
+		ai.SecretName(id, ai.APIKeySecret),
+		ai.SecretName(id, ai.SSHKeySecret),
+		settings.RowSecretName(aiTargetsList, id, "api.key_env"),
+	}
+	for _, n := range names {
+		if err := s.ConfigStore.DeleteSecret(n, who, configVia); err != nil {
+			slog.Error("stored key of a removed AI target not deleted", "target", id, "secret", n, "err", err)
+			s.audit(r, "ai.targets["+id+"]", "removed; stored key "+n+" could not be deleted")
+		}
+	}
+}
+
 // DELETE /api/ai/targets/{id} removes a saved target, its stored keys and its
 // place in the task lists. A target the config file declares stays.
 func (s *Server) aiTargetDelete(w http.ResponseWriter, r *http.Request) {
@@ -505,10 +514,7 @@ func (s *Server) aiTargetDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := actor.From(r.Context())
-	for _, kind := range []string{ai.APIKeySecret, ai.SSHKeySecret} {
-		s.ConfigStore.DeleteSecret(ai.SecretName(id, kind), who, configVia)
-	}
-	s.ConfigStore.DeleteSecret(settings.RowSecretName(aiTargetsList, id, "api.key_env"), who, configVia)
+	s.dropTargetSecrets(r, id)
 	s.aiPins.drop(id)
 	// A file target with this id stays in use, so it keeps its place in the
 	// task lists.
@@ -929,7 +935,7 @@ func (s *Server) aiTargetMoveToDB(w http.ResponseWriter, r *http.Request) {
 	inUse = append(inUse, newRow)
 	next, err := settings.WithSavedItems(*cur, aiTargetsList, inUse)
 	if err == nil {
-		err = s.ConfigStore.PutConfig(nil, []store.ListPut{{List: aiTargetsList, Rows: all, Redact: settings.RedactRow}}, who, configVia)
+		err = s.ConfigStore.PutConfig(nil, []store.ListPut{{List: aiTargetsList, Rows: all, Redact: settings.RedactListRow(aiTargetsList)}}, who, configVia)
 	}
 	if err != nil {
 		s.undoSecret(undo, who)

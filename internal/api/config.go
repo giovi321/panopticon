@@ -415,12 +415,22 @@ func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section s
 	sort.Strings(pending)
 	if !dry {
 		who := actor.From(r.Context())
-		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: list, Rows: out, Redact: settings.RedactRow}}, who, configVia); err != nil {
+		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: list, Rows: out, Redact: settings.RedactListRow(list)}}, who, configVia); err != nil {
 			configError(w, http.StatusInternalServerError, err.Error(), nil)
 			return
 		}
 		if list == aiTargetsList {
 			s.auditTargetRows(r, cur, out)
+			// A saved target this save drops keeps no stored keys.
+			kept := map[string]bool{}
+			for _, row := range out {
+				kept[row.ID] = true
+			}
+			for _, it := range cur.Lists[aiTargetsList] {
+				if it.Source == "db" && !kept[it.ID] {
+					s.dropTargetSecrets(r, it.ID)
+				}
+			}
 		}
 		next = next.WithListActor(list, who)
 		s.Config.Swap(&next, []string{section})

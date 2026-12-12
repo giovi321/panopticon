@@ -899,6 +899,37 @@ func RedactRow(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
+// RedactListRow is the redaction for the saved rows of a list: RedactRow, and
+// for ai.targets also the query and credentials of an endpoint or URL, as the
+// audit notes of the same fields leave them out.
+func RedactListRow(list string) func(json.RawMessage) json.RawMessage {
+	if list != "ai.targets" {
+		return RedactRow
+	}
+	return func(raw json.RawMessage) json.RawMessage {
+		m, err := decodeJSONObject(RedactRow(raw))
+		if err != nil {
+			return json.RawMessage(`{}`)
+		}
+		for _, block := range []string{"api", "webhook"} {
+			sub, ok := m[block].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, f := range []string{"endpoint", "url"} {
+				if v, ok := sub[f].(string); ok && v != withheld {
+					sub[f] = ai.RedactEndpoint(v)
+				}
+			}
+		}
+		out, err := json.Marshal(m)
+		if err != nil {
+			return json.RawMessage(`{}`)
+		}
+		return out
+	}
+}
+
 // ListSource is the part of the store StoredLists reads.
 type ListSource interface {
 	ListRows(list string) ([]store.ListRow, error)

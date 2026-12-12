@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"bytes"
+	"log/slog"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -271,5 +273,59 @@ func TestTargetsReportSpendToday(t *testing.T) {
 	}
 	if got["hook1"] != nil || !strings.Contains(body, `"spendTodayUsd":null`) {
 		t.Errorf("an unmetered target must report null: %s", body)
+	}
+}
+
+// A list save that drops a saved target deletes the keys the target held.
+func TestGenericListSaveDeletesDroppedTargetKeys(t *testing.T) {
+	r := newAIRig(t, "")
+	r.cloudWithKey()
+	if _, ok := r.secret("ai.cloud1.api_key"); !ok {
+		t.Fatal("no key stored to start with")
+	}
+	r.ok("PUT", "/api/config/ai-targets", `{"rows":[]}`)
+	if _, ok := r.secret("ai.cloud1.api_key"); ok {
+		t.Error("the key of the dropped target stays")
+	}
+}
+
+// A key that cannot be deleted with its target is logged and audited, not
+// ignored.
+func TestDeleteReportsKeyThatCannotBeDeleted(t *testing.T) {
+	r := newAIRig(t, "")
+	r.cloudWithKey()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	r.failDelete = true
+	if w := r.do("DELETE", "/api/ai/targets/cloud1", ""); w.Code != 204 {
+		t.Fatalf("DELETE = %d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(buf.String(), "not deleted") || !strings.Contains(buf.String(), "ai.cloud1.api_key") {
+		t.Errorf("log: %s", buf.String())
+	}
+	if !strings.Contains(r.auditText(), "could not be deleted") {
+		t.Errorf("audit:\n%s", r.auditText())
+	}
+}
+
+// The row-level audit of a list save holds no query or credentials of an
+// endpoint.
+func TestRowAuditRedactsEndpointQuery(t *testing.T) {
+	r := newAIRig(t, "")
+	r.ok("PUT", "/api/config/ai-targets", `{"rows":[`+cloudRow("https://api.example.net/v1?token=abcdef123456", "", "")+`]}`)
+	if audit := r.auditText(); strings.Contains(audit, "abcdef123456") {
+		t.Errorf("audit holds the query:\n%s", audit)
+	}
+}
+
+// A target with a cap and no spend reports 0, not null.
+func TestSpendTodayZeroForCappedTarget(t *testing.T) {
+	r := newAIRig(t, "")
+	r.ok("PUT", "/api/ai/targets/cloud1", `{"type":"anthropic","daily_cap_usd":5,"api":{"model":"model-a"}}`)
+	body := r.ok("GET", "/api/ai/targets", "")
+	if !strings.Contains(body, `"spendTodayUsd":0`) || strings.Contains(body, `"spendTodayUsd":null`) {
+		t.Errorf("capped target with no spend: %s", body)
 	}
 }

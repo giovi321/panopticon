@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,21 @@ type aiRig struct {
 	live *settings.Live
 	h    http.Handler
 	env  map[string]string
+
+	failDelete bool
+}
+
+// flakyStore fails DeleteSecret while the rig's failDelete is set.
+type flakyStore struct {
+	*store.Store
+	rig *aiRig
+}
+
+func (f *flakyStore) DeleteSecret(name, actor, via string) error {
+	if f.rig.failDelete {
+		return errors.New("disk full")
+	}
+	return f.Store.DeleteSecret(name, actor, via)
 }
 
 func newAIRig(t *testing.T, yaml string) *aiRig { return newAIRigRows(t, yaml, nil) }
@@ -75,7 +91,7 @@ func newAIRigRows(t *testing.T, yaml string, saved map[string][]store.ListRow) *
 	r.live = settings.NewLive(&eff)
 	now := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 	srv := &api.Server{
-		State: state.New(now, 5*time.Minute), Now: now, Config: r.live, ConfigStore: db, Getenv: getenv,
+		State: state.New(now, 5*time.Minute), Now: now, Config: r.live, ConfigStore: &flakyStore{Store: db, rig: r}, Getenv: getenv,
 		Sealer:  func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		AITasks: db,
 		AIBuild: func(tc ai.TargetConfig) (ai.Target, error) {
