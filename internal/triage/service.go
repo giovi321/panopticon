@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/engine"
 )
@@ -71,6 +72,12 @@ type Service struct {
 	// Targets and MinInterval are the initial values; SetTargets replaces
 	// them while the service runs. Do not write them after Run starts.
 	Targets []TargetSpec
+	// Router runs the targets of the AI task named by Task, with the daily
+	// caps summed over all tasks. When it is set the service uses it and
+	// ignores Targets.
+	Router *ai.Router
+	// Task is the AI task of a run; default ai.TaskTriage.
+	Task string
 	// MinInterval is the shortest time between two runs for one issue.
 	MinInterval time.Duration
 	Now         func() time.Time
@@ -109,6 +116,27 @@ func (s *Service) SetTargets(targets []TargetSpec, minInterval time.Duration) {
 	s.live.Store(&tuning{targets: append([]TargetSpec(nil), targets...), minInterval: minInterval})
 }
 
+// SetMinInterval replaces the shortest time between two runs for one issue,
+// keeping the targets.
+func (s *Service) SetMinInterval(d time.Duration) {
+	s.SetTargets(s.targetList(), d)
+}
+
+func (s *Service) task() string {
+	if s.Task != "" {
+		return s.Task
+	}
+	return ai.TaskTriage
+}
+
+// hasTargets reports whether a run has a target to try.
+func (s *Service) hasTargets() bool {
+	if s.Router != nil {
+		return len(s.Router.TaskTargets(s.task())) > 0
+	}
+	return len(s.targetList()) > 0
+}
+
 func (s *Service) targetList() []TargetSpec {
 	if t := s.live.Load(); t != nil {
 		return t.targets
@@ -141,6 +169,9 @@ func (s *Service) init() {
 
 // TargetNames lists the targets in fallback order.
 func (s *Service) TargetNames() []string {
+	if s.Router != nil {
+		return s.Router.TaskTargets(s.task())
+	}
 	out := []string{}
 	for _, t := range s.targetList() {
 		out = append(out, t.Target.Name())
@@ -163,7 +194,7 @@ func (s *Service) ruleOf(p engine.Issue) (engine.Rule, bool) {
 
 // check says whether a run may start now for the issue.
 func (s *Service) checkLocked(p engine.Issue) error {
-	if len(s.targetList()) == 0 {
+	if !s.hasTargets() {
 		return ErrNoTargets
 	}
 	if r, ok := s.ruleOf(p); ok && r.Triage == engine.TriageOff {
@@ -216,10 +247,13 @@ func (s *Service) TargetStates() []TargetState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []TargetState{}
-	for _, t := range s.targetList() {
-		n := t.Target.Name()
+	for _, n := range s.TargetNames() {
 		st := "untested"
-		if ok, ran := s.outcome[n]; ran {
+		ok, ran := s.outcome[n]
+		if s.Router != nil {
+			ok, ran = s.Router.Outcome(n)
+		}
+		if ran {
 			st = "unavailable"
 			if ok {
 				st = "ok"
@@ -373,7 +407,7 @@ func (s *Service) opened(ev channels.Event) {
 		return
 	}
 	r, ok := s.ruleOf(p)
-	if !ok || r.Triage != engine.TriageOnOpen || len(s.targetList()) == 0 {
+	if !ok || r.Triage != engine.TriageOnOpen || !s.hasTargets() {
 		return
 	}
 	if s.checkLocked(p) != nil {
@@ -416,6 +450,10 @@ func (s *Service) run(ctx context.Context, id int64, question string) {
 		return
 	}
 	req := Request{Session: NewSession(), Bundle: bd, Question: question}
+	if s.Router != nil {
+		s.runRouted(ctx, id, req)
+		return
+	}
 	var why []string
 	for _, ts := range s.targetList() {
 		name := ts.Target.Name()
@@ -458,4 +496,32 @@ func (s *Service) run(ctx context.Context, id int64, question string) {
 		}
 	}
 	s.note(id, engine.EvTriageFailed, "Triage failed: "+strings.Join(why, "; "))
+}
+
+// runRouted gives the request to the router. The first answer becomes an
+// agent note by the target that gave it; when every target fails, a
+// triage_failed event lists why.
+func (s *Service) runRouted(ctx context.Context, id int64, req Request) {
+	p := NewPayload(req, "", false)
+	r := ai.Request{Kind: ai.KindTriage, Session: req.Session, Data: req.Bundle,
+		Fields: map[string]any{"issue": p.Issue, "bundle": p.Bundle, "files": p.Files}}
+	if req.Question != "" {
+		r.Fields["question"] = req.Question
+	}
+	ans, target, err := s.Router.Run(ctx, s.task(), r)
+	switch {
+	case errors.Is(err, ai.ErrDeferred):
+		s.Log.Info("triage deferred", "issue", id, "target", target)
+	case err == nil:
+		cost := 0.0
+		if ans.CostUSD != nil {
+			cost = *ans.CostUSD
+		}
+		s.Log.Info("triage answered", "issue", id, "target", target, "costUSD", cost, "tokens", ans.TokensIn+ans.TokensOut)
+		if e := s.Engine.AddNote(id, engine.EvAgentNote, target, ans.Text); e != nil {
+			s.Log.Error("agent note", "issue", id, "err", e)
+		}
+	default:
+		s.note(id, engine.EvTriageFailed, "Triage failed: "+err.Error())
+	}
 }

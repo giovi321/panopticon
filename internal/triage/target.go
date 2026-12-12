@@ -6,7 +6,6 @@ package triage
 
 import (
 	"context"
-	"errors"
 
 	"github.com/giovi321/panopticon/internal/ai"
 )
@@ -38,7 +37,7 @@ type Target interface {
 
 // ErrDeferred is returned by a target that accepted the request and will
 // answer later, through POST /api/issues/{ref}/notes.
-var ErrDeferred = errors.New("accepted; the answer comes later")
+var ErrDeferred = ai.ErrDeferred
 
 // NewSession returns a random lowercase UUID (version 4).
 func NewSession() string { return ai.NewSessionID() }

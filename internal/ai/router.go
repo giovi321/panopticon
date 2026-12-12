@@ -91,7 +91,9 @@ type Router struct {
 	// EstimateRunUSD.
 	Estimate func(TargetConfig) float64
 
-	live atomic.Pointer[routing]
+	live    atomic.Pointer[routing]
+	mu      sync.Mutex
+	outcome map[string]bool
 }
 
 type routing struct {
@@ -204,13 +206,11 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 	day := r.now().UTC().Format("2006-01-02")
 	var why []string
 	for _, id := range n.tasks[task] {
+		// A target that is switched off or could not be built, or that
+		// answers later when the task needs the answer now, is passed over
+		// without a word: the list is the same every run.
 		e, ok := n.byID[id]
-		if !ok {
-			why = append(why, id+": not available")
-			continue
-		}
-		if opts.NeedsAnswerInCall && !e.Target.AnswersInCall() {
-			why = append(why, id+": answers later, which this task cannot use")
+		if !ok || (opts.NeedsAnswerInCall && !e.Target.AnswersInCall()) {
 			continue
 		}
 		if reason := r.skipReason(e, task, day, opts); reason != "" {
@@ -221,7 +221,11 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 		if e.Cfg.Timeout > 0 {
 			tctx, cancel = context.WithTimeout(ctx, e.Cfg.Timeout)
 		}
-		ans, err := e.Target.Run(tctx, req)
+		treq := req
+		if treq.Deadline == 0 {
+			treq.Deadline = e.Cfg.Timeout
+		}
+		ans, err := e.Target.Run(tctx, treq)
 		timedOut := errors.Is(context.Cause(tctx), context.DeadlineExceeded)
 		cancel()
 		if r.Store != nil {
@@ -233,6 +237,7 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 				r.log().Error("ai spend not recorded", "target", id, "task", task, "err", serr)
 			}
 		}
+		r.setOutcome(id, err == nil || errors.Is(err, ErrDeferred))
 		if errors.Is(err, ErrDeferred) {
 			return ans, id, err
 		}
@@ -252,5 +257,26 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 			break
 		}
 	}
+	if len(why) == 0 {
+		return Answer{}, "", ErrNoTargets
+	}
 	return Answer{}, "", &RunError{Why: why}
+}
+
+func (r *Router) setOutcome(id string, ok bool) {
+	r.mu.Lock()
+	if r.outcome == nil {
+		r.outcome = map[string]bool{}
+	}
+	r.outcome[id] = ok
+	r.mu.Unlock()
+}
+
+// Outcome reports how the last run of a target ended: ok is true when it
+// answered or accepted the request; ran is false when it never ran.
+func (r *Router) Outcome(id string) (ok, ran bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ok, ran = r.outcome[id]
+	return ok, ran
 }
