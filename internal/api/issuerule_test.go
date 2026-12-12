@@ -63,10 +63,17 @@ func issueDoc(t *testing.T, r *rig) map[string]any {
 }
 
 func TestIssueRuleFacts(t *testing.T) {
-	// The override raises to 95, so 91 would not raise: use the rule's own
-	// raise for the open issue, then add the override.
+	// The override raises to 95, which closes the issue open at 91: raise a
+	// new one at 97 under the override, then let the value fall to 91.
 	r, rule, _ := factsRig(t, "")
 	r.want(r.do("PUT", "/api/rules/"+itoa(rule.ID)+"/overrides/orion", `{"raise":"[VALUE] > 95"}`), 200)
+	for i := 0; i <= 30; i++ {
+		r.st.Observe(state.Observation{Node: "orion", Key: "memory_used", Source: "t", Raw: "97", At: r.now})
+		r.eng.Evaluate()
+		r.now = r.now.Add(time.Minute)
+	}
+	r.st.Observe(state.Observation{Node: "orion", Key: "memory_used", Source: "t", Raw: "91", At: r.now})
+	r.eng.Evaluate()
 	doc := issueDoc(t, r)
 	got := doc["rule"].(map[string]any)
 	in := got["inForce"].(map[string]any)
