@@ -384,7 +384,7 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
             {(a) => <Input {...a} value={String(form.api_model)} autoComplete="off" spellCheck={false} onChange={(e) => set("api_model", e.target.value)} className="max-w-[20rem]" />}
           </Field>
           {type !== "ollama" && (
-            <Field id={fid("key")} label="API key" hint={keyHint ?? "Write only: stored sealed, never shown again"} error={err("api_key")}>
+            <Field id={fid("key")} label="API key" hint={keyHint ?? "Write only: stored sealed, never shown again"} error={clears && err("api_key") ? keyHint : err("api_key")}>
               {(a) =>
                 secretsAvailable ? (
                   <Input {...a} type="password" autoComplete="new-password" spellCheck={false} placeholder={view?.apiKeySet && !clears ? "stored" : ""} value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="max-w-[22rem]" />
