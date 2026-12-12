@@ -17,7 +17,10 @@ var notRegistered = map[string]string{
 
 // registryOnly are keys the registry carries before the config struct has a
 // field for them; the loader gains the field when the key is wired.
-var registryOnly = map[string]bool{}
+var registryOnly = map[string]bool{
+	"ai.tasks.triage.min_interval":     true,
+	"ai.tasks.triage.max_bundle_bytes": true,
+}
 
 var durationType = reflect.TypeOf(config.Duration{})
 

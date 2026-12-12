@@ -149,6 +149,10 @@ var listKinds = []listKind{
 		func(m map[string]any) string { return strField(m, "name") },
 		func(s config.Sender) string { return s.Name },
 		func(c *config.Config) *[]config.Sender { return &c.Ingest.Senders }),
+	kindOf("ai.targets", "ai-targets",
+		func(m map[string]any) string { return strField(m, "id") },
+		func(t config.AITarget) string { return t.ID },
+		func(c *config.Config) *[]config.AITarget { return &c.AI.Targets }),
 }
 
 func listKindOf(path string) (listKind, bool) {

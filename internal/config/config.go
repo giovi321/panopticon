@@ -50,6 +50,7 @@ type Config struct {
 	Auth        Auth        `yaml:"auth"`
 	Probes      Probes      `yaml:"probes"`
 	Triage      Triage      `yaml:"triage"`
+	AI          AI          `yaml:"ai"`
 	Storage     Storage     `yaml:"storage"`
 	History     History     `yaml:"history"`
 	// Integrations are the integration instances and their limits.
@@ -246,6 +247,9 @@ func LoadFile(path string) (Config, Sources, error) {
 		}
 	}
 	src.moveAllowNetworks(&c)
+	if note := c.Triage.markLegacy(src.InFile); note != "" {
+		src.deprecated = append(src.deprecated, note)
+	}
 	c.applyDefaults()
 	return c, src, nil
 }
@@ -317,6 +321,9 @@ func (c *Config) Resolve(getenv func(string) string) error {
 		return err
 	}
 	if err := c.Triage.resolve(c.Vault.IssuesDir, getenv); err != nil {
+		return err
+	}
+	if err := c.AI.validate(); err != nil {
 		return err
 	}
 	return nil
