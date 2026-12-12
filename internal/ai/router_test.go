@@ -290,3 +290,31 @@ func TestRouterFallsThroughOnRefusedAnswer(t *testing.T) {
 		t.Fatalf("%q %v", id, err)
 	}
 }
+
+// A run in flight counts against the task's share of the daily cap.
+func TestCapShareCountsReservationInFlight(t *testing.T) {
+	sp := newSpend()
+	a := &gateTarget{id: "a", started: make(chan struct{}, 4), release: make(chan struct{})}
+	b := &fakeTarget{id: "b", inCall: true, ans: ok("from b", 0)}
+	r, _ := newRouter(sp, 0.5, Entry{Target: a, Cfg: TargetConfig{ID: "a", Type: TypeAnthropic, Enabled: true, DailyCapUSD: 2.0}}, entry(b, 0))
+	r.Estimate = func(c TargetConfig) float64 {
+		if c.ID == "a" {
+			return 0.6
+		}
+		return 0
+	}
+	done := make(chan string, 2)
+	go func() {
+		_, id, _ := r.Run(context.Background(), TaskSmartReview, Request{})
+		done <- id
+	}()
+	<-a.started // 0.6 reserved of the 1.0 share
+	_, id, err := r.Run(context.Background(), TaskSmartReview, Request{})
+	if err != nil || id != "b" {
+		t.Fatalf("second run went to %q (%v), want b: 0.6 in flight plus 0.6 passes the share", id, err)
+	}
+	close(a.release)
+	if got := <-done; got != "a" {
+		t.Errorf("first run went to %q", got)
+	}
+}

@@ -91,14 +91,15 @@ func TestKeyRulesFollowTheStamp(t *testing.T) {
 	if _, err := buildTarget(mk("file"), d.resolver(""), d, ""); err != nil {
 		t.Errorf("file target with a plain variable: %v", err)
 	}
-	if _, err := buildTarget(mk("ui"), d.resolver(""), d, ""); err == nil {
-		t.Error("a saved target read a variable outside PANOPTICON_INT_")
+	if _, err := buildTarget(mk("ui"), d.resolver(""), d, ""); err == nil || !strings.Contains(err.Error(), "may only read variables named PANOPTICON_INT_") {
+		t.Errorf("a saved target read a variable outside PANOPTICON_INT_: %v", err)
 	}
 }
 
 // A file target whose host network.allow does not let through is logged once,
 // naming the host.
 func TestWarnsForFileTargetOutsideAllow(t *testing.T) {
+	resetOutsideAllowWarned()
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	g := &integrations.Guard{Resolver: fixedAddr{netip.MustParseAddr("203.0.113.10")}}
@@ -118,6 +119,38 @@ func TestWarnsForFileTargetOutsideAllow(t *testing.T) {
 	warnOutsideAllow(cfg, aiDeps{Log: log, Guard: g})
 	if buf.Len() != 0 {
 		t.Errorf("warned for a listed host: %s", buf.String())
+	}
+}
+
+func resetOutsideAllowWarned() {
+	outsideAllowWarned.Lock()
+	outsideAllowWarned.seen = map[string]bool{}
+	outsideAllowWarned.Unlock()
+}
+
+// The warning is logged once for a target and host however often the routing
+// is rebuilt, and again after the host has passed and then regressed.
+func TestWarnsOncePerTargetAndHost(t *testing.T) {
+	resetOutsideAllowWarned()
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	g := &integrations.Guard{Resolver: fixedAddr{netip.MustParseAddr("203.0.113.10")}}
+	g.SetAllowList(nil, nil)
+	cfg := config.Config{}
+	cfg.AI.Targets = []config.AITarget{{ID: "a1", Type: "anthropic", Enabled: true, ManagedBy: "file", API: &config.AIAPI{}}}
+	d := aiDeps{Log: log, Guard: g}
+	for i := 0; i < 3; i++ {
+		warnOutsideAllow(cfg, d)
+	}
+	if n := strings.Count(buf.String(), "outside network.allow"); n != 1 {
+		t.Fatalf("warned %d times for three rebuilds", n)
+	}
+	g.SetAllowList(nil, []string{"api.anthropic.com"})
+	warnOutsideAllow(cfg, d) // passes: the pair is forgotten
+	g.SetAllowList(nil, nil)
+	warnOutsideAllow(cfg, d)
+	if n := strings.Count(buf.String(), "outside network.allow"); n != 2 {
+		t.Errorf("warned %d times, want a second warning after the regression", n)
 	}
 }
 

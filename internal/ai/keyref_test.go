@@ -101,3 +101,22 @@ func TestKeyRefLiteralKeyNotEchoed(t *testing.T) {
 		}
 	}
 }
+
+// A variable name that may be a pasted key (letters, digits, underscores) is
+// not repeated when the variable is not set.
+func TestKeyRefUnsetVariableDoesNotEchoName(t *testing.T) {
+	r := resolverFor(t)
+	for _, ref := range []string{"env:sk_live_AbC123xyz", "sk_live_AbC123xyz"} {
+		_, err := r.Trusting().Resolve(ref)
+		if err == nil {
+			t.Fatalf("%q resolved", ref)
+		}
+		if strings.Contains(err.Error(), "AbC123xyz") || !strings.Contains(err.Error(), "not set") {
+			t.Errorf("error %q", err)
+		}
+		_, err = r.Resolve(ref)
+		if err == nil || strings.Contains(err.Error(), "AbC123xyz") {
+			t.Errorf("strict error %v", err)
+		}
+	}
+}

@@ -91,7 +91,7 @@ type Router struct {
 	// EstimateRunUSD.
 	Estimate func(TargetConfig) float64
 
-	live    atomic.Pointer[routing]
+	live     atomic.Pointer[routing]
 	mu       sync.Mutex
 	outcome  map[string]bool
 	reserved map[string]float64
@@ -213,6 +213,33 @@ func (r *Router) reserve(e Entry, task, day string, opts TaskOptions) (release f
 	}, ""
 }
 
+// runTarget runs one target and records its spend. The reservation is
+// released on every path out, after the spend is written, so the run is never
+// missing from both.
+func (r *Router) runTarget(ctx context.Context, e Entry, id, task, day string, req Request, release func()) (ans Answer, err error, timedOut bool) {
+	defer release()
+	tctx, cancel := ctx, context.CancelFunc(func() {})
+	if e.Cfg.Timeout > 0 {
+		tctx, cancel = context.WithTimeout(ctx, e.Cfg.Timeout)
+	}
+	defer cancel()
+	if req.Deadline == 0 {
+		req.Deadline = e.Cfg.Timeout
+	}
+	ans, err = e.Target.Run(tctx, req)
+	timedOut = errors.Is(context.Cause(tctx), context.DeadlineExceeded)
+	if r.Store != nil {
+		usd := 0.0
+		if ans.CostUSD != nil {
+			usd = *ans.CostUSD
+		}
+		if serr := r.Store.AddSpend(day, id, task, usd, ans.TokensIn, ans.TokensOut); serr != nil {
+			r.log().Error("ai spend not recorded", "target", id, "task", task, "err", serr)
+		}
+	}
+	return ans, err, timedOut
+}
+
 // Run tries the targets of the task in order. A target that is refused,
 // busy or fails moves the run to the next one; a target whose cap the run
 // would pass is not started. The first answer is returned with the id of the
@@ -241,29 +268,7 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 			why = append(why, id+": "+reason)
 			continue
 		}
-		tctx, cancel := ctx, context.CancelFunc(func() {})
-		if e.Cfg.Timeout > 0 {
-			tctx, cancel = context.WithTimeout(ctx, e.Cfg.Timeout)
-		}
-		treq := req
-		if treq.Deadline == 0 {
-			treq.Deadline = e.Cfg.Timeout
-		}
-		ans, err := e.Target.Run(tctx, treq)
-		timedOut := errors.Is(context.Cause(tctx), context.DeadlineExceeded)
-		cancel()
-		// The spend is recorded before the reservation is released, so the
-		// run is never missing from both.
-		if r.Store != nil {
-			usd := 0.0
-			if ans.CostUSD != nil {
-				usd = *ans.CostUSD
-			}
-			if serr := r.Store.AddSpend(day, id, task, usd, ans.TokensIn, ans.TokensOut); serr != nil {
-				r.log().Error("ai spend not recorded", "target", id, "task", task, "err", serr)
-			}
-		}
-		release()
+		ans, err, timedOut := r.runTarget(ctx, e, id, task, day, req, release)
 		r.setOutcome(id, err == nil || errors.Is(err, ErrDeferred))
 		if errors.Is(err, ErrDeferred) {
 			return ans, id, err

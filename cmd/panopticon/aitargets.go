@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
-	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/ai"
@@ -120,29 +121,55 @@ func triageOrder(tc config.Triage, enabled []string) []string {
 	return order
 }
 
+// outsideAllowWarned holds the (target, host) pairs already warned about, so
+// a routing rebuild does not repeat a warning; a pair is dropped once its
+// check passes, so a later regression warns again.
+var outsideAllowWarned = struct {
+	sync.Mutex
+	seen map[string]bool
+}{seen: map[string]bool{}}
+
+// outsideAllowBudget bounds the time all the lookups of one pass may take, so
+// an unreachable resolver cannot hold a routing rebuild for long.
+const outsideAllowBudget = 5 * time.Second
+
 // warnOutsideAllow logs, once for each enabled target the config file
-// declares (or the old triage block makes), the host the target connects to
-// when network.allow does not let it through, naming the entry to add. Such a
-// target is refused when it runs, like a saved one.
+// declares (or the old triage block makes) and each host it connects to, the
+// host when network.allow does not let it through, naming the entry to add.
+// Such a target is refused when it runs, like a saved one. All the lookups of
+// a pass share one time budget; a host not checked in time is checked at the
+// next rebuild.
 func warnOutsideAllow(cfg config.Config, d aiDeps) {
 	if d.Guard == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), outsideAllowBudget)
+	defer cancel()
 	for _, t := range cfg.AI.Targets {
 		if !t.Enabled || t.ManagedBy != "file" {
 			continue
 		}
 		host := targetHost(t)
-		if host == "" {
+		if host == "" || ctx.Err() != nil {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		key := t.ID + "\x00" + host
 		err := d.Guard.CheckHost(ctx, host)
-		cancel()
-		if errors.Is(err, integrations.ErrRefused) {
-			d.Log.Warn("AI target host is outside network.allow; the target is refused until the host is added",
-				"target", t.ID, "host", host, "add_to", "network.allow")
+		outsideAllowWarned.Lock()
+		switch {
+		case errors.Is(err, integrations.ErrRefused):
+			first := !outsideAllowWarned.seen[key]
+			outsideAllowWarned.seen[key] = true
+			outsideAllowWarned.Unlock()
+			if first {
+				d.Log.Warn("AI target host is outside network.allow; the target is refused until the host is added",
+					"target", t.ID, "host", host, "add_to", "network.allow")
+			}
+			continue
+		case err == nil:
+			delete(outsideAllowWarned.seen, key)
 		}
+		outsideAllowWarned.Unlock()
 	}
 }
 

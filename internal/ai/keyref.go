@@ -89,12 +89,14 @@ func (r KeyResolver) Resolve(ref string) (Secret, error) {
 		}
 		if !r.Trusted {
 			if _, err := integrations.ParseSecretRef("env:" + name); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("a saved key reference may only read variables named %s<NAME> (upper case, digits, underscores)", integrations.EnvPrefix)
 			}
 		}
 		v := strings.TrimSpace(get(name))
 		if v == "" {
-			return nil, fmt.Errorf("env:%s is not set on the Panopticon host; set it and restart", name)
+			// The name is not repeated: a key made of letters, digits and
+			// underscores passes the name rule and may be a pasted key.
+			return nil, errors.New("the variable named in the key reference is not set on the Panopticon host; set it and restart")
 		}
 		return Text(v), nil
 	case "file":
