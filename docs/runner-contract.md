@@ -81,6 +81,6 @@ panopticon runner-test -host 192.0.2.10 -user triage -key ./key
 
 The command connects, sends a probe and a fixture triage payload, and checks each reply: the last non-empty line is one JSON object, `v` is 1, `status` is one of the four statuses and is `ok`, a triage reply has a non-empty `result`, a `cost_usd` is not negative, and the probe reply names the runner and lists `panopticon.triage` in `kinds`. It prints each failed check and exits 1, or exits 0 when all pass.
 
-Options: `-deadline` (the `deadline_s` sent and the time each request may take, default 300 s, so a real triage fits), `-timeout` (the whole check, default 12 minutes, which must be more than twice `-deadline`), `-port` (default 22), `-command` (sent as is, with the session id appended; leave it empty for a forced command), `-known-hosts` (default `~/.ssh/known_hosts`) or `-host-key` (a known_hosts line or a public key) to verify the host, .
+Options: `-deadline` (the `deadline_s` sent and the time each request may take, default 300 s, so a real triage fits), `-timeout` (the whole check, default 12 minutes, which must be more than twice `-deadline`), `-port` (default 22), `-command` (sent as is, with the session id appended; leave it empty for a forced command), `-known-hosts` (default `~/.ssh/known_hosts`) or `-host-key` (a known_hosts line or a public key) to verify the host.
 
 The check does not call a model for the probe. The triage payload does call the agent, so it can cost money and takes as long as a real triage.

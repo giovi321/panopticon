@@ -75,6 +75,8 @@ esac
 
 # deadline_s is the time the caller waits. Keep a margin for the kill grace and
 # the answer.
+jq -e '(.deadline_s == null) or ((.deadline_s | type) == "number" and .deadline_s >= 0)' "$dir/in" >/dev/null 2>&1 ||
+	emit refused "deadline_s must be a number of at least 0"
 deadline=$(jq -r '(.deadline_s // 300) | floor' "$dir/in" 2>/dev/null)
 case $deadline in '' | *[!0-9]*) deadline=300 ;; esac
 [ "$deadline" -ge 20 ] || emit refused "deadline_s $deadline is too short for a run"
@@ -82,7 +84,11 @@ budget=$((deadline - 10))
 
 case $kind in
 panopticon.probe)
-	version=$("$CLI" --version 2>/dev/null | head -n 1)
+	if command -v timeout >/dev/null 2>&1; then
+		version=$(timeout -k 2 10 "$CLI" --version 2>/dev/null | head -n 1)
+	else
+		version=$("$CLI" --version 2>/dev/null | head -n 1)
+	fi
 	EXTRA=$(jq -cn --argjson kinds "$KINDS" --arg v "$version" '{kinds: $kinds, agent_version: $v}')
 	emit ok ""
 	;;
@@ -138,12 +144,19 @@ failed_exit() {
 	fail "the CLI exited with status $rc${reason:+: $reason}"
 }
 
-# finish TEXT [IS_ERROR] [COST_USD] maps the CLI's text to the answer. At most
-# 100000 bytes of text are kept.
+# finish TEXT [IS_ERROR] [COST_USD] maps the CLI's text to the answer. A triage
+# reply over 100000 bytes is cut and says so; a review reply is one JSON object
+# that must not be cut, so a longer one is an error.
 finish() {
-	text=$(printf '%s' "$1" | head -c 100000)
+	text=$(printf '%s' "$1" | head -c 100001)
 	if [ "${2:-false}" = true ] || [ "$rc" -ne 0 ]; then
+		text=$(printf '%s' "$text" | head -c 2000)
 		fail "${text:-the CLI exited with status $rc}"
+	fi
+	if [ "$(printf '%s' "$text" | wc -c | tr -d ' ')" -gt 100000 ]; then
+		[ "$kind" = panopticon.smart-review ] && emit error "review reply longer than 100000 bytes; not cut"
+		text="$(printf '%s' "$text" | head -c 99950)
+[reply cut at 100000 bytes]"
 	fi
 	[ -n "$text" ] || emit error "the CLI returned an empty result"
 	emit ok "$text" "${3:-}"

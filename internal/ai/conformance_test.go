@@ -145,6 +145,7 @@ ok) echo '{"type":"result","is_error":false,"result":"stub answer","session_id":
 big) printf '{"is_error":false,"result":"%s"}\n' "$(head -c 250000 /dev/zero | tr '\0' a)";;
 limit) echo '{"is_error":true,"result":"Claude usage limit reached"}'; exit 1;;
 fail) echo '{"is_error":true,"result":"something broke"}'; exit 1;;
+nojson) echo "oops not json" >&2; exit 1;;
 esac`,
 	"codex.sh": `
 case "$1" in --version) echo "9.9.9"; exit 0;; esac
@@ -226,6 +227,14 @@ func TestReferenceRunners(t *testing.T) {
 			if a := run("big", stubTriage); a.Status != StatusOK || len(a.Text) < 90000 || len(a.Text) > 100000 {
 				t.Errorf("big reply: status %s, %d bytes", a.Status, len(a.Text))
 			}
+			if a := run("big", stubTriage); !strings.HasSuffix(a.Text, "[reply cut at 100000 bytes]") {
+				t.Errorf("a cut triage reply has no marker: %.40q", a.Text[max(0, len(a.Text)-40):])
+			}
+			for _, d := range []string{`-5`, `"60"`} {
+				if a := run("ok", `{"v":1,"kind":"panopticon.triage","bundle":"b","deadline_s":`+d+`}`); a.Status != StatusRefused {
+					t.Errorf("deadline_s %s: %+v", d, a)
+				}
+			}
 			// A usage limit is busy and a failure is an error, both with the reason.
 			if a := run("limit", stubTriage); a.Status != StatusBusy {
 				t.Errorf("limit: %+v", a)
@@ -235,6 +244,17 @@ func TestReferenceRunners(t *testing.T) {
 			}
 
 			if isClaude {
+				if a := run("big", stubReview); a.Status != StatusFailed || !strings.Contains(a.Text, "not cut") {
+					t.Errorf("big review: status %s %.80q", a.Status, a.Text)
+				}
+				if a := run("nojson", stubTriage); a.Status != StatusFailed || !strings.Contains(a.Text, "oops not json") {
+					t.Errorf("non-JSON exit 1: %+v", a)
+				}
+				long, _ := json.Marshal(strings.Repeat("a", 100001))
+				req := `{"v":1,"kind":"panopticon.smart-review","bundle":"b","instructions":` + string(long) + `}`
+				if a := run("ok", req); a.Status != StatusFailed || !strings.Contains(a.Text, "instructions") {
+					t.Errorf("long instructions: %+v", a)
+				}
 				argv, stdin := filepath.Join(dir, "argv"), filepath.Join(dir, "stdin")
 				a := run("ok", stubReview, "STUB_ARGV="+argv, "STUB_STDIN="+stdin)
 				if a.Status != StatusOK || a.Text != "stub answer" || a.Session != "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" {

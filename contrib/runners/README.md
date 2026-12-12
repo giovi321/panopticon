@@ -8,6 +8,8 @@ Three POSIX sh runners for [runner contract v1](../../docs/runner-contract.md). 
 | `codex.sh` | Codex CLI (`codex`) | conformance check only |
 | `gemini.sh` | Gemini CLI (`gemini`) | conformance check only |
 
+A triage reply over 100000 bytes is cut and ends with a marker; a review reply over that size is answered with `error`, because it must not be cut.
+
 `claude-code.sh` itself has not run against the real CLI yet; run `panopticon runner-test` after installing it and read one real reply.
 
 "Conformance check only" means the runner passes `panopticon runner-test` and the repository's tests with a stand-in CLI. The CLI flags and output fields `codex.sh` and `gemini.sh` use were written from the CLIs' documentation and have never been run against a real Codex CLI or Gemini CLI. Check them against `codex exec --help` and `gemini --help` for the installed version before use. For Gemini CLI, `-p` is deprecated in newer releases in favour of a positional prompt, and `--output-format json` needs a release from mid-2025 on.
@@ -19,7 +21,6 @@ Codex CLI and Gemini CLI report no cost, so their targets count runs only and a 
 - `sh`, `jq`, and coreutils `timeout`
 - the CLI installed and logged in as the user that runs the runner
 - a user for Panopticon, here `triage`, with no password. The agent can read every file that user can read, including the CLI's own login or token file, and bundle text can carry instructions: keep nothing else secret readable by that user
-- a reply longer than 100000 bytes is cut
 
 ## Set up
 
