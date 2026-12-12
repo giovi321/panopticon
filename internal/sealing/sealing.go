@@ -1,6 +1,6 @@
-// Package secrets seals and opens stored secrets and keeps opened values from
+// Package sealing seals and opens stored secrets and keeps opened values from
 // reaching logs, JSON or YAML.
-package secrets
+package sealing
 
 import (
 	"crypto/aes"
