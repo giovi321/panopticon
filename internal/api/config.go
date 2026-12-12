@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/actor"
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
@@ -41,7 +41,10 @@ const (
 	// configVia is the change source recorded in the settings audit.
 	configVia = "ui"
 
-	noSecretsKey = "Secrets cannot be stored: " + sealing.KeyEnv + " is not set. Set it in the environment, or name a variable here"
+	noSecretsKey      = "Secrets cannot be stored: " + sealing.KeyEnv + " is not set. Set it in the environment, or name a variable here"
+	badSecretsKey     = "Secrets cannot be stored: " + sealing.KeyEnv + " is too short. Use 32 bytes or more"
+	secretsUnset      = "unset"
+	secretsInvalidKey = "invalid"
 )
 
 var secretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -75,11 +78,21 @@ func (s *Server) configReady(w http.ResponseWriter) bool {
 	return true
 }
 
-func configActor(r *http.Request) string {
-	if u := auth.UserFrom(r.Context()); u != nil {
-		return u.Name
+// tooLarge reports whether err comes from a body over its cap.
+func tooLarge(err error) bool {
+	var big *http.MaxBytesError
+	return errors.As(err, &big)
+}
+
+// secretsReason says why secrets cannot be stored: "" when they can.
+func secretsReason(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, sealing.ErrNoKey):
+		return secretsUnset
 	}
-	return ""
+	return secretsInvalidKey
 }
 
 func (s *Server) getenv(name string) string {
@@ -137,12 +150,13 @@ type configValue struct {
 }
 
 type configSecret struct {
-	Set        bool   `json:"set"`
-	Source     string `json:"source"`
-	EnvName    string `json:"envName,omitempty"`
-	UpdatedAt  string `json:"updatedAt,omitempty"`
-	UpdatedBy  string `json:"updatedBy,omitempty"`
-	Unreadable bool   `json:"unreadable"`
+	Set            bool   `json:"set"`
+	Source         string `json:"source"`
+	EnvName        string `json:"envName,omitempty"`
+	UpdatedAt      string `json:"updatedAt,omitempty"`
+	UpdatedBy      string `json:"updatedBy,omitempty"`
+	Unreadable     bool   `json:"unreadable"`
+	RestartPending bool   `json:"restartPending"`
 }
 
 // GET /api/config answers the effective value and source of every setting,
@@ -163,7 +177,7 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	for _, m := range metas {
 		stored[m.Name] = m
 	}
-	sealer, _ := s.sealer()
+	sealer, keyErr := s.sealer()
 	secretState := func(name, envName, fileVar string) configSecret {
 		out := configSecret{Source: "default", EnvName: envName}
 		switch {
@@ -202,7 +216,9 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			if v.Source == "file" {
 				fileVar, _ = v.Value.(string)
 			}
-			secrets[k.Path] = secretState(k.Path, v.EnvName, fileVar)
+			st := secretState(k.Path, v.EnvName, fileVar)
+			st.RestartPending = v.RestartPending
+			secrets[k.Path] = st
 			continue
 		}
 		values[k.Path] = configValue{Value: v.Value, Source: v.Source, EnvName: v.EnvName, FilePath: v.FilePath,
@@ -213,8 +229,7 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			secrets[name] = secretState(name, "", "")
 		}
 	}
-	_, keyErr := s.sealer()
-	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "secretsAvailable": keyErr == nil})
+	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "secretsAvailable": keyErr == nil, "secretsReason": secretsReason(keyErr)})
 }
 
 // PUT /api/config/{section} saves the keys of one page, all or none.
@@ -234,7 +249,11 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
 	if err != nil {
-		configError(w, http.StatusRequestEntityTooLarge, "body larger than 256 KiB or unreadable", nil)
+		if tooLarge(err) {
+			configError(w, http.StatusRequestEntityTooLarge, "body larger than 256 KiB", nil)
+		} else {
+			configError(w, http.StatusBadRequest, "body could not be read", nil)
+		}
 		return
 	}
 	var draft map[string]json.RawMessage
@@ -242,7 +261,15 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, "body must be a JSON object of setting values", nil)
 		return
 	}
-	dry := r.URL.Query().Get("dry_run") != "" && r.URL.Query().Get("dry_run") != "0"
+	var dry bool
+	switch r.URL.Query().Get("dry_run") {
+	case "", "0", "false":
+	case "1", "true":
+		dry = true
+	default:
+		configError(w, http.StatusBadRequest, "dry_run must be 1, true, 0 or false", nil)
+		return
+	}
 
 	s.Config.Lock()
 	defer s.Config.Unlock()
@@ -279,20 +306,14 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		for _, name := range names {
 			rows = append(rows, store.SettingRow{Key: name, Value: draft[name]})
 		}
-		actor := configActor(r)
-		if err := s.ConfigStore.PutSettings(rows, actor, configVia); err != nil {
+		who := actor.From(r.Context())
+		if err := s.ConfigStore.PutSettings(rows, who, configVia); err != nil {
 			configError(w, http.StatusInternalServerError, err.Error(), nil)
 			return
 		}
-		now := time.Now().UTC().Format(time.RFC3339)
-		for _, name := range names {
-			v := next.Values[name]
-			v.UpdatedBy = actor
-			if v.Source == "db" {
-				v.UpdatedAt = now
-			}
-			next.Values[name] = v
-		}
+		// The actor goes into the rows the next save builds on, so it
+		// outlives later saves of other keys.
+		next = next.WithActor(who, names...)
 		s.Config.Swap(&next, []string{section})
 	}
 	writeJSON(w, map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)})
@@ -324,7 +345,7 @@ func (s *Server) configDelete(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
-	if err := s.ConfigStore.PutSettings([]store.SettingRow{{Key: key, Delete: true}}, configActor(r), configVia); err != nil {
+	if err := s.ConfigStore.PutSettings([]store.SettingRow{{Key: key, Delete: true}}, actor.From(r.Context()), configVia); err != nil {
 		configError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
@@ -349,7 +370,7 @@ func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusPreconditionFailed, noSecretsKey, nil)
 		return
 	case err != nil:
-		configError(w, http.StatusPreconditionFailed, err.Error(), nil)
+		configError(w, http.StatusPreconditionFailed, badSecretsKey, nil)
 		return
 	}
 	var in struct {
@@ -367,11 +388,15 @@ func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusInternalServerError, "could not seal the secret", nil)
 		return
 	}
-	if err := s.ConfigStore.PutSecret(name, sealed, configActor(r), configVia); err != nil {
+	s.Config.Lock()
+	defer s.Config.Unlock()
+	if err := s.ConfigStore.PutSecret(name, sealed, actor.From(r.Context()), configVia); err != nil {
 		configError(w, http.StatusInternalServerError, "could not store the secret", nil)
 		return
 	}
-	s.secretChanged(name)
+	if !s.secretChanged(w, name) {
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -385,32 +410,55 @@ func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, "invalid secret name", nil)
 		return
 	}
-	if err := s.ConfigStore.DeleteSecret(name, configActor(r), configVia); err != nil {
+	s.Config.Lock()
+	defer s.Config.Unlock()
+	if err := s.ConfigStore.DeleteSecret(name, actor.From(r.Context()), configVia); err != nil {
 		configError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	s.secretChanged(name)
+	if !s.secretChanged(w, name) {
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// secretChanged tells the subscribers of the section a registry secret
-// belongs to that it changed.
-func (s *Server) secretChanged(name string) {
-	if k, ok := settings.Lookup(name); ok && k.Secret {
-		s.Config.Lock()
-		defer s.Config.Unlock()
-		s.Config.Swap(s.Config.Get(), []string{k.Section})
+// secretChanged builds the settings again after a stored secret changed, so a
+// hot key takes the new value and a restart-class key shows "Restart needed",
+// and tells the subscribers of the section. The caller holds the save lock.
+// It answers false after writing an error.
+func (s *Server) secretChanged(w http.ResponseWriter, name string) bool {
+	k, ok := settings.Lookup(name)
+	if !ok || !k.Secret {
+		return true
 	}
+	next, err := settings.Refresh(*s.Config.Get(), name)
+	if err != nil {
+		configError(w, http.StatusInternalServerError, "the secret was stored, but the settings could not be rebuilt", nil)
+		return false
+	}
+	s.Config.Swap(&next, []string{k.Section})
+	return true
 }
 
 func decodeConfigBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		configError(w, http.StatusBadRequest, "body: "+err.Error(), nil)
+	err := dec.Decode(v)
+	if err == nil {
+		// Nothing may follow the object.
+		if err = dec.Decode(&struct{}{}); err == io.EOF {
+			return true
+		}
+		if err == nil {
+			err = errors.New("unexpected data after the JSON object")
+		}
+	}
+	if tooLarge(err) {
+		configError(w, http.StatusRequestEntityTooLarge, "body larger than 64 KiB", nil)
 		return false
 	}
-	return true
+	configError(w, http.StatusBadRequest, "body: "+err.Error(), nil)
+	return false
 }
 
 // GET /api/config/audit lists the settings changes, newest first. Query:
@@ -443,16 +491,18 @@ func (s *Server) configRestart(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusServiceUnavailable, "restart is not available", nil)
 		return
 	}
-	slog.Info("restart requested", "by", configActor(r))
+	slog.Info("restart requested", "by", actor.From(r.Context()))
 	writeJSON(w, map[string]bool{"restarting": true})
 	if fl, ok := w.(http.Flusher); ok {
 		fl.Flush()
 	}
-	go func() {
-		time.Sleep(restartDelay)
-		if s.Stop != nil {
-			s.Stop()
-		}
-		s.Exit(restartExitCode)
-	}()
+	s.restartOnce.Do(func() {
+		go func() {
+			time.Sleep(restartDelay)
+			if s.Stop != nil {
+				s.Stop()
+			}
+			s.Exit(restartExitCode)
+		}()
+	})
 }

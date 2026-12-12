@@ -1,7 +1,9 @@
 package api_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,26 +23,28 @@ import (
 )
 
 const (
-	spendKey     = "storage.snapshot.keep"
+	keepKey      = "storage.snapshot.keep"
 	resolvedKey  = "storage.retention.resolved_days"
 	secretKeyVal = "0123456789abcdef0123456789abcdef0123456789"
 	secretVal    = "known-secret-123"
 )
 
 type cfgRig struct {
-	t    *testing.T
-	db   *store.Store
-	live *settings.Live
-	h    http.Handler
-	env  map[string]string
-	exit chan int
-	mu   sync.Mutex
-	stop int
+	t     *testing.T
+	db    *store.Store
+	live  *settings.Live
+	h     http.Handler
+	env   map[string]string
+	exit  chan int
+	mu    sync.Mutex
+	stop  int
+	exits int
+	user  string
 }
 
 func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 	t.Helper()
-	r := &cfgRig{t: t, env: env, exit: make(chan int, 1)}
+	r := &cfgRig{t: t, env: env, exit: make(chan int, 4), user: "alex"}
 	if r.env == nil {
 		r.env = map[string]string{}
 	}
@@ -63,7 +67,8 @@ func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eff, err := settings.Resolve(file, src, getenv, rows, nil)
+	sealer, _ := sealing.FromEnv(getenv)
+	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, db))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,11 +79,17 @@ func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 		Config: r.live, ConfigStore: db, Getenv: getenv,
 		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		Stop:   func() { r.mu.Lock(); r.stop++; r.mu.Unlock() },
-		Exit:   func(code int) { r.exit <- code },
+		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },
 	}
 	inner := srv.Handler()
 	r.h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		inner.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: "alex", Method: "basic"})))
+		r.mu.Lock()
+		name := r.user
+		r.mu.Unlock()
+		if name != "" {
+			req = req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: name, Method: "basic"}))
+		}
+		inner.ServeHTTP(w, req)
 	})
 	return r
 }
@@ -101,16 +112,25 @@ type cfgValue struct {
 }
 
 type cfgSecret struct {
-	Set        bool   `json:"set"`
-	Source     string `json:"source"`
-	UpdatedAt  string `json:"updatedAt"`
-	UpdatedBy  string `json:"updatedBy"`
-	Unreadable bool   `json:"unreadable"`
+	RestartPending bool   `json:"restartPending"`
+	Set            bool   `json:"set"`
+	Source         string `json:"source"`
+	UpdatedAt      string `json:"updatedAt"`
+	UpdatedBy      string `json:"updatedBy"`
+	Unreadable     bool   `json:"unreadable"`
 }
 
 type cfgDoc struct {
-	Values  map[string]cfgValue  `json:"values"`
-	Secrets map[string]cfgSecret `json:"secrets"`
+	Values           map[string]cfgValue  `json:"values"`
+	Secrets          map[string]cfgSecret `json:"secrets"`
+	SecretsAvailable bool                 `json:"secretsAvailable"`
+	SecretsReason    string               `json:"secretsReason"`
+}
+
+func (r *cfgRig) setUser(name string) {
+	r.mu.Lock()
+	r.user = name
+	r.mu.Unlock()
 }
 
 func (r *cfgRig) get() cfgDoc {
@@ -129,7 +149,7 @@ func (r *cfgRig) get() cfgDoc {
 func TestConfigGetSources(t *testing.T) {
 	r := newCfgRig(t, "storage: {retention: {resolved_days: 400}}\nmaintenance: {switch_for: 3h}\n",
 		map[string]string{"PANOPTICON_DIGEST_TIMEZONE": "Europe/Zurich"})
-	if err := r.db.PutSettings([]store.SettingRow{{Key: spendKey, Value: json.RawMessage(`30`)}}, "ann", "ui"); err != nil {
+	if err := r.db.PutSettings([]store.SettingRow{{Key: keepKey, Value: json.RawMessage(`30`)}}, "ann", "ui"); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ := r.db.SettingRows("")
@@ -147,7 +167,7 @@ func TestConfigGetSources(t *testing.T) {
 	if v := d.Values["digest.timezone"]; v.Source != "env" || v.EnvName != "PANOPTICON_DIGEST_TIMEZONE" || v.Value != "Europe/Zurich" {
 		t.Errorf("env key: %+v", v)
 	}
-	if v := d.Values[spendKey]; v.Source != "db" || v.UpdatedBy != "ann" || v.UpdatedAt == "" || v.Value != float64(30) {
+	if v := d.Values[keepKey]; v.Source != "db" || v.UpdatedBy != "ann" || v.UpdatedAt == "" || v.Value != float64(30) {
 		t.Errorf("db key: %+v", v)
 	}
 	if v := d.Values["storage.snapshot.at"]; v.Source != "default" || v.Value != "03:30" {
@@ -202,7 +222,7 @@ func TestConfigSchema(t *testing.T) {
 
 func TestPutSectionDryRunWritesNothing(t *testing.T) {
 	r := newCfgRig(t, "", nil)
-	w := r.do("PUT", "/api/config/data?dry_run=1", `{"`+spendKey+`": 30}`)
+	w := r.do("PUT", "/api/config/data?dry_run=1", `{"`+keepKey+`": 30}`)
 	if w.Code != 200 {
 		t.Fatalf("dry run = %d %s", w.Code, w.Body)
 	}
@@ -212,7 +232,7 @@ func TestPutSectionDryRunWritesNothing(t *testing.T) {
 	if a, _ := r.db.SettingsAudit(10, 0); len(a) != 0 {
 		t.Errorf("audit written: %v", a)
 	}
-	if v := r.get().Values[spendKey]; v.Source != "default" {
+	if v := r.get().Values[keepKey]; v.Source != "default" {
 		t.Errorf("live config changed: %+v", v)
 	}
 }
@@ -220,11 +240,11 @@ func TestPutSectionDryRunWritesNothing(t *testing.T) {
 func TestPutSectionSavesAndSwaps(t *testing.T) {
 	r := newCfgRig(t, "", nil)
 	sub := r.live.Subscribe("data")
-	w := r.do("PUT", "/api/config/data", `{"`+spendKey+`": 30}`)
+	w := r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`)
 	if w.Code != 200 {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
 	}
-	v := r.get().Values[spendKey]
+	v := r.get().Values[keepKey]
 	if v.Source != "db" || v.Value != float64(30) || v.UpdatedBy != "alex" {
 		t.Errorf("after save: %+v", v)
 	}
@@ -233,7 +253,7 @@ func TestPutSectionSavesAndSwaps(t *testing.T) {
 	default:
 		t.Error("section subscribers were not told")
 	}
-	rows, _ := r.db.SettingRows(spendKey)
+	rows, _ := r.db.SettingRows(keepKey)
 	if len(rows) != 1 || rows[0].UpdatedBy != "alex" {
 		t.Errorf("stored: %+v", rows)
 	}
@@ -244,7 +264,7 @@ func TestPutSectionSavesAndSwaps(t *testing.T) {
 
 func TestPutFileKey409(t *testing.T) {
 	r := newCfgRig(t, "storage: {retention: {resolved_days: 400}}\n", nil)
-	w := r.do("PUT", "/api/config/data", `{"`+resolvedKey+`": 10, "`+spendKey+`": 30}`)
+	w := r.do("PUT", "/api/config/data", `{"`+resolvedKey+`": 10, "`+keepKey+`": 30}`)
 	if w.Code != 409 {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
 	}
@@ -265,8 +285,8 @@ func TestPutFileKey409(t *testing.T) {
 
 func TestPutInvalid400NamesKey(t *testing.T) {
 	r := newCfgRig(t, "", nil)
-	w := r.do("PUT", "/api/config/data", `{"`+spendKey+`": -5}`)
-	if w.Code != 400 || !strings.Contains(w.Body.String(), spendKey) {
+	w := r.do("PUT", "/api/config/data", `{"`+keepKey+`": -5}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), keepKey) {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
 	}
 	if w := r.do("PUT", "/api/config/data", `{bad`); w.Code != 400 {
@@ -313,14 +333,14 @@ func TestPutNullAndCrossFieldWriteNothing(t *testing.T) {
 
 func TestDeleteStoredKey(t *testing.T) {
 	r := newCfgRig(t, "", nil)
-	r.do("PUT", "/api/config/data", `{"`+spendKey+`": 30}`)
-	if w := r.do("DELETE", "/api/config/"+spendKey, ""); w.Code != 204 {
+	r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`)
+	if w := r.do("DELETE", "/api/config/"+keepKey, ""); w.Code != 204 {
 		t.Fatalf("delete = %d %s", w.Code, w.Body)
 	}
-	if v := r.get().Values[spendKey]; v.Source != "default" {
+	if v := r.get().Values[keepKey]; v.Source != "default" {
 		t.Errorf("after clear: %+v", v)
 	}
-	if rows, _ := r.db.SettingRows(spendKey); len(rows) != 0 {
+	if rows, _ := r.db.SettingRows(keepKey); len(rows) != 0 {
 		t.Errorf("row stays: %v", rows)
 	}
 	if w := r.do("DELETE", "/api/config/no.such.key", ""); w.Code != 404 {
@@ -391,7 +411,7 @@ func TestSecretNeverInResponses(t *testing.T) {
 	if w.Code != 204 || strings.Contains(w.Body.String(), secretVal) {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
 	}
-	r.do("PUT", "/api/config/data", `{"`+spendKey+`": 30}`)
+	r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`)
 	for _, path := range []string{"/api/config", "/api/config/schema", "/api/config/audit", "/api/config/audit?limit=5&before=99"} {
 		w := r.do("GET", path, "")
 		if w.Code != 200 {
@@ -414,7 +434,7 @@ func TestSecretNeverInResponses(t *testing.T) {
 
 func TestAuditListsChange(t *testing.T) {
 	r := newCfgRig(t, "", nil)
-	r.do("PUT", "/api/config/data", `{"`+spendKey+`": 30}`)
+	r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`)
 	w := r.do("GET", "/api/config/audit", "")
 	if w.Code != 200 {
 		t.Fatalf("audit = %d", w.Code)
@@ -423,7 +443,7 @@ func TestAuditListsChange(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].Actor != "alex" || rows[0].Via != "ui" || rows[0].Key != spendKey || rows[0].New == nil || *rows[0].New != "30" {
+	if len(rows) != 1 || rows[0].Actor != "alex" || rows[0].Via != "ui" || rows[0].Key != keepKey || rows[0].New == nil || *rows[0].New != "30" {
 		t.Errorf("audit: %+v", rows)
 	}
 }
@@ -446,5 +466,240 @@ func TestRestartStopsThenExits75(t *testing.T) {
 	defer r.mu.Unlock()
 	if r.stop != 1 {
 		t.Errorf("stop called %d times", r.stop)
+	}
+}
+
+func TestUpdatedByKeptAcrossLaterSaves(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`)
+	r.setUser("ann")
+	if w := r.do("PUT", "/api/config/data", `{"storage.snapshot.at": "04:00"}`); w.Code != 200 {
+		t.Fatalf("second save = %d %s", w.Code, w.Body)
+	}
+	d := r.get()
+	if v := d.Values[keepKey]; v.UpdatedBy != "alex" {
+		t.Errorf("first key after another user's save: %+v", v)
+	}
+	if v := d.Values["storage.snapshot.at"]; v.UpdatedBy != "ann" {
+		t.Errorf("second key: %+v", v)
+	}
+	if w := r.do("DELETE", "/api/config/storage.snapshot.at", ""); w.Code != 204 {
+		t.Fatalf("delete = %d", w.Code)
+	}
+	if v := r.get().Values[keepKey]; v.UpdatedBy != "alex" {
+		t.Errorf("first key after a delete of another key: %+v", v)
+	}
+}
+
+func TestAuditActorWithoutUser(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	r.setUser("")
+	r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`)
+	rows, _ := r.db.SettingsAudit(10, 0)
+	if len(rows) != 1 || rows[0].Actor != "unknown" {
+		t.Errorf("audit: %+v", rows)
+	}
+}
+
+const webhookYAML = "triage: {webhook: {enabled: true, url: 'https://host1.example.net/hook', secret_env: WH}}\n"
+
+// reopen resolves the config again from yaml, with the stored secrets table
+// behind the opener, and publishes it.
+func (r *cfgRig) reopen(yaml string, fileEnv map[string]string) {
+	r.t.Helper()
+	file, src := loadCfgFile(r.t, yaml, fileEnv)
+	getenv := func(k string) string { return r.env[k] }
+	sealer, _ := sealing.FromEnv(getenv)
+	rows, _ := r.db.SettingRows("")
+	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, r.db))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.live.Swap(&eff, nil)
+}
+
+func TestSecretWriteChangesHotValueWithoutRestart(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	const name = "triage.webhook.secret_env"
+	sealer, _ := sealing.FromEnv(func(string) string { return secretKeyVal })
+	sealed, err := sealer.Seal(name, []byte("first-value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.db.PutSecret(name, sealed, "ann", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	r.reopen(webhookYAML, map[string]string{"WH": "x"})
+	if got := r.live.Get().Config.Triage.Webhook.Secret; got != "first-value" {
+		t.Fatalf("start value %q", got)
+	}
+	sub := r.live.Subscribe("ai-targets")
+	if w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"second-value"}`); w.Code != 204 {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	if got := r.live.Get().Config.Triage.Webhook.Secret; got != "second-value" {
+		t.Errorf("hot secret after the write = %q", got)
+	}
+	select {
+	case <-sub:
+	default:
+		t.Error("section subscribers were not told")
+	}
+	if s := r.get().Secrets[name]; s.RestartPending || !s.Set {
+		t.Errorf("hot secret: %+v", s)
+	}
+}
+
+func TestSecretWriteMarksRestartKeyPending(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	const name = "mqtt.password_env"
+	sealer, _ := sealing.FromEnv(func(string) string { return secretKeyVal })
+	sealed, _ := sealer.Seal(name, []byte("first-value"))
+	if err := r.db.PutSecret(name, sealed, "ann", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	r.reopen("mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n", map[string]string{"PW": "x"})
+	if s := r.get().Secrets[name]; s.RestartPending {
+		t.Fatalf("pending at start: %+v", s)
+	}
+	if w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"second-value"}`); w.Code != 204 {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	if s := r.get().Secrets[name]; !s.RestartPending {
+		t.Errorf("restart-class secret not marked: %+v", s)
+	}
+}
+
+func TestSecretWriteDoesNotUndoConcurrentSave(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`) }()
+	go func() {
+		defer wg.Done()
+		r.do("PUT", "/api/config/secrets/triage.claudeapi.api_key_env", `{"value":"`+secretVal+`"}`)
+	}()
+	wg.Wait()
+	if v := r.get().Values[keepKey]; v.Source != "db" || v.Value != float64(30) {
+		t.Errorf("save lost: %+v", v)
+	}
+}
+
+func TestRestartRunsOnce(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	for i := 0; i < 2; i++ {
+		if w := r.do("POST", "/api/config/restart", ""); w.Code != 200 {
+			t.Fatalf("restart %d = %d", i, w.Code)
+		}
+	}
+	<-r.exit
+	time.Sleep(600 * time.Millisecond)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stop != 1 || r.exits != 1 {
+		t.Errorf("stop %d, exit %d", r.stop, r.exits)
+	}
+}
+
+func TestShortSecretsKeyIsNotEchoed(t *testing.T) {
+	const short = "tooshort-but-set"
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: short})
+	w := r.do("PUT", "/api/config/secrets/triage.claudeapi.api_key_env", `{"value":"`+secretVal+`"}`)
+	if w.Code != 412 {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	for _, bad := range []string{"must be at least", short, "sealing:"} {
+		if strings.Contains(w.Body.String(), bad) {
+			t.Errorf("body holds %q: %s", bad, w.Body)
+		}
+	}
+	if !strings.Contains(w.Body.String(), "too short") {
+		t.Errorf("body does not say the key is too short: %s", w.Body)
+	}
+	d := r.get()
+	if d.SecretsAvailable || d.SecretsReason != "invalid" {
+		t.Errorf("short key: available %v reason %q", d.SecretsAvailable, d.SecretsReason)
+	}
+	r2 := newCfgRig(t, "", nil)
+	if d := r2.get(); d.SecretsAvailable || d.SecretsReason != "unset" {
+		t.Errorf("unset key: available %v reason %q", d.SecretsAvailable, d.SecretsReason)
+	}
+	r3 := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	if d := r3.get(); !d.SecretsAvailable || d.SecretsReason != "" {
+		t.Errorf("valid key: available %v reason %q", d.SecretsAvailable, d.SecretsReason)
+	}
+}
+
+func TestDryRunValues(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	if w := r.do("PUT", "/api/config/data?dry_run=false", `{"`+keepKey+`": 30}`); w.Code != 200 {
+		t.Fatalf("dry_run=false = %d %s", w.Code, w.Body)
+	}
+	if v := r.get().Values[keepKey]; v.Source != "db" {
+		t.Errorf("dry_run=false did not save: %+v", v)
+	}
+	if w := r.do("PUT", "/api/config/data?dry_run=maybe", `{"`+keepKey+`": 31}`); w.Code != 400 {
+		t.Errorf("dry_run=maybe = %d", w.Code)
+	}
+	if w := r.do("PUT", "/api/config/data?dry_run=true", `{"`+keepKey+`": 32}`); w.Code != 200 {
+		t.Errorf("dry_run=true = %d", w.Code)
+	}
+	if v := r.get().Values[keepKey]; v.Value != float64(30) {
+		t.Errorf("dry runs changed the value: %+v", v)
+	}
+}
+
+func TestBodyCaps413(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	big := strings.Repeat("a", 300<<10)
+	if w := r.do("PUT", "/api/config/data", `{"`+keepKey+`": "`+big+`"}`); w.Code != 413 {
+		t.Errorf("page body = %d", w.Code)
+	}
+	if w := r.do("PUT", "/api/config/secrets/triage.claudeapi.api_key_env", `{"value":"`+big+`"}`); w.Code != 413 {
+		t.Errorf("secret body = %d", w.Code)
+	}
+}
+
+func TestSecretBodyRejectsTrailingData(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	const name = "triage.claudeapi.api_key_env"
+	if w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"} {"value":"other"}`); w.Code != 400 {
+		t.Errorf("trailing object = %d", w.Code)
+	}
+	if w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"} junk`); w.Code != 400 {
+		t.Errorf("trailing text = %d", w.Code)
+	}
+	if _, ok, _ := r.db.Secret(name); ok {
+		t.Error("a secret was stored from a body with trailing data")
+	}
+}
+
+func TestEnvAndFileSecretsNeverInResponsesOrLogs(t *testing.T) {
+	const envVal, fileVal = "env-secret-777", "file-named-secret-888"
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	r := newCfgRig(t, webhookYAML, map[string]string{
+		sealing.KeyEnv: secretKeyVal, "PANOPTICON_MQTT_PASSWORD": envVal, "WH": fileVal,
+	})
+	var all strings.Builder
+	for _, path := range []string{"/api/config", "/api/config/schema", "/api/config/audit"} {
+		all.WriteString(r.do("GET", path, "").Body.String())
+	}
+	all.WriteString(r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`).Body.String())
+	all.WriteString(r.do("PUT", "/api/config/secrets/triage.claudeapi.api_key_env", `{"value":"`+secretVal+`"}`).Body.String())
+	all.WriteString(r.do("POST", "/api/config/restart", "").Body.String())
+	all.WriteString(logged.String())
+	for _, v := range []string{envVal, fileVal, secretVal} {
+		if strings.Contains(all.String(), v) {
+			t.Errorf("%q appears in a response or a log line", v)
+		}
+	}
+	if s := r.get().Secrets["mqtt.password_env"]; !s.Set || s.Source != "env" {
+		t.Errorf("env secret: %+v", s)
+	}
+	if s := r.get().Secrets["triage.webhook.secret_env"]; !s.Set {
+		t.Errorf("file-named secret: %+v", s)
 	}
 }

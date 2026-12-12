@@ -51,6 +51,9 @@ type Effective struct {
 	rows    []store.StoredSetting // stored values now
 	runRows []store.StoredSetting // stored values the running config was built from
 	running map[string]any        // restart-class values at the start
+	// secretPending names restart-class secret keys whose stored secret
+	// changed after the start.
+	secretPending map[string]bool
 }
 
 // ErrNotEditable is returned for a draft that names keys the page cannot
@@ -161,7 +164,7 @@ func Candidate(cur Effective, section string, draft map[string]json.RawMessage) 
 // rebuild resolves cur's inputs again with rows as the stored values, keeping
 // the values of restart keys the running config was built from.
 func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
-	next := Effective{file: cur.file, src: cur.src, getenv: cur.getenv, open: cur.open, rows: rows, runRows: cur.runRows, running: cur.running}
+	next := Effective{file: cur.file, src: cur.src, getenv: cur.getenv, open: cur.open, rows: rows, runRows: cur.runRows, running: cur.running, secretPending: cur.secretPending}
 	// Values and validation use the new rows. The config the services read
 	// keeps the running value of every restart-class key.
 	_, vals, err := apply(cur.file, cur.src, cur.getenv, cur.open, rows)
@@ -189,6 +192,11 @@ func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
 			r.RestartPending = !reflect.DeepEqual(r.Value, cur.running[k.Path])
 			vals[k.Path] = r
 		}
+	}
+	for path := range cur.secretPending {
+		r := vals[path]
+		r.RestartPending = true
+		vals[path] = r
 	}
 	next.Config, next.Values = cfg, vals
 	return next, nil

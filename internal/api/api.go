@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/auth"
@@ -136,6 +137,8 @@ type Server struct {
 	// POST /api/config/restart; a nil Exit switches the endpoint off.
 	Stop func()
 	Exit func(code int)
+
+	restartOnce sync.Once
 }
 
 func (s *Server) Handler() http.Handler {
