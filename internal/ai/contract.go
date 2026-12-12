@@ -59,6 +59,8 @@ type Request struct {
 // report a cost.
 type Answer struct {
 	Status, Text, Session, Model, Runner string
+	// Kinds lists the request kinds a probe answer says the runner handles.
+	Kinds []string
 	CostUSD                              *float64
 	TokensIn, TokensOut                  int64
 	Duration                             time.Duration
@@ -102,6 +104,7 @@ type runnerLine struct {
 	Model        string   `json:"model"`
 	DurationMS   int64    `json:"duration_ms"`
 	Runner       string   `json:"runner"`
+	Kinds        []string `json:"kinds"`
 }
 
 // ParseRunnerOutput reads the last non-empty line of a runner's stdout as the
@@ -122,7 +125,7 @@ func ParseRunnerOutput(stdout []byte) (Answer, error) {
 		return Answer{}, fmt.Errorf("runner output is not JSON: %s", clipText(redact.StripSecrets(string(line)), 200))
 	}
 	a := Answer{Session: r.SessionID, Model: r.Model, Runner: r.Runner, TokensIn: r.TokensIn, TokensOut: r.TokensOut,
-		Duration: time.Duration(r.DurationMS) * time.Millisecond, CostUSD: r.CostUSD, Text: strings.TrimSpace(r.Result)}
+		Duration: time.Duration(r.DurationMS) * time.Millisecond, CostUSD: r.CostUSD, Kinds: r.Kinds, Text: strings.TrimSpace(r.Result)}
 	if a.CostUSD == nil {
 		a.CostUSD = r.TotalCostUSD
 	}
@@ -193,6 +196,8 @@ type ProbeResult struct {
 	Reachable bool
 	// Runner names the runner and its version when it answered the probe.
 	Runner string
+	// Kinds lists the request kinds the runner says it handles.
+	Kinds []string
 	// Message is set when the runner is usable but the probe says less than
 	// it could.
 	Message string
@@ -205,7 +210,7 @@ func TestConnection(ctx context.Context, t Target) (ProbeResult, error) {
 	var se *StatusError
 	switch {
 	case err == nil:
-		return ProbeResult{Reachable: true, Runner: ans.Runner}, nil
+		return ProbeResult{Reachable: true, Runner: ans.Runner, Kinds: ans.Kinds}, nil
 	case asStatus(err, &se) && se.Status == StatusRefused:
 		return ProbeResult{Reachable: true, Message: "runner predates the probe"}, nil
 	}

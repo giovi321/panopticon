@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/bindings"
 	"github.com/giovi321/panopticon/internal/channels"
@@ -147,6 +148,14 @@ type Server struct {
 	Stop func()
 	Exit func(code int)
 
+	// AITasks keeps the target list of each AI task; nil switches
+	// /api/ai/tasks off.
+	AITasks AITaskStore
+	// AIBuild builds a target for a connection test; nil switches the test
+	// off.
+	AIBuild func(ai.TargetConfig) (ai.Target, error)
+
+	aiPins      aiPins
 	restartOnce sync.Once
 	keyExports  exportLimiter
 }
@@ -235,6 +244,7 @@ func (s *Server) Handler() http.Handler {
 	s.integrationRoutes(mux)
 	s.bindingRoutes(mux)
 	s.configRoutes(mux)
+	s.aiRoutes(mux)
 	s.dataRoutes(mux)
 	if s.MCP != nil {
 		mux.Handle("/mcp", s.MCP)

@@ -277,7 +277,7 @@ func checkRowSecrets(v any, path, ns, field string) error {
 				if err != nil {
 					return fmt.Errorf("%s: %w", p, err)
 				}
-				if kind == "secret" && ref != ns+f {
+				if kind == "secret" && ref != ns+f && !targetSecretName(ns, f, ref) {
 					return fmt.Errorf("%s: a stored secret of an item must be named %s%s", p, ns, f)
 				}
 			case looksSecret(name) && !emptyValue(val):
@@ -300,6 +300,24 @@ func checkRowSecrets(v any, path, ns, field string) error {
 		}
 	}
 	return nil
+}
+
+// targetSecretName reports whether ref is the stored secret an AI target
+// keeps its API key or SSH key in (ai.<id>.api_key, ai.<id>.ssh_key), named
+// from the target's own id.
+func targetSecretName(ns, field, ref string) bool {
+	id, ok := strings.CutPrefix(ns, "list:ai.targets/")
+	if !ok {
+		return false
+	}
+	id = strings.TrimSuffix(id, "/")
+	switch field {
+	case "api.key_env":
+		return ref == ai.SecretName(id, ai.APIKeySecret)
+	case "ssh.key_env":
+		return ref == ai.SecretName(id, ai.SSHKeySecret)
+	}
+	return false
 }
 
 // urlHasPassword reports whether s is a URL with a password in its user info.
@@ -883,6 +901,20 @@ func StoredLists(src ListSource) (map[string][]store.ListRow, error) {
 		}
 	}
 	return out, nil
+}
+
+// WithSavedItems returns the settings with the saved items of list replaced by
+// rows, read again by the loader. It is for a saved item that repeats the id
+// of an item the config file declares (it stays hidden behind the file's
+// item), which CandidateList refuses to create. The rows are not read as a
+// submission, so the caller builds them with valid references.
+func WithSavedItems(cur Effective, list string, rows []store.ListRow) (Effective, error) {
+	lists := maps.Clone(cur.lists)
+	if lists == nil {
+		lists = listSet{}
+	}
+	lists[list] = slices.Clone(rows)
+	return rebuildWith(cur, cur.rows, lists)
 }
 
 // SavedItems returns the saved items of a list that are in use, in order.

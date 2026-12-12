@@ -64,11 +64,17 @@ func mergeLegacyTargets(cfg *config.Config, nFile int, view map[string][]ListIte
 		}
 		shown = append(shown, it)
 	}
-	for i, t := range dbRows {
-		it := dbItems[i]
-		if legacyIDs[t.ID] {
+	// A saved item the loader hid behind a file item of the same id is in
+	// the view but not in dbRows, so the two are matched by id.
+	inRows := map[string]config.AITarget{}
+	for _, t := range dbRows {
+		inRows[t.ID] = t
+	}
+	for _, it := range dbItems {
+		t, in := inRows[it.ID]
+		if legacyIDs[it.ID] {
 			it.Hidden = true
-		} else {
+		} else if in {
 			keep = append(keep, t)
 		}
 		shown = append(shown, it)

@@ -48,6 +48,11 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 	if srv.Integrations != nil {
 		deps.Guard = srv.Integrations.Guard()
 	}
+	srv.AITasks = db
+	srv.AIBuild = func(t ai.TargetConfig) (ai.Target, error) {
+		dir := live.Get().Config.Integrations.SecretsDir
+		return buildTarget(t, deps.resolver(dir), deps, dir)
+	}
 	router := ai.NewRouter(db)
 	router.Now, router.Log = now, log
 	router.CapShare = func(key string) float64 {
