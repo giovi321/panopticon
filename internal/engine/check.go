@@ -205,7 +205,7 @@ func (e *Engine) CheckRule(draft Rule) ([]CheckItem, error) {
 				ci2.Verdict, ci2.Text = VerdictWouldOpen, afterText("would open", shortDur(lim.raiseFor))+" "+condWords(lim.raise)
 			case p == nil:
 				ci2.Verdict, ci2.Text = VerdictStaysClear, "stays clear"
-			case !raise && raiseChanged(e.rules[c.ID], it.Node, it.Key, lim):
+			case !raise && (p.State == StateOpen || p.State == StateSnoozed) && raiseChanged(e.rules[c.ID], it.Node, it.Key, lim):
 				ci2.Verdict, ci2.Text = VerdictWouldResolve, "would resolve at once: "+condWords(lim.raise)+" no longer holds"
 			case clear:
 				ci2.Verdict, ci2.Text = VerdictWouldResolve, afterText("would resolve", shortDur(lim.clearFor))+" "+condWords(lim.clear)
@@ -230,9 +230,15 @@ func (e *Engine) CheckRule(draft Rule) ([]CheckItem, error) {
 
 // raiseChanged reports whether the raise condition lim sets for (node, key)
 // differs from the one the stored rule sets there. A saved change of it that
-// no longer holds on a current value resolves an open issue at once.
+// no longer holds on a current value resolves an open issue at once. A rule
+// without a raise condition on either side (an availability rule) has nothing
+// to compare, so it is not a raise change.
 func raiseChanged(stored *compiled, node, key string, lim *compiled) bool {
-	return stored != nil && *stored.forItem(node, key).raise != *lim.raise
+	if stored == nil || lim == nil || lim.raise == nil {
+		return false
+	}
+	old := stored.forItem(node, key).raise
+	return old != nil && *old != *lim.raise
 }
 
 // itemFresh is true when the item has a current number: seen within the

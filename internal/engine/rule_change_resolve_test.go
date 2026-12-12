@@ -170,3 +170,67 @@ func TestRaiseChangeLeavesOtherIssuesOpen(t *testing.T) {
 		t.Errorf("swap issues open = %d, want 1", n)
 	}
 }
+
+func patchType(t *testing.T, e *env, id int64, typ string) error {
+	t.Helper()
+	_, err := e.eng.PatchRule(id, func(x *engine.Rule) error { x.Type = typ; return nil })
+	return err
+}
+
+// A threshold rule patched to availability and back must not panic: the
+// availability copy has no raise condition to compare. The leftover issue
+// stays open, because there is no old raise to call changed.
+func TestTypeFlipBackToThresholdStaysOpen(t *testing.T) {
+	e, r, p := openAt91(t)
+	if err := patchType(t, e, r.ID, engine.TypeAvailability); err != nil {
+		t.Fatal(err)
+	}
+	back := func(x *engine.Rule) error {
+		x.Type = engine.TypeThreshold
+		x.Selector.Key = "memory_used"
+		x.Raise, x.Clear = "[VALUE] > 95", "[VALUE] < 85"
+		return nil
+	}
+	if _, err := e.eng.PatchRule(r.ID, back); err != nil {
+		t.Fatal(err)
+	}
+	e.runAll("memory_used", time.Minute, map[string]string{"orion": "91"})
+	if q, ok := e.issueOn("orion"); !ok || q.ID != p.ID {
+		t.Fatal("issue closed by an edit with no old raise to compare")
+	}
+	e.runAll("memory_used", time.Minute, map[string]string{"orion": "91"})
+}
+
+func TestCheckRuleAgainstAvailabilityCopy(t *testing.T) {
+	e, r, _ := openAt91(t)
+	if err := patchType(t, e, r.ID, engine.TypeAvailability); err != nil {
+		t.Fatal(err)
+	}
+	draft := r
+	draft.Raise = "[VALUE] > 95"
+	if _, err := e.eng.CheckRule(draft); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckIgnoredIssueDoesNotPromiseResolve(t *testing.T) {
+	e, r, p := openAt91(t)
+	if _, err := e.eng.Decide(p.ID, "ignore", time.Time{}, "me"); err != nil {
+		t.Fatal(err)
+	}
+	draft := r
+	draft.Raise = "[VALUE] > 95"
+	items, err := e.eng.CheckRule(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := checkByNode(t, items)["orion"]; g.Verdict == engine.VerdictWouldResolve && strings.Contains(g.Text, "at once") {
+		t.Errorf("ignored issue previewed as %s %q", g.Verdict, g.Text)
+	}
+	patchRaise(t, e, r.ID, "[VALUE] > 95")
+	for _, q := range e.issues(true) {
+		if q.ID == p.ID && q.State != "ignored" {
+			t.Fatalf("engine changed an ignored issue: %s", q.State)
+		}
+	}
+}

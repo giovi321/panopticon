@@ -264,6 +264,8 @@ func (e *Engine) Evaluate() {
 }
 
 func (e *Engine) evaluateLocked() {
+	// The marks of a rule change last for one pass, whatever way it ends.
+	defer func() { e.recheck = nil }()
 	now := e.now()
 	changed := false
 	nodes := e.st.Nodes()
@@ -382,7 +384,6 @@ func (e *Engine) evaluateLocked() {
 			changed = true
 		}
 	}
-	e.recheck = nil
 	for fp := range e.track {
 		if !visited[fp] {
 			delete(e.track, fp)
