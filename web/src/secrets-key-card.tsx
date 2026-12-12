@@ -15,13 +15,17 @@ export function BackupBanner({ state }: { state: SecretsKeyState | undefined }) 
   return (
     <div role="status" className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border border-ochre bg-ochre-wash px-4 py-3 text-[0.875rem]">
       <p className="min-w-0 font-semibold text-ink">{NO_BACKUP_WARNING}</p>
-      <button
-        type="button"
-        onClick={() => document.getElementById("secrets-key")?.scrollIntoView({ behavior: "smooth", block: "center" })}
-        className="font-semibold text-ink underline decoration-rule-strong underline-offset-[0.2em] hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        Back up the key
-      </button>
+      {state?.signInRequired ? (
+        <p className="min-w-0 basis-full text-ink-2">{NO_EXPORT_WITHOUT_SIGN_IN}</p>
+      ) : (
+        <button
+          type="button"
+          onClick={() => document.getElementById("secrets-key")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+          className="font-semibold text-ink underline decoration-rule-strong underline-offset-[0.2em] hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          Back up the key
+        </button>
+      )}
     </div>
   )
 }

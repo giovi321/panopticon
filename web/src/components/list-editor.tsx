@@ -106,14 +106,14 @@ function FieldControl({ f, value, onChange, disabled, error, extra }: { f: ListF
 
 // StoreSecret writes a secret of one row's field, write only, and hands back
 // the reference that names it.
-function StoreSecret({ name, available, reason, onStored }: { name: string | null; available: boolean; reason: string; onStored: (ref: string) => void }) {
+function StoreSecret({ name, label, available, reason, onStored }: { name: string | null; label: string; available: boolean; reason: string; onStored: (ref: string) => void }) {
   const [text, setText] = useState("")
   const [msg, setMsg] = useState<string | null>(null)
   if (!available) return <p role="status" className="mt-1 text-[0.8125rem] text-ink-2">{reason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}</p>
   return (
     <div className="mt-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Input type="password" autoComplete="new-password" spellCheck={false} aria-label="New secret value" placeholder="New secret value" value={text} onChange={(e) => setText(e.target.value)} className="max-w-[16rem] placeholder:font-sans" disabled={!name} />
+        <Input type="password" autoComplete="new-password" spellCheck={false} aria-label={`New ${label} value`} placeholder={`New ${label} value`} value={text} onChange={(e) => setText(e.target.value)} className="max-w-[16rem] placeholder:font-sans" disabled={!name} />
         <Button
           type="button"
           size="sm"
@@ -295,6 +295,7 @@ export function ListEditor({
                           extra={
                             f.kind === "ref" ? (
                               <StoreSecret
+                                label={f.label}
                                 name={spec.idOf(r.values) ? rowSecretName(spec.path, spec.idOf(r.values), fieldPath) : null}
                                 available={secretsAvailable}
                                 reason={secretsReason}

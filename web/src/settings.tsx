@@ -99,7 +99,10 @@ export function SettingsScreen({ tick }: { tick: number }) {
   const here = useRef<HTMLAnchorElement>(null)
   // On a phone the menu is one scrolling row: bring the current entry in view.
   useEffect(() => {
-    here.current?.scrollIntoView({ inline: "center", block: "nearest" })
+    const show = () => here.current?.scrollIntoView({ inline: "center", block: "nearest" })
+    show()
+    // The labels widen when the fonts arrive: centre again.
+    void document.fonts?.ready.then(show)
   }, [current.slug])
   return (
     <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">

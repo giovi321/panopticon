@@ -26,19 +26,27 @@ const (
 // exportLimiter allows exportsPerHour exports in any window of an hour. It is
 // seeded once from the durable backup times, so a restart does not reset it.
 type exportLimiter struct {
-	mu   sync.Mutex
-	done []time.Time
-	seed sync.Once
+	mu    sync.Mutex
+	done  []time.Time
+	ready bool
 }
 
-// seeded loads the recent backup times from load, once.
-func (l *exportLimiter) seeded(load func() []time.Time) {
-	l.seed.Do(func() {
-		times := load()
-		l.mu.Lock()
-		l.done = append(l.done, times...)
-		l.mu.Unlock()
-	})
+// seeded loads the recent backup times from load, once. A failed load is
+// not remembered: the next request tries again, and the caller refuses the
+// export meanwhile.
+func (l *exportLimiter) seeded(load func() ([]time.Time, error)) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ready {
+		return nil
+	}
+	times, err := load()
+	if err != nil {
+		return err
+	}
+	l.done = append(l.done, times...)
+	l.ready = true
+	return nil
 }
 
 // allow takes a slot at now and answers true, or answers false with the time
@@ -151,8 +159,8 @@ func (s *Server) instanceURL(r *http.Request) string {
 
 // POST /api/config/secrets-key/export answers the secrets key as a text file
 // to download. It needs {"confirm": true} and a request from a page of this
-// host, writes an audit row and the durable backup state, neither with the key, is limited to three an hour and
-// is never cached or logged.
+// host, writes an audit row and the durable backup state (neither holds the
+// key), is limited to three an hour and is never cached or logged.
 func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -193,12 +201,16 @@ func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	if s.Now != nil {
 		now = s.Now()
 	}
-	s.keyExports.seeded(func() []time.Time {
-		if b, ok, err := s.ConfigStore.LastKeyBackup(); err == nil && ok {
-			return b.Recent
+	if err := s.keyExports.seeded(func() ([]time.Time, error) {
+		b, ok, err := s.ConfigStore.LastKeyBackup()
+		if err != nil || !ok {
+			return nil, err
 		}
-		return nil
-	})
+		return b.Recent, nil
+	}); err != nil {
+		configError(w, http.StatusServiceUnavailable, "the earlier key backups could not be read, so the key was not released; try again", nil)
+		return
+	}
 	if wait, ok := s.keyExports.allow(now); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		configError(w, http.StatusTooManyRequests, "the key was exported too often; try again later", nil)

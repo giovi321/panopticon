@@ -88,8 +88,10 @@ const HINT: Record<string, string> = { duration: "A duration such as 5m, 90s or 
 // SettingRow is one scalar setting. A value the file or the environment sets
 // (and a bootstrap value) has no control: the value, and a line saying where
 // to change it. `value` is the input's content while the page has a draft.
-export function SettingRow({ k, r, value, onChange, error, onClear }: { k: SchemaKey; r: ConfigValue; value?: Raw; onChange: (v: Raw) => void; error?: string; onClear?: () => void }) {
+export function SettingRow({ k, r, value, onChange, error, onClear, confirming = false }: { k: SchemaKey; r: ConfigValue; value?: Raw; onChange: (v: Raw) => void; error?: string; onClear?: () => void; confirming?: boolean }) {
   const id = useId()
+  const [confirm, setConfirm] = useState(confirming)
+  const clearTrigger = useFocusBack<HTMLButtonElement>(confirm)
   const editable = isEditable(k, r)
   const line = readOnlyLine(k, r)
   const raw = value ?? fromWire(k, r.value)
@@ -117,10 +119,24 @@ export function SettingRow({ k, r, value, onChange, error, onClear }: { k: Schem
           {r.overridden && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
               <p className="text-[0.8125rem] text-ink-2">A stored value is overridden by the file.</p>
-              {onClear && (
-                <Button type="button" variant="outline" size="sm" onClick={onClear}>
+              {onClear && !confirm && (
+                <Button ref={clearTrigger} type="button" variant="outline" size="sm" onClick={() => setConfirm(true)}>
                   Clear stored value
                 </Button>
+              )}
+              {onClear && confirm && (
+                <ConfirmPanel
+                  label={`Confirm clearing the stored ${k.label}`}
+                  confirm="Clear stored value"
+                  className="basis-full max-w-[26rem] border border-rule-strong bg-surface p-3 text-[0.8125rem]"
+                  onConfirm={() => {
+                    setConfirm(false)
+                    onClear()
+                  }}
+                  onCancel={() => setConfirm(false)}
+                >
+                  <p>Clear the stored value of {k.label}? The file keeps setting it.</p>
+                </ConfirmPanel>
               )}
             </div>
           )}

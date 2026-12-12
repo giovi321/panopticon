@@ -42,7 +42,15 @@ func authPrefix(yaml string) string {
 // flakyStore fails the backup write on demand.
 type flakyStore struct {
 	*store.Store
-	fail *atomic.Bool
+	fail     *atomic.Bool
+	failRead *atomic.Bool
+}
+
+func (f *flakyStore) LastKeyBackup() (store.KeyBackup, bool, error) {
+	if f.failRead.Load() {
+		return store.KeyBackup{}, false, errors.New("database is locked")
+	}
+	return f.Store.LastKeyBackup()
 }
 
 func (f *flakyStore) RecordKeyBackup(actor, via, keyID string, at time.Time) error {
@@ -54,6 +62,7 @@ func (f *flakyStore) RecordKeyBackup(actor, via, keyID string, at time.Time) err
 
 type cfgRig struct {
 	failBackup atomic.Bool
+	failRead   atomic.Bool
 	t          *testing.T
 	db         *store.Store
 	live       *settings.Live
@@ -114,7 +123,7 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 	now := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 	srv := &api.Server{
 		State: state.New(now, 5*time.Minute), Now: now,
-		Config: r.live, ConfigStore: &flakyStore{Store: db, fail: &r.failBackup}, Data: db, Getenv: getenv,
+		Config: r.live, ConfigStore: &flakyStore{Store: db, fail: &r.failBackup, failRead: &r.failRead}, Data: db, Getenv: getenv,
 		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		Stop:   func() { r.mu.Lock(); r.stop++; r.mu.Unlock() },
 		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },

@@ -260,3 +260,10 @@ describe("form structure", () => {
     expect(html).toContain("sm:border-l sm:border-rule")
   })
 })
+
+describe("footer sentence", () => {
+  it("is set in sans, not Mono", () => {
+    const html = renderToStaticMarkup(<ConfigForm schema={schema} doc={doc} section="general" title="General" draft={{}} errors={{}} problem={null} saving={false} onChange={() => {}} onSave={() => {}} onClear={() => {}} />)
+    expect(html).toMatch(/<span class="text-\[0\.75rem\] text-ink-3">No changes</)
+  })
+})

@@ -96,3 +96,13 @@ describe("countStored", () => {
     expect(countStored(undefined)).toBe(0)
   })
 })
+
+describe("BackupBanner without sign-in", () => {
+  it("offers no action and gives the refusal sentence", () => {
+    const html = renderToStaticMarkup(<BackupBanner state={{ ...never, signInRequired: true }} />)
+    expect(html).toContain("has not been backed up")
+    expect(html).not.toContain("Back up the key")
+    expect(html).toContain("Key export needs sign-in.")
+    expect(renderToStaticMarkup(<BackupBanner state={never} />)).toContain("Back up the key")
+  })
+})

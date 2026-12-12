@@ -79,3 +79,11 @@ describe("ListEditor removal and hidden rows", () => {
     expect(html).not.toContain("removed, saved with the list")
   })
 })
+
+describe("ListEditor secret field name", () => {
+  it("names the field in the label and the placeholder", () => {
+    const html = renderToStaticMarkup(<ListEditor {...props} openAll />)
+    expect(html).toContain('aria-label="New Token value"')
+    expect(html).not.toContain("New secret value")
+  })
+})

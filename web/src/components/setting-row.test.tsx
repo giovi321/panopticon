@@ -183,3 +183,18 @@ describe("SecretRow structure", () => {
     expect(row()).toContain("placeholder:font-sans")
   })
 })
+
+describe("Clear stored value on a file-overridden row", () => {
+  const over = val({ source: "file", filePath: "storage.retention.resolved_days", overridden: true })
+  it("is one button until it is pressed", () => {
+    const html = renderToStaticMarkup(<SettingRow k={retention} r={over} onChange={noop} onClear={noop} />)
+    expect(html).toContain("Clear stored value")
+    expect(html).not.toContain("Confirm clearing")
+  })
+  it("asks first, with Cancel focused", () => {
+    const html = renderToStaticMarkup(<SettingRow k={retention} r={over} onChange={noop} onClear={noop} confirming />)
+    expect(html).toContain('aria-label="Confirm clearing the stored Keep resolved issues for (days)"')
+    expect(html).toContain("The file keeps setting it.")
+    expect(html).toMatch(/<button[^>]*autofocus[^>]*>Cancel/)
+  })
+})

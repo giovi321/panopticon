@@ -339,3 +339,24 @@ func TestKeyExportFailedAuditKeepsTheSlot(t *testing.T) {
 		}
 	}
 }
+
+// A failed read of the earlier backups must not leave the limiter empty for
+// the rest of the run: the export is refused until the read works.
+func TestKeyExportRefusedWhileTheLimiterCannotBeSeeded(t *testing.T) {
+	env := signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal})
+	r := newCfgRig(t, signedIn, env)
+	for i := 0; i < 3; i++ {
+		if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 200 {
+			t.Fatalf("export %d = %d", i, w.Code)
+		}
+	}
+	again := newCfgRigWithDB(t, signedIn, env, r.db)
+	again.failRead.Store(true)
+	if w := again.doExport(`{"confirm": true}`, sameOrigin); w.Code != 503 || strings.Contains(w.Body.String(), secretKeyVal) {
+		t.Fatalf("export with an unreadable store = %d %s", w.Code, w.Body)
+	}
+	again.failRead.Store(false)
+	if w := again.doExport(`{"confirm": true}`, sameOrigin); w.Code != 429 {
+		t.Errorf("after the store came back = %d, want 429 (the three earlier backups count)", w.Code)
+	}
+}

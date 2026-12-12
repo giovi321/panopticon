@@ -330,7 +330,7 @@ export function ConfigForm(p: FormProps) {
               Discard
             </Button>
           )}
-          <span className="font-mono text-[0.75rem] text-ink-3 tabular">{footerText(dirty, dirtyLists.length)}</span>
+          <span className="text-[0.75rem] text-ink-3">{footerText(dirty, dirtyLists.length)}</span>
         </div>
       </form>
       <Lists keys={lists} doc={p.doc} section={p.section} onSaved={p.onReload ?? (() => {})} onDirty={onListDirty} />

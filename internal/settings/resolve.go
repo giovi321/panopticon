@@ -753,7 +753,7 @@ func markDropped(vals map[string]Resolved, dropped map[string]droppedRow) {
 // restartSecrets reads, for each restart-class secret key, the secret the
 // config holds.
 var restartSecrets = map[string]func(config.Config) string{
-	"mqtt.password_env":    func(c config.Config) string { return c.MQTT.Password },
+	"mqtt.password_env": func(c config.Config) string { return c.MQTT.Password },
 }
 
 // recordOpen wraps open so that what it returns for each secret key is noted
