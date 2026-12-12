@@ -216,6 +216,11 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if keys := eff.DBKeys(); len(keys) > 0 {
 		log.Info("settings from the database", "keys", keys)
 	}
+	for _, it := range eff.Lists["ai.targets"] {
+		if it.Source == "file" && it.Error != "" {
+			log.Warn("AI target from the config file not used", "target", it.ID, "err", it.Error)
+		}
+	}
 	if bad := eff.BadLists(); len(bad) > 0 {
 		msgs := make([]string, 0, len(bad))
 		for _, key := range bad {
