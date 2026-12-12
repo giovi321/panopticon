@@ -40,7 +40,7 @@ export type ConfigSecret = {
   restartPending: boolean
 }
 
-export type ListItem = { id: string; source: "file" | "db"; hidden: boolean; error?: string }
+export type ListItem = { id: string; source: "file" | "db"; hidden: boolean; error?: string; config?: Record<string, unknown>; updatedAt?: string; updatedBy?: string }
 
 export type ConfigDoc = {
   values: Record<string, ConfigValue>
@@ -115,6 +115,7 @@ export function formatValue(k: SchemaKey, v: unknown): string {
 export function fromWire(k: SchemaKey, v: unknown): Raw {
   if (k.type === "bool") return v === true
   if (k.type === "strings") return Array.isArray(v) ? v.join(", ") : ""
+  if (k.type === "duration" && typeof v === "string") return durationText(v)
   return v === null || v === undefined ? "" : String(v)
 }
 
@@ -293,9 +294,9 @@ export type AuditRow = { id: number; at: string; actor: string; via: string; key
 // changeText is what a row changed: "old → new". A secret row holds set,
 // replaced or cleared, not a value.
 export function changeText(r: { old?: string; new?: string }): string {
-  if (r.old !== undefined && r.new !== undefined) return `${r.old} → ${r.new}`
-  if (r.old !== undefined) return `${r.old} → cleared`
-  return r.new ?? ""
+  if (r.old !== undefined && r.new !== undefined) return `${durationText(r.old)} → ${durationText(r.new)}`
+  if (r.old !== undefined) return `${durationText(r.old)} → cleared`
+  return r.new === undefined ? "" : durationText(r.new)
 }
 
 // ---- groups ----
@@ -333,4 +334,43 @@ export function groupOf(path: string): string {
 
 export function groupLabel(g: string): string {
   return GROUP_LABEL[g] ?? g.replace(/^\w/, (c) => c.toUpperCase()).replace(/[._]/g, " ")
+}
+
+// afterEdit is the page problem once the input at path changed: a refusal
+// that named that field is over, any other stays.
+export function afterEdit<P extends { kind: string; field?: string } | null>(problem: P, path: string): P | null {
+  return problem && problem.kind === "invalid" && problem.field === path ? null : problem
+}
+
+// durationText writes a Go duration without zero units: "2h0m0s" is "2h".
+export function durationText(s: string): string {
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(s.trim())
+  if (!m || !s.trim()) return s
+  const out = `${Number(m[1] ?? 0) ? `${m[1]}h` : ""}${Number(m[2] ?? 0) ? `${m[2]}m` : ""}${Number(m[3] ?? 0) ? `${m[3]}s` : ""}`
+  return out || "0s"
+}
+
+const SECTION_TITLE: Record<string, string> = {
+  general: "General",
+  maintenance: "Maintenance and digest",
+  data: "Data and retention",
+  channels: "Channels",
+  vault: "Vault and outbox",
+  probes: "Probes",
+  history: "History sources",
+  integrations: "Integrations",
+  "ai-targets": "AI targets",
+  "ai-tasks": "AI tasks",
+  network: "Integrations",
+}
+
+// sectionTitles maps each key path of the registry to the title of its page;
+// an item such as channels[tg] belongs to the page of its list.
+export function sectionTitles(keys: SchemaKey[]): Record<string, string> {
+  return Object.fromEntries(keys.map((k) => [k.path, SECTION_TITLE[k.section] ?? k.section]))
+}
+
+// titleOf is the page of a key or list item path in map.
+export function titleOf(map: Record<string, string> | undefined, path: string): string | undefined {
+  return map?.[path.replace(/\[.*$/, "")]
 }

@@ -132,6 +132,7 @@ type cfgSecret struct {
 	UpdatedAt      string `json:"updatedAt"`
 	UpdatedBy      string `json:"updatedBy"`
 	Unreadable     bool   `json:"unreadable"`
+	EnvName        string `json:"envName"`
 }
 
 type cfgDoc struct {
@@ -713,8 +714,8 @@ func TestEnvAndFileSecretsNeverInResponsesOrLogs(t *testing.T) {
 	if s := r.get().Secrets["mqtt.password_env"]; !s.Set || s.Source != "env" {
 		t.Errorf("env secret: %+v", s)
 	}
-	if s := r.get().Secrets["triage.webhook.secret_env"]; !s.Set {
-		t.Errorf("file-named secret: %+v", s)
+	if s := r.get().Secrets["triage.webhook.secret_env"]; !s.Set || s.Source != "env" || s.EnvName != "WH" {
+		t.Errorf("file-named secret: %+v (want the variable the file names)", s)
 	}
 }
 

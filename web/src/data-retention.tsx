@@ -35,11 +35,29 @@ export function retentionWord(key: string, v: unknown): string {
   return String(v)
 }
 
+// rowsLabel names the count of a store: files for the snapshots, rows for tables.
+export function rowsLabel(s: Store): string {
+  return s.id === "snapshots" ? "Files" : "Rows"
+}
+
+// deletedText words what an apply deleted: rows, or files for the snapshots.
+export function deletedText(s: Pick<Store, "id">, n: number): string {
+  const unit = s.id === "snapshots" ? (n === 1 ? "file" : "files") : n === 1 ? "row" : "rows"
+  return `${n.toLocaleString("en")} ${unit} deleted`
+}
+
+// targets are the stores "Apply retention to all stores" runs: those with a
+// retention that deletes something.
+export function targets(stores: Store[]): Store[] {
+  return stores.filter((s) => s.retentionKey && !keepsAll(s))
+}
+
+export const COMPACT_NOTE = "Locks the database while it runs: pages and writes wait until it ends. Needs free disk space about the size of the database."
+
 // keepsAll says whether a store's retention deletes nothing.
 export function keepsAll(s: Store): boolean {
   const v = s.retention?.value
   if (!s.retentionKey || v === undefined) return true
-  if (s.retentionKey === "storage.snapshot.keep") return false
   return v === 0 || (typeof v === "string" && parseGoDuration(v) === 0)
 }
 
@@ -58,13 +76,13 @@ async function act(url: string): Promise<{ ok: boolean; data: Record<string, unk
 function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }: { s: Store; busy: boolean; confirming: boolean; onApply: () => void; onConfirm: () => void; onCancel: () => void; result?: Outcome }) {
   const k = s.retentionKey
   const r = s.retention
-  const apply = k && s.id !== "snapshots"
+  const apply = Boolean(k)
   return (
     <li className="border-b border-rule px-4 py-3 last:border-b-0">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <p className="text-[0.9375rem] font-semibold">{s.label}</p>
-          <p className="mt-0.5 break-words font-mono text-[0.6875rem] text-ink-3">{s.tables.join(", ")}</p>
+          <p className="mt-0.5 break-words font-mono text-[0.6875rem] text-ink-3">{(s.tables ?? []).join(", ")}</p>
         </div>
         {apply && (
           <div className="min-w-0 sm:text-right">
@@ -95,7 +113,7 @@ function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }:
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 font-mono text-[0.8125rem] tabular sm:grid-cols-[6rem_6rem_10rem_minmax(0,1fr)]">
         <div>
-          <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Rows</dt>
+          <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">{rowsLabel(s)}</dt>
           <dd>{s.rows.toLocaleString("en")}</dd>
         </div>
         <div>
@@ -131,6 +149,7 @@ export function DataRetentionSection({ tick }: { tick: number }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [confirmCompact, setConfirmCompact] = useState(false)
+  const [confirmAll, setConfirmAll] = useState(false)
   const [results, setResults] = useState<Record<string, Outcome>>({})
   const set = (id: string, o: Outcome) => setResults((r) => ({ ...r, [id]: o }))
 
@@ -138,7 +157,27 @@ export function DataRetentionSection({ tick }: { tick: number }) {
     setBusy(id)
     setConfirm(null)
     const r = await act(`/api/data/stores/${encodeURIComponent(id)}/apply-retention`)
-    set(id, r.ok ? { tone: "ok", text: `${Number(r.data.deleted ?? 0).toLocaleString("en")} rows deleted` } : { tone: "error", text: String(r.data.error ?? "failed") })
+    set(id, r.ok ? { tone: "ok", text: deletedText({ id }, Number(r.data.deleted ?? 0)) } : { tone: "error", text: String(r.data.error ?? "failed") })
+    setBusy(null)
+    setVersion((v) => v + 1)
+  }
+  const applyAll = async () => {
+    setBusy("all")
+    setConfirmAll(false)
+    let total = 0
+    let failed = 0
+    for (const s of targets(stores.data ?? [])) {
+      const r = await act(`/api/data/stores/${encodeURIComponent(s.id)}/apply-retention`)
+      if (r.ok) {
+        const n = Number(r.data.deleted ?? 0)
+        total += n
+        set(s.id, { tone: "ok", text: deletedText(s, n) })
+      } else {
+        failed++
+        set(s.id, { tone: "error", text: String(r.data.error ?? "failed") })
+      }
+    }
+    set("all", failed ? { tone: "error", text: `${failed} ${failed === 1 ? "store" : "stores"} failed; ${total.toLocaleString("en")} deleted from the others` } : { tone: "ok", text: `${total.toLocaleString("en")} deleted in all` })
     setBusy(null)
     setVersion((v) => v + 1)
   }
@@ -179,6 +218,28 @@ export function DataRetentionSection({ tick }: { tick: number }) {
           <span aria-hidden className="skeleton h-40!" />
         ) : (
           <>
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+              {confirmAll ? (
+                <>
+                  <p className="text-[0.8125rem]">Delete what the retention of each store allows, now ({targets(stores.data).length} {targets(stores.data).length === 1 ? "store" : "stores"}).</p>
+                  <Button size="sm" disabled={busy !== null} onClick={applyAll}>
+                    Apply retention
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmAll(false)}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" variant="outline" disabled={busy !== null || targets(stores.data).length === 0} title={targets(stores.data).length === 0 ? "Every retention is 0: nothing to delete" : undefined} onClick={() => setConfirmAll(true)}>
+                  Apply retention to all stores
+                </Button>
+              )}
+              {results.all && (
+                <p role={results.all.tone === "error" ? "alert" : "status"} className={results.all.tone === "error" ? "text-[0.8125rem] font-semibold text-blaze" : "font-mono text-[0.8125rem] tabular text-ink-2"}>
+                  {results.all.text}
+                </p>
+              )}
+            </div>
             <ul className="border border-rule-strong bg-surface">
               {stores.data.map((s) => (
                 <StoreRow
@@ -196,7 +257,7 @@ export function DataRetentionSection({ tick }: { tick: number }) {
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div className="border border-rule-strong bg-surface p-4">
                 <h3 className="text-base font-bold">Compact the database</h3>
-                <p className="mt-0.5 text-[0.8125rem] text-ink-2">Locks writes while it runs and needs free disk space about the size of the database.</p>
+                <p className="mt-0.5 text-[0.8125rem] text-ink-2">{COMPACT_NOTE}</p>
                 {confirmCompact ? (
                   <div className="mt-2 flex gap-2">
                     <Button size="sm" disabled={busy !== null} onClick={compact}>

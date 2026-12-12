@@ -1,0 +1,61 @@
+import { describe, expect, it, vi } from "vitest"
+import { checkRow, hiddenLine, LIST_SPECS, rowOf, rowSecretName, saveList, valuesOf } from "@/lib/lists"
+
+const checks = LIST_SPECS["probes.checks"]
+const senders = LIST_SPECS["ingest.senders"]
+const resp = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }))
+
+describe("list rows", () => {
+  it("builds the id of a check from node and id", () => {
+    expect(checks.idOf({ node: "host1", id: "ssh" })).toBe("host1/ssh")
+    expect(checks.idOf({ node: "host1", id: "" })).toBe("")
+  })
+  it("turns a stored row into a form and back without losing unknown fields", () => {
+    const base = { node: "host1", id: "ssh", type: "tcp", target: "192.0.2.10:22", interval: "1m0s", insecure: true, future_field: 7 }
+    const v = valuesOf(checks, base)
+    expect(v.interval).toBe("1m")
+    expect(v.insecure).toBe(true)
+    const row = rowOf(checks, base, { ...v, target: "192.0.2.11:22", keyword: "" })
+    expect(row).toMatchObject({ node: "host1", id: "ssh", type: "tcp", target: "192.0.2.11:22", interval: "1m", insecure: true, future_field: 7 })
+    expect("keyword" in row).toBe(false)
+  })
+  it("sends numbers as numbers, lists as lists and the tri-state as a boolean when chosen", () => {
+    const v = { ...valuesOf(checks, {}), node: "host1", id: "web", type: "http", target: "https://host1.example.net", expect_status: "204", affects_node: "no" }
+    expect(rowOf(checks, {}, v)).toMatchObject({ expect_status: 204, affects_node: false })
+    expect(rowOf(checks, {}, { ...v, affects_node: "" })).not.toHaveProperty("affects_node")
+    expect(rowOf(LIST_SPECS["probes.groups"], {}, { node: "host1", min_down: "2", members: "a, b\nc" })).toEqual({ node: "host1", min_down: 2, members: ["a", "b", "c"] })
+  })
+  it("checks required fields, numbers, durations and references", () => {
+    expect(checkRow(checks, valuesOf(checks, {}))).toEqual({ field: "node", message: "is required" })
+    const ok = { ...valuesOf(checks, {}), node: "host1", id: "ssh", type: "tcp", target: "h:22" }
+    expect(checkRow(checks, ok)).toBeNull()
+    expect(checkRow(checks, { ...ok, interval: "soon" })?.field).toBe("interval")
+    expect(checkRow(checks, { ...ok, down_after: "x" })?.field).toBe("down_after")
+    expect(checkRow(senders, { name: "host1", token_env: "sk-abc123" })?.field).toBe("token_env")
+    expect(checkRow(senders, { name: "host1", token_env: "secret:list:ingest.senders/host1/token_env" })).toBeNull()
+    expect(checkRow(senders, { name: "host1", token_env: "" })).toBeNull()
+  })
+  it("names the stored secret of a row field", () => {
+    expect(rowSecretName("ingest.senders", "host1", "token_env")).toBe("list:ingest.senders/host1/token_env")
+  })
+  it("words a hidden row", () => {
+    expect(hiddenLine("host1")).toBe("host1 is hidden by the row of the same id in the config file")
+  })
+})
+
+describe("saveList", () => {
+  it("sends the whole set of the list in one PUT", async () => {
+    const f = vi.fn(() => resp(200, { changed: ["ingest.senders[host2]"] }))
+    const r = await saveList(f as unknown as typeof fetch, "general", "ingest.senders", [{ name: "host2" }, { name: "host3" }])
+    expect(f).toHaveBeenCalledTimes(1)
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe("/api/config/general")
+    expect(init.method).toBe("PUT")
+    expect(JSON.parse(init.body as string)).toEqual({ list: "ingest.senders", rows: [{ name: "host2" }, { name: "host3" }] })
+    expect(r).toEqual({ kind: "saved", changed: ["ingest.senders[host2]"] })
+  })
+  it("reports a 409 with the rows and a 400 with the loader message", async () => {
+    expect(await saveList((() => resp(409, { error: "file rows", keys: ["ingest.senders[host1]"] })) as unknown as typeof fetch, "general", "ingest.senders", [])).toEqual({ kind: "conflict", message: "file rows", keys: ["ingest.senders[host1]"] })
+    expect(await saveList((() => resp(400, { error: "ingest.senders[host2]: token_env: must be a reference" })) as unknown as typeof fetch, "general", "ingest.senders", [])).toEqual({ kind: "invalid", message: "ingest.senders[host2]: token_env: must be a reference" })
+  })
+})

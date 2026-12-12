@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { AboutSection } from "@/about"
 import { ChannelsSection } from "@/channels"
 import { DashboardSection } from "@/dashboard-settings"
@@ -10,6 +10,7 @@ import { ConfigSection } from "@/settings-config"
 import { DataRetentionSection } from "@/data-retention"
 import { SettingsActivitySection } from "@/settings-activity"
 import { LaterSection } from "@/settings-later"
+import { SettingsImport } from "@/settings-import"
 import { cn } from "@/lib/utils"
 
 // Settings sections, in menu order. A new section is one entry here: its
@@ -44,7 +45,17 @@ const SECTIONS: Section[] = [
     label: "History sources",
     render: (tick) => <ConfigSection section="history" title="History sources" intro="Where series come from, and how long Panopticon keeps its own." tick={tick} />,
   },
-  { slug: "integrations", label: "Integrations", render: (tick) => <IntegrationsSection tick={tick} /> },
+  {
+    slug: "integrations",
+    label: "Integrations",
+    render: (tick) => (
+      <div className="space-y-8">
+        <IntegrationsSection tick={tick} />
+        <ConfigSection section="integrations" title="Integration settings" tick={tick} embedded hide={["integrations.instances"]} />
+        <ConfigSection section="network" title="Outbound allowlist" intro="Hosts Panopticon may call out to." tick={tick} embedded />
+      </div>
+    ),
+  },
   {
     slug: "ai-targets",
     label: "AI targets",
@@ -76,6 +87,8 @@ export function sectionFromHash(hash: string): Section {
 
 export function SettingsScreen({ tick }: { tick: number }) {
   const current = sectionFromHash(location.hash)
+  // An import changes any page, so the open one loads again afterwards.
+  const [version, setVersion] = useState(0)
   return (
     <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
       <h1 className="sr-only">Settings</h1>
@@ -101,7 +114,10 @@ export function SettingsScreen({ tick }: { tick: number }) {
             })}
           </ul>
         </nav>
-        <div className="min-w-0">{current.render(tick)}</div>
+        <div className="min-w-0">
+          <SettingsImport onApplied={() => setVersion((v) => v + 1)} />
+          <div key={version}>{current.render(tick)}</div>
+        </div>
       </div>
     </main>
   )

@@ -40,8 +40,8 @@ describe("SettingRow", () => {
 
   it("shows the date and the user of a stored value, with a control", () => {
     const at = new Date(2026, 11, 11, 14, 2).toISOString()
-    const html = renderToStaticMarkup(<SettingRow k={retention} r={val({ source: "db", updatedAt: at, updatedBy: "giovi321" })} onChange={noop} />)
-    expect(html).toContain("stored, 11 Dec 14:02 by giovi321")
+    const html = renderToStaticMarkup(<SettingRow k={retention} r={val({ source: "db", updatedAt: at, updatedBy: "admin" })} onChange={noop} />)
+    expect(html).toContain("stored, 11 Dec 14:02 by admin")
     expect(html).toContain("<input")
   })
 
@@ -86,6 +86,20 @@ describe("SettingRow", () => {
     expect(c).toBeGreaterThan(b)
   })
 
+  it("names the control with its label", () => {
+    const html = renderToStaticMarkup(<SettingRow k={retention} r={val({})} onChange={noop} />)
+    const id = /<input[^>]* id="([^"]+)"/.exec(html)?.[1]
+    expect(id).toBeTruthy()
+    expect(html).toContain(`<label for="${id}"`)
+  })
+
+  it("trims zero units of a stored duration in the input", () => {
+    const k: SchemaKey = { path: "maintenance.switch_for", section: "maintenance", label: "Maintenance switch duration", type: "duration", class: "hot", secret: false, default: "2h" }
+    const html = renderToStaticMarkup(<SettingRow k={k} r={val({ value: "2h0m0s", source: "db", updatedBy: "admin" })} onChange={noop} />)
+    expect(html).toContain('value="2h"')
+    expect(html).not.toContain("0m0s")
+  })
+
   it("shows a duration in trail units when read only", () => {
     const k: SchemaKey = { path: "stale_after", section: "general", label: "Stale after", type: "duration", class: "restart", secret: false, default: "5m" }
     const html = renderToStaticMarkup(<SettingRow k={k} r={val({ value: "5m30s", source: "file", filePath: "stale_after" })} onChange={noop} />)
@@ -98,11 +112,11 @@ const sec = (over: Partial<ConfigSecret>): ConfigSecret => ({ set: false, source
 
 describe("SecretRow", () => {
   it("never shows a value and offers a write-only field", () => {
-    const html = renderToStaticMarkup(<SecretRow k={apiKey} s={sec({ set: true, source: "db", updatedAt: "2026-12-11T14:02:00Z", updatedBy: "giovi321" })} available reason="" onSave={noop} onClear={noop} />)
+    const html = renderToStaticMarkup(<SecretRow k={apiKey} s={sec({ set: true, source: "db", updatedAt: "2026-12-11T14:02:00Z", updatedBy: "admin" })} available reason="" onSave={noop} onClear={noop} />)
     expect(html).toContain("Set")
     expect(html).toContain('type="password"')
     expect(html).not.toMatch(/value="[^"]+"/)
-    expect(html).toContain("by giovi321")
+    expect(html).toContain("by admin")
   })
 
   it("explains an unset secrets key with the exact text and offers no field", () => {

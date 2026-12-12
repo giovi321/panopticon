@@ -4,9 +4,11 @@ import { CopyButton } from "@/components/copy-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SignInAgain } from "@/components/sign-in-again"
-import { SettingsImport } from "@/settings-import"
+import { ListEditor } from "@/components/list-editor"
+import { LIST_SPECS } from "@/lib/lists"
 import { useJSON } from "@/lib/data"
 import {
+  afterEdit,
   changedKeys,
   fieldErrors,
   groupLabel,
@@ -131,7 +133,7 @@ function ClearStored({ keys, onDone }: { keys: string[]; onDone: () => void }) {
   return (
     <div className="max-w-[26rem] border border-rule-strong bg-surface p-3 text-[0.8125rem]">
       <p>
-        Clear {keys.length} stored {keys.length === 1 ? "value" : "values"} on this page. Each key returns to the file, the environment or its default.
+        Clear {keys.length} stored {keys.length === 1 ? "value" : "values"} or lists on this page, including values the file now overrides. Each key returns to the file, the environment or its default; stored rows of a list are removed. Stored secrets are kept.
       </p>
       {err && <p role="alert" className="mt-1 font-semibold text-blaze">{err}</p>}
       <div className="mt-2 flex gap-2">
@@ -159,14 +161,27 @@ function ClearStored({ keys, onDone }: { keys: string[]; onDone: () => void }) {
   )
 }
 
-function Lists({ keys, doc }: { keys: SchemaKey[]; doc: ConfigDoc }) {
+function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: ConfigDoc; section: string; onSaved: () => void }) {
   if (keys.length === 0) return null
   return (
     <div className="border-t border-rule-strong">
       <h3 className="bg-sunk px-4 py-2 text-[0.8125rem] font-bold">Lists</h3>
       {keys.map((k) => {
-        const items = (doc.lists[k.path] ?? []).filter((i) => !i.hidden)
-        const file = items.filter((i) => i.source === "file").length
+        const spec = LIST_SPECS[k.path]
+        const items = doc.lists[k.path] ?? []
+        if (spec)
+          return (
+            <ListEditor
+              key={`${k.path}:${JSON.stringify(items.map((i) => [i.id, i.source, i.updatedAt, i.hidden, i.error]))}`}
+              k={k}
+              spec={spec}
+              items={items}
+              section={section}
+              secretsAvailable={doc.secretsAvailable}
+              secretsReason={doc.secretsReason}
+              onSaved={onSaved}
+            />
+          )
         return (
           <div key={k.path} className="grid gap-x-6 gap-y-1.5 border-b border-rule px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
             <div className="min-w-0">
@@ -174,11 +189,9 @@ function Lists({ keys, doc }: { keys: SchemaKey[]; doc: ConfigDoc }) {
               <p className="mt-0.5 break-all font-mono text-[0.6875rem] text-ink-3">{k.path}</p>
             </div>
             <div className="min-w-0 text-[0.8125rem]">
-              <p className="font-mono font-medium tabular">
-                {items.length === 0 ? "No items" : `${items.length} ${items.length === 1 ? "item" : "items"}, ${file} from the file, ${items.length - file} stored`}
-              </p>
+              <p className="font-mono font-medium tabular">{items.length === 0 ? "No items" : `${items.length} ${items.length === 1 ? "item" : "items"}`}</p>
               {items.length > 0 && <p className="mt-1 break-words font-mono text-[0.75rem] text-ink-2">{items.map((i) => i.id).join(", ")}</p>}
-              <p className="mt-1 text-ink-2">Edit this list in the config file.</p>
+              <p className="mt-1 text-ink-2">Set in the config file ({k.path}). Change it there</p>
             </div>
           </div>
         )
@@ -206,15 +219,20 @@ export type FormProps = {
   onSecretSave?: (path: string, value: string) => void
   onSecretClear?: (path: string) => void
   onReload?: () => void
+  hide?: string[]
 }
 
 // ConfigForm is the page itself, with everything it shows passed in.
 export function ConfigForm(p: FormProps) {
-  const keys = p.schema.keys.filter((k) => k.section === p.section)
+  const keys = p.schema.keys.filter((k) => k.section === p.section && !p.hide?.includes(k.path))
   const scalars = keys.filter((k) => k.type !== "list" && k.type !== "map")
   const lists = keys.filter((k) => k.type === "list")
   const pending = scalars.filter((k) => (k.secret ? p.doc.secrets[k.path]?.restartPending : p.doc.values[k.path]?.restartPending)).length
-  const stored = scalars.filter((k) => !k.secret && p.doc.values[k.path]?.source === "db").map((k) => k.path)
+  const storedLists = lists.filter((k) => (p.doc.lists[k.path] ?? []).some((i) => i.source === "db")).map((k) => k.path)
+  const stored = [
+    ...scalars.filter((k) => !k.secret && (p.doc.values[k.path]?.source === "db" || p.doc.values[k.path]?.overridden)).map((k) => k.path),
+    ...storedLists,
+  ]
   const dirty = changedKeys(scalars, p.draft, p.doc).length
   const groups: { id: string; keys: SchemaKey[] }[] = []
   for (const k of scalars) {
@@ -281,7 +299,7 @@ export function ConfigForm(p: FormProps) {
               )}
             </div>
           ))}
-          <Lists keys={lists} doc={p.doc} />
+          <Lists keys={lists} doc={p.doc} section={p.section} onSaved={p.onReload ?? (() => {})} />
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={dirty === 0 || p.saving}>
@@ -301,7 +319,7 @@ export function ConfigForm(p: FormProps) {
 
 // ConfigSection loads one registry section and keeps its draft. The save is
 // one PUT for the page; a refusal leaves the draft as it is.
-export function ConfigSection({ section, title, intro, tick, embedded = false }: { section: string; title: string; intro?: string; tick: number; embedded?: boolean }) {
+export function ConfigSection({ section, title, intro, tick, embedded = false, hide }: { section: string; title: string; intro?: string; tick: number; embedded?: boolean; hide?: string[] }) {
   const [version, setVersion] = useState(0)
   const schema = useJSON<Schema>("/api/config/schema", 0)
   const config = useJSON<ConfigDoc>("/api/config", tick + version * 1000003)
@@ -365,6 +383,7 @@ export function ConfigSection({ section, title, intro, tick, embedded = false }:
         title={title}
         intro={intro}
         embedded={embedded}
+        hide={hide}
         draft={draft}
         errors={errors}
         problem={problem}
@@ -373,6 +392,7 @@ export function ConfigSection({ section, title, intro, tick, embedded = false }:
         onChange={(path, raw) => {
           setDraft((d) => ({ ...d, [path]: raw }))
           setErrors((e) => ({ ...e, [path]: "" }))
+          setProblem((pr) => afterEdit(pr, path))
         }}
         onSave={save}
         onDiscard={() => {
@@ -388,7 +408,6 @@ export function ConfigSection({ section, title, intro, tick, embedded = false }:
         onSecretClear={(path) => secret(path, null)}
         onReload={reload}
       />
-      {!embedded && <SettingsImport section={section} onApplied={reload} />}
     </>
   )
 }

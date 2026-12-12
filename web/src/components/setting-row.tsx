@@ -23,12 +23,18 @@ import {
 // lozenge), then the control, then the source in Mono. On a phone the three
 // stack in that order. A source is not a state, so it takes no signal colour.
 
-function RowFrame({ k, pending, source, children }: { k: SchemaKey; pending: boolean; source: ReactNode; children: ReactNode }) {
+function RowFrame({ k, pending, source, labelFor, children }: { k: SchemaKey; pending: boolean; source: ReactNode; labelFor?: string; children: ReactNode }) {
   return (
     <div className="grid gap-x-6 gap-y-1.5 border-b border-rule px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,15rem)]">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-[0.9375rem] font-semibold">{k.label}</span>
+          {labelFor ? (
+            <label htmlFor={labelFor} className="text-[0.9375rem] font-semibold">
+              {k.label}
+            </label>
+          ) : (
+            <span className="text-[0.9375rem] font-semibold">{k.label}</span>
+          )}
           {pending && <Badge variant="warning">Restart needed</Badge>}
         </div>
         <p className="mt-0.5 break-all font-mono text-[0.6875rem] text-ink-3">{k.path}</p>
@@ -82,7 +88,7 @@ export function SettingRow({ k, r, value, onChange, error, onClear }: { k: Schem
   const raw = value ?? fromWire(k, r.value)
   const describedBy = [error ? `${id}-err` : "", HINT[k.type] && !error ? `${id}-hint` : ""].filter(Boolean).join(" ") || undefined
   return (
-    <RowFrame k={k} pending={r.restartPending} source={sourceText(k, r)}>
+    <RowFrame k={k} pending={r.restartPending} source={sourceText(k, r)} labelFor={editable ? id : undefined}>
       {editable ? (
         <>
           <Control k={k} id={id} raw={raw} onChange={onChange} error={error} describedBy={describedBy} />
@@ -146,7 +152,7 @@ export function SecretRow({
       ? `stored, ${stamp(s.updatedAt)}${s.updatedBy ? ` by ${s.updatedBy}` : ""}`
       : "not set"
   return (
-    <RowFrame k={k} pending={s.restartPending} source={source}>
+    <RowFrame k={k} pending={s.restartPending} source={source} labelFor={!fromEnv && available ? id : undefined}>
       <p className="font-mono text-[0.8125rem] font-medium">{s.set ? "Set" : "Not set"}</p>
       {s.unreadable && (
         <p role="status" className="mt-1 text-[0.8125rem] text-ink-2">

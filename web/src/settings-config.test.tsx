@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ConfigForm } from "@/settings-config"
-import { fieldErrors, saveSection, toWire, type ConfigDoc, type Schema } from "@/lib/config"
+import { afterEdit, fieldErrors, fromWire, saveSection, toWire, type ConfigDoc, type Schema } from "@/lib/config"
 
 const schema: Schema = {
   sections: ["general", "data"],
@@ -134,5 +134,77 @@ describe("ConfigForm", () => {
     const html = renderToStaticMarkup(<ConfigForm {...base} />)
     expect(html).toContain("Stale after")
     expect(html).not.toContain("Keep notices for")
+  })
+})
+
+describe("Clear stored values", () => {
+  const base = { schema, doc, section: "data", title: "Data", draft: {}, errors: {}, problem: null, saving: false, onChange: () => {}, onSave: () => {}, onClear: () => {} }
+  it("is off when nothing is stored", () => {
+    const html = renderToStaticMarkup(<ConfigForm {...base} />)
+    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Clear stored values/)
+  })
+  it("counts a stored value the file now overrides", () => {
+    const d: ConfigDoc = { ...doc, values: { ...doc.values, "storage.retention.resolved_days": { value: 400, source: "file", filePath: "storage.retention.resolved_days", restartPending: false, overridden: true } } }
+    const html = renderToStaticMarkup(<ConfigForm {...base} doc={d} />)
+    expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Clear stored values/)
+  })
+})
+
+describe("after an edit", () => {
+  it("drops the refusal that named the edited field and keeps others", () => {
+    const p = { kind: "invalid", message: "m", field: "public_url" } as const
+    expect(afterEdit(p, "public_url")).toBeNull()
+    expect(afterEdit(p, "stale_after")).toBe(p)
+    const c = { kind: "conflict", message: "m", keys: [] } as const
+    expect(afterEdit(c, "public_url")).toBe(c)
+  })
+})
+
+describe("durations in inputs", () => {
+  it("drop zero units", () => {
+    const k = schema.keys[0]
+    expect(fromWire(k, "2h0m0s")).toBe("2h")
+    expect(fromWire(k, "10m0s")).toBe("10m")
+    expect(fromWire(k, "1h30m0s")).toBe("1h30m")
+    expect(fromWire(k, "0s")).toBe("0s")
+  })
+})
+
+describe("list rows on a page", () => {
+  const listKey = { path: "ingest.senders", section: "general", label: "Ingest senders", type: "list", class: "hot" as const, secret: false }
+  const withList: Schema = { sections: ["general"], keys: [...schema.keys, listKey, { path: "auth.basic.users", section: "general", label: "Basic auth users", type: "list", class: "restart" as const, secret: false }] }
+  const d: ConfigDoc = {
+    ...doc,
+    lists: {
+      "ingest.senders": [
+        { id: "host1", source: "file", hidden: false, config: { name: "host1", token_env: "env:PANOPTICON_INT_T1" } },
+        { id: "host2", source: "db", hidden: false, config: { name: "host2" }, updatedAt: "2026-12-11T14:02:00Z", updatedBy: "admin" },
+        { id: "host1", source: "db", hidden: true, config: { name: "host1" } },
+      ],
+      "auth.basic.users": [{ id: "u1", source: "file", hidden: false }],
+    },
+  }
+  const base = { schema: withList, doc: d, section: "general", title: "General", draft: {}, errors: {}, problem: null, saving: false, onChange: () => {}, onSave: () => {}, onClear: () => {} }
+  it("edits stored rows and keeps file rows read only", () => {
+    const html = renderToStaticMarkup(<ConfigForm {...base} />)
+    expect(html).toContain("Set in the config file (ingest.senders). Change it there")
+    expect(html).toContain("Add sender")
+    expect(html).toContain(">Edit<")
+    expect(html).toContain(">Remove<")
+  })
+  it("says a stored row is hidden by a file row", () => {
+    expect(renderToStaticMarkup(<ConfigForm {...base} />)).toContain("host1 is hidden by the row of the same id in the config file")
+  })
+  it("does not tell the owner to edit a file to change a stored row", () => {
+    expect(renderToStaticMarkup(<ConfigForm {...base} />)).not.toContain("Edit this list in the config file")
+  })
+  it("keeps a list without a row editor read only", () => {
+    expect(renderToStaticMarkup(<ConfigForm {...base} />)).toContain("Set in the config file (auth.basic.users). Change it there")
+  })
+  it("hides the keys it is told to", () => {
+    expect(renderToStaticMarkup(<ConfigForm {...base} hide={["ingest.senders"]} />)).not.toContain("Ingest senders")
+  })
+  it("counts a stored list as stored for Clear stored values", () => {
+    expect(renderToStaticMarkup(<ConfigForm {...base} />)).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Clear stored values/)
   })
 })

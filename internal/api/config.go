@@ -199,7 +199,8 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		out := configSecret{Source: "default", EnvName: envName}
 		switch {
 		case fileVar != "" && s.getenv(fileVar) != "":
-			out.Set, out.Source = true, "env"
+			// The variable the file names is the one read.
+			out.Set, out.Source, out.EnvName = true, "env", fileVar
 			return out
 		case envName != "" && s.getenv(envName) != "":
 			out.Set, out.Source = true, "env"
