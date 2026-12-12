@@ -2,12 +2,11 @@
 -- and in what order, spend per target and task, and the configuration each
 -- agent last reported.
 
--- A target saved in the UI. config holds it as JSON; a secret inside it is a
+-- A target saved in the UI. config holds it as JSON, its type included; a secret inside it is a
 -- reference, never a value. managed_by is ui for a row saved in Settings.
 CREATE TABLE ai_targets (
   id         TEXT PRIMARY KEY,
   position   INTEGER NOT NULL,
-  type       TEXT NOT NULL,
   config     TEXT NOT NULL,
   managed_by TEXT NOT NULL DEFAULT 'ui',
   updated_at TEXT NOT NULL,
