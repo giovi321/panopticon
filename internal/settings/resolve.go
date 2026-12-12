@@ -593,7 +593,12 @@ func applyDropping(file config.Config, src config.Sources, getenv func(string) s
 		}
 	}
 	// The saved list items first, against the rows that take no part.
-	if err := run(kept, listSet{}); err != nil {
+	if e := run(kept, listSet{}); e != nil {
+		return applied{}, e
+	}
+	if len(used) == 0 && len(lists) == 0 {
+		// Nothing was left out and the same inputs read fine this time: the
+		// first failure stands.
 		return applied{}, err
 	}
 	admit := func(row store.ListRow, path string, base []store.StoredSetting) bool {

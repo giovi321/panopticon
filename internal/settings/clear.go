@@ -43,9 +43,12 @@ func Refresh(cur Effective, _ string) (Effective, error) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(cur.dropped)) {
 		rows := append(slices.Clone(next.rows), cur.dropped[key].row)
-		if again, err := rebuild(next.forget([]string{key}), rows); err == nil {
+		again, msg := retry(next.forget([]string{key}), rows, nil)
+		if msg == "" {
 			next = again
+			continue
 		}
+		next = next.withDroppedMessage(key, msg)
 	}
 	for _, key := range slices.Sorted(maps.Keys(cur.droppedLists)) {
 		d := cur.droppedLists[key]
@@ -58,11 +61,73 @@ func Refresh(cur Effective, _ string) (Effective, error) {
 		try := next
 		try.droppedLists = maps.Clone(next.droppedLists)
 		delete(try.droppedLists, key)
-		if again, err := rebuildWith(try, next.rows, lists); err == nil {
+		again, msg := retry(try, next.rows, lists)
+		if msg == "" {
 			next = again
+			continue
 		}
+		next = next.withDroppedMessage(key, msg)
 	}
 	return next, nil
+}
+
+// retry resolves try again with rows (and lists, when given) and returns the
+// result, or the message of this run when it fails. The message names a stored
+// secret that cannot be opened, as it does at the start.
+func retry(try Effective, rows []store.StoredSetting, lists listSet) (Effective, string) {
+	opened := map[string]openState{}
+	orig := try.open
+	try.open = recordOpen(orig, opened)
+	build := func(c Effective) (Effective, error) {
+		if lists != nil {
+			return rebuildWith(c, rows, lists)
+		}
+		return rebuild(c, rows)
+	}
+	again, err := build(try)
+	if err == nil {
+		again.open = orig
+		return again, ""
+	}
+	err = withSecretNote(err, opened, func(o Opener) error {
+		c := try
+		c.open = o
+		_, e := build(c)
+		return e
+	}, try.open)
+	return Effective{}, err.Error()
+}
+
+// withDroppedMessage returns e with msg as the reason the stored row or list
+// item key is not used, in the record and in the view.
+func (e Effective) withDroppedMessage(key, msg string) Effective {
+	if d, ok := e.dropped[key]; ok {
+		e.dropped = maps.Clone(e.dropped)
+		d.msg = msg
+		e.dropped[key] = d
+		e.Values = maps.Clone(e.Values)
+		v := e.Values[key]
+		v.Error = msg
+		e.Values[key] = v
+		return e
+	}
+	d, ok := e.droppedLists[key]
+	if !ok {
+		return e
+	}
+	e.droppedLists = maps.Clone(e.droppedLists)
+	d.msg = msg
+	e.droppedLists[key] = d
+	path, _, _ := strings.Cut(key, "[")
+	e.Lists = maps.Clone(e.Lists)
+	items := slices.Clone(e.Lists[path])
+	for i := range items {
+		if items[i].Source == "db" && items[i].Error != "" && listLabel(path, items[i].ID) == key {
+			items[i].Error = msg
+		}
+	}
+	e.Lists[path] = items
+	return e
 }
 
 // WithActor returns e with who saved the given keys recorded on their stored

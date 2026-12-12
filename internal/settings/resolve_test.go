@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/store"
 )
 
@@ -499,5 +500,49 @@ func TestRefreshBringsBackDroppedRow(t *testing.T) {
 	}
 	if len(next.BadRows()) != 0 {
 		t.Errorf("BadRows = %v", next.BadRows())
+	}
+}
+
+// A secret that fails to open once and then reads fine: the start still
+// reports the error it first met, never a nil error with an empty config.
+func TestStartKeepsErrorWhenRerunSucceeds(t *testing.T) {
+	seen := map[string]bool{}
+	open := func(name string) (string, bool, error) {
+		if !seen[name] {
+			seen[name] = true
+			return "", true, sealing.ErrWrongKey
+		}
+		return "pw", true, nil
+	}
+	e, err := startFrom(t, "mqtt: {broker: 'tcp://host1:1883', username: u}\n", nil, nil, open)
+	if err == nil {
+		t.Fatalf("start succeeded with %+v", e.Config.MQTT)
+	}
+}
+
+// A dropped row that still fails after a refresh carries the message of that
+// run, not the one it had when it was dropped.
+func TestRefreshStoresFreshMessageForDroppedRow(t *testing.T) {
+	rows := []store.StoredSetting{
+		row("triage.webhook.enabled", "true"),
+		row("triage.webhook.url", `"https://host1.example.net/hook"`),
+	}
+	table := fakeSecrets{secretKey: "!wrong-key"}
+	e, err := startFrom(t, "", nil, rows, table.open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := e.Values["triage.webhook.enabled"]; !strings.Contains(v.Error, "another PANOPTICON_SECRETS_KEY") {
+		t.Fatalf("first message: %q", v.Error)
+	}
+	table[secretKey] = "!no-key"
+	next, err := Refresh(e, secretKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []string{next.Values["triage.webhook.enabled"].Error, next.dropped["triage.webhook.enabled"].msg} {
+		if !strings.Contains(msg, "is not set or not usable") || strings.Contains(msg, "another PANOPTICON_SECRETS_KEY") {
+			t.Errorf("message after refresh: %q", msg)
+		}
 	}
 }
