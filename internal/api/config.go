@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -23,6 +24,8 @@ import (
 type ConfigStore interface {
 	SettingRows(prefix string) ([]store.StoredSetting, error)
 	PutSettings(rows []store.SettingRow, actor, via string) error
+	ListRows(list string) ([]store.ListRow, error)
+	PutConfig(rows []store.SettingRow, lists []store.ListPut, actor, via string) error
 	SettingsAudit(limit int, before int64) ([]store.AuditRow, error)
 	Secret(name string) (store.SealedSecret, bool, error)
 	SecretsMeta() ([]store.SecretMeta, error)
@@ -233,7 +236,11 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			secrets[name] = secretState(name, "", "")
 		}
 	}
-	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "secretsAvailable": keyErr == nil, "secretsReason": secretsReason(keyErr)})
+	lists := eff.Lists
+	if lists == nil {
+		lists = map[string][]settings.ListItem{}
+	}
+	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "lists": lists, "secretsAvailable": keyErr == nil, "secretsReason": secretsReason(keyErr)})
 }
 
 // PUT /api/config/{section} saves the keys of one page, all or none.
@@ -267,6 +274,10 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 	}
 	dry, ok := dryRun(w, r)
 	if !ok {
+		return
+	}
+	if _, isList := draft["rows"]; isList {
+		s.configPutList(w, r, section, draft, dry)
 		return
 	}
 
@@ -316,6 +327,103 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		s.Config.Swap(&next, []string{section})
 	}
 	writeJSON(w, map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)})
+}
+
+// listBody reads the body of a list save: rows, and list when the page has
+// more than one list. It answers false after writing an error.
+func listBody(w http.ResponseWriter, section string, draft map[string]json.RawMessage) (list string, rows []json.RawMessage, ok bool) {
+	for name := range draft {
+		if name != "rows" && name != "list" {
+			configError(w, http.StatusBadRequest, "rows cannot be saved together with other settings", nil)
+			return "", nil, false
+		}
+	}
+	lists := settings.ListsOfSection(section)
+	if raw, given := draft["list"]; given {
+		if err := json.Unmarshal(raw, &list); err != nil {
+			configError(w, http.StatusBadRequest, "list must be the name of a list setting", nil)
+			return "", nil, false
+		}
+		if !slices.Contains(lists, list) {
+			configError(w, http.StatusBadRequest, "list "+strconv.Quote(list)+" does not belong to this section", nil)
+			return "", nil, false
+		}
+	} else {
+		if len(lists) != 1 {
+			msg := "this section has no list"
+			if len(lists) > 1 {
+				msg = "this section has several lists; name one in list"
+			}
+			configError(w, http.StatusBadRequest, msg, nil)
+			return "", nil, false
+		}
+		list = lists[0]
+	}
+	if err := json.Unmarshal(draft["rows"], &rows); err != nil || rows == nil {
+		configError(w, http.StatusBadRequest, "rows must be a JSON array of items", nil)
+		return "", nil, false
+	}
+	return list, rows, true
+}
+
+// configPutList saves the items of one list, all or none. The saved items of
+// the list become exactly rows; items the config file declares are read only.
+func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section string, draft map[string]json.RawMessage, dry bool) {
+	list, rows, ok := listBody(w, section, draft)
+	if !ok {
+		return
+	}
+	s.Config.Lock()
+	defer s.Config.Unlock()
+	cur := s.Config.Get()
+	next, out, err := settings.CandidateList(*cur, list, rows)
+	var blocked settings.ErrNotEditable
+	switch {
+	case errors.As(err, &blocked):
+		configError(w, http.StatusConflict, err.Error(), blocked.Keys)
+		return
+	case err != nil:
+		configError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	changed := listChanges(*cur, list, out)
+	var pending []string
+	for path, v := range next.Values {
+		if v.RestartPending {
+			pending = append(pending, path)
+		}
+	}
+	sort.Strings(pending)
+	if !dry {
+		who := actor.From(r.Context())
+		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: list, Rows: out}}, who, configVia); err != nil {
+			configError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
+		next = next.WithListActor(list, who)
+		s.Config.Swap(&next, []string{section})
+	}
+	writeJSON(w, map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)})
+}
+
+// listChanges names, as list[id], the items a save adds, changes or removes.
+func listChanges(cur settings.Effective, list string, out []store.ListRow) []string {
+	old := map[string]string{}
+	for _, row := range cur.SavedItems(list) {
+		old[row.ID] = string(row.Config)
+	}
+	var changed []string
+	for _, row := range out {
+		if prev, ok := old[row.ID]; !ok || prev != string(row.Config) {
+			changed = append(changed, list+"["+row.ID+"]")
+		}
+		delete(old, row.ID)
+	}
+	for id := range old {
+		changed = append(changed, list+"["+id+"]")
+	}
+	sort.Strings(changed)
+	return changed
 }
 
 // dryRun reads ?dry_run: 1 or true is a dry run, 0, false or absent is a real
@@ -391,7 +499,7 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.Strings(pending)
 		if !dry {
-			if err := s.ConfigStore.PutSettings(plan.Rows, who, importVia); err != nil {
+			if err := s.ConfigStore.PutConfig(plan.Rows, plan.Lists, who, importVia); err != nil {
 				configError(w, http.StatusInternalServerError, err.Error(), nil)
 				return
 			}
@@ -401,6 +509,12 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 				if k, ok := settings.Lookup(row.Key); ok && !seen[k.Section] {
 					seen[k.Section] = true
 					sections = append(sections, k.Section)
+				}
+			}
+			for _, l := range plan.Lists {
+				if lk, ok := settings.Lookup(l.List); ok && !seen[lk.Section] {
+					seen[lk.Section] = true
+					sections = append(sections, lk.Section)
 				}
 			}
 			s.Config.Swap(&next, sections)
@@ -431,6 +545,22 @@ func (s *Server) configDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Config.Lock()
 	defer s.Config.Unlock()
+	if slices.Contains(settings.ListPaths(), key) {
+		// Clearing a list removes every item saved in the database; the
+		// items of the config file stay.
+		next, _, err := settings.CandidateList(*s.Config.Get(), key, nil)
+		if err != nil {
+			configError(w, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+		if err := s.ConfigStore.PutConfig(nil, []store.ListPut{{List: key}}, actor.From(r.Context()), configVia); err != nil {
+			configError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
+		s.Config.Swap(&next, []string{k.Section})
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	next, err := settings.Clear(*s.Config.Get(), key)
 	if err != nil {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
@@ -518,16 +648,23 @@ func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
 // and tells the subscribers of the section. The caller holds the save lock.
 // It answers false after writing an error.
 func (s *Server) secretChanged(w http.ResponseWriter, name string) bool {
-	k, ok := settings.Lookup(name)
-	if !ok || !k.Secret {
-		return true
+	// A list item can name any stored secret (secret:NAME), so the settings
+	// are built again whatever the name, and the pages of the lists hear of it.
+	var sections []string
+	if k, ok := settings.Lookup(name); ok && k.Secret {
+		sections = append(sections, k.Section)
+	}
+	for _, l := range settings.ListPaths() {
+		if k, ok := settings.Lookup(l); ok && !slices.Contains(sections, k.Section) {
+			sections = append(sections, k.Section)
+		}
 	}
 	next, err := settings.Refresh(*s.Config.Get(), name)
 	if err != nil {
 		configError(w, http.StatusInternalServerError, "the secret was stored, but the settings could not be rebuilt", nil)
 		return false
 	}
-	s.Config.Swap(&next, []string{k.Section})
+	s.Config.Swap(&next, sections)
 	return true
 }
 

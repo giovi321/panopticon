@@ -47,6 +47,9 @@ type Resolved struct {
 type Effective struct {
 	Config config.Config
 	Values map[string]Resolved
+	// Lists shows each list setting: the file's items, then the saved ones,
+	// those the loader refused with their error.
+	Lists map[string][]ListItem
 
 	file    config.Config
 	src     config.Sources
@@ -62,6 +65,10 @@ type Effective struct {
 	// dropped holds the stored rows the loader refused, with its message,
 	// until the key is saved or cleared or a Refresh admits the row again.
 	dropped map[string]droppedRow
+	// lists are the saved list items in use (hidden ones included);
+	// droppedLists are the ones the loader refused, by list[id].
+	lists        listSet
+	droppedLists map[string]droppedList
 }
 
 type openState struct {
@@ -100,16 +107,21 @@ var derived = []string{"digest.timezone", "triage.issues_dir", "triage.docs_dir"
 // A secret key takes its secret from the first of: the variable the file
 // names, the registry's fixed variable, the stored secret that open reads
 // (open may be nil).
-func Resolve(file config.Config, src config.Sources, getenv func(string) string, rows []store.StoredSetting, open Opener) (Effective, error) {
+func Resolve(file config.Config, src config.Sources, getenv func(string) string, rows []store.StoredSetting, open Opener, opts ...Option) (Effective, error) {
+	var o resolveOptions
+	for _, f := range opts {
+		f(&o)
+	}
 	opened := map[string]openState{}
 	rec := recordOpen(open, opened)
-	cfg, vals, kept, dropped, err := applyDropping(file, src, getenv, rec, rows, opened)
+	res, err := applyDropping(file, src, getenv, rec, rows, o.lists, opened)
 	if err != nil {
 		return Effective{}, err
 	}
+	cfg, vals, kept, dropped := res.cfg, res.vals, res.rows, res.dropped
 	markDropped(vals, dropped)
-	e := Effective{Config: cfg, Values: vals, file: file, src: src, getenv: getenv, open: open,
-		rows: kept, runRows: kept, opened: opened, dropped: dropped}
+	e := Effective{Config: cfg, Values: vals, Lists: markDroppedLists(res.view, res.droppedLists), file: file, src: src, getenv: getenv, open: open,
+		rows: kept, runRows: kept, opened: opened, dropped: dropped, lists: res.lists, droppedLists: res.droppedLists}
 	e.running = map[string]any{}
 	for _, k := range keys {
 		if k.Class == Restart {
@@ -212,12 +224,17 @@ func (cur Effective) forget(names []string) Effective {
 // rebuild resolves cur's inputs again with rows as the stored values, keeping
 // the values of restart keys the running config was built from.
 func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
+	return rebuildWith(cur, rows, cur.lists)
+}
+
+// rebuildWith is rebuild with lists as the saved list items.
+func rebuildWith(cur Effective, rows []store.StoredSetting, lists listSet) (Effective, error) {
 	next := Effective{file: cur.file, src: cur.src, getenv: cur.getenv, open: cur.open, rows: rows, runRows: cur.runRows,
-		running: cur.running, opened: cur.opened, dropped: cur.dropped}
+		running: cur.running, opened: cur.opened, dropped: cur.dropped, lists: lists, droppedLists: cur.droppedLists}
 	// Values and validation use the new rows and the secrets as stored now.
 	// The config the services read keeps the running value of every
 	// restart-class key, secrets included.
-	live, vals, err := apply(cur.file, cur.src, cur.getenv, cur.open, rows)
+	live, vals, view, err := apply(cur.file, cur.src, cur.getenv, cur.open, rows, lists)
 	if err != nil {
 		return Effective{}, err
 	}
@@ -232,7 +249,7 @@ func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
 			frozen = append(frozen, r)
 		}
 	}
-	cfg, _, err := apply(cur.file, cur.src, cur.getenv, cur.frozenOpen(), frozen)
+	cfg, _, _, err := apply(cur.file, cur.src, cur.getenv, cur.frozenOpen(), frozen, lists)
 	if err != nil {
 		return Effective{}, err
 	}
@@ -252,6 +269,7 @@ func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
 	}
 	markDropped(vals, cur.dropped)
 	next.Config, next.Values = cfg, vals
+	next.Lists = markDroppedLists(view, next.droppedLists)
 	return next, nil
 }
 
@@ -283,7 +301,7 @@ func (e Effective) BadRows() []string {
 
 // apply builds the config and the per-key values from file, environment and
 // rows.
-func apply(file config.Config, src config.Sources, getenv func(string) string, open Opener, rows []store.StoredSetting) (config.Config, map[string]Resolved, error) {
+func apply(file config.Config, src config.Sources, getenv func(string) string, open Opener, rows []store.StoredSetting, lists listSet) (config.Config, map[string]Resolved, map[string][]ListItem, error) {
 	stored := map[string]store.StoredSetting{}
 	for _, r := range rows {
 		stored[r.Key] = r
@@ -299,8 +317,11 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		row, hasRow := stored[k.Path]
 		if k.Type == "list" || k.Type == "map" {
 			r.Source = "default"
-			if src.InFile(k.Path) {
+			switch {
+			case src.InFile(k.Path):
 				r.Source, r.FilePath = "file", k.Path
+			case len(lists[k.Path]) > 0:
+				r.Source = "db"
 			}
 			vals[k.Path] = r
 			continue
@@ -339,10 +360,10 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		case envVal != "":
 			v, err := parseEnv(k, envVal)
 			if err != nil {
-				return config.Config{}, nil, fmt.Errorf("%s (%s): %w", r.EnvName, k.Path, err)
+				return config.Config{}, nil, nil, fmt.Errorf("%s (%s): %w", r.EnvName, k.Path, err)
 			}
 			if err := set(v); err != nil {
-				return config.Config{}, nil, err
+				return config.Config{}, nil, nil, err
 			}
 			zero(v)
 			r.Source = "env"
@@ -379,8 +400,15 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		}
 		k, _ := Lookup(p)
 		if err := writeValue(&cfg, k, ""); err != nil {
-			return config.Config{}, nil, err
+			return config.Config{}, nil, nil, err
 		}
+	}
+	// The saved list items join the file's before the loader reads the
+	// config; the secrets their references name are read the same way.
+	env := newRowEnv(open, getenv, cfg.Integrations.SecretsDir, storedSecret)
+	view, err := applyLists(&cfg, file, lists, env)
+	if err != nil {
+		return config.Config{}, nil, nil, err
 	}
 	read := func(name string) string {
 		if v, ok := storedSecret[name]; ok {
@@ -389,7 +417,7 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		return getenv(name)
 	}
 	if err := cfg.Resolve(read); err != nil {
-		return config.Config{}, nil, hideStandIns(err, standIn)
+		return config.Config{}, nil, nil, env.rewrite(hideStandIns(err, standIn))
 	}
 	for _, k := range keys {
 		if k.Type == "list" || k.Type == "map" {
@@ -419,7 +447,7 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		}
 		vals[k.Path] = r
 	}
-	return cfg, vals, nil
+	return cfg, vals, view, nil
 }
 
 func isZero(v any) bool {
@@ -513,21 +541,50 @@ func hideStandIns(err error, standIn map[string]bool) error {
 	return errors.New(msg)
 }
 
+// applied is what applyDropping builds.
+type applied struct {
+	cfg          config.Config
+	vals         map[string]Resolved
+	view         map[string][]ListItem
+	rows         []store.StoredSetting // stored values kept
+	dropped      map[string]droppedRow
+	lists        listSet // saved list items kept
+	droppedLists map[string]droppedList
+}
+
 // applyDropping is apply that leaves out stored rows the loader refuses. When
-// the loader fails with every row, the rows are admitted one at a time: first
-// the rows that take no part in the config (they cannot fail it; if the
-// config fails with them alone, the file or the environment is at fault and
-// that error is returned), then each used row in key order, kept when the
-// config still resolves and dropped with that run's message otherwise. A
-// second pass tries the dropped rows again, so a row that needs a later one
-// comes back. A message caused by a stored secret that cannot be opened says
-// so.
-func applyDropping(file config.Config, src config.Sources, getenv func(string) string, open Opener, rows []store.StoredSetting, opened map[string]openState) (cfg config.Config, vals map[string]Resolved, kept []store.StoredSetting, dropped map[string]droppedRow, err error) {
-	cfg, vals, err = apply(file, src, getenv, open, rows)
+// the loader fails with every row, the saved list items are admitted first,
+// one at a time on top of the file and the environment (kept when the config
+// still resolves, dropped with that run's message otherwise); then the stored
+// setting rows are admitted: first the rows that take no part in the config
+// (they cannot fail it; if the config fails with them alone, the file or the
+// environment is at fault and that error is returned), then each used row in
+// key order, kept when the config still resolves and dropped with that run's
+// message otherwise. A second pass tries the dropped rows again, so a row
+// that needs a later one comes back, and the dropped list items against the
+// settings that were kept. A message caused by a stored secret that cannot be
+// opened says so.
+func applyDropping(file config.Config, src config.Sources, getenv func(string) string, open Opener, rows []store.StoredSetting, lists listSet, opened map[string]openState) (applied, error) {
+	cfg, vals, view, err := apply(file, src, getenv, open, rows, lists)
 	if err == nil {
-		return cfg, vals, rows, nil, nil
+		return applied{cfg: cfg, vals: vals, view: view, rows: rows, lists: lists}, nil
 	}
-	var used []store.StoredSetting
+	res := applied{}
+	keptLists, droppedLists := listSet{}, map[string]droppedList{}
+	// run applies kept rows and kept list items, with the note on unreadable
+	// stored secrets added to a failure.
+	run := func(rs []store.StoredSetting, ls listSet) error {
+		c, v, w, e := apply(file, src, getenv, open, rs, ls)
+		if e != nil {
+			return withSecretNote(e, opened, func(o Opener) error {
+				_, _, _, e := apply(file, src, getenv, o, rs, ls)
+				return e
+			}, open)
+		}
+		res.cfg, res.vals, res.view = c, v, w
+		return nil
+	}
+	var used, kept []store.StoredSetting
 	for _, r := range rows {
 		if usedRow(r, src, getenv) {
 			used = append(used, r)
@@ -535,25 +592,55 @@ func applyDropping(file config.Config, src config.Sources, getenv func(string) s
 			kept = append(kept, r)
 		}
 	}
-	try := func(rs []store.StoredSetting) error {
-		c, v, e := apply(file, src, getenv, open, rs)
-		if e != nil {
-			return withSecretNote(e, opened, func(o Opener) error {
-				_, _, e := apply(file, src, getenv, o, rs)
-				return e
-			}, open)
+	// The saved list items first, against the rows that take no part.
+	if err := run(kept, listSet{}); err != nil {
+		return applied{}, err
+	}
+	admit := func(row store.ListRow, path string, base []store.StoredSetting) bool {
+		next := maps.Clone(keptLists)
+		next[path] = append(slices.Clone(next[path]), row)
+		if e := run(base, next); e != nil {
+			droppedLists[listLabel(path, row.ID)] = droppedList{row: row, msg: e.Error()}
+			return false
 		}
-		cfg, vals = c, v
-		return nil
+		keptLists = next
+		delete(droppedLists, listLabel(path, row.ID))
+		return true
+	}
+	var waitingLists []store.ListRow
+	var waitingPaths []string
+	for _, p := range ListPaths() {
+		for _, row := range lists[p] {
+			if !admit(row, p, kept) {
+				waitingLists = append(waitingLists, row)
+				waitingPaths = append(waitingPaths, p)
+			}
+		}
+	}
+	retryLists := func(base []store.StoredSetting) {
+		for i, row := range waitingLists {
+			if _, still := droppedLists[listLabel(waitingPaths[i], row.ID)]; still {
+				admit(row, waitingPaths[i], base)
+			}
+		}
+	}
+	finish := func(keptRows []store.StoredSetting, droppedRows map[string]droppedRow) (applied, error) {
+		retryLists(keptRows)
+		if err := run(keptRows, keptLists); err != nil {
+			return applied{}, err
+		}
+		res.rows, res.dropped, res.lists, res.droppedLists = keptRows, droppedRows, keptLists, droppedLists
+		return res, nil
 	}
 	if len(used) == 0 {
-		return config.Config{}, nil, nil, nil, try(rows)
+		return finish(kept, nil)
 	}
+	try := func(rs []store.StoredSetting) error { return run(rs, keptLists) }
 	if err := try(kept); err != nil {
-		return config.Config{}, nil, nil, nil, err
+		return applied{}, err
 	}
 	sort.SliceStable(used, func(a, b int) bool { return used[a].Key < used[b].Key })
-	dropped = map[string]droppedRow{}
+	dropped := map[string]droppedRow{}
 	var waiting []store.StoredSetting
 	for _, r := range used {
 		if e := try(append(slices.Clone(kept), r)); e != nil {
@@ -572,10 +659,7 @@ func applyDropping(file config.Config, src config.Sources, getenv func(string) s
 		delete(dropped, r.Key)
 	}
 	// The last run may have failed: build the result from what was kept.
-	if err := try(kept); err != nil {
-		return config.Config{}, nil, nil, nil, err
-	}
-	return cfg, vals, kept, dropped, nil
+	return finish(kept, dropped)
 }
 
 // withSecretNote adds to a loader error the stored secrets that could not be

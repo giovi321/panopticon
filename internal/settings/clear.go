@@ -3,6 +3,7 @@ package settings
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/giovi321/panopticon/internal/store"
 )
@@ -43,6 +44,21 @@ func Refresh(cur Effective, _ string) (Effective, error) {
 	for _, key := range slices.Sorted(maps.Keys(cur.dropped)) {
 		rows := append(slices.Clone(next.rows), cur.dropped[key].row)
 		if again, err := rebuild(next.forget([]string{key}), rows); err == nil {
+			next = again
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(cur.droppedLists)) {
+		d := cur.droppedLists[key]
+		path, _, _ := strings.Cut(key, "[")
+		lists := maps.Clone(next.lists)
+		if lists == nil {
+			lists = listSet{}
+		}
+		lists[path] = append(slices.Clone(lists[path]), d.row)
+		try := next
+		try.droppedLists = maps.Clone(next.droppedLists)
+		delete(try.droppedLists, key)
+		if again, err := rebuildWith(try, next.rows, lists); err == nil {
 			next = again
 		}
 	}

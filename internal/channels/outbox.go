@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/config"
@@ -179,20 +180,91 @@ type Outbox struct {
 	NoteLinkTemplate string
 	// Grace is vault.grace: how long an issue must be active before it gets
 	// a note; 0 means DefaultGrace. Set before Run.
-	Grace time.Duration
-	backoff   Backoff
-	specs     []Spec
-	byID      map[string]*Spec
+	Grace   time.Duration
+	backoff Backoff
+	// cur is the set of channels. Reload replaces it as a whole; the outbox
+	// in the database, the workers and the connections the channels share
+	// are not touched.
+	cur    atomic.Pointer[specSet]
+	reload chan struct{}
 
-	dmu  sync.Mutex // one dispatch at a time
-	wake map[string]chan struct{}
+	dmu sync.Mutex // one dispatch at a time
 
+	maint Muter
+	holds Muter
+	zone  *time.Location
+}
+
+// specSet is the channels at one moment. It is never changed once stored.
+type specSet struct {
+	specs []Spec
+	byID  map[string]*Spec
+	wake  map[string]chan struct{}
 	// paging are the channels that maintenance windows hold and digests
 	// collect for: Telegram and webhook channels, never vault or MQTT.
 	paging map[string]bool
-	maint  Muter
-	holds  Muter
-	zone   *time.Location
+}
+
+// newSpecSet checks specs and builds the set. A wake channel of an id that is
+// in prev is kept, so a worker waiting on it keeps waiting on the same one.
+func newSpecSet(specs []Spec, prev *specSet) (*specSet, error) {
+	ss := &specSet{specs: append([]Spec(nil), specs...), byID: map[string]*Spec{}, wake: map[string]chan struct{}{}, paging: map[string]bool{}}
+	for i := range ss.specs {
+		s := &ss.specs[i]
+		if _, dup := ss.byID[s.ID]; dup {
+			return nil, fmt.Errorf("channel %q appears twice", s.ID)
+		}
+		ss.byID[s.ID] = s
+		if prev != nil && prev.wake[s.ID] != nil {
+			ss.wake[s.ID] = prev.wake[s.ID]
+		} else {
+			ss.wake[s.ID] = make(chan struct{}, 1)
+		}
+		if s.Type == "telegram" || s.Type == "webhook" {
+			ss.paging[s.ID] = true
+		}
+	}
+	return ss, nil
+}
+
+// withPaging returns the set with ids as its paging channels.
+func (ss *specSet) withPaging(ids []string) (*specSet, error) {
+	m := map[string]bool{}
+	for _, id := range ids {
+		s, ok := ss.byID[id]
+		if !ok {
+			return nil, fmt.Errorf("paging_channels: no channel %q", id)
+		}
+		if s.Type != "telegram" && s.Type != "webhook" {
+			return nil, fmt.Errorf("paging_channels: %q is a %s channel; only telegram and webhook channels page", id, s.Type)
+		}
+		m[id] = true
+	}
+	next := *ss
+	next.paging = m
+	return &next, nil
+}
+
+// Reload replaces the channels and the paging channels (empty: every
+// Telegram and webhook channel). Nothing changes when it fails. The deliveries
+// already waiting in the database go to the channel of the same id, as
+// configured now; the workers follow the new set within a moment.
+func (o *Outbox) Reload(specs []Spec, paging []string) error {
+	ss, err := newSpecSet(specs, o.cur.Load())
+	if err != nil {
+		return err
+	}
+	if len(paging) > 0 {
+		if ss, err = ss.withPaging(paging); err != nil {
+			return err
+		}
+	}
+	o.cur.Store(ss)
+	select {
+	case o.reload <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func New(store Store, specs []Spec, publicURL string, b Backoff, now func() time.Time, log *slog.Logger) (*Outbox, error) {
@@ -202,20 +274,12 @@ func New(store Store, specs []Spec, publicURL string, b Backoff, now func() time
 	if b.Base <= 0 || b.Max <= 0 || b.MaxAttempts <= 0 {
 		return nil, fmt.Errorf("outbox: backoff base, max and max attempts must be positive")
 	}
-	o := &Outbox{store: store, now: now, log: log, publicURL: publicURL, backoff: b,
-		byID: map[string]*Spec{}, wake: map[string]chan struct{}{}, paging: map[string]bool{}, zone: time.UTC}
-	o.specs = append(o.specs, specs...)
-	for i := range o.specs {
-		s := &o.specs[i]
-		if _, dup := o.byID[s.ID]; dup {
-			return nil, fmt.Errorf("channel %q appears twice", s.ID)
-		}
-		o.byID[s.ID] = s
-		o.wake[s.ID] = make(chan struct{}, 1)
-		if s.Type == "telegram" || s.Type == "webhook" {
-			o.paging[s.ID] = true
-		}
+	o := &Outbox{store: store, now: now, log: log, publicURL: publicURL, backoff: b, reload: make(chan struct{}, 1), zone: time.UTC}
+	ss, err := newSpecSet(specs, nil)
+	if err != nil {
+		return nil, err
 	}
+	o.cur.Store(ss)
 	// Fix the cursor now: events from before the outbox existed are not
 	// sent, events from now on are.
 	if _, err := store.OutboxCursor(); err != nil {
@@ -229,7 +293,7 @@ func (o *Outbox) Known(id string) bool {
 	if o == nil {
 		return false
 	}
-	_, ok := o.byID[id]
+	_, ok := o.cur.Load().byID[id]
 	return ok
 }
 
@@ -249,7 +313,7 @@ func (o *Outbox) Channels() []Info {
 	if o == nil {
 		return out
 	}
-	for _, s := range o.specs {
+	for _, s := range o.cur.Load().specs {
 		in := Info{ID: s.ID, Type: s.Type, Enabled: s.Enabled, Events: s.Events, TrackedOnly: s.trackedOnly(), Settings: s.Settings}
 		if in.Settings == nil {
 			in.Settings = map[string]any{}
@@ -270,7 +334,7 @@ var ErrUnknownChannel = errors.New("no such channel")
 
 // Test sends a test message through a channel at once, enabled or not.
 func (o *Outbox) Test(ctx context.Context, id string) error {
-	s, ok := o.byID[id]
+	s, ok := o.cur.Load().byID[id]
 	if !ok {
 		return ErrUnknownChannel
 	}
@@ -285,7 +349,7 @@ func (o *Outbox) Deliveries(issueID int64) ([]Record, error) { return o.store.De
 // ChannelOutbox is a configured channel's outbox state and its newest limit
 // messages, newest first.
 func (o *Outbox) ChannelOutbox(id string, limit int) (ChannelOutbox, error) {
-	if _, ok := o.byID[id]; !ok {
+	if _, ok := o.cur.Load().byID[id]; !ok {
 		return ChannelOutbox{}, ErrUnknownChannel
 	}
 	return o.store.ChannelOutbox(id, limit)
@@ -320,9 +384,10 @@ func (o *Outbox) RouteSummary(r engine.Rule) map[string][]string {
 	if o == nil {
 		return out
 	}
+	ss := o.cur.Load()
 	for _, k := range RouteSummaryKinds {
-		for i := range o.specs {
-			s := &o.specs[i]
+		for i := range ss.specs {
+			s := &ss.specs[i]
 			if s.Enabled && o.routes(r, true, s, k) {
 				out[k] = append(out[k], s.ID)
 			}
@@ -435,6 +500,7 @@ func (o *Outbox) Dispatch() error {
 	}
 	evs, upTo, ruleList, rules, facts, tracked := p.evs, p.upTo, p.ruleList, p.rules, p.facts, p.tracked
 
+	ss := o.cur.Load()
 	var ds []NewDelivery
 	var dg []DigestEvent
 	for _, ev := range evs {
@@ -444,8 +510,8 @@ func (o *Outbox) Dispatch() error {
 		if known {
 			rule, hasRule = rules[f.RuleID]
 		}
-		for i := range o.specs {
-			s := &o.specs[i]
+		for i := range ss.specs {
+			s := &ss.specs[i]
 			if !s.Enabled {
 				continue
 			}
@@ -458,7 +524,7 @@ func (o *Outbox) Dispatch() error {
 			if !o.routes(rule, hasRule, s, ev.Kind) {
 				continue
 			}
-			if o.paging[s.ID] {
+			if ss.paging[s.ID] {
 				// A hold's own thread events never page (the end notice tells), and
 				// the vault's number announcement and a change of limits are not alerts.
 				if ev.Kind == engine.EvHold || ev.Kind == engine.EvNoted || ev.Kind == engine.EvRuleChanged {
@@ -491,8 +557,8 @@ func (o *Outbox) Dispatch() error {
 
 	ts := p.ts
 	for _, t := range ts {
-		for i := range o.specs {
-			s := &o.specs[i]
+		for i := range ss.specs {
+			s := &ss.specs[i]
 			if s.Enabled && s.trackedOnly() {
 				ds = append(ds, NewDelivery{IssueID: t.IssueID, EventID: facts[t.IssueID].LastEvent, Channel: s.ID, Kind: KindTracked})
 			}
@@ -572,7 +638,7 @@ func (o *Outbox) decideTrack(f Facts, rule engine.Rule, hasRule bool, now time.T
 }
 
 func (o *Outbox) wakeAll() {
-	for _, ch := range o.wake {
+	for _, ch := range o.cur.Load().wake {
 		select {
 		case ch <- struct{}{}:
 		default:
@@ -583,7 +649,7 @@ func (o *Outbox) wakeAll() {
 // DeliverDue sends the due deliveries and notices of one channel and
 // reports how many were sent.
 func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
-	s, ok := o.byID[channel]
+	s, ok := o.cur.Load().byID[channel]
 	if !ok {
 		return 0, ErrUnknownChannel
 	}
@@ -691,32 +757,54 @@ func (o *Outbox) reopenOf(issueID int64) (int64, bool) {
 
 // Run dispatches on every engine change and every 5 s, and runs one worker
 // per enabled channel, until ctx ends. A slow or failing channel holds up
-// only its own worker; the engine never waits for any of it.
+// only its own worker; the engine never waits for any of it. After Reload the
+// workers follow the new set: one starts for a channel that is new or
+// enabled, one stops for a channel that is gone or disabled, and a channel
+// that stays keeps its worker, which sends through the channel as configured
+// now.
 func (o *Outbox) Run(ctx context.Context, changed <-chan struct{}) {
 	var wg sync.WaitGroup
-	for i := range o.specs {
-		s := &o.specs[i]
-		if !s.Enabled {
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			t := time.NewTicker(deliverEvery)
-			defer t.Stop()
-			for {
-				if _, err := o.DeliverDue(ctx, s.ID); err != nil && ctx.Err() == nil {
-					o.log.Error("deliver", "channel", s.ID, "err", err)
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-				case <-o.wake[s.ID]:
-				}
+	stops := map[string]chan struct{}{}
+	reconcile := func() {
+		ss := o.cur.Load()
+		for id, stop := range stops {
+			if s := ss.byID[id]; s == nil || !s.Enabled {
+				close(stop)
+				delete(stops, id)
 			}
-		}()
+		}
+		for i := range ss.specs {
+			s := &ss.specs[i]
+			if !s.Enabled || stops[s.ID] != nil {
+				continue
+			}
+			stop := make(chan struct{})
+			stops[s.ID] = stop
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				t := time.NewTicker(deliverEvery)
+				defer t.Stop()
+				for {
+					if _, err := o.DeliverDue(ctx, s.ID); err != nil && ctx.Err() == nil && !errors.Is(err, ErrUnknownChannel) {
+						o.log.Error("deliver", "channel", s.ID, "err", err)
+					}
+					// The wake channel is read from the current set, so a
+					// channel kept across a reload keeps being woken.
+					wake := o.cur.Load().wake[s.ID]
+					select {
+					case <-ctx.Done():
+						return
+					case <-stop:
+						return
+					case <-t.C:
+					case <-wake:
+					}
+				}
+			}()
+		}
 	}
+	reconcile()
 	t := time.NewTicker(dispatchEvery)
 	defer t.Stop()
 	for {
@@ -729,6 +817,8 @@ func (o *Outbox) Run(ctx context.Context, changed <-chan struct{}) {
 			return
 		case <-t.C:
 		case <-changed:
+		case <-o.reload:
+			reconcile()
 		}
 	}
 }

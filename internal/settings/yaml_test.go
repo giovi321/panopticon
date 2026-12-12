@@ -25,14 +25,13 @@ func TestExportOnlyDB(t *testing.T) {
 			row("storage.snapshot.at", `"05:00"`),
 			row("stale_after", `"10m"`),
 			row("network.allow", `["api.example.net","hooks.example.net"]`),
-			row("channels[tg1]", `{"kind":"telegram","name":"ops"}`),
 		}, nil)
 	out, err := Export(e, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := string(out)
-	for _, want := range []string{"resolved_days: 100", "stale_after: 10m", "api.example.net", "hooks.example.net", "- id: tg1", "kind: telegram"} {
+	for _, want := range []string{"resolved_days: 100", "stale_after: 10m", "api.example.net", "hooks.example.net"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("export lacks %q:\n%s", want, got)
 		}
@@ -52,10 +51,9 @@ func TestExportOnlyDB(t *testing.T) {
 	if _, err := Export(e, "nosuch"); err == nil {
 		t.Error("unknown section accepted")
 	}
-	// The export reads back as an import with nothing to change. Lists are
-	// refused until they can be imported, so the round trip leaves them out.
-	if _, err := PlanImport(e, out); err == nil {
-		t.Error("an export with list rows imported")
+	// The export reads back as an import with nothing to change.
+	if plan, err := PlanImport(e, out); err != nil || len(plan.Rows) != 0 {
+		t.Errorf("round trip: %v %+v", err, plan)
 	}
 	plain := resolved(t, "", nil, []store.StoredSetting{row(retentionKey, "100"), row("stale_after", `"10m"`)}, nil)
 	back, err := Export(plain, "")

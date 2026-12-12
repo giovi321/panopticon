@@ -44,6 +44,13 @@ type cfgRig struct {
 
 func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 	t.Helper()
+	return newCfgRigWithDB(t, yaml, env, nil)
+}
+
+// newCfgRigWithDB is newCfgRig on an existing database (a restart), or a new
+// one when db is nil.
+func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store.Store) *cfgRig {
+	t.Helper()
 	r := &cfgRig{t: t, env: env, exit: make(chan int, 4), user: "alex"}
 	if r.env == nil {
 		r.env = map[string]string{}
@@ -57,18 +64,25 @@ func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
-	if err != nil {
-		t.Fatal(err)
+	if db == nil {
+		var err error
+		db, err = store.Open(filepath.Join(t.TempDir(), "p.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
 	}
-	t.Cleanup(func() { db.Close() })
 	r.db = db
 	rows, err := db.SettingRows("")
 	if err != nil {
 		t.Fatal(err)
 	}
+	lists, err := settings.StoredLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sealer, _ := sealing.FromEnv(getenv)
-	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, db))
+	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		t.Fatal(err)
 	}

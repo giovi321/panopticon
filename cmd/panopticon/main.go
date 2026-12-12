@@ -194,13 +194,30 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err != nil && !errors.Is(err, sealing.ErrNoKey) {
 		log.Warn("stored secrets cannot be read", "variable", sealing.KeyEnv, "err", err)
 	}
-	eff, err := settings.Resolve(cfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db))
+	lists, err := settings.StoredLists(db)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	eff, err := settings.Resolve(cfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
 	cfg = eff.Config
+	live := settings.NewLive(&eff)
 	if keys := eff.DBKeys(); len(keys) > 0 {
 		log.Info("settings from the database", "keys", keys)
+	}
+	if bad := eff.BadLists(); len(bad) > 0 {
+		msgs := make([]string, 0, len(bad))
+		for _, key := range bad {
+			path, _, _ := strings.Cut(key, "[")
+			for _, it := range eff.Lists[path] {
+				if it.Error != "" && key == path+"["+it.ID+"]" {
+					msgs = append(msgs, it.Error)
+				}
+			}
+		}
+		log.Warn("saved list items not used; the other items and the file's apply", "items", bad, "errors", msgs)
 	}
 	if bad := eff.BadRows(); len(bad) > 0 {
 		msgs := make([]string, 0, len(bad))
@@ -363,8 +380,22 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		go demo.RunLayouts(ctx, st, dl, now)
 	}
 
-	if cfg.Probes.Enabled() && !demoMode {
-		go probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log}).Run(ctx)
+	if !demoMode {
+		// Always running: checks saved in Settings start and stop without a
+		// restart. Without checks a tick does nothing.
+		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log})
+		go ps.Run(ctx)
+		probeChanged := live.Subscribe("probes")
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-probeChanged:
+					ps.SetConfig(live.Get().Config.Probes)
+				}
+			}
+		}()
 	}
 
 	ver, rev, built := buildInfo()
@@ -441,14 +472,31 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		log.Warn("mqtt off: no broker in the config")
 	}
 
-	if len(cfg.Ingest.Senders) > 0 {
-		tokens := map[string]string{}
-		for _, s := range cfg.Ingest.Senders {
-			tokens[s.Token] = s.Name
+	{
+		// Always set up: senders saved in Settings take effect without a
+		// restart, and the endpoint answers 404 while there are none.
+		senderTokens := func(c config.Config) map[string]string {
+			tokens := map[string]string{}
+			for _, s := range c.Ingest.Senders {
+				tokens[s.Token] = s.Name
+			}
+			return tokens
 		}
-		wh := &ingest.Webhook{Tokens: tokens, State: st, Now: now}
+		wh := &ingest.Webhook{State: st, Now: now}
+		wh.SetTokens(senderTokens(cfg))
 		srv.Ingest = wh
 		srv.SwitchSender = wh.Sender
+		sendersChanged := live.Subscribe("general")
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-sendersChanged:
+					wh.SetTokens(senderTokens(live.Get().Config))
+				}
+			}
+		}()
 	}
 
 	zone, err := time.LoadLocation(cfg.Digest.Timezone)
@@ -465,7 +513,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("maintenance: %w", err)
 	}
 	srv.Maint = mm
-	if err := startChannels(ctx, cfg, db, eng, mq, mm, now, log, srv); err != nil {
+	if err := startChannels(ctx, cfg, live, db, eng, mq, mm, now, log, srv); err != nil {
 		return err
 	}
 	// Started only now, so the first evaluation already has the hold notifier.

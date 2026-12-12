@@ -23,6 +23,9 @@ import (
 type ImportPlan struct {
 	Added, Changed, Unchanged, Skipped []string
 	Rows                               []store.SettingRow
+	// Lists are the list items to save: each entry is the whole saved set of
+	// one list after the import.
+	Lists []store.ListPut
 
 	next *Effective // the settings after saving Rows; nil with no rows
 }
@@ -37,7 +40,11 @@ func (p ImportPlan) After(actor string) (Effective, bool) {
 	for _, r := range p.Rows {
 		keys = append(keys, r.Key)
 	}
-	return p.next.WithActor(actor, keys...), true
+	next := p.next.WithActor(actor, keys...)
+	for _, l := range p.Lists {
+		next = next.WithListActor(l.List, actor)
+	}
+	return next, true
 }
 
 // secretLike matches the name of a field that holds a secret itself. A name
@@ -50,10 +57,6 @@ func looksSecret(name string) bool {
 
 // envName is a valid environment variable name.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// listRow splits a stored list item key, channels[tg1], into the list path
-// and the item id.
-var listRow = regexp.MustCompile(`^(.+)\[([^\[\]]+)\]$`)
 
 // Export writes the values stored in the database as YAML in the shape of
 // panopticon.yaml, for one section or, with an empty section, for all of
@@ -87,12 +90,15 @@ func Export(e Effective, section string) ([]byte, error) {
 				comments = append(comments, fmt.Sprintf("# %s: set %s", k.Path, EnvName(k)))
 			}
 		case k.Type == "list":
-			if v.Source == "file" || v.Source == "env" {
+			lk, ok := listKindOf(k.Path)
+			if !ok {
 				continue
 			}
-			if seq := listNode(e.rows, k.Path); seq != nil {
+			seq, notes := exportList(e, lk)
+			if seq != nil {
 				setNode(root, k.Path, seq)
 			}
+			comments = append(comments, notes...)
 		case k.Type == "map":
 		case v.Source == "db" && v.Error == "":
 			row, ok := rows[k.Path]
@@ -155,50 +161,6 @@ func setNode(root *yaml.Node, path string, n *yaml.Node) {
 	}
 }
 
-// listNode builds the sequence of the stored items of the list at path, each
-// with its id first. It returns nil when none is stored. A field that holds a
-// secret itself is left out.
-func listNode(rows []store.StoredSetting, path string) *yaml.Node {
-	var seq *yaml.Node
-	for _, r := range rows {
-		m := listRow.FindStringSubmatch(r.Key)
-		if m == nil || m[1] != path {
-			continue
-		}
-		var fields map[string]any
-		dec := json.NewDecoder(bytes.NewReader(r.Value))
-		dec.UseNumber()
-		if err := dec.Decode(&fields); err != nil || fields == nil {
-			continue
-		}
-		item := &yaml.Node{Kind: yaml.MappingNode}
-		add := func(name string, v any) {
-			kn := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}
-			vn := &yaml.Node{}
-			if err := vn.Encode(v); err != nil {
-				return
-			}
-			item.Content = append(item.Content, kn, vn)
-		}
-		add("id", m[2])
-		names := make([]string, 0, len(fields))
-		for name := range fields {
-			if name != "id" && !looksSecret(name) {
-				names = append(names, name)
-			}
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			add(name, jsonValue(fields[name]))
-		}
-		if seq == nil {
-			seq = &yaml.Node{Kind: yaml.SequenceNode}
-		}
-		seq.Content = append(seq.Content, item)
-	}
-	return seq
-}
-
 // jsonValue turns the numbers of a decoded JSON value into int64 or float64,
 // so they are written as numbers.
 func jsonValue(v any) any {
@@ -259,7 +221,8 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 		return ImportPlan{}, err
 	}
 	leaves := map[string]json.RawMessage{}
-	if err := collectLeaves(root, "", leaves); err != nil {
+	listNodes := map[string]*yaml.Node{}
+	if err := collectLeaves(root, "", leaves, listNodes); err != nil {
 		return ImportPlan{}, err
 	}
 	paths := make([]string, 0, len(leaves))
@@ -299,9 +262,19 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 		}
 		drafts[k.Section][p] = leaves[p]
 	}
-	// The saved rows go through the same checks as a page save, section by
-	// section, each on top of the one before; a refusal refuses the import.
+	// The list items come first, so a check across keys (a paging channel
+	// the import adds) sees them. Each list goes through the same checks as a
+	// page save; a refusal refuses the import.
 	cur := e
+	for _, p := range ListPaths() {
+		if node := listNodes[p]; node != nil {
+			if err := planList(&plan, &cur, p, node); err != nil {
+				return ImportPlan{}, err
+			}
+		}
+	}
+	// The saved rows go through the same checks as a page save, section by
+	// section, each on top of the one before.
 	for _, section := range Sections {
 		if d := drafts[section]; len(d) > 0 {
 			next, err := Candidate(cur, section, d)
@@ -311,7 +284,7 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 			cur = next
 		}
 	}
-	if len(plan.Rows) > 0 {
+	if len(plan.Rows) > 0 || len(plan.Lists) > 0 {
 		plan.next = &cur
 	}
 	return plan, nil
@@ -332,35 +305,103 @@ func joinPath(prefix, name string) string {
 }
 
 // refuseSecrets walks the whole document for a field that holds a secret
-// itself and has a value.
-func refuseSecrets(n *yaml.Node, path string) error {
+// itself and has a value, whatever the shape of the value (text, list,
+// mapping, alias, explicitly tagged), and for a *_env field that holds
+// something other than the name of a variable. Inside a list item a *_env
+// field may also hold a reference (secret:NAME, env:NAME, file:NAME). The
+// error names the field and never repeats the value.
+func refuseSecrets(n *yaml.Node, path string) error { return refuseWalk(n, path, false, 0) }
+
+const maxYAMLDepth = 64
+
+// resolveAlias follows aliases to the node they stand for.
+func resolveAlias(n *yaml.Node) *yaml.Node {
+	for i := 0; n != nil && n.Kind == yaml.AliasNode && i < maxYAMLDepth; i++ {
+		n = n.Alias
+	}
+	return n
+}
+
+// emptyNode reports whether a field has no value: nothing, null, an empty
+// string, an empty list or mapping. An explicitly tagged value such as
+// "!!null sk-x" has a value.
+func emptyNode(n *yaml.Node) bool {
+	n = resolveAlias(n)
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if n.Value == "" {
+			return true
+		}
+		if n.ShortTag() == "!!null" {
+			switch n.Value {
+			case "~", "null", "Null", "NULL":
+				return true
+			}
+		}
+		return false
+	case yaml.MappingNode, yaml.SequenceNode:
+		return len(n.Content) == 0
+	}
+	return false
+}
+
+func refuseWalk(n *yaml.Node, path string, row bool, depth int) error {
+	n = resolveAlias(n)
+	if depth > maxYAMLDepth {
+		return fmt.Errorf("%s: nested too deeply", path)
+	}
 	switch n.Kind {
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			name, val := n.Content[i].Value, n.Content[i+1]
+			name, val := n.Content[i].Value, resolveAlias(n.Content[i+1])
+			if n.Content[i].ShortTag() == "!!merge" {
+				// A merge key brings fields in from another mapping.
+				if err := refuseWalk(val, path, row, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
 			p := joinPath(path, name)
-			if strings.HasSuffix(name, "_env") && val.Kind == yaml.ScalarNode && val.Value != "" && !envName.MatchString(val.Value) {
-				return fmt.Errorf("%s: must be the name of an environment variable, not a value", p)
-			}
-			if looksSecret(name) && val.Kind == yaml.ScalarNode && val.Tag != "!!null" && val.Value != "" {
-				return fmt.Errorf("%s: a secret value cannot be imported; store it as a secret or set the environment variable that holds it", p)
-			}
-			if err := refuseSecrets(val, p); err != nil {
-				return err
+			switch {
+			case strings.HasSuffix(name, "_env"):
+				if emptyNode(val) {
+					continue
+				}
+				if val.Kind != yaml.ScalarNode || val.ShortTag() != "!!str" {
+					return envValueError(p, row)
+				}
+				if row {
+					if _, _, err := parseRowRef(val.Value); err == nil || envName.MatchString(val.Value) {
+						continue
+					}
+				} else if envName.MatchString(val.Value) {
+					continue
+				}
+				return envValueError(p, row)
+			case looksSecret(name):
+				if !emptyNode(val) {
+					return fmt.Errorf("%s: a secret value cannot be imported; store it as a secret or set the environment variable that holds it", p)
+				}
+			default:
+				_, isList := listKindOf(p)
+				if err := refuseWalk(val, p, row || (isList && val.Kind == yaml.SequenceNode), depth+1); err != nil {
+					return err
+				}
 			}
 		}
 	case yaml.SequenceNode:
 		for i, item := range n.Content {
 			label := fmt.Sprintf("%s[%d]", path, i)
-			if item.Kind == yaml.MappingNode {
-				for j := 0; j+1 < len(item.Content); j += 2 {
-					if f := item.Content[j].Value; (f == "id" || f == "name") && item.Content[j+1].Kind == yaml.ScalarNode {
-						label = fmt.Sprintf("%s[%s]", path, item.Content[j+1].Value)
+			if it := resolveAlias(item); it.Kind == yaml.MappingNode {
+				for j := 0; j+1 < len(it.Content); j += 2 {
+					f, v := it.Content[j].Value, resolveAlias(it.Content[j+1])
+					if (f == "id" || f == "name") && v.Kind == yaml.ScalarNode {
+						label = fmt.Sprintf("%s[%s]", path, v.Value)
 						break
 					}
 				}
 			}
-			if err := refuseSecrets(item, label); err != nil {
+			if err := refuseWalk(item, label, row, depth+1); err != nil {
 				return err
 			}
 		}
@@ -368,8 +409,15 @@ func refuseSecrets(n *yaml.Node, path string) error {
 	return nil
 }
 
+func envValueError(path string, row bool) error {
+	if row {
+		return fmt.Errorf("%s: %w", path, errNotRef)
+	}
+	return fmt.Errorf("%s: must be the name of an environment variable, not a value", path)
+}
+
 // collectLeaves maps each registry key in the document to its value as JSON.
-func collectLeaves(n *yaml.Node, path string, out map[string]json.RawMessage) error {
+func collectLeaves(n *yaml.Node, path string, out map[string]json.RawMessage, lists map[string]*yaml.Node) error {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		name, val := n.Content[i].Value, n.Content[i+1]
 		p := joinPath(path, name)
@@ -385,6 +433,14 @@ func collectLeaves(n *yaml.Node, path string, out map[string]json.RawMessage) er
 				return fmt.Errorf("%s: set twice", p)
 			}
 			out[p] = json.RawMessage(strconv.Quote(val.Value))
+		case known && k.Type == "list" && listPathKnown(p):
+			if val.Kind != yaml.SequenceNode {
+				return fmt.Errorf("%s: must be a list of items", p)
+			}
+			if _, dup := lists[p]; dup {
+				return fmt.Errorf("%s: set twice", p)
+			}
+			lists[p] = val
 		case known && (k.Type == "list" || k.Type == "map"):
 			return fmt.Errorf("%s: a %s setting cannot be imported", p, k.Type)
 		case known:
@@ -397,7 +453,7 @@ func collectLeaves(n *yaml.Node, path string, out map[string]json.RawMessage) er
 			}
 			out[p] = raw
 		case val.Kind == yaml.MappingNode:
-			if err := collectLeaves(val, p, out); err != nil {
+			if err := collectLeaves(val, p, out, lists); err != nil {
 				return err
 			}
 		default:

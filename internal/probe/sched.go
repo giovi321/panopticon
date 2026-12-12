@@ -52,9 +52,13 @@ type probeState struct {
 // Scheduler runs the probes. Tick is not safe for concurrent use; Run calls
 // it from one goroutine.
 type Scheduler struct {
-	cfg config.Probes
-	d   Deps
-	run *runner
+	// cfg is read by the goroutine that ticks only; SetConfig hands a new
+	// one over through pending.
+	cfg     config.Probes
+	mu      sync.Mutex
+	pending *config.Probes
+	d       Deps
+	run     *runner
 
 	probes map[string]*probeState // key node + "\x00" + id
 	owned  map[string]bool        // nodes this scheduler set offline
@@ -85,6 +89,28 @@ func New(cfg config.Probes, d Deps) *Scheduler {
 		run:    &runner{dialer: d.Dialer, tls: d.TLSConfig, now: d.Now},
 		probes: map[string]*probeState{},
 		owned:  map[string]bool{},
+	}
+}
+
+// SetConfig makes cfg the config from the next tick on: new checks start, gone
+// ones stop, a check that stays keeps its state. The concurrency is read once,
+// at the start. Safe to call while Run is running.
+func (s *Scheduler) SetConfig(cfg config.Probes) {
+	s.mu.Lock()
+	s.pending = &cfg
+	s.mu.Unlock()
+}
+
+// adopt takes the config handed over by SetConfig.
+func (s *Scheduler) adopt() {
+	s.mu.Lock()
+	p := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	if p != nil {
+		conc := s.cfg.Concurrency
+		s.cfg = *p
+		s.cfg.Concurrency = conc
 	}
 }
 
@@ -187,6 +213,7 @@ func (s *Scheduler) seed() {
 // Tick runs every probe that is due, with at most Concurrency at a time,
 // applies the results and updates node availability.
 func (s *Scheduler) Tick(ctx context.Context) {
+	s.adopt()
 	now := s.d.Now()
 	if !s.seeded {
 		s.seed()
@@ -415,6 +442,7 @@ func (s *Scheduler) updateNodes(at time.Time) {
 // Run ticks until ctx ends, sleeping until the next probe is due (at most 5 s,
 // so map and config changes are picked up).
 func (s *Scheduler) Run(ctx context.Context) {
+	s.adopt()
 	s.d.Log.Info("probes started", "from_map", s.cfg.FromMap, "checks", len(s.cfg.Checks), "groups", len(s.cfg.Groups))
 	for {
 		s.Tick(ctx)

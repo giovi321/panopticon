@@ -87,9 +87,11 @@ func (s *Store) SettingRows(prefix string) ([]StoredSetting, error) {
 // nothing. A row that changes nothing (same JSON as stored, or a delete of a
 // missing key) is skipped and writes no audit row.
 func (s *Store) PutSettings(rows []SettingRow, actor, via string) error {
-	if err := checkVia(via); err != nil {
-		return err
-	}
+	return s.PutConfig(rows, nil, actor, via)
+}
+
+// checkSettingRows refuses rows that cannot be stored.
+func checkSettingRows(rows []SettingRow) error {
 	for _, r := range rows {
 		if r.Key == "" {
 			return fmt.Errorf("setting key is empty")
@@ -98,12 +100,11 @@ func (s *Store) PutSettings(rows []SettingRow, actor, via string) error {
 			return fmt.Errorf("setting %s: value is not valid JSON", r.Key)
 		}
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := time.Now().UTC()
+	return nil
+}
+
+// putSettingsTx writes rows inside tx.
+func putSettingsTx(tx *sql.Tx, rows []SettingRow, now time.Time, actor, via string) error {
 	for _, r := range rows {
 		var old *string
 		var o string
@@ -134,5 +135,5 @@ func (s *Store) PutSettings(rows []SettingRow, actor, via string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }

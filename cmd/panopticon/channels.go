@@ -12,39 +12,63 @@ import (
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/maint"
+	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/tracker"
 )
 
 // startChannels builds the configured channels, the vault issue notes and
 // the outbox, and runs them until ctx ends. Without channels nothing runs.
-func startChannels(ctx context.Context, cfg config.Config, db *store.Store, eng *engine.Engine, mq *ingest.MQTT,
+func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mq *ingest.MQTT,
 	mm *maint.Manager, now func() time.Time, log *slog.Logger, srv *api.Server) error {
 	var pub channels.Publisher
 	if mq != nil {
 		pub = mq
 	}
 	var vault *tracker.Vault
-	var specs []channels.Spec
-	for _, c := range cfg.Channels {
-		var vc channels.Channel
-		if c.Type == "vault" {
-			loc, err := time.LoadLocation(cfg.Vault.Timezone)
-			if err != nil {
-				return fmt.Errorf("vault.timezone: %w", err)
+	// build makes the specs of a config. At the start a channel that cannot
+	// be built stops the start; later, in a reload, it is left out and
+	// logged, and the vault channel only works if the vault was set up at the
+	// start (its folder is a restart-class setting).
+	build := func(cfg config.Config, start bool) ([]channels.Spec, error) {
+		var specs []channels.Spec
+		for _, c := range cfg.Channels {
+			var vc channels.Channel
+			if c.Type == "vault" {
+				if start {
+					loc, err := time.LoadLocation(cfg.Vault.Timezone)
+					if err != nil {
+						return nil, fmt.Errorf("vault.timezone: %w", err)
+					}
+					vault = tracker.New(cfg.Vault.IssuesDir, loc, db, eng, now, log)
+					vault.Nodes = srv.State.Nodes
+					vault.PollEvery = cfg.Vault.PollEvery.Duration
+					vault.PublicURL = cfg.PublicURL
+				}
+				if vault == nil {
+					log.Warn("vault channel not applied: it needs a restart", "id", c.ID)
+					continue
+				}
+				vc = vault
 			}
-			vault = tracker.New(cfg.Vault.IssuesDir, loc, db, eng, now, log)
-			vault.Nodes = srv.State.Nodes
-			vault.PollEvery = cfg.Vault.PollEvery.Duration
-			vault.PublicURL = cfg.PublicURL
-			vc = vault
+			s, err := channels.Build(c, pub, vc)
+			if err != nil {
+				if start {
+					return nil, err
+				}
+				log.Warn("channel not applied", "id", c.ID, "err", err)
+				continue
+			}
+			specs = append(specs, s)
+			if start {
+				log.Info("channel", "id", s.ID, "type", s.Type, "enabled", s.Enabled, "events", s.Events)
+			}
 		}
-		s, err := channels.Build(c, pub, vc)
-		if err != nil {
-			return err
-		}
-		specs = append(specs, s)
-		log.Info("channel", "id", s.ID, "type", s.Type, "enabled", s.Enabled, "events", s.Events)
+		return specs, nil
+	}
+	specs, err := build(cfg, true)
+	if err != nil {
+		return err
 	}
 	b := channels.Backoff{Base: cfg.Outbox.BackoffBase.Duration, Max: cfg.Outbox.BackoffMax.Duration, MaxAttempts: cfg.Outbox.MaxAttempts}
 	ob, err := channels.New(db, specs, cfg.PublicURL, b, now, log)
@@ -72,8 +96,8 @@ func startChannels(ctx context.Context, cfg config.Config, db *store.Store, eng 
 	mm.SetNotifier(ob)
 	log.Info("paging channels", "ids", ob.Paging())
 	if len(specs) == 0 {
-		log.Warn("no channels configured: issues stay in Panopticon")
-		return nil
+		// The outbox still runs: channels saved in Settings join it.
+		log.Warn("no channels configured: issues stay in Panopticon until one is added")
 	}
 	changed, _ := eng.Subscribe()
 	if mq != nil {
@@ -100,6 +124,13 @@ func startChannels(ctx context.Context, cfg config.Config, db *store.Store, eng 
 			}
 		}
 	}
+	// Channels saved in Settings join the running outbox: the connections
+	// and the waiting deliveries stay.
+	channels.Follow(ctx, live.Subscribe("channels"), ob, func() ([]channels.Spec, []string) {
+		c := live.Get().Config
+		specs, _ := build(c, false)
+		return specs, c.Maintenance.PagingChannels
+	}, log)
 	startVaultThenOutbox(ctx, run, func() { go ob.Run(ctx, changed) }, log)
 	return nil
 }

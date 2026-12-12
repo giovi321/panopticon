@@ -408,3 +408,41 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Errorf("probes = %+v", c.Probes)
 	}
 }
+
+func TestSetConfigChangesTheChecksOfTheNextTick(t *testing.T) {
+	f := newFx(t, "  concurrency: 4\n")
+	f.host("alpha", "10.0.0.1")
+	f.s.Tick(context.Background())
+	if f.s.String() != "" {
+		t.Fatalf("probes = %q, want none", f.s.String())
+	}
+	next := loadCfg(t, "  concurrency: 4\n  checks:\n    - {id: web, node: alpha, type: tcp, target: '10.0.0.1:80', interval: 30s}\n")
+	f.s.SetConfig(next)
+	f.s.Tick(context.Background())
+	if f.s.String() != "alpha/web" {
+		t.Fatalf("probes after SetConfig = %q", f.s.String())
+	}
+	if f.item("alpha", "probe/web/up") != "true" {
+		t.Errorf("the new check did not run: %s", f.item("alpha", "probe/web/up"))
+	}
+	// Removing the check stops it; the concurrency of the first config stays.
+	f.s.SetConfig(loadCfg(t, "  concurrency: 9\n"))
+	f.s.Tick(context.Background())
+	if f.s.String() != "" {
+		t.Errorf("probes after removal = %q", f.s.String())
+	}
+}
+
+func TestSetConfigIsSafeWhileRunning(t *testing.T) {
+	f := newFx(t, "")
+	f.host("alpha", "10.0.0.1")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.s.Run(ctx); close(done) }()
+	for i := 0; i < 50; i++ {
+		f.s.SetConfig(loadCfg(t, "  checks:\n    - {id: web, node: alpha, type: tcp, target: '10.0.0.1:80', interval: 30s}\n"))
+		f.s.SetConfig(loadCfg(t, ""))
+	}
+	cancel()
+	<-done
+}

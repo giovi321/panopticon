@@ -28,6 +28,9 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// MarshalYAML writes the duration as text, the form the file reads.
+func (d Duration) MarshalYAML() (any, error) { return d.Duration.String(), nil }
+
 type Config struct {
 	Listen     string   `yaml:"listen"`
 	Database   string   `yaml:"database"`

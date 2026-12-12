@@ -120,25 +120,18 @@ type NoticeStore interface {
 // and digests collect for. By default every Telegram and webhook channel.
 // Only those two types can page; others are refused.
 func (o *Outbox) SetPaging(ids []string) error {
-	m := map[string]bool{}
-	for _, id := range ids {
-		s, ok := o.byID[id]
-		if !ok {
-			return fmt.Errorf("paging_channels: no channel %q", id)
-		}
-		if s.Type != "telegram" && s.Type != "webhook" {
-			return fmt.Errorf("paging_channels: %q is a %s channel; only telegram and webhook channels page", id, s.Type)
-		}
-		m[id] = true
+	ss, err := o.cur.Load().withPaging(ids)
+	if err != nil {
+		return err
 	}
-	o.paging = m
+	o.cur.Store(ss)
 	return nil
 }
 
 // Paging lists the paging channels.
 func (o *Outbox) Paging() []string {
 	var out []string
-	for id := range o.paging {
+	for id := range o.cur.Load().paging {
 		out = append(out, id)
 	}
 	sort.Strings(out)
@@ -173,7 +166,7 @@ func (o *Outbox) Notice(kind, title, body, ref string) error {
 func (o *Outbox) noticeFor(kind, title, body, ref string, issueID int64) error {
 	var ns []NewNotice
 	for _, id := range o.Paging() {
-		if s := o.byID[id]; s != nil && s.Enabled {
+		if s := o.cur.Load().byID[id]; s != nil && s.Enabled {
 			ns = append(ns, NewNotice{Channel: id, Kind: kind, Title: title, Body: body, Ref: ref, IssueID: issueID})
 		}
 	}
