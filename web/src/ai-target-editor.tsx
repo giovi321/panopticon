@@ -45,7 +45,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <fieldset className="min-w-0 border-t border-rule pt-3">
       <legend className="pr-2 text-[0.8125rem] font-bold text-ink">{title}</legend>
-      <div className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2">{children}</div>
+      <div className="mt-2 grid items-start gap-x-6 gap-y-3 sm:grid-cols-2">{children}</div>
     </fieldset>
   )
 }
@@ -67,7 +67,7 @@ export function ToolsConfirm({ open, onCancel, onConfirm }: { open: boolean; onC
       title="Allow this target to write?"
       footer={
         <div className="ml-auto flex gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onCancel} autoFocus>
+          <Button type="button" variant="outline" size="sm" onClick={onCancel} data-autofocus>
             Cancel
           </Button>
           <Button type="button" size="sm" className="bg-blaze text-surface hover:bg-blaze/88" onClick={onConfirm}>
@@ -179,7 +179,7 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
         title="Replace the key?"
         footer={
           <div className="ml-auto flex gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setDialog("")} autoFocus>
+            <Button type="button" variant="outline" size="sm" onClick={() => setDialog("")} data-autofocus>
               Cancel
             </Button>
             <Button type="button" size="sm" onClick={generate}>
@@ -196,7 +196,7 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
         title={pinned ? "Pin a different host key?" : "Pin this host key?"}
         footer={
           <div className="ml-auto flex gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setDialog("")} autoFocus>
+            <Button type="button" variant="outline" size="sm" onClick={() => setDialog("")} data-autofocus>
               Cancel
             </Button>
             <Button type="button" size="sm" onClick={pin}>
@@ -218,7 +218,7 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
         footer={
           <div className="ml-auto flex gap-2">
             {gen && <CopyButton text={gen.line} label="Copy line" />}
-            <Button type="button" size="sm" onClick={() => setDialog("")} autoFocus>
+            <Button type="button" size="sm" onClick={() => setDialog("")} data-autofocus>
               Done
             </Button>
           </div>
@@ -294,14 +294,14 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
   const keyHint = view?.apiKeySet ? "A key is stored. Leave empty to keep it; a new value replaces it" : undefined
   return (
     <div className="mt-2 min-w-0 space-y-4 border-t border-rule pt-3">
-      <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+      <div className="grid items-start gap-x-6 gap-y-3 sm:grid-cols-2">
         <Field id={fid("id")} label="Id" hint={view ? "Fixed once the target exists" : "Names the target in task lists and in spend"} error={idProblem}>
           {(a) => <Input {...a} value={id} disabled={!!view} autoComplete="off" spellCheck={false} onChange={(e) => setId(e.target.value.trim())} className="max-w-[20rem]" />}
         </Field>
         <Field id={fid("name")} label="Name">
           {(a) => <Input {...a} mono={false} value={String(form.name)} autoComplete="off" onChange={(e) => set("name", e.target.value)} className="max-w-[26rem]" />}
         </Field>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 sm:col-span-2">
           <Switch id={fid("enabled")} checked={form.enabled === true} onCheckedChange={(v) => set("enabled", v)} aria-label="Enabled" />
           <label htmlFor={fid("enabled")} className="text-[0.8125rem] font-semibold">
             Enabled
@@ -310,16 +310,14 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
         <Field id={fid("timeout")} label="Timeout" hint="A duration such as 90s or 5m. Empty is the type's default" error={err("timeout")}>
           {(a) => <Input {...a} value={String(form.timeout)} autoComplete="off" spellCheck={false} onChange={(e) => set("timeout", e.target.value)} className="max-w-[10rem]" />}
         </Field>
-        <div className="min-w-0 sm:col-span-2">
-          <Field id={fid("cap")} label="Daily cap (USD)" hint={paid ? "Summed over the tasks that use this target, per UTC day" : undefined} error={err("daily_cap_usd")}>
-            {(a) => <Input {...a} inputMode="decimal" value={String(form.daily_cap_usd)} autoComplete="off" onChange={(e) => set("daily_cap_usd", e.target.value)} className="max-w-[10rem]" />}
-          </Field>
-          {note && (
-            <p className="mt-1 text-[0.8125rem] text-ochre" data-cap-note>
-              {note}
-            </p>
-          )}
-        </div>
+        <Field id={fid("cap")} label="Daily cap (USD)" hint={paid ? "Summed over the tasks that use this target, per UTC day" : undefined} error={err("daily_cap_usd")}>
+          {(a) => <Input {...a} inputMode="decimal" value={String(form.daily_cap_usd)} autoComplete="off" onChange={(e) => set("daily_cap_usd", e.target.value)} className="max-w-[10rem]" />}
+        </Field>
+        {note && (
+          <p className="text-[0.8125rem] text-ink-2 sm:col-span-2" data-cap-note>
+            {note}
+          </p>
+        )}
       </div>
 
       {type === "ssh-agent" && (

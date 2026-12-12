@@ -18,14 +18,12 @@ const str = (v: unknown): string => (v === undefined || v === null ? "" : String
 
 export function capLine(v: TargetView): string {
   const cfg = v.config
-  const f = formOf(cfg)
   const cap = Number(cfg.daily_cap_usd)
   const type = str(cfg.type)
   const parts: string[] = []
   if (cap > 0) parts.push(`cap USD ${cap.toFixed(2)} per day`)
   else parts.push("no cap")
   if (typeof v.spendTodayUsd === "number") parts.push(`USD ${v.spendTodayUsd.toFixed(2)} today`)
-  if (capNote(type, f)) parts.push("cannot be enforced")
   return parts.join(", ")
 }
 
@@ -39,7 +37,7 @@ export function whatLine(cfg: Record<string, unknown>): string {
   if (type === "webhook") return targetHost(cfg) || str(obj(cfg.webhook).url)
   if (type === "mqtt") return str(obj(cfg.mqtt).prefix)
   const a = obj(cfg.api)
-  return [str(a.model), targetHost(cfg)].filter(Boolean).join(" at ")
+  return [str(a.model), targetHost(cfg) && `at ${targetHost(cfg)}`, str(a.tools) === "read-write" ? "tools read-write" : str(a.tools) === "off" ? "tools off" : ""].filter(Boolean).join("  ")
 }
 
 function Stamp({ children }: { children: ReactNode }) {
@@ -81,7 +79,7 @@ export function TargetRow({ v, shadowed, open, allowMissing, secretsAvailable, o
           {str(cfg.name) && <p className="text-[0.875rem] font-semibold">{str(cfg.name)}</p>}
           <p className="break-words font-mono text-[0.75rem] text-ink-2">{whatLine(cfg)}</p>
           <p className="mt-0.5 font-mono text-[0.75rem] text-ink-2 tabular">{capLine(v)}</p>
-          {isType(type) && capNote(type, formOf(cfg)) && <p className="mt-0.5 text-[0.8125rem] text-ochre">{capNote(type, formOf(cfg))}</p>}
+          {isType(type) && capNote(type, formOf(cfg)) && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{capNote(type, formOf(cfg))}</p>}
           {type === "ssh-agent" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.pinnedFingerprint ? `host key pinned ${v.pinnedFingerprint}` : "host key not pinned"}</p>}
           {isType(type) && type !== "ssh-agent" && type !== "mqtt" && type !== "webhook" && type !== "ollama" && type !== "openai-compatible" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.apiKeySet ? "key stored" : "no stored key"}</p>}
           {file && <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the config file (ai.targets). Change it there</p>}
@@ -146,7 +144,7 @@ export function AllowDialog({ host, allow, onClose, onAdded }: { host: string | 
       title={host ? allowQuestion(host) : ""}
       footer={
         <div className="ml-auto flex gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} autoFocus>
+          <Button type="button" variant="outline" size="sm" onClick={onClose} data-autofocus>
             {allow.editable ? "Cancel" : "Close"}
           </Button>
           {allow.editable && (
@@ -200,7 +198,7 @@ function MoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: () 
       footer={
         lines === null ? (
           <div className="ml-auto flex gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={close} autoFocus>
+            <Button type="button" variant="outline" size="sm" onClick={close} data-autofocus>
               Cancel
             </Button>
             <Button type="button" size="sm" disabled={busy} onClick={go}>
@@ -210,7 +208,7 @@ function MoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: () 
         ) : (
           <div className="ml-auto flex gap-2">
             <CopyButton text={lines} label="Copy" />
-            <Button type="button" size="sm" onClick={close} autoFocus>
+            <Button type="button" size="sm" onClick={close} data-autofocus>
               Done
             </Button>
           </div>
@@ -261,7 +259,7 @@ function RemoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: (
       title={`Remove ${v?.id ?? "target"}?`}
       footer={
         <div className="ml-auto flex gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} autoFocus>
+          <Button type="button" variant="outline" size="sm" onClick={onClose} data-autofocus>
             Cancel
           </Button>
           <Button type="button" size="sm" className="bg-blaze text-surface hover:bg-blaze/88" disabled={busy} onClick={go}>

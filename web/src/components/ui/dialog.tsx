@@ -39,7 +39,12 @@ export function Dialog({
     // Remember what had focus before the dialog took it, and give it back
     // when the dialog closes (Cancel, the action, Escape, or unmount).
     const opener = document.activeElement
-    if (!d.open) d.showModal()
+    if (!d.open) {
+      d.showModal()
+      // showModal focuses the first control, the close button. A control marked
+      // data-autofocus takes the focus instead (the safe button of a confirmation).
+      d.querySelector<HTMLElement>("[data-autofocus]")?.focus()
+    }
     return () => {
       if (d.open) d.close()
       focusBack(opener)

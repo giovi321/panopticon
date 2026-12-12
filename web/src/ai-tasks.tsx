@@ -138,7 +138,7 @@ export function AliasNotes({ tick }: { tick: number }) {
   const keys = Object.keys(notes)
   if (keys.length === 0) return null
   return (
-    <ul className="mb-3 space-y-1 text-[0.8125rem] text-ink-2">
+    <ul className="mt-3 space-y-1 text-[0.8125rem] text-ink-2">
       {LIMIT_ALIASES.filter((a) => notes[a.now]).map((a) => (
         <li key={a.now}>
           <span className="font-mono text-[0.75rem]">{a.now}</span>: {notes[a.now]}
@@ -164,9 +164,9 @@ export function TasksPage({ targets, tasks, tick, onSaved }: { targets: TargetVi
           <div key={t.id} className="space-y-4">
             <TaskPanel task={t} view={v} targets={targets} onSaved={onSaved} />
             {t.id === "triage" && (
-              <div>
-                <AliasNotes tick={tick} />
+              <div className="pt-4">
                 <ConfigSection section="ai-tasks" title="Triage limits" intro="How often a run may start for one issue, and how much context it gets." tick={tick} embedded hide={LIMIT_ALIASES.map((a) => a.old)} />
+                <AliasNotes tick={tick} />
               </div>
             )}
           </div>
