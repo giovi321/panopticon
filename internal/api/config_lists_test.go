@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
 )
 
@@ -234,7 +235,7 @@ func TestPutListFileIDsStayBlocked(t *testing.T) {
 func TestListHiddenRowIsReported(t *testing.T) {
 	r := listRig(t)
 	// A row saved before the file declared the same id.
-	if err := r.db.PutConfig(nil, []store.ListPut{{List: "channels", Rows: []store.ListRow{
+	if err := r.db.PutConfig(nil, []store.ListPut{{List: "channels", Redact: settings.RedactRow, Rows: []store.ListRow{
 		{ID: "tg", Config: json.RawMessage(`{"id":"tg","type":"mqtt"}`)}}}}, "ann", "ui"); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +276,7 @@ func TestDeleteListClearsStoredRows(t *testing.T) {
 
 func TestUnreadableRowSecretDoesNotBreakThePage(t *testing.T) {
 	r := listRig(t)
-	if err := r.db.PutConfig(nil, []store.ListPut{{List: "channels", Rows: []store.ListRow{
+	if err := r.db.PutConfig(nil, []store.ListPut{{List: "channels", Redact: settings.RedactRow, Rows: []store.ListRow{
 		{ID: "bad", Config: json.RawMessage(`{"id":"bad","type":"telegram","settings":{"chat_id":"1","token_env":"secret:list:channels/bad/settings.token_env"}}`)}}}}, "ann", "ui"); err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +413,7 @@ func TestPutRefusesRowSecretOutsideItsNamespace(t *testing.T) {
 func TestPutListWithRefusedRowStillSaves(t *testing.T) {
 	r := listRig(t)
 	bad := `{"id":"bad","type":"telegram","settings":{"chat_id":"1","token_env":"secret:list:channels/bad/settings.token_env"}}`
-	if err := r.db.PutConfig(nil, []store.ListPut{{List: "channels", Rows: []store.ListRow{{ID: "bad", Config: json.RawMessage(bad)}}}}, "ann", "ui"); err != nil {
+	if err := r.db.PutConfig(nil, []store.ListPut{{List: "channels", Redact: settings.RedactRow, Rows: []store.ListRow{{ID: "bad", Config: json.RawMessage(bad)}}}}, "ann", "ui"); err != nil {
 		t.Fatal(err)
 	}
 	r2 := newCfgRigWithDB(t, listFileChannel, map[string]string{"TGTOK": "tok", "PANOPTICON_SECRETS_KEY": secretKeyVal}, r.db)

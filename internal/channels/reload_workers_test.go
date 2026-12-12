@@ -85,6 +85,50 @@ func TestQuickRemoveAndReaddKeepsOneWorker(t *testing.T) {
 	}
 }
 
+// Two remove and save cycles during one slow attempt: the worker of the first
+// cycle is stopped while it waits, and the worker of the second cycle must
+// still wait for the attempt that is running, so one send is in flight and the
+// delivery is sent once.
+func TestTwoQuickCyclesKeepOneSend(t *testing.T) {
+	r := newRig(t)
+	g := &gate{release: make(chan struct{})}
+	o := r.outbox(spec("a", g, true, "all"))
+	r.rule("disk", engine.SevWarning, engine.TrackNever, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changed, _ := r.eng.Subscribe()
+	done := make(chan struct{})
+	go func() { o.Run(ctx, changed); close(done) }()
+
+	r.feed("n", "disk", "95")
+	waitFor(t, "a send in flight", func() bool { return g.entered.Load() > 0 })
+	for i := 0; i < 2; i++ {
+		if err := o.Reload(nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond) // the workers follow the removal
+		if err := o.Reload([]channels.Spec{spec("a", g, true, "all")}, nil); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if m := g.max.Load(); m != 1 {
+		t.Errorf("sends in flight at once: %d, want 1", m)
+	}
+	close(g.release)
+	waitFor(t, "the delivery to be sent", func() bool { return g.count() >= 1 })
+	time.Sleep(300 * time.Millisecond)
+	if n := g.count(); n != 1 {
+		t.Errorf("delivery sent %d times, want 1", n)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}
+
 // hook is a channel that runs fn when it sends.
 type hook struct {
 	mu   sync.Mutex

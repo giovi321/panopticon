@@ -28,9 +28,9 @@ type ListRow struct {
 }
 
 // ListPut replaces the saved items of one list with Rows, in order. With Keep
-// set the items Rows does not name stay as they are. Redact, when set, is
+// set the items Rows does not name stay as they are. Redact is required: it is
 // applied to an item's JSON before it is copied to the audit, so a literal
-// secret in a hand-written item never reaches it.
+// secret in a hand-written item never reaches it. A put without it is refused.
 type ListPut struct {
 	List   string
 	Rows   []ListRow
@@ -69,6 +69,9 @@ func checkListPuts(puts []ListPut) error {
 	for _, p := range puts {
 		if _, ok := listTables[p.List]; !ok {
 			return fmt.Errorf("unknown list %q", p.List)
+		}
+		if p.Redact == nil {
+			return fmt.Errorf("%s: a list write needs Redact, so the audit never holds a secret", p.List)
 		}
 		seen := map[string]bool{}
 		for _, r := range p.Rows {
@@ -135,9 +138,6 @@ func (s *Store) PutConfig(rows []SettingRow, lists []ListPut, actor, via string)
 		}
 		cur.Close()
 		redact := func(v string) string {
-			if p.Redact == nil {
-				return v
-			}
 			return string(p.Redact(json.RawMessage(v)))
 		}
 		keep := map[string]bool{}

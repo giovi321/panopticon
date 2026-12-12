@@ -839,6 +839,10 @@ func (o *Outbox) Run(ctx context.Context, changed <-chan struct{}) {
 					select {
 					case <-prev:
 					case <-stop:
+						// Stopped while waiting: done closes only after the
+						// predecessor's, so the next worker still waits for
+						// the attempt that is running.
+						<-prev
 						return
 					case <-ctx.Done():
 						return

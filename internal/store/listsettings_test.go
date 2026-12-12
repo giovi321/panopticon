@@ -10,6 +10,8 @@ func lrow(id, cfg string) ListRow {
 	return ListRow{ID: id, Config: json.RawMessage(cfg)}
 }
 
+func ident(raw json.RawMessage) json.RawMessage { return raw }
+
 func ids(rows []ListRow) string {
 	var out []string
 	for _, r := range rows {
@@ -20,7 +22,7 @@ func ids(rows []ListRow) string {
 
 func TestListRowsKeepOrder(t *testing.T) {
 	s := openTemp(t)
-	err := s.PutConfig(nil, []ListPut{{List: "channels", Rows: []ListRow{
+	err := s.PutConfig(nil, []ListPut{{List: "channels", Redact: ident, Rows: []ListRow{
 		lrow("b", `{"id":"b","type":"mqtt"}`), lrow("a", `{"id":"a","type":"mqtt"}`), lrow("c", `{"id":"c","type":"mqtt"}`)}}}, "ann", "ui")
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +41,7 @@ func TestListRowsKeepOrder(t *testing.T) {
 
 func TestListIDsUnique(t *testing.T) {
 	s := openTemp(t)
-	err := s.PutConfig(nil, []ListPut{{List: "channels", Rows: []ListRow{
+	err := s.PutConfig(nil, []ListPut{{List: "channels", Redact: ident, Rows: []ListRow{
 		lrow("a", `{"id":"a"}`), lrow("a", `{"id":"a","type":"x"}`)}}}, "ann", "ui")
 	if err == nil || !strings.Contains(err.Error(), `"a"`) {
 		t.Fatalf("err = %v, want a duplicate id error naming a", err)
@@ -59,7 +61,7 @@ func TestPutListReplacesAndAudits(t *testing.T) {
 	s := openTemp(t)
 	put := func(by string, rows ...ListRow) {
 		t.Helper()
-		if err := s.PutConfig(nil, []ListPut{{List: "ingest.senders", Rows: rows}}, by, "ui"); err != nil {
+		if err := s.PutConfig(nil, []ListPut{{List: "ingest.senders", Redact: ident, Rows: rows}}, by, "ui"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -97,7 +99,7 @@ func TestPutConfigIsOneTransaction(t *testing.T) {
 	mustExec(t, s.db, `CREATE TRIGGER probe_boom BEFORE INSERT ON probe_checks WHEN NEW.id = 'bad'
 		BEGIN SELECT RAISE(ABORT, 'boom'); END`)
 	err := s.PutConfig([]SettingRow{{Key: "storage.snapshot.keep", Value: json.RawMessage(`3`)}},
-		[]ListPut{{List: "probes.checks", Rows: []ListRow{lrow("ok", `{}`), lrow("bad", `{}`)}}}, "ann", "import")
+		[]ListPut{{List: "probes.checks", Redact: ident, Rows: []ListRow{lrow("ok", `{}`), lrow("bad", `{}`)}}}, "ann", "import")
 	if err == nil {
 		t.Fatal("want the trigger error")
 	}
@@ -115,16 +117,20 @@ func TestPutConfigIsOneTransaction(t *testing.T) {
 func TestListRowsRefuseBadInput(t *testing.T) {
 	s := openTemp(t)
 	for name, p := range map[string]ListPut{
-		"unknown list": {List: "nope", Rows: []ListRow{lrow("a", `{}`)}},
-		"empty id":     {List: "channels", Rows: []ListRow{lrow("", `{}`)}},
-		"bad json":     {List: "channels", Rows: []ListRow{lrow("a", `{bad`)}},
-		"not object":   {List: "channels", Rows: []ListRow{lrow("a", `[1]`)}},
+		"unknown list": {List: "nope", Redact: ident, Rows: []ListRow{lrow("a", `{}`)}},
+		"empty id":     {List: "channels", Redact: ident, Rows: []ListRow{lrow("", `{}`)}},
+		"bad json":     {List: "channels", Redact: ident, Rows: []ListRow{lrow("a", `{bad`)}},
+		"not object":   {List: "channels", Redact: ident, Rows: []ListRow{lrow("a", `[1]`)}},
 	} {
 		if err := s.PutConfig(nil, []ListPut{p}, "ann", "ui"); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := s.PutConfig(nil, []ListPut{{List: "channels"}}, "ann", "nowhere"); err == nil {
+	// A list write without Redact would copy raw items into the audit.
+	if err := s.PutConfig(nil, []ListPut{{List: "channels", Rows: []ListRow{lrow("a", `{}`)}}}, "ann", "ui"); err == nil || !strings.Contains(err.Error(), "Redact") {
+		t.Errorf("a list put without Redact: err = %v, want a refusal naming Redact", err)
+	}
+	if err := s.PutConfig(nil, []ListPut{{List: "channels", Redact: ident}}, "ann", "nowhere"); err == nil {
 		t.Error("unknown via accepted")
 	}
 	if _, err := s.ListRows("nope"); err == nil {
@@ -145,7 +151,7 @@ func TestPutListKeepLeavesOtherRows(t *testing.T) {
 	s := openTemp(t)
 	put := func(keep bool, rows ...ListRow) {
 		t.Helper()
-		if err := s.PutConfig(nil, []ListPut{{List: "probes.groups", Rows: rows, Keep: keep}}, "ann", "import"); err != nil {
+		if err := s.PutConfig(nil, []ListPut{{List: "probes.groups", Redact: ident, Rows: rows, Keep: keep}}, "ann", "import"); err != nil {
 			t.Fatal(err)
 		}
 	}
