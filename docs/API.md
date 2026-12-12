@@ -2055,6 +2055,26 @@ Deletes the stored layout and answers like GET with the default layout. The page
 
 `{"advanced": false}`. Advanced mode adds the Advanced tab to card settings and applies the stored CSS. Off by default. Stored in the generic settings table under `dashboard`. Unknown fields answer 400.
 
+## Settings
+
+The endpoints below read and write the settings described in Configuration (`docs/src/content/docs/admin-guide/configuration.md`). Any signed-in user may use them. Errors are JSON, `{"error": "...", "keys": [...]}`, with `keys` present when the message names settings. Every endpoint answers `503` when settings are off. No secret value is part of any response. The MCP tools do not read or write settings, secrets or the activity list.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/config/schema` | The registry: `sections` and `keys` with `path`, `section`, `label`, `type`, `class` (`bootstrap`, `restart` or `hot`), `secret`, `envName`, `min`, `max`, `pattern`, `default`, `enum` |
+| `GET /api/config` | `values` (per key: `value`, `source` of `env`, `file`, `db` or `default`, `envName`, `filePath`, `updatedAt`, `updatedBy`, `restartPending`, `overridden`), `secrets` (per secret: `set`, `source`, `envName`, `updatedAt`, `updatedBy`, `unreadable`, `restartPending`), `lists` (items of each list setting, with their source), `secretsAvailable` and `secretsReason` (`unset` or `invalid` when secrets cannot be stored) |
+| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message; `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB |
+| `PUT /api/config/{section}` with `rows` | Saves a list setting. Body `{"rows": [...]}`, plus `"list": "<path>"` when the page has several lists (probes). The save replaces the saved rows of that list, so send every row to keep. Rows use the field names of the config file. Rows cannot be combined with scalar keys (`400`). Same answer and status codes as above |
+| `DELETE /api/config/{key}` | Clears the stored value of a key, back to the file, the environment or the default. For a list setting it removes every saved row (file rows stay). `204`; `404` for an unknown key |
+| `PUT /api/config/secrets/{name}` | Stores a secret. Body `{"value": "..."}`. `204`; `400` for an invalid name or an empty value; `412` when `PANOPTICON_SECRETS_KEY` is unset or shorter than 32 bytes; `413` over 64 KiB. Names are registry paths such as `triage.claudeapi.api_key_env`, or `list:<list>/<id>/<field>` for a row |
+| `DELETE /api/config/secrets/{name}` | Clears a stored secret. `204`, also when none was stored |
+| `GET /api/config/audit` | Settings changes, newest first: `id`, `at`, `actor`, `via` (`ui`, `api`, `import` or `cli`), `key`, `old`, `new`, `note`. A secret shows only as set, replaced or cleared. Query `limit` (default 100, at most 500) and `before` (an id: older rows only) |
+| `GET /api/config/export` | The database values as one YAML document (`text/yaml`). `?section=` limits it to one page; `400` for an unknown section. Secret values are never exported |
+| `POST /api/config/import` | Body: a YAML document, at most 256 KiB. `?dry_run=1` plans without writing. Answers `{"dryRun", "added", "changed", "unchanged", "skipped", "skippedWhy", "restartPending"}`. `skippedWhy` maps a skipped key to `file`, `env`, `bootstrap`, or "config-file setting: name the variable in panopticon.yaml" for a `*_env` name. `400` for a document that holds a secret value, an unknown key or a duplicate key, with nothing written. List rows are merged by id and never deleted |
+| `POST /api/config/restart` | Answers `200 {"restarting": true}`, then stops the services and exits with code 75 after 250 ms. Needs a container restart policy. `503` when restart is not wired |
+
+A key saved in the `restart` class keeps its running value until the next start and appears in `restartPending`.
+
 ## Data and retention
 
 | Endpoint | Purpose |
@@ -2065,3 +2085,5 @@ Deletes the stored layout and answers like GET with the default layout. The page
 | `POST /api/data/snapshot` | Takes a snapshot now and answers `{"name": file}`; `409` when `storage.snapshot.keep` is `0` |
 
 Sizes come from SQLite's `dbstat` table; when it is missing, from the share of the database pages that the rows of the store make. Each manual action is logged with the signed-in user.
+
+All data endpoints answer `503` when data and retention are off and `500` with a generic message when an action fails (the detail is in the log).
