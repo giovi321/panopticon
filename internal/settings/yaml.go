@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/giovi321/panopticon/internal/store"
@@ -45,6 +47,9 @@ var secretLike = regexp.MustCompile(`(?i)(^|_)(password|passwd|secret|token|api_
 func looksSecret(name string) bool {
 	return !strings.HasSuffix(name, "_env") && secretLike.MatchString(name)
 }
+
+// envName is a valid environment variable name.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // listRow splits a stored list item key, channels[tg1], into the list path
 // and the item id.
@@ -225,11 +230,20 @@ func jsonValue(v any) any {
 // refused, with an error that names the key, when it holds a secret value (a
 // registry secret key, or a field that holds a secret itself), a list, a key
 // the registry does not know, or a value that fails its checks or the
-// loader's checks together with the rest. The error never repeats a value.
+// loader's checks together with the rest. Only one YAML document is read; a
+// second one is refused, empty or not, so nothing in it is dropped unseen. An
+// error about a secret names the key and never repeats the value, and secret
+// values are refused before any other check; errors about other settings can
+// quote the offending value.
 func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		return ImportPlan{}, errors.New("not valid YAML: " + firstLine(err.Error()))
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return ImportPlan{}, errors.New("the import must hold one YAML document only")
 	}
 	if doc.Kind == 0 || len(doc.Content) == 0 {
 		return ImportPlan{}, nil
@@ -262,7 +276,7 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 	drafts := map[string]map[string]json.RawMessage{}
 	for _, p := range paths {
 		k, _ := Lookup(p)
-		if s := e.Values[p].Source; k.Class == Bootstrap || s == "env" || s == "file" {
+		if s := e.Values[p].Source; k.Secret || k.Class == Bootstrap || s == "env" || s == "file" {
 			plan.Skipped = append(plan.Skipped, p)
 			continue
 		}
@@ -325,6 +339,9 @@ func refuseSecrets(n *yaml.Node, path string) error {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			name, val := n.Content[i].Value, n.Content[i+1]
 			p := joinPath(path, name)
+			if strings.HasSuffix(name, "_env") && val.Kind == yaml.ScalarNode && val.Value != "" && !envName.MatchString(val.Value) {
+				return fmt.Errorf("%s: must be the name of an environment variable, not a value", p)
+			}
 			if looksSecret(name) && val.Kind == yaml.ScalarNode && val.Tag != "!!null" && val.Value != "" {
 				return fmt.Errorf("%s: a secret value cannot be imported; store it as a secret or set the environment variable that holds it", p)
 			}
@@ -359,7 +376,15 @@ func collectLeaves(n *yaml.Node, path string, out map[string]json.RawMessage) er
 		k, known := Lookup(p)
 		switch {
 		case known && k.Secret:
-			return fmt.Errorf("%s: a secret value cannot be imported; store it as a secret or set the environment variable that holds it", p)
+			// The value of a *_env key names a variable. It is a setting of
+			// the config file, so an import notes it and stores nothing.
+			if val.Kind != yaml.ScalarNode || !envName.MatchString(val.Value) {
+				return fmt.Errorf("%s: must be the name of an environment variable, not a value", p)
+			}
+			if _, dup := out[p]; dup {
+				return fmt.Errorf("%s: set twice", p)
+			}
+			out[p] = json.RawMessage(strconv.Quote(val.Value))
 		case known && (k.Type == "list" || k.Type == "map"):
 			return fmt.Errorf("%s: a %s setting cannot be imported", p, k.Type)
 		case known:

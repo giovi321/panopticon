@@ -858,3 +858,47 @@ func TestImportBodyCap413(t *testing.T) {
 		t.Errorf("import body = %d", w.Code)
 	}
 }
+
+func TestImportRefusesMalformedDocuments(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	for name, in := range map[string]string{
+		"secret in document 2":  "storage: {snapshot: {keep: 30}}\n---\ntriage:\n  claudeapi:\n    api_key: " + secretVal + "\n",
+		"setting in document 2": "storage: {snapshot: {keep: 30}}\n---\nstale_after: 10m\n",
+		"duplicate key":         "storage:\n  snapshot:\n    keep: 30\n    keep: 31\n",
+		"alias":                 "x: &a 30\nstorage:\n  snapshot:\n    keep: *a\n",
+		"secret alias":          "x: &a " + secretVal + "\ntriage:\n  claudeapi:\n    api_key: *a\n",
+		"list root":             "- storage\n- stale_after\n",
+		"scalar root":           "just text\n",
+	} {
+		for _, q := range []string{"", "?dry_run=1"} {
+			w := r.do("POST", "/api/config/import"+q, in)
+			if w.Code != 400 || strings.Contains(w.Body.String(), secretVal) {
+				t.Errorf("%s%s = %d %s", name, q, w.Code, w.Body)
+			}
+		}
+	}
+	if w := r.do("POST", "/api/config/import", "storage: {snapshot: {keep: 30}}\n---\nstale_after: 10m\n"); !strings.Contains(w.Body.String(), "one YAML document") {
+		t.Errorf("multi-document message: %s", w.Body)
+	}
+	if rows, _ := r.db.SettingRows(""); len(rows) != 0 {
+		t.Errorf("rows stored: %v", rows)
+	}
+	if a, _ := r.db.SettingsAudit(10, 0); len(a) != 0 {
+		t.Errorf("audit written: %v", a)
+	}
+	if strings.Contains(logged.String(), secretVal) {
+		t.Error("secret value in a log line")
+	}
+}
+
+func TestImportAcceptsVariableNameForSecretKey(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	w := r.do("POST", "/api/config/import", "triage:\n  claudeapi:\n    api_key_env: ANTHROPIC_API_KEY\nstorage: {snapshot: {keep: 30}}\n")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"skipped":["triage.claudeapi.api_key_env"]`) {
+		t.Errorf("import = %d %s", w.Code, w.Body)
+	}
+}

@@ -52,9 +52,21 @@ func TestExportOnlyDB(t *testing.T) {
 	if _, err := Export(e, "nosuch"); err == nil {
 		t.Error("unknown section accepted")
 	}
-	// The export reads back as an import with nothing to change.
-	plan, err := PlanImport(e, out)
-	if err == nil && len(plan.Added)+len(plan.Changed) != 0 {
+	// The export reads back as an import with nothing to change. Lists are
+	// refused until they can be imported, so the round trip leaves them out.
+	if _, err := PlanImport(e, out); err == nil {
+		t.Error("an export with list rows imported")
+	}
+	plain := resolved(t, "", nil, []store.StoredSetting{row(retentionKey, "100"), row("stale_after", `"10m"`)}, nil)
+	back, err := Export(plain, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanImport(plain, back)
+	if err != nil {
+		t.Fatalf("round trip: %v\n%s", err, back)
+	}
+	if len(plan.Added)+len(plan.Changed) != 0 || len(plan.Unchanged) != 2 {
 		t.Errorf("round trip plan: %+v", plan)
 	}
 }
@@ -147,7 +159,7 @@ func TestImportRefusesSecret(t *testing.T) {
 		}
 	}
 	// Mixed with a good key: still refused whole.
-	if _, err := PlanImport(e, []byte("storage:\n  snapshot:\n    keep: 5\ntriage:\n  claudeapi:\n    api_key_env: x\n")); err == nil {
+	if _, err := PlanImport(e, []byte("storage:\n  snapshot:\n    keep: 5\ntriage:\n  claudeapi:\n    api_key_env: sk-1\n")); err == nil {
 		t.Error("mixed import accepted")
 	}
 }
@@ -185,5 +197,60 @@ func TestImportEmptyIsEmptyPlan(t *testing.T) {
 	plan, err := PlanImport(e, []byte("# nothing\n"))
 	if err != nil || len(plan.Rows) != 0 {
 		t.Errorf("plan %+v, err %v", plan, err)
+	}
+}
+
+func TestImportRefusesSecondDocument(t *testing.T) {
+	e := resolved(t, "", nil, nil, nil)
+	const plain = "sk-live-abcdef"
+	for name, in := range map[string]string{
+		"secret in document 2":  "storage: {snapshot: {keep: 30}}\n---\ntriage: {claudeapi: {api_key: " + plain + "}}\n",
+		"setting in document 2": "storage: {snapshot: {keep: 30}}\n---\nstale_after: 10m\n",
+		"empty document 2":      "storage: {snapshot: {keep: 30}}\n---\n",
+		"two empty documents":   "---\n---\n",
+	} {
+		_, err := PlanImport(e, []byte(in))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "one YAML document") || strings.Contains(err.Error(), plain) {
+			t.Errorf("%s: error %v", name, err)
+		}
+	}
+	// A leading marker, and a document end marker, are one document.
+	for _, in := range []string{"---\nstorage: {snapshot: {keep: 30}}\n", "storage: {snapshot: {keep: 30}}\n...\n"} {
+		plan, err := PlanImport(e, []byte(in))
+		if err != nil || len(plan.Added) != 1 {
+			t.Errorf("single document %q: %+v, %v", in, plan, err)
+		}
+	}
+}
+
+func TestImportEnvKeyNeedsVariableName(t *testing.T) {
+	e := resolved(t, "", nil, nil, nil)
+	plan, err := PlanImport(e, []byte("triage:\n  claudeapi:\n    api_key_env: ANTHROPIC_API_KEY\nstorage: {snapshot: {keep: 30}}\n"))
+	if err != nil {
+		t.Fatalf("variable name refused: %v", err)
+	}
+	if len(plan.Rows) != 1 || plan.Rows[0].Key != "storage.snapshot.keep" {
+		t.Errorf("rows: %+v", plan.Rows)
+	}
+	if len(plan.Skipped) != 1 || plan.Skipped[0] != "triage.claudeapi.api_key_env" {
+		t.Errorf("skipped: %v", plan.Skipped)
+	}
+	for _, lit := range []string{"sk-live-abcdef", "123:ABC", "has space", "7up"} {
+		_, err := PlanImport(e, []byte("triage:\n  claudeapi:\n    api_key_env: \""+lit+"\"\n"))
+		if err == nil {
+			t.Errorf("%q accepted", lit)
+			continue
+		}
+		if strings.Contains(err.Error(), lit) || !strings.Contains(err.Error(), "api_key_env") || !strings.Contains(err.Error(), "name of an environment variable") {
+			t.Errorf("%q: error %v", lit, err)
+		}
+	}
+	// A secret-like field outside the registry stays refused with its value.
+	if _, err := PlanImport(e, []byte("triage:\n  claudeapi:\n    api_key: ANTHROPIC_API_KEY\n")); err == nil {
+		t.Error("a literal api_key accepted")
 	}
 }
