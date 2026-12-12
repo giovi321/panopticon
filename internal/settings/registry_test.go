@@ -17,12 +17,7 @@ var notRegistered = map[string]string{
 
 // registryOnly are keys the registry carries before the config struct has a
 // field for them; the loader gains the field when the key is wired.
-var registryOnly = map[string]bool{
-	"storage.retention.notices_days":        true,
-	"storage.retention.mcp_audit_days":      true,
-	"storage.retention.spend_days":          true,
-	"storage.retention.settings_audit_days": true,
-}
+var registryOnly = map[string]bool{}
 
 var durationType = reflect.TypeOf(config.Duration{})
 
@@ -237,12 +232,14 @@ func TestSecretKeysHaveNoDefault(t *testing.T) {
 }
 
 func TestNewRetentionKeys(t *testing.T) {
-	for p := range registryOnly {
+	for _, p := range []string{"storage.retention.notices_days", "storage.retention.mcp_audit_days",
+		"storage.retention.spend_days", "storage.retention.settings_audit_days"} {
 		k, ok := Lookup(p)
 		if !ok {
+			t.Errorf("%s is not in the registry", p)
 			continue
 		}
-		if k.Type != "int" || k.Default != 0 || k.Section != "data" || k.Min == nil || *k.Min != 0 {
+		if k.Class != Hot || k.Type != "int" || k.Default != 0 || k.Section != "data" || k.Min == nil || *k.Min != 0 {
 			t.Errorf("%s: want int, default 0, min 0, section data: %+v", p, k)
 		}
 	}

@@ -330,8 +330,7 @@ type nopWriter struct{}
 func (nopWriter) AppendHistory([]store.HistoryRow) error { return nil }
 func (nopWriter) PruneHistory(time.Time) (int64, error)  { return 0, nil }
 
-// Every section that holds a hot key has a service listening to it, apart from
-// the retention keys of stores no job prunes yet. A key whose change nothing
+// Every section that holds a hot key has a service listening to it. A key whose change nothing
 // would apply must be restart-class, never hot.
 func TestEveryHotKeyHasAListener(t *testing.T) {
 	heard := map[string]bool{}
@@ -340,14 +339,8 @@ func TestEveryHotKeyHasAListener(t *testing.T) {
 			heard[s] = true
 		}
 	}
-	notPruned := map[string]bool{ // applied with the data and retention page
-		"storage.retention.notices_days":        true,
-		"storage.retention.mcp_audit_days":      true,
-		"storage.retention.spend_days":          true,
-		"storage.retention.settings_audit_days": true,
-	}
 	for _, k := range settings.Registry() {
-		if k.Class != settings.Hot || notPruned[k.Path] {
+		if k.Class != settings.Hot {
 			continue
 		}
 		if !heard[k.Section] {
@@ -368,5 +361,56 @@ func TestEveryHotKeyHasAListener(t *testing.T) {
 		if k, _ := settings.Lookup(p); k.Class != settings.Restart {
 			t.Errorf("%s must be restart-class", p)
 		}
+	}
+}
+
+// The retention of notices, MCP activity, triage spend and the settings audit
+// is read from the settings at every run: a value saved in Settings applies
+// to the next run, and 0 keeps everything.
+func TestNewRetentionKeysAreHot(t *testing.T) {
+	dir := t.TempDir()
+	live, _ := liveFrom(t, "database: "+filepath.ToSlash(filepath.Join(dir, "p.db"))+"\n")
+	db, err := store.Open(filepath.Join(dir, "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 12, 12, 3, 30, 0, 0, time.UTC)
+	o, err := storageOptions(live.Get().Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Clock = storage.Clock{Now: func() time.Time { return now }, After: time.After}
+	o.Log = quietLog
+	k, err := storage.New(db, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	followRetention(live, k)
+	add := func(ref string) {
+		at := now.AddDate(0, 0, -60)
+		if err := db.InsertNotices([]channels.NewNotice{{Channel: "c", Kind: "k", Title: "t", Body: "b", Ref: ref}}, at); err != nil {
+			t.Fatal(err)
+		}
+		ns, _ := db.Notices()
+		if err := db.RecordNoticeAttempt(ns[len(ns)-1].ID, at, "", channels.StatusSent, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a")
+	k.RunOnce()
+	if ns, _ := db.Notices(); len(ns) != 1 {
+		t.Fatalf("default retention deleted notices: %d left", len(ns))
+	}
+	save(t, live, "data", map[string]string{"storage.retention.notices_days": "30"})
+	k.RunOnce() // no wait: the run reads the setting itself
+	if ns, _ := db.Notices(); len(ns) != 0 {
+		t.Fatalf("%d notices left after the retention was saved", len(ns))
+	}
+	save(t, live, "data", map[string]string{"storage.retention.notices_days": "0"})
+	add("b")
+	k.RunOnce()
+	if ns, _ := db.Notices(); len(ns) != 1 {
+		t.Errorf("retention 0 deleted notices: %d left", len(ns))
 	}
 }

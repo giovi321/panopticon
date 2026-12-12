@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -22,6 +23,28 @@ type DB interface {
 	Snapshot(dest string) error
 	PurgeResolved(cutoff time.Time) (store.Purged, error)
 }
+
+// Pruner is the part of the store that deletes the rows of the other stores
+// (notices, MCP activity, triage spend, settings audit, history, and the
+// stores later features register) and remembers when it last did. The Keeper
+// uses it when the database it was given has these methods.
+type Pruner interface {
+	PruneStore(id string, cutoff time.Time) (int64, error)
+	RecordRetentionRun(id string, at time.Time, result string)
+}
+
+// Policy returns how long each store keeps its rows, by store id; a missing
+// id or 0 keeps everything. The Keeper calls it at every run, so a change in
+// Settings applies to the next run without a restart. Issues and snapshots
+// are not in it: they follow Options.
+type Policy func() map[string]time.Duration
+
+var (
+	// ErrUnknownStore is returned by ApplyRetention for an id no store has.
+	ErrUnknownStore = errors.New("unknown data store")
+	// ErrSnapshotsOff is returned by SnapshotNow when storage.snapshot.keep is 0.
+	ErrSnapshotsOff = errors.New("snapshots are off (storage.snapshot.keep is 0)")
+)
 
 // Clock is injected so tests can move time. After must behave like
 // time.After.
@@ -55,6 +78,7 @@ type Keeper struct {
 	min     int
 	last    time.Time
 	lastErr error
+	policy  Policy
 	// changed wakes Run when SetOptions moved the time of day.
 	changed chan struct{}
 }
@@ -116,6 +140,24 @@ func (k *Keeper) SetOptions(o Options) error {
 	return nil
 }
 
+// SetPolicy sets where the Keeper reads the retention of the stores beyond
+// issues and snapshots; nil keeps all of them.
+func (k *Keeper) SetPolicy(p Policy) {
+	k.mu.Lock()
+	k.policy = p
+	k.mu.Unlock()
+}
+
+func (k *Keeper) retention() map[string]time.Duration {
+	k.mu.Lock()
+	p := k.policy
+	k.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	return p()
+}
+
 // options returns the options now in force.
 func (k *Keeper) options() Options {
 	k.mu.Lock()
@@ -170,33 +212,157 @@ func (k *Keeper) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce takes the snapshot (when enabled) and then applies retention. The
-// snapshot goes first, so it still holds what retention is about to delete.
+// RunOnce takes the snapshot (when enabled) and then applies retention to
+// every store. The snapshot goes first, so it still holds what retention is
+// about to delete.
 func (k *Keeper) RunOnce() {
 	// One set of options for the whole run, so a change made meanwhile
 	// applies to the next run.
 	o := k.options()
 	if o.Keep > 0 {
-		err := k.snapshot(o)
-		k.mu.Lock()
-		k.lastErr = err
-		if err == nil {
-			k.last = o.Clock.Now()
-		}
-		k.mu.Unlock()
-		if err != nil {
+		if err := k.takeSnapshot(o); err != nil {
 			o.Log.Error("snapshot", "err", err)
 		}
 	}
-	if o.ResolvedDays > 0 {
-		cutoff := o.Clock.Now().AddDate(0, 0, -o.ResolvedDays)
-		p, err := k.db.PurgeResolved(cutoff)
-		if err != nil {
-			o.Log.Error("retention", "err", err)
-		} else if p.Issues > 0 {
-			o.Log.Info("retention", "issues", p.Issues, "events", p.Events, "olderThan", cutoff.UTC().Format(time.RFC3339))
+	for _, id := range append([]string{"issues"}, k.otherStores()...) {
+		if n, err := k.apply(id, o); err != nil {
+			o.Log.Error("retention", "store", id, "err", err)
+		} else if n > 0 && id != "issues" {
+			o.Log.Info("retention", "store", id, "deleted", n)
 		}
 	}
+}
+
+// otherStores lists the stores whose retention comes from the policy.
+func (k *Keeper) otherStores() []string {
+	if _, ok := k.db.(Pruner); !ok {
+		return nil
+	}
+	var out []string
+	for _, id := range store.StoreIDs() {
+		if id != "issues" && id != "snapshots" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ApplyRetention runs the nightly deletion for one store now and returns the
+// rows (or snapshot files) deleted. A store whose retention is 0 deletes
+// nothing. It does not take a snapshot first.
+func (k *Keeper) ApplyRetention(id string) (int64, error) {
+	return k.apply(id, k.options())
+}
+
+// apply is the deletion of one store, shared by the nightly run and
+// ApplyRetention, and records the outcome for the page.
+func (k *Keeper) apply(id string, o Options) (int64, error) {
+	now := o.Clock.Now()
+	var n int64
+	var err error
+	off := false
+	switch id {
+	case "issues":
+		if off = o.ResolvedDays <= 0; !off {
+			cutoff := now.AddDate(0, 0, -o.ResolvedDays)
+			var p store.Purged
+			if p, err = k.db.PurgeResolved(cutoff); err == nil && p.Issues > 0 {
+				o.Log.Info("retention", "issues", p.Issues, "events", p.Events, "olderThan", cutoff.UTC().Format(time.RFC3339))
+			}
+			n = int64(p.Issues)
+		}
+	case "snapshots":
+		if off = o.Keep <= 0; !off {
+			var c int
+			c, err = prune(o)
+			n = int64(c)
+		}
+	default:
+		pr, ok := k.db.(Pruner)
+		if !ok {
+			return 0, ErrUnknownStore
+		}
+		var cutoff time.Time // zero keeps everything, and still checks the id
+		if d := k.retention()[id]; d > 0 {
+			cutoff = now.Add(-d)
+		} else {
+			off = true
+		}
+		if n, err = pr.PruneStore(id, cutoff); errors.Is(err, store.ErrNoStore) {
+			return 0, ErrUnknownStore
+		}
+	}
+	if pr, ok := k.db.(Pruner); ok {
+		switch {
+		case err != nil:
+			pr.RecordRetentionRun(id, now, "error: "+err.Error())
+		case off:
+			pr.RecordRetentionRun(id, now, "retention off, nothing deleted")
+		default:
+			pr.RecordRetentionRun(id, now, fmt.Sprintf("deleted %d", n))
+		}
+	}
+	return n, err
+}
+
+// takeSnapshot writes the snapshot and records its time or error.
+func (k *Keeper) takeSnapshot(o Options) error {
+	err := k.snapshot(o)
+	k.mu.Lock()
+	k.lastErr = err
+	if err == nil {
+		k.last = o.Clock.Now()
+	}
+	k.mu.Unlock()
+	if pr, ok := k.db.(Pruner); ok {
+		if err != nil {
+			pr.RecordRetentionRun("snapshots", o.Clock.Now(), "error: "+err.Error())
+		} else {
+			pr.RecordRetentionRun("snapshots", o.Clock.Now(), "snapshot taken")
+		}
+	}
+	return err
+}
+
+// SnapshotNow takes the snapshot step of the nightly run, outside the
+// schedule, and returns the file name. It refuses when snapshots are off.
+func (k *Keeper) SnapshotNow() (string, error) {
+	o := k.options()
+	if o.Keep <= 0 {
+		return "", ErrSnapshotsOff
+	}
+	if err := k.takeSnapshot(o); err != nil {
+		return "", err
+	}
+	return "panopticon-" + o.Clock.Now().In(o.Zone).Format("2006-01-02") + ".db", nil
+}
+
+// SnapshotInfo counts the snapshot files this feature wrote: how many, their
+// total size and the date of the oldest ("2006-01-02"). A missing folder has
+// none.
+func (k *Keeper) SnapshotInfo() (rows, bytes int64, oldest string, err error) {
+	ents, err := os.ReadDir(k.options().Dir)
+	if os.IsNotExist(err) {
+		return 0, 0, "", nil
+	}
+	if err != nil {
+		return 0, 0, "", err
+	}
+	for _, e := range ents {
+		if e.IsDir() || !snapName.MatchString(e.Name()) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		rows++
+		bytes += info.Size()
+		if d := e.Name()[len("panopticon-") : len("panopticon-")+10]; oldest == "" || d < oldest {
+			oldest = d
+		}
+	}
+	return rows, bytes, oldest, nil
 }
 
 func (k *Keeper) snapshot(o Options) error {
@@ -214,15 +380,16 @@ func (k *Keeper) snapshot(o Options) error {
 		os.Remove(tmp)
 		return err
 	}
-	return prune(o)
+	_, err := prune(o)
+	return err
 }
 
 // prune deletes snapshot files this feature wrote beyond the newest Keep, and
 // leftover temp files. Other files in the folder are never touched.
-func prune(o Options) error {
+func prune(o Options) (int, error) {
 	ents, err := os.ReadDir(o.Dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var snaps []string
 	for _, e := range ents {
@@ -237,11 +404,13 @@ func prune(o Options) error {
 		}
 	}
 	sort.Strings(snaps) // the date in the name sorts oldest first
+	removed := 0
 	for len(snaps) > o.Keep {
 		if err := os.Remove(filepath.Join(o.Dir, snaps[0])); err != nil {
-			return err
+			return removed, err
 		}
 		snaps = snaps[1:]
+		removed++
 	}
-	return nil
+	return removed, nil
 }

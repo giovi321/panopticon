@@ -137,6 +137,11 @@ type Server struct {
 	Sealer func() (*sealing.Sealer, error)
 	// Getenv reads the environment; nil uses os.Getenv.
 	Getenv func(string) string
+	// Data lists the stores of the Data and retention page and compacts the
+	// database; Housekeeping applies retention and takes snapshots on demand.
+	// nil switches /api/data off.
+	Data         DataStore
+	Housekeeping Housekeeper
 	// Stop stops the services cleanly and Exit ends the process, for
 	// POST /api/config/restart; a nil Exit switches the endpoint off.
 	Stop func()
@@ -229,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	s.integrationRoutes(mux)
 	s.bindingRoutes(mux)
 	s.configRoutes(mux)
+	s.dataRoutes(mux)
 	if s.MCP != nil {
 		mux.Handle("/mcp", s.MCP)
 	}

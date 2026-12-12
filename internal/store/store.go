@@ -25,6 +25,8 @@ var migrations embed.FS
 type Store struct {
 	db   *sql.DB
 	path string
+
+	data dataState
 }
 
 func Open(path string) (*Store, error) {
@@ -39,6 +41,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
+	s.probeDBStat()
 	return s, nil
 }
 

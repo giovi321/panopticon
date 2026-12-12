@@ -541,6 +541,9 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	go keeper.Run(ctx)
 	followStorage(ctx, live, keeper, log)
+	followRetention(live, keeper)
+	db.SetSnapshotInfo(keeper.SnapshotInfo)
+	srv.Data, srv.Housekeeping = db, keeper
 	// Always wired: with snapshots off the snapshot fields are left out of
 	// the answer, and they appear when the setting turns snapshots on.
 	srv.LastSnapshot = keeper.Last

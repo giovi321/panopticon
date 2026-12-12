@@ -142,8 +142,12 @@ See [Probes](../probes/).
 | `storage.snapshot.at` | `03:30` | Time of day of the daily run, `HH:MM`, in `digest.timezone` |
 | `storage.snapshot.dir` | `snapshots` next to the database | Snapshot folder, created when missing |
 | `storage.retention.resolved_days` | `400` | Resolved issues, with their events, deliveries and note links, are deleted this many days after they resolved. `0` keeps everything. Negative values are rejected. Open issues are never deleted |
+| `storage.retention.notices_days` | `0` | Notices that are sent or failed are deleted this many days after they were created. A notice still waiting to be sent stays. `0` keeps everything |
+| `storage.retention.mcp_audit_days` | `0` | MCP activity rows older than this many days are deleted. `0` keeps everything (the newest 5000 rows are kept anyway) |
+| `storage.retention.spend_days` | `0` | Triage spend rows older than this many days are deleted. `0` keeps everything |
+| `storage.retention.settings_audit_days` | `0` | Settings activity rows older than this many days are deleted. `0` keeps everything |
 
-Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. See [Backups](../backups/).
+Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. The four new retention keys apply at the next run after they are saved; the upgrade deletes nothing because they start at `0`. See [Backups](../backups/).
 
 ## triage
 

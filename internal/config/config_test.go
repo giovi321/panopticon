@@ -134,3 +134,31 @@ func TestResolveIsRepeatableAndValidateKeepsReceiver(t *testing.T) {
 		t.Fatalf("validate error = %v", err)
 	}
 }
+
+// The retention of notices, MCP activity, triage spend and the settings audit
+// defaults to 0, which keeps everything.
+func TestNewRetentionKeysDefaultToKeepEverything(t *testing.T) {
+	c, err := load(t, "auth: {mode: none}\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Storage.Retention
+	for name, p := range map[string]*int{"notices": r.NoticesDays, "mcp_audit": r.MCPAuditDays, "spend": r.SpendDays, "settings_audit": r.SettingsAuditDays} {
+		if p == nil || *p != 0 {
+			t.Errorf("%s_days default: %v", name, p)
+		}
+	}
+	c, err = load(t, "auth: {mode: none}\nstorage: {retention: {notices_days: 30, mcp_audit_days: 90, spend_days: 400, settings_audit_days: 365}}\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = c.Storage.Retention
+	if *r.NoticesDays != 30 || *r.MCPAuditDays != 90 || *r.SpendDays != 400 || *r.SettingsAuditDays != 365 {
+		t.Errorf("%+v", r)
+	}
+	for _, key := range []string{"notices_days", "mcp_audit_days", "spend_days", "settings_audit_days"} {
+		if _, err := load(t, "auth: {mode: none}\nstorage: {retention: {"+key+": -1}}\n", nil); err == nil {
+			t.Errorf("%s: -1 accepted", key)
+		}
+	}
+}

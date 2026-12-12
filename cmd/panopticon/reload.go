@@ -121,6 +121,14 @@ func followStorage(ctx context.Context, live *settings.Live, k *storage.Keeper, 
 	}, storageSections...)
 }
 
+// followRetention lets the keeper read the retention of notices, MCP
+// activity, triage spend, the settings audit and history from the live
+// settings at every run, so a value saved in Settings applies to the next run
+// and to "Apply retention now".
+func followRetention(live *settings.Live, k *storage.Keeper) {
+	k.SetPolicy(func() map[string]time.Duration { return storage.PolicyFrom(live.Get().Config) })
+}
+
 // zoneSetter takes the digest time zone.
 type zoneSetter interface{ SetZone(*time.Location) }
 
