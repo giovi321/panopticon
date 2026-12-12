@@ -16,10 +16,10 @@ type AgentConfigRow struct {
 }
 
 // PutAgentConfig stores a node's configuration, replacing the previous one.
-func (s *Store) PutAgentConfig(node, version string, payload []byte) error {
+func (s *Store) PutAgentConfig(node, version string, payload []byte, at time.Time) error {
 	_, err := s.db.Exec(`INSERT INTO agent_configs (node, version, received_at, payload) VALUES (?, ?, ?, ?)
 		ON CONFLICT (node) DO UPDATE SET version = excluded.version, received_at = excluded.received_at, payload = excluded.payload`,
-		node, version, time.Now().UTC().Format(time.RFC3339Nano), string(payload))
+		node, version, at.UTC().Format(time.RFC3339Nano), string(payload))
 	return err
 }
 

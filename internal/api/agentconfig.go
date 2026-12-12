@@ -51,10 +51,17 @@ func (s *Server) agentConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, node := range s.State.AgentConfigNodes() {
 		c, _ := s.State.AgentConfigOf(node)
+		_, hasAgent := rows[node]
 		row := get(node)
 		if out, ok := merged(c.Payload, c.ReceivedAt); ok {
 			at := c.ReceivedAt
-			row.ReceivedAt, row.Config, row.PublishesConfig = &at, out, true
+			row.ReceivedAt, row.Config = &at, out
+			// The manifest decides while there is one: a host downgraded
+			// to an agent without the feature keeps its last config shown
+			// as old, not as published.
+			if !hasAgent {
+				row.PublishesConfig = true
+			}
 		}
 	}
 	out := make([]agentConfigRow, 0, len(order))

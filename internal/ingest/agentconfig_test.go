@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +92,81 @@ func TestManifestFeatureConfig(t *testing.T) {
 	a, _ := c.st.Agent("host1")
 	if !a.PublishesConfig() {
 		t.Fatalf("features %v", a.Features)
+	}
+}
+
+func TestAgentConfigIdenticalPayloadKeepsReceivedAt(t *testing.T) {
+	c, db, _ := configRig(t)
+	c.Handle("server-status/host1/panopticon/config", []byte(configHost1), true)
+	first, _ := c.st.AgentConfigOf("host1")
+	c.advance(time.Hour)
+	c.Handle("server-status/host1/panopticon/config", []byte(configHost1), true)
+	again, _ := c.st.AgentConfigOf("host1")
+	if !again.ReceivedAt.Equal(first.ReceivedAt) {
+		t.Fatalf("receivedAt moved: %v -> %v", first.ReceivedAt, again.ReceivedAt)
+	}
+	row, _, _ := db.AgentConfig("host1")
+	if !row.ReceivedAt.Equal(first.ReceivedAt) {
+		t.Fatalf("table time moved: %v", row.ReceivedAt)
+	}
+	// A different payload does move it.
+	c.Handle("server-status/host1/panopticon/config", []byte(`{"v":1,"version":"v1.6.0","config":{"node":"x"}}`), false)
+	changed, _ := c.st.AgentConfigOf("host1")
+	if !changed.ReceivedAt.After(first.ReceivedAt) {
+		t.Fatal("a changed payload kept the old time")
+	}
+}
+
+func TestAgentConfigOversizeDropped(t *testing.T) {
+	c, db, _ := configRig(t)
+	big := `{"v":1,"version":"v1.6.0","config":{},"flags":{"x":"` + strings.Repeat("a", 300<<10) + `"}}`
+	c.Handle("server-status/host1/panopticon/config", []byte(big), true)
+	if _, ok := c.st.AgentConfigOf("host1"); ok {
+		t.Fatal("oversize payload kept in memory")
+	}
+	if _, ok, _ := db.AgentConfig("host1"); ok {
+		t.Fatal("oversize payload kept in the table")
+	}
+}
+
+func TestAgentConfigUsesOneClock(t *testing.T) {
+	c, db, path := configRig(t)
+	c.Handle("server-status/host1/panopticon/config", []byte(configHost1), true)
+	mem, _ := c.st.AgentConfigOf("host1")
+	db.Close()
+	db2, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	st := state.New(func() time.Time { return mem.ReceivedAt }, 5*time.Minute)
+	if err := LoadAgentConfigs(st, db2); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.AgentConfigOf("host1")
+	if !got.ReceivedAt.Equal(mem.ReceivedAt) {
+		t.Fatalf("loaded %v, ingest said %v", got.ReceivedAt, mem.ReceivedAt)
+	}
+}
+
+func TestDeletedNodeConfigDoesNotComeBack(t *testing.T) {
+	c, db, path := configRig(t)
+	c.Handle("server-status/host1/panopticon/config", []byte(configHost1), true)
+	if err := db.DeleteNode("host1"); err != nil {
+		t.Fatal(err)
+	}
+	c.st.Forget("host1")
+	db.Close()
+	db2, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	st := state.New(func() time.Time { return time.Now() }, 5*time.Minute)
+	if err := LoadAgentConfigs(st, db2); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.AgentConfigOf("host1"); ok {
+		t.Fatal("deleted node's config came back")
 	}
 }

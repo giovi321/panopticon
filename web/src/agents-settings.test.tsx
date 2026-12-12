@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AgentRowView, FILE_CHANGED_LINE, OLD_AGENT_LINE, ownerLine, sinkText, type AgentRow } from "@/agents-settings"
+import { AgentRowView, FILE_CHANGED_LINE, OLD_AGENT_LINE, ownerLine, sinkText, WAITING_LINE, type AgentRow } from "@/agents-settings"
 
 const text = (row: AgentRow) => renderToStaticMarkup(<AgentRowView row={row} />).replaceAll("&#x27;", "'")
 const published: AgentRow = {
@@ -24,12 +24,34 @@ describe("agent config rows", () => {
     expect(OLD_AGENT_LINE).toBe("Agent 1.6.0 or later publishes its config")
   })
   it("warns when the file changed since the agent started", () => {
-    const html = text({ ...published, config: { ...published.config, file_changed: true } })
+    const html = text({ ...published, config: { ...(published.config as object), file_changed: true } })
     expect(html).toContain("config file changed since the agent started; restart the agent to apply")
     expect(html).toContain('role="status"')
   })
   it("words the helpers", () => {
     expect(ownerLine("/x.yaml")).toBe("Set in the agent's config file on this host (/x.yaml). Change it there and restart the agent")
     expect(sinkText({ type: "http", url: "https://example.net/" })).toBe("http https://example.net/")
+  })
+  it("never throws on a payload of the wrong shape", () => {
+    const html = text({
+      node: "host3",
+      publishesConfig: true,
+      config: { config_path: 5, file_changed: "yes", loaded_at: [], config: { sinks: "x", parent: {}, state_dir: [], smart_tests: "on", rsnapshot: { configs: [{ path: 1, name: {} }, null] } } },
+    })
+    expect(html).toContain("not reported")
+    expect(html).toContain("none")
+    expect(html).not.toContain(FILE_CHANGED_LINE)
+    expect(() => text({ node: "host4", publishesConfig: true, config: "text" })).not.toThrow()
+    expect(() => text({ node: "host5", publishesConfig: true, config: { config: null } })).not.toThrow()
+  })
+  it("tells an agent that publishes to wait, and only an older agent to upgrade", () => {
+    expect(text({ node: "host6", version: "v1.6.0", publishesConfig: true })).toContain(WAITING_LINE)
+    expect(text({ node: "host6", version: "v1.6.0", publishesConfig: true })).not.toContain("1.6.0 or later")
+    expect(text({ node: "host7", version: "v1.5.0", publishesConfig: false })).toContain(OLD_AGENT_LINE)
+  })
+  it("sets labels in sans and values in mono", () => {
+    const html = text(published)
+    expect(html).not.toMatch(/<dl[^>]*font-mono/)
+    expect(html).toMatch(/<dd[^>]*><span class="font-mono/)
   })
 })

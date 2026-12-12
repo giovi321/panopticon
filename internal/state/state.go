@@ -401,6 +401,7 @@ func (s *State) Forget(id string) bool {
 	delete(s.nodes, id)
 	delete(s.dirtyNodes, id)
 	delete(s.agents, id)
+	delete(s.agentConfigs, id)
 	delete(s.rankSeen, id)
 	for iid, it := range s.items {
 		if it.Node == id {

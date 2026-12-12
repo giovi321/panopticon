@@ -35,3 +35,15 @@ func TestAgentConfigEndpoints(t *testing.T) {
 		t.Fatalf("older agent row %v", rows[1])
 	}
 }
+
+func TestAgentConfigRowFollowsTheManifest(t *testing.T) {
+	r := newRig(t, nil)
+	r.st.SetAgentManifest("host1", state.AgentManifest{Version: "v1.5.0", Kind: "host", At: r.now})
+	r.st.SetAgentConfig("host1", []byte(`{"v":1,"config":{}}`), r.now)
+	r.st.SetAgentConfig("host9", []byte(`{"v":1,"config":{}}`), r.now)
+	r.h = (&api.Server{State: r.st, Now: func() time.Time { return r.now }, Engine: r.eng, Map: r.m}).Handler()
+	rows := decode[[]map[string]any](t, r.do("GET", "/api/agents/configs", ""))
+	if len(rows) != 2 || rows[0]["publishesConfig"] != false || rows[1]["publishesConfig"] != true {
+		t.Fatalf("rows %v", rows)
+	}
+}

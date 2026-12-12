@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -61,9 +62,14 @@ type wireConfig struct {
 	Version string `json:"version"`
 }
 
+// MaxConfigPayload is the largest config payload kept: the real one is a few
+// KiB, so 256 KiB leaves room without letting a broken publisher fill the
+// database.
+const MaxConfigPayload = 256 << 10
+
 // ConfigStore keeps the configuration an agent published.
 type ConfigStore interface {
-	PutAgentConfig(node, version string, payload []byte) error
+	PutAgentConfig(node, version string, payload []byte, at time.Time) error
 }
 
 // ConfigSource lists the stored configurations.
@@ -174,10 +180,22 @@ func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained 
 		if len(payload) == 0 || !decodeV(payload, &c, func() int { return c.V }) {
 			return
 		}
+		if len(payload) > MaxConfigPayload {
+			if s.Log != nil {
+				s.Log.Warn("agent config dropped: too large", "node", node, "bytes", len(payload), "limit", MaxConfigPayload)
+			}
+			return
+		}
+		// A retained copy comes back on every reconnect and refresh: an
+		// identical payload changes nothing, receivedAt included.
+		if old, ok := s.State.AgentConfigOf(node); ok && bytes.Equal(old.Payload, payload) {
+			return
+		}
+		at := s.Now()
 		s.State.EnsureNode(node, "host", SourceServerStatus)
-		s.State.SetAgentConfig(node, payload, s.Now())
+		s.State.SetAgentConfig(node, payload, at)
 		if s.Configs != nil {
-			if err := s.Configs.PutAgentConfig(node, c.Version, payload); err != nil && s.Log != nil {
+			if err := s.Configs.PutAgentConfig(node, c.Version, payload, at); err != nil && s.Log != nil {
 				s.Log.Warn("agent config not stored", "node", node, "err", err)
 			}
 		}

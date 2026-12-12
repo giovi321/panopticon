@@ -6,32 +6,22 @@ import { when } from "@/lib/about"
 // read-only. The agent owns it: it is changed in the agent's config file on
 // that host, not here.
 
-type Sink = { type: string; host?: string; port?: number; url?: string; base_topic?: string }
-
-export type AgentConfig = {
-  config_path?: string
-  loaded_at?: string
-  file_changed?: boolean
-  config?: {
-    friendly_name?: string
-    parent?: string
-    hierarchy?: string
-    sinks?: Sink[]
-    smart_tests?: { enabled?: boolean; type?: string; schedule?: { every?: string; day?: string; window?: string }; disks?: string }
-    rsnapshot?: { configs?: { path: string; name?: string }[] }
-    panopticon?: { enabled?: boolean; kind?: string }
-    state_dir?: string
-  }
-  flags?: Record<string, string>
-}
-
+// The payload is the agent's own JSON, passed through unchecked: every field
+// is read through str and arr, and a value of the wrong type reads as absent.
 export type AgentRow = {
   node: string
   version?: string
   publishesConfig: boolean
   receivedAt?: string
-  config?: AgentConfig
+  config?: unknown
 }
+
+type Dict = Record<string, unknown>
+
+const dict = (v: unknown): Dict => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Dict) : {})
+export const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined)
+export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+const flag = (v: unknown): boolean => v === true
 
 export const OLD_AGENT_LINE = "Agent 1.6.0 or later publishes its config"
 export const FILE_CHANGED_LINE = "config file changed since the agent started; restart the agent to apply"
@@ -42,52 +32,80 @@ export function ownerLine(configPath: string | undefined): string {
 }
 
 // sinkText is one sink in a line: its type and where it goes.
-export function sinkText(s: Sink): string {
-  const where = s.url ?? (s.host ? `${s.host}${s.port ? `:${s.port}` : ""}` : "")
-  return [s.type, where].filter(Boolean).join(" ")
+export function sinkText(sink: unknown): string {
+  const s = dict(sink)
+  const port = typeof s.port === "number" ? `:${s.port}` : ""
+  const host = str(s.host)
+  const where = str(s.url) ?? (host ? `${host}${port}` : "")
+  return [str(s.type), where].filter(Boolean).join(" ")
 }
 
-function smartText(t: NonNullable<NonNullable<AgentConfig["config"]>["smart_tests"]>): string {
-  if (!t.enabled) return "off"
-  const s = t.schedule ?? {}
-  return [t.type, s.every && `every ${s.every}`, s.day, s.window].filter(Boolean).join(", ")
+function smartText(smart: unknown): string {
+  const t = dict(smart)
+  if (!flag(t.enabled)) return "off"
+  const s = dict(t.schedule)
+  const every = str(s.every)
+  return [str(t.type), every && `every ${every}`, str(s.day), str(s.window)].filter(Boolean).join(", ")
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+function Fact({ label, value, children }: { label: string; value?: string; children?: React.ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-[0.75rem] font-semibold text-ink-2">{label}</dt>
-      <dd className="break-words">{children}</dd>
+      <dd className="break-words">{children ?? (value ? <span className="font-mono text-[0.8125rem] tabular">{value}</span> : <span className="text-[0.8125rem] text-ink-3">not reported</span>)}</dd>
     </div>
   )
 }
 
+function Lines({ items }: { items: string[] }) {
+  return items.length ? (
+    <>
+      {items.map((t, i) => (
+        <span key={i} className="block font-mono text-[0.8125rem] tabular">
+          {t}
+        </span>
+      ))}
+    </>
+  ) : (
+    <span className="text-[0.8125rem] text-ink-3">none</span>
+  )
+}
+
+export const WAITING_LINE = "Waiting for the agent's config"
+
 export function AgentRowView({ row }: { row: AgentRow }) {
-  const cfg = row.config
-  const c = cfg?.config
+  const cfg = row.config === undefined ? undefined : dict(row.config)
+  const c = dict(cfg?.config)
+  const sinks = arr(c.sinks).map(sinkText).filter(Boolean)
+  const rsnap = arr(dict(c.rsnapshot).configs).map((r) => str(dict(r).name) ?? str(dict(r).path) ?? "").filter(Boolean)
+  const meta = [str(row.version), row.receivedAt && `received ${when(row.receivedAt, false) ?? row.receivedAt}`].filter(Boolean).join(", ")
   return (
     <li className="border-b border-rule px-4 py-3 last:border-b-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <p className="font-mono text-[0.9375rem] font-semibold">{row.node}</p>
-        <p className="font-mono text-[0.75rem] text-ink-3 tabular">{[row.version, row.receivedAt && `received ${when(row.receivedAt, false) ?? row.receivedAt}`].filter(Boolean).join(", ")}</p>
+        <p className="font-mono text-[0.75rem] text-ink-3 tabular">{meta}</p>
       </div>
       {!cfg ? (
-        <p className="mt-1.5 text-[0.8125rem] text-ink-2">{OLD_AGENT_LINE}</p>
+        <p className="mt-1.5 text-[0.8125rem] text-ink-2">{row.publishesConfig ? WAITING_LINE : OLD_AGENT_LINE}</p>
       ) : (
         <>
-          <p className="mt-1.5 text-[0.8125rem] text-ink-2">{ownerLine(cfg.config_path)}</p>
-          {cfg.file_changed && (
+          <p className="mt-1.5 text-[0.8125rem] text-ink-2">{ownerLine(str(cfg.config_path))}</p>
+          {flag(cfg.file_changed) && (
             <p role="status" className="mt-1 text-[0.8125rem] font-semibold text-ochre">
               {FILE_CHANGED_LINE}
             </p>
           )}
-          <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 font-mono text-[0.8125rem] sm:grid-cols-2">
-            <Fact label="Loaded">{when(cfg.loaded_at, false) ?? "unknown"}</Fact>
-            <Fact label="Parent">{c?.parent || "none"}</Fact>
-            <Fact label="Sinks">{c?.sinks?.length ? c.sinks.map((s) => <span key={sinkText(s)} className="block">{sinkText(s)}</span>) : "none"}</Fact>
-            <Fact label="SMART tests">{c?.smart_tests ? smartText(c.smart_tests) : "not reported"}</Fact>
-            <Fact label="Rsnapshot">{c?.rsnapshot?.configs?.length ? c.rsnapshot.configs.map((r) => <span key={r.path} className="block">{r.name ?? r.path}</span>) : "none"}</Fact>
-            <Fact label="State directory">{c?.state_dir || "not reported"}</Fact>
+          <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
+            <Fact label="Loaded" value={when(str(cfg.loaded_at), false) ?? undefined} />
+            <Fact label="Parent" value={str(c.parent)} />
+            <Fact label="Sinks">
+              <Lines items={sinks} />
+            </Fact>
+            <Fact label="SMART tests" value={c.smart_tests === undefined ? undefined : smartText(c.smart_tests)} />
+            <Fact label="Rsnapshot">
+              <Lines items={rsnap} />
+            </Fact>
+            <Fact label="State directory" value={str(c.state_dir)} />
           </dl>
         </>
       )}
