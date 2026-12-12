@@ -183,3 +183,21 @@ func TestValueNeverPrints(t *testing.T) {
 		t.Fatal(v.String())
 	}
 }
+
+func TestKeyIDIsStableShortAndNotTheKey(t *testing.T) {
+	a, b := sealerFor(t, keyA), sealerFor(t, keyB)
+	id := a.KeyID()
+	if len(id) != 16 || id != sealerFor(t, keyA).KeyID() {
+		t.Errorf("key id %q is not 16 stable hex characters", id)
+	}
+	if id == b.KeyID() {
+		t.Error("two keys share a key id")
+	}
+	if strings.Contains(id, keyA[:8]) || strings.Contains(a.KeyID(), keyA) {
+		t.Error("key id carries the key")
+	}
+	var none *Sealer
+	if none.KeyID() != "" {
+		t.Error("a missing sealer has a key id")
+	}
+}

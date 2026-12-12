@@ -31,6 +31,8 @@ type ConfigStore interface {
 	SecretsMeta() ([]store.SecretMeta, error)
 	PutSecret(name string, sealed store.SealedSecret, actor, via string) error
 	DeleteSecret(name, actor, via string) error
+	AddSettingsAudit(key, actor, via, note string) error
+	LastSettingsAudit(key string) (store.AuditRow, bool, error)
 }
 
 const (
@@ -73,6 +75,7 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/config/secrets/{name}", s.secretPut)
 	mux.HandleFunc("DELETE /api/config/secrets/{name}", s.secretDelete)
 	mux.HandleFunc("POST /api/config/restart", s.configRestart)
+	mux.HandleFunc("/api/config/secrets-key/export", s.secretsKeyExport)
 	mux.HandleFunc("PUT /api/config/{section}", s.configPut)
 	mux.HandleFunc("DELETE /api/config/{key}", s.configDelete)
 }
@@ -255,7 +258,8 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	if lists == nil {
 		lists = map[string][]settings.ListItem{}
 	}
-	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "lists": lists, "secretsAvailable": keyErr == nil, "secretsReason": secretsReason(keyErr)})
+	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "lists": lists, "secretsAvailable": keyErr == nil, "secretsReason": secretsReason(keyErr),
+		"secretsKey": s.secretsKeyState(sealer, keyErr)})
 }
 
 // PUT /api/config/{section} saves the keys of one page, all or none.

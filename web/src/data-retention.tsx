@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { SignInAgain } from "@/components/sign-in-again"
 import { ConfigSection } from "@/settings-config"
+import { BackupBanner, SecretsKeyCard, useSecretsKey } from "@/secrets-key-card"
 import { useJSON } from "@/lib/data"
 import { bytes, when } from "@/lib/about"
 import { formatDuration, parseGoDuration, sourceText, type ConfigValue } from "@/lib/config"
@@ -144,6 +145,7 @@ function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }:
 }
 
 export function DataRetentionSection({ tick }: { tick: number }) {
+  const sk = useSecretsKey(tick)
   const [version, setVersion] = useState(0)
   const stores = useJSON<Store[]>("/api/data/stores", tick + version * 1000003)
   const [busy, setBusy] = useState<string | null>(null)
@@ -200,6 +202,7 @@ export function DataRetentionSection({ tick }: { tick: number }) {
 
   return (
     <div className="min-w-0 max-w-[60rem] space-y-8">
+      <BackupBanner state={sk.state} />
       <section aria-labelledby="data-stores-h">
         <div className="mb-4">
           <h2 id="data-stores-h" className="text-xl font-bold tracking-[-0.01em]">
@@ -294,6 +297,7 @@ export function DataRetentionSection({ tick }: { tick: number }) {
           </>
         )}
       </section>
+      <SecretsKeyCard sk={sk} />
       <ConfigSection section="data" title="Retention and snapshot settings" tick={tick} embedded />
     </div>
   )

@@ -65,6 +65,14 @@ A secret is read from the first of these that has it: the variable the file name
 
 If the key changes, stored secrets read as unset and unreadable: "Stored with a key this Panopticon no longer has. Enter it again". Panopticon keeps running. If a feature the file enables has an unreadable stored secret as its only secret, the start fails with a message naming the secret; restore the old key, set the variable the file names, or remove the feature from the file.
 
+#### Back up the secrets key
+
+If the key is lost, every stored secret is lost: the database holds only sealed values. Settings, Data and retention has a card "Back up the secrets key" with the key id, the time and user of the last backup and a button "Download key backup". The button asks for a confirmation ("Anyone with this file can read every stored secret. Keep it in a password manager."), then downloads `panopticon-secrets-key-<key id>.txt`: the key, its id, the address of this instance and how to restore it. A banner stays on the page until a backup has been made once.
+
+The download is `POST /api/config/secrets-key/export` with `{"confirm": true}`. It answers `400` without the flag, `403` when the request does not come from a page of the same host (Origin or Referer), `405` for any other method, `412` when no key is set and `429` after three downloads in an hour. The answer is `text/plain` with `Cache-Control: no-store` and is never logged. Each download is written to the settings activity as `secrets-key-export` with the user, never the key. Any signed-in user can download it until sign-in has accounts with an admin role.
+
+To restore, set `PANOPTICON_SECRETS_KEY` in the environment to the key in the file and restart; the key id in Settings must match the one in the file. A changed key is not converted: stored secrets read as unset and unreadable and each one is entered again, because there is no automatic re-encryption. The backup file is as sensitive as every secret stored with it. The "last backup" time is read from the settings activity, so it is blank again when the retention of that store deletes the entry.
+
 ### List settings
 
 Channels, ingest senders, probe checks and groups, and integration instances are lists. Rows saved in Settings are stored in the database; rows in the file stay read only and win over a database row of the same id. A row's secret field holds a reference:

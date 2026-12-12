@@ -8,6 +8,7 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +71,15 @@ func FromEnv(getenv func(string) string) (*Sealer, error) {
 		return nil, err
 	}
 	return &Sealer{aead: aead, keyID: id}, nil
+}
+
+// KeyID is the id of the key, 16 hex characters: the first 8 bytes of a
+// second HKDF output, which says nothing about the key. A nil Sealer has none.
+func (s *Sealer) KeyID() string {
+	if s == nil {
+		return ""
+	}
+	return hex.EncodeToString(s.keyID)
 }
 
 // Seal encrypts plain with a fresh nonce, binding it to name.

@@ -148,6 +148,7 @@ type Server struct {
 	Exit func(code int)
 
 	restartOnce sync.Once
+	keyExports  exportLimiter
 }
 
 func (s *Server) Handler() http.Handler {
