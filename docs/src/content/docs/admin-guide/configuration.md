@@ -24,6 +24,77 @@ panopticon health [url]       exits 0 when /api/health answers 200
 
 `hash-password` refuses passwords shorter than 12 characters and uses bcrypt cost 12. `health` defaults to `http://127.0.0.1:8080/api/health` and is the image's container health check.
 
+## Settings in the UI
+
+Most keys below can also be edited in Settings. A value comes from the first of these that has it:
+
+1. The environment
+2. The config file: a key present in the YAML counts as set, even with its default value
+3. The database, where Settings saves
+4. The default
+
+A key set by a higher source shows its value and the source in Settings, read only. A value stored in the database for a key the file later sets is overridden: the page says so and offers "Clear stored value". Clearing returns the key to the file, the environment or the default. Settings never writes the config file.
+
+### Environment names
+
+The environment name of a scalar key is `PANOPTICON_` plus the path in upper case with dots as underscores: `storage.retention.resolved_days` is `PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS`. A few keys have a shorter fixed name, listed in `GET /api/config/schema` as `envName`. Lists and maps (channels, probes, senders and so on) have no environment form.
+
+### Reload classes
+
+| Class | Keys | What a save does |
+|---|---|---|
+| bootstrap | `listen`, `database`, `mqtt.broker`, `mqtt.username`, `mqtt.client_id`, `auth.mode` | Read from the file or the environment only; shown read only |
+| restart | timing keys such as `stale_after`, `settle_window`, `boot_grace`, `public_url`, `mqtt.server_status.*`, `auth.*`, `probes.concurrency`, `integrations.secrets_dir`, the vault folders | Saved in the database and read at the next start; the page shows "Restart needed" |
+| hot | everything else: retention, snapshots, maintenance, digest, outbox, vault grace and poll, history, probe defaults, channels, the outbound allowlist | Applied within 5 seconds of saving |
+
+A key that cannot change safely while running is restart, never forced hot. A hot reload does not drop the MQTT connection or the outbox. "Restart now" in Settings stops Panopticon with exit code 75; the container needs a restart policy (`restart: unless-stopped` or `on-failure`), otherwise it stays stopped.
+
+If a stored database value fails its checks at start, that row is skipped and logged, the key falls back to the default and the page shows the error on the key. A bad value in the file or the environment still stops the start.
+
+### Secrets
+
+Secrets saved in Settings are stored in the database, sealed with AES-256-GCM. The key is derived from the environment variable `PANOPTICON_SECRETS_KEY`: 32 bytes or more, random. Only the length is checked, so use a random key:
+
+```sh
+openssl rand -base64 48
+```
+
+Without the variable no secret can be stored: the API answers `412` and Settings says "Secrets cannot be stored: PANOPTICON_SECRETS_KEY is not set. Set it in the environment, or name a variable here". There is no generated key file.
+
+A secret is read from the first of these that has it: the variable the file names (`*_env`), the key's fixed variable, the database. A secret value never appears in an API response, a log line, an export, a triage bundle or the settings activity.
+
+If the key changes, stored secrets read as unset and unreadable: "Stored with a key this Panopticon no longer has. Enter it again". Panopticon keeps running. If a feature the file enables has an unreadable stored secret as its only secret, the start fails with a message naming the secret; restore the old key, set the variable the file names, or remove the feature from the file.
+
+#### Back up the secrets key
+
+If the key is lost, every stored secret is lost: the database holds only sealed values. Settings, Data and retention has a card "Back up the secrets key" with the key id, the time and user of the last backup and a button "Download key backup". The button asks for a confirmation ("Anyone with this file can read every stored secret. Keep it in a password manager."), then downloads `panopticon-secrets-key-<key id>.txt`: the key, its id, the address of this instance and how to restore it. A banner stays on the page until a backup has been made once.
+
+The download is `POST /api/config/secrets-key/export` with `{"confirm": true}`. It answers `400` without the flag, `403` when the request does not come from a page of the same host (Origin or Referer; the host of `public_url` also counts, so set it when a proxy rewrites the Host header) and when `auth.mode` is `none`, `405` for any other method, `412` when no key is set and `429` after three downloads in an hour. The answer is `text/plain` with `Cache-Control: no-store` and is never logged. Each download is written to the settings activity as `secrets-key-export` with the user, never the key, and its time, user and key id are kept as a settings entry of their own. With `auth.mode: none` the download is refused, because anyone who reaches the port could take it; copy `PANOPTICON_SECRETS_KEY` from the environment instead. Any signed-in user can download it until sign-in has accounts with an admin role.
+
+To restore, set `PANOPTICON_SECRETS_KEY` in the environment to the key in the file and restart; the key id in Settings must match the one in the file. A changed key is not converted: stored secrets read as unset and unreadable and each one is entered again, because there is no automatic re-encryption. The backup file is as sensitive as every secret stored with it. The "last backup" time is kept with the settings, so it stays when the retention of the settings activity deletes the entry. The limit of three downloads an hour also holds across a restart.
+
+### List settings
+
+Channels, ingest senders, probe checks and groups, and integration instances are lists. Rows saved in Settings are stored in the database; rows in the file stay read only and win over a database row of the same id. A row's secret field holds a reference:
+
+| Reference | Reads |
+|---|---|
+| `secret:list:<list>/<id>/<field>` | A secret stored for that row in the database |
+| `env:PANOPTICON_INT_<NAME>` | An environment variable; the `PANOPTICON_INT_` prefix is required, so a row cannot point at the secrets key or other variables |
+| `file:<NAME>` | The file `<integrations.secrets_dir>/integrations/<NAME>` |
+
+A `secret:` reference to any other stored secret is refused. `auth.basic.users` and `history.openobserve.map` are list-like settings that only the config file can set; Settings shows them read only. The Channels page has no row editor yet: manage database channels through `PUT /api/config/{section}` with `rows`, or through import.
+
+### Export and import
+
+`GET /api/config/export` returns the values stored in the database as one YAML document (`?section=` limits it to one page). Secret values are never exported; stored secrets appear only as a trailing block of comments. Settings > Import YAML (`POST /api/config/import`) takes such a document and shows a plan first (`?dry_run=1`): added, changed, unchanged and skipped keys. A document holding a secret value (`api_key: sk-...`) is refused as a whole. A key is skipped, with its reason, when the file sets it, when the environment sets it, when it is a bootstrap key, or when it is a `*_env` variable name, which only the config file can set. An import never deletes rows it does not name.
+
+### Data and retention
+
+Settings > Data and retention lists seven stores: issues and events, history samples, notices, MCP activity, triage spend, settings activity and snapshots. Each has a retention key in days (snapshots: a count to keep). The new keys default to `0`, which keeps everything, so an upgrade deletes nothing. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
+
+"Compact the database" runs `VACUUM`. It needs free disk space in the database folder of twice the database plus its write-ahead log, and it blocks all reads and writes until it ends. SQLite's temporary files go to a `tmp` folder next to the database.
+
 ## Top level
 
 | Key | Default | Meaning |
@@ -142,8 +213,12 @@ See [Probes](../probes/).
 | `storage.snapshot.at` | `03:30` | Time of day of the daily run, `HH:MM`, in `digest.timezone` |
 | `storage.snapshot.dir` | `snapshots` next to the database | Snapshot folder, created when missing |
 | `storage.retention.resolved_days` | `400` | Resolved issues, with their events, deliveries and note links, are deleted this many days after they resolved. `0` keeps everything. Negative values are rejected. Open issues are never deleted |
+| `storage.retention.notices_days` | `0` | Notices that are sent or failed are deleted this many days after they were created. A notice still waiting to be sent stays. `0` keeps everything |
+| `storage.retention.mcp_audit_days` | `0` | MCP activity rows older than this many days are deleted. `0` keeps everything. Independently of this key, the table holds at most the newest 5000 rows |
+| `storage.retention.spend_days` | `0` | Triage spend rows older than this many days are deleted. `0` keeps everything |
+| `storage.retention.settings_audit_days` | `0` | Settings activity rows older than this many days are deleted. `0` keeps everything |
 
-Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. See [Backups](../backups/).
+Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. The retention keys `storage.retention.notices_days`, `storage.retention.mcp_audit_days`, `storage.retention.spend_days` and `storage.retention.settings_audit_days` apply at the next run after they are saved; the upgrade deletes nothing because they start at `0`. See [Backups](../backups/).
 
 ## triage
 
@@ -230,6 +305,17 @@ Create a user in Home Assistant for Panopticon that is not an administrator, sig
 
 Rows are about 23 bytes each on disk (measured: 1.41 million rows of 140 items over 7 days in 32.7 MB). With 14 hosts of 100 items reporting every 60 s, the worst case is every item changing on every report: 1 400 items x 10 080 rows a week = 14.1 million rows, about 330 MB. Values that hold still cost one row per `sample_every`, 2 016 rows a week per item at 5 minutes; with about 40 % of items changing on every report the history holds about 7.3 million rows, about 170 MB. Rows older than `retention` are deleted every hour. SQLite reuses the freed pages, so the file stays near its peak instead of growing. Rows are written with the state flush every 5 s, in one transaction, off the ingest path.
 
+## network
+
+| Key | Default | Meaning |
+|---|---|---|
+| `network.allow` | `[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7]` | CIDRs Panopticon may connect to for integrations. Loopback, link-local, this host's addresses and its default gateway need an entry in the instance's own `allow_networks`. A change saved in Settings applies at once to new connections. The old name `integrations.allow_networks` is still read from the file and logs one deprecation line; when the file sets both, `network.allow` wins |
+
+```yaml
+network:
+  allow: [198.51.100.0/24, 203.0.113.0/24]
+```
+
 ## integrations
 
 Connections to other sources ([Integrations API](../../api-reference/integrations/)). Instances are usually added in Settings > Integrations and stored in the database. Instances declared here are applied at every start, shown with a "config file" stamp and read-only in the UI; one removed from the file is deleted at the next start and its nodes are kept as manual nodes. A bad entry stops the start with its index and the reason, as any other config error does.
@@ -237,13 +323,11 @@ Connections to other sources ([Integrations API](../../api-reference/integration
 | Key | Default | Meaning |
 |---|---|---|
 | `integrations.secrets_dir` | none | Folder of one-file-per-secret mounts. `file:<name>` reads `<secrets_dir>/integrations/<name>`. Empty switches `file:` references off. It must be writable for the "Paste key" button, which writes the key files there (folder mode `0700`, files `0600`). Keep it outside the database folder so backups never contain keys |
-| `integrations.allow_networks` | `[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7]` | CIDRs every instance may reach. Loopback, link-local, this host's addresses and its default gateway need an entry in the instance's own `allow_networks` |
 | `integrations.instances[]` | none | `id`, `type`, `name`, `enabled` (default `true`) and `config`, the same fields as the form. Secret fields hold `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
 
 ```yaml
 integrations:
   secrets_dir: /int-secrets
-  allow_networks: [198.51.100.0/24, 203.0.113.0/24]
   instances:
     - id: ha
       type: homeassistant
@@ -371,6 +455,7 @@ PANOPTICON_MQTT_PASSWORD=...
 PANOPTICON_TOKEN_AUTOMATION=...
 PANOPTICON_TELEGRAM_TOKEN=...
 PANOPTICON_HA_TOKEN=...
+PANOPTICON_SECRETS_KEY=...
 ```
 
-Quote bcrypt hashes in single quotes, or Compose expands their `$` signs. Generate random keys with `openssl rand -base64 48`.
+Quote bcrypt hashes in single quotes, or Compose expands their `$` signs. Generate random keys with `openssl rand -base64 48`. `PANOPTICON_SECRETS_KEY` is needed only to store secrets in Settings.

@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"sync"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/history"
+	"github.com/giovi321/panopticon/internal/integrations"
+	"github.com/giovi321/panopticon/internal/settings"
+	"github.com/giovi321/panopticon/internal/storage"
+	"github.com/giovi321/panopticon/internal/triage"
+)
+
+// The sections each service listens to. A saved change to a hot key reaches
+// its service within a moment: the service reads its part of the settings
+// again and applies it to what runs. None of these touch the MQTT connection,
+// the outbox queue or a channel's connection. TestEveryHotKeyHasAListener
+// checks that every section with a hot key is listened to here.
+var (
+	storageSections  = []string{"data", "maintenance"} // retention, snapshots, digest zone
+	maintSections    = []string{"maintenance"}         // switch duration, digest zone
+	channelSections  = []string{"channels", "maintenance"}
+	outboxSections   = []string{"vault"} // backoff, attempts, note grace, read-back interval
+	historySections  = []string{"history"}
+	probeSections    = []string{"probes"}
+	senderSections   = []string{"general"}
+	networkSections  = []string{"network"}
+	triageSections   = []string{"ai-targets", "ai-tasks"}
+	listenedSections = [][]string{storageSections, maintSections, channelSections, outboxSections, historySections,
+		probeSections, senderSections, networkSections, triageSections}
+)
+
+// onChange runs apply with the current config each time one of sections
+// changes, until ctx ends. Calls of one apply never overlap. The subscription
+// is made before onChange returns, so a change right after is not missed.
+func onChange(ctx context.Context, live *settings.Live, apply func(config.Config), sections ...string) {
+	notices := make([]<-chan struct{}, len(sections))
+	for i, s := range sections {
+		notices[i] = live.Subscribe(s)
+	}
+	var mu sync.Mutex
+	for _, n := range notices {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-n:
+					mu.Lock()
+					apply(live.Get().Config)
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+}
+
+// mergeNotices returns one channel that receives when any of in does.
+func mergeNotices(ctx context.Context, in ...<-chan struct{}) <-chan struct{} {
+	out := make(chan struct{}, 1)
+	for _, n := range in {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-n:
+					select {
+					case out <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}()
+	}
+	return out
+}
+
+// subscribeAll subscribes to every section and merges the notices.
+func subscribeAll(ctx context.Context, live *settings.Live, sections []string) <-chan struct{} {
+	in := make([]<-chan struct{}, len(sections))
+	for i, s := range sections {
+		in[i] = live.Subscribe(s)
+	}
+	return mergeNotices(ctx, in...)
+}
+
+// storageOptions are the keeper's options for a config.
+func storageOptions(cfg config.Config) (storage.Options, error) {
+	zone, err := time.LoadLocation(cfg.Digest.Timezone)
+	if err != nil {
+		return storage.Options{}, fmt.Errorf("digest.timezone: %w", err)
+	}
+	return storage.Options{
+		Dir:          snapshotDir(cfg),
+		Keep:         *cfg.Storage.Snapshot.Keep,
+		At:           cfg.Storage.Snapshot.At,
+		Zone:         zone,
+		ResolvedDays: *cfg.Storage.Retention.ResolvedDays,
+	}, nil
+}
+
+// followStorage applies retention, snapshot count, time and folder, and the
+// digest zone to the keeper; the next nightly run, or the one waiting for its
+// time, uses them.
+func followStorage(ctx context.Context, live *settings.Live, k *storage.Keeper, log *slog.Logger) {
+	onChange(ctx, live, func(cfg config.Config) {
+		o, err := storageOptions(cfg)
+		if err == nil {
+			err = k.SetOptions(o)
+		}
+		if err != nil {
+			log.Error("storage settings not applied; the running ones stay", "err", err)
+		}
+	}, storageSections...)
+}
+
+// followRetention lets the keeper read the retention of notices, MCP
+// activity, triage spend, the settings audit and history from the live
+// settings at every run, so a value saved in Settings applies to the next run
+// and to "Apply retention now".
+func followRetention(live *settings.Live, k *storage.Keeper) {
+	k.SetPolicy(func() map[string]time.Duration { return storage.PolicyFrom(live.Get().Config) })
+}
+
+// zoneSetter takes the digest time zone.
+type zoneSetter interface{ SetZone(*time.Location) }
+
+// switchSetter is the maintenance windows' switch duration and zone.
+type switchSetter interface {
+	SetSwitchFor(time.Duration)
+	zoneSetter
+}
+
+// followMaintenance applies the maintenance switch duration and the digest
+// time zone to the windows and to the notices of the outbox.
+func followMaintenance(ctx context.Context, live *settings.Live, mm switchSetter, ob zoneSetter, log *slog.Logger) {
+	onChange(ctx, live, func(cfg config.Config) {
+		mm.SetSwitchFor(cfg.Maintenance.SwitchFor.Duration)
+		zone, err := time.LoadLocation(cfg.Digest.Timezone)
+		if err != nil {
+			log.Error("digest.timezone not applied; the running one stays", "err", err)
+			return
+		}
+		mm.SetZone(zone)
+		ob.SetZone(zone)
+	}, maintSections...)
+}
+
+// pollSetter is the vault's read-back interval.
+type pollSetter interface{ SetPollEvery(time.Duration) }
+
+// outboxTuner is what the outbox lets the settings change while it runs.
+type outboxTuner interface {
+	SetBackoff(channels.Backoff) error
+	SetGrace(time.Duration)
+}
+
+// followOutbox applies the retry backoff, the attempt limit, the note grace
+// and the vault read-back interval. The queue, the workers and the channels'
+// connections stay as they are; vault may be nil.
+func followOutbox(ctx context.Context, live *settings.Live, ob outboxTuner, vault pollSetter, log *slog.Logger) {
+	onChange(ctx, live, func(cfg config.Config) {
+		b := channels.Backoff{Base: cfg.Outbox.BackoffBase.Duration, Max: cfg.Outbox.BackoffMax.Duration, MaxAttempts: cfg.Outbox.MaxAttempts}
+		if err := ob.SetBackoff(b); err != nil {
+			log.Error("outbox settings not applied; the running ones stay", "err", err)
+		}
+		ob.SetGrace(cfg.Vault.Grace.Duration)
+		if vault != nil {
+			vault.SetPollEvery(cfg.Vault.PollEvery.Duration)
+		}
+	}, outboxSections...)
+}
+
+// followHistory applies the own history's retention and sampling, and builds
+// the sources again (their order, addresses and credentials).
+func followHistory(ctx context.Context, live *settings.Live, rec *history.Recorder, fetch *history.Fetcher,
+	build func(config.History) ([]history.Source, error), log *slog.Logger) {
+	onChange(ctx, live, func(cfg config.Config) {
+		srcs, err := build(cfg.History)
+		if err != nil {
+			log.Error("history settings not applied; the running ones stay", "err", err)
+			return
+		}
+		rec.SetLimits(cfg.History.Retention.Duration, cfg.History.SampleEvery.Duration)
+		fetch.SetSources(srcs)
+	}, historySections...)
+}
+
+// allowSetter is the outbound allowlist of the integrations guard.
+type allowSetter interface{ SetAllow([]netip.Prefix) }
+
+// allowPrefixes reads network.allow; empty means the private ranges.
+func allowPrefixes(cfg config.Config) ([]netip.Prefix, error) {
+	list := cfg.Network.Allow
+	if len(list) == 0 {
+		list = integrations.DefaultAllowNetworks
+	}
+	return integrations.ParsePrefixes(list)
+}
+
+// followNetwork applies network.allow to the guard every outgoing connection
+// of an integration goes through; connections already open stay.
+func followNetwork(ctx context.Context, live *settings.Live, g allowSetter, log *slog.Logger) {
+	onChange(ctx, live, func(cfg config.Config) {
+		allow, err := allowPrefixes(cfg)
+		if err != nil {
+			log.Error("network.allow not applied; the running list stays", "err", err)
+			return
+		}
+		g.SetAllow(allow)
+	}, networkSections...)
+}
+
+// followTriage applies the targets and their limits, the shortest time
+// between runs and the bundle size. A set of targets that cannot be built
+// (the MQTT target without a broker) is logged and the running one stays.
+func followTriage(ctx context.Context, live *settings.Live, svc *triage.Service, b *triage.Builder,
+	build func(config.Triage) ([]triage.TargetSpec, error), log *slog.Logger) {
+	onChange(ctx, live, func(cfg config.Config) {
+		specs, err := build(cfg.Triage)
+		if err != nil {
+			log.Error("triage settings not applied; the running ones stay", "err", err)
+			return
+		}
+		svc.SetTargets(specs, cfg.Triage.MinInterval.Duration)
+		b.SetMaxBytes(cfg.Triage.MaxBundleBytes)
+	}, triageSections...)
+}
+
+// logDeprecated logs, once each, the old names the config file uses.
+func logDeprecated(log *slog.Logger, src config.Sources) {
+	for _, d := range src.Deprecated() {
+		log.Warn("deprecated setting", "note", d)
+	}
+}

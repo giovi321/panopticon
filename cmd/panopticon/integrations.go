@@ -34,11 +34,7 @@ import (
 // made in the UI and one from the "config file" the first time.
 func startIntegrations(ctx context.Context, cfg config.Config, db *store.Store, st *state.State, mp *topo.Map,
 	eng *engine.Engine, dl *disklayout.Tracker, demoMode bool, log *slog.Logger) (*integrations.Manager, error) {
-	allowList := cfg.Integrations.AllowNetworks
-	if len(allowList) == 0 {
-		allowList = integrations.DefaultAllowNetworks
-	}
-	allow, err := integrations.ParsePrefixes(allowList)
+	allow, err := allowPrefixes(cfg)
 	if err != nil {
 		return nil, err
 	}

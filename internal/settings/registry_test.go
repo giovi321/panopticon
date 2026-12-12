@@ -1,0 +1,271 @@
+package settings
+
+import (
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/giovi321/panopticon/internal/config"
+)
+
+// notRegistered lists config paths that are not settings, with the reason.
+var notRegistered = map[string]string{
+	"integrations.allow_networks": "old name of network.allow; the loader moves it (config.LoadFile)",
+}
+
+// registryOnly are keys the registry carries before the config struct has a
+// field for them; the loader gains the field when the key is wired.
+var registryOnly = map[string]bool{}
+
+var durationType = reflect.TypeOf(config.Duration{})
+
+// walk returns every config path that is a setting: a scalar, a Duration, or
+// a slice or map taken as one entry. Inline structs are flattened, fields
+// tagged "-" are skipped.
+func walk(t reflect.Type, prefix string, out *[]string) {
+	for t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		tag := f.Tag.Get("yaml")
+		if tag == "-" {
+			continue
+		}
+		name, opts, _ := strings.Cut(tag, ",")
+		path := prefix
+		if opts != "inline" {
+			if name == "" {
+				name = strings.ToLower(f.Name)
+			}
+			path = name
+			if prefix != "" {
+				path = prefix + "." + name
+			}
+		}
+		ft := f.Type
+		for ft.Kind() == reflect.Ptr {
+			ft = ft.Elem()
+		}
+		switch {
+		case ft == durationType:
+			*out = append(*out, path)
+		case ft.Kind() == reflect.Struct:
+			walk(ft, path, out)
+		default:
+			*out = append(*out, path)
+		}
+	}
+}
+
+func configPaths() []string {
+	var out []string
+	walk(reflect.TypeOf(config.Config{}), "", &out)
+	sort.Strings(out)
+	return out
+}
+
+func TestEveryScalarRegistered(t *testing.T) {
+	paths := configPaths()
+	if len(paths) < 50 {
+		t.Fatalf("walk found only %d paths: %v", len(paths), paths)
+	}
+	for _, p := range paths {
+		_, ok := Lookup(p)
+		reason, skipped := notRegistered[p]
+		switch {
+		case ok && skipped:
+			t.Errorf("%s is registered and also in notRegistered", p)
+		case !ok && !skipped:
+			t.Errorf("%s is neither registered nor in notRegistered", p)
+		case skipped && reason == "":
+			t.Errorf("%s is in notRegistered without a reason", p)
+		}
+	}
+	have := map[string]bool{}
+	for _, p := range paths {
+		have[p] = true
+	}
+	for p := range notRegistered {
+		if !have[p] {
+			t.Errorf("notRegistered names %s, which is not a config path", p)
+		}
+	}
+}
+
+func TestRegistryPathsExist(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range configPaths() {
+		have[p] = true
+	}
+	for _, k := range Registry() {
+		if !have[k.Path] && !registryOnly[k.Path] {
+			t.Errorf("registry key %s has no config field", k.Path)
+		}
+	}
+	for p := range registryOnly {
+		if _, ok := Lookup(p); !ok {
+			t.Errorf("%s is expected in the registry", p)
+		}
+		if have[p] {
+			t.Errorf("%s now has a config field: remove it from registryOnly", p)
+		}
+	}
+}
+
+func TestRegistryWellFormed(t *testing.T) {
+	sections := map[string]bool{}
+	for _, s := range Sections {
+		sections[s] = true
+	}
+	types := map[string]bool{"string": true, "int": true, "float": true, "bool": true, "duration": true,
+		"enum": true, "secret": true, "strings": true, "list": true, "map": true}
+	seen := map[string]bool{}
+	for _, k := range Registry() {
+		if seen[k.Path] {
+			t.Errorf("%s registered twice", k.Path)
+		}
+		seen[k.Path] = true
+		if !sections[k.Section] {
+			t.Errorf("%s: section %q is not known", k.Path, k.Section)
+		}
+		if !types[k.Type] {
+			t.Errorf("%s: type %q is not known", k.Path, k.Type)
+		}
+		if k.Label == "" {
+			t.Errorf("%s: no label", k.Path)
+		}
+		if k.Min != nil && k.Max != nil && *k.Min > *k.Max {
+			t.Errorf("%s: min above max", k.Path)
+		}
+		if k.Pattern != "" {
+			if _, err := regexp.Compile(k.Pattern); err != nil {
+				t.Errorf("%s: pattern: %v", k.Path, err)
+			}
+		}
+		if (k.Type == "enum") != (len(k.Enum) > 0) {
+			t.Errorf("%s: enum values and type enum go together", k.Path)
+		}
+		if k.Secret != (k.Type == "secret") {
+			t.Errorf("%s: Secret flag and type secret go together", k.Path)
+		}
+		if k.Class == Bootstrap && k.Secret && k.Env == "" && !strings.HasSuffix(k.Path, "_env") {
+			t.Errorf("%s: bootstrap secret needs an environment name", k.Path)
+		}
+	}
+}
+
+func TestEnvNameDefault(t *testing.T) {
+	k, ok := Lookup("storage.retention.resolved_days")
+	if !ok {
+		t.Fatal("storage.retention.resolved_days not registered")
+	}
+	if got, want := EnvName(k), "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS"; got != want {
+		t.Errorf("EnvName = %q, want %q", got, want)
+	}
+}
+
+func TestEnvNameFixedAndSecret(t *testing.T) {
+	cases := map[string]string{
+		"auth.mode":                        "PANOPTICON_AUTH_MODE",
+		"auth.oidc.issuer":                 "PANOPTICON_OIDC_ISSUER",
+		"auth.oidc.client_id":              "PANOPTICON_OIDC_CLIENT_ID",
+		"auth.oidc.client_secret_env":      "PANOPTICON_OIDC_CLIENT_SECRET",
+		"mqtt.password_env":                "PANOPTICON_MQTT_PASSWORD",
+		"history.home_assistant.token_env": "PANOPTICON_HA_TOKEN",
+	}
+	for path, want := range cases {
+		k, ok := Lookup(path)
+		if !ok {
+			t.Errorf("%s not registered", path)
+			continue
+		}
+		if got := EnvName(k); got != want {
+			t.Errorf("EnvName(%s) = %q, want %q", path, got, want)
+		}
+	}
+	for _, k := range Registry() {
+		if (k.Type == "list" || k.Type == "strings" || k.Type == "map") && EnvName(k) != "" {
+			t.Errorf("%s: lists and maps have no environment form, got %q", k.Path, EnvName(k))
+		}
+	}
+}
+
+func TestBootstrapKeys(t *testing.T) {
+	want := []string{"listen", "database", "mqtt.broker", "mqtt.username", "mqtt.client_id", "auth.mode"}
+	// The sign-in keys are file or environment only until sign-in has an
+	// administrator check of its own.
+	want = append(want, "auth.session_key_env", "auth.oidc.issuer", "auth.oidc.client_id", "auth.oidc.client_secret_env", "auth.oidc.redirect_url", "auth.oidc.scopes", "auth.oidc.allowed_groups")
+	for _, p := range want {
+		k, ok := Lookup(p)
+		if !ok {
+			t.Errorf("%s not registered", p)
+			continue
+		}
+		if k.Class != Bootstrap {
+			t.Errorf("%s: class %v, want Bootstrap", p, k.Class)
+		}
+	}
+	n := 0
+	for _, k := range Registry() {
+		if k.Class == Bootstrap {
+			n++
+		}
+	}
+	if n != len(want) {
+		t.Errorf("%d bootstrap keys, want exactly %d", n, len(want))
+	}
+}
+
+func TestSecretKeysHaveNoDefault(t *testing.T) {
+	n := 0
+	for _, k := range Registry() {
+		if !k.Secret {
+			continue
+		}
+		n++
+		if k.Default != nil {
+			t.Errorf("%s: secret key has a default", k.Path)
+		}
+	}
+	if n == 0 {
+		t.Error("no secret keys registered")
+	}
+}
+
+func TestNewRetentionKeys(t *testing.T) {
+	for _, p := range []string{"storage.retention.notices_days", "storage.retention.mcp_audit_days",
+		"storage.retention.spend_days", "storage.retention.settings_audit_days"} {
+		k, ok := Lookup(p)
+		if !ok {
+			t.Errorf("%s is not in the registry", p)
+			continue
+		}
+		if k.Class != Hot || k.Type != "int" || k.Default != 0 || k.Section != "data" || k.Min == nil || *k.Min != 0 {
+			t.Errorf("%s: want int, default 0, min 0, section data: %+v", p, k)
+		}
+	}
+}
+
+func TestLookupMissing(t *testing.T) {
+	if _, ok := Lookup("no.such.key"); ok {
+		t.Error("Lookup found a key that does not exist")
+	}
+}
+
+func TestSecretEnvNameIsFallbackVariable(t *testing.T) {
+	k, ok := Lookup("mqtt.password_env")
+	if !ok || !k.Secret {
+		t.Fatalf("mqtt.password_env: %+v", k)
+	}
+	// The key's value is a variable name; EnvName is the fixed fallback
+	// variable that holds the password itself, not an override of that name.
+	if got := EnvName(k); got != "PANOPTICON_MQTT_PASSWORD" {
+		t.Errorf("fallback variable = %q", got)
+	}
+	if k.Default != nil {
+		t.Errorf("secret key has a default: %v", k.Default)
+	}
+}

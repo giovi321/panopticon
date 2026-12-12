@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -32,8 +33,8 @@ const (
 	MaxRedirects = 3
 )
 
-// DefaultAllowNetworks is integrations.allow_networks when the config does
-// not set it: the private ranges.
+// DefaultAllowNetworks is network.allow when the config does not set it: the
+// private ranges.
 var DefaultAllowNetworks = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
 
 // ErrRefused is returned for an address the guard does not allow.
@@ -46,13 +47,14 @@ type Resolver interface {
 }
 
 // Guard decides which addresses an instance may reach. An address is
-// allowed when it is in Allow (integrations.allow_networks) or in the
+// allowed when it is in Allow (network.allow) or in the
 // instance's own list, except that loopback, link-local, unspecified and
 // multicast addresses, the host's own addresses and the default gateway
 // (the Docker bridge in a container) are allowed only when the instance
 // lists them itself.
 type Guard struct {
-	// Allow is integrations.allow_networks.
+	// Allow is network.allow. Set it before the guard is shared; SetAllow
+	// replaces it while checks run.
 	Allow []netip.Prefix
 	// Own are this host's addresses and its gateway.
 	Own map[netip.Addr]bool
@@ -61,6 +63,27 @@ type Guard struct {
 	// Dialer opens the connection to a checked address; a net.Dialer when
 	// nil. Tests replace it.
 	Dialer func(ctx context.Context, network, address string) (net.Conn, error)
+
+	mu   sync.RWMutex
+	live []netip.Prefix // set by SetAllow; replaces Allow
+	set  bool
+}
+
+// SetAllow replaces the allowlist. Checks that run at the same time see the
+// old or the new list, never a mix; connections already open stay.
+func (g *Guard) SetAllow(allow []netip.Prefix) {
+	g.mu.Lock()
+	g.live, g.set = append([]netip.Prefix(nil), allow...), true
+	g.mu.Unlock()
+}
+
+func (g *Guard) allowed() []netip.Prefix {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.set {
+		return g.live
+	}
+	return g.Allow
 }
 
 // ParsePrefixes reads a list of CIDRs.
@@ -110,12 +133,12 @@ func (g *Guard) Check(a netip.Addr, extra []netip.Prefix) error {
 	if g.special(a) {
 		return fmt.Errorf("%w: %s is loopback, link-local or this host; list it in the instance's allow_networks to reach it", ErrRefused, a)
 	}
-	for _, p := range g.Allow {
+	for _, p := range g.allowed() {
 		if p.Contains(a) {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: %s is outside integrations.allow_networks", ErrRefused, a)
+	return fmt.Errorf("%w: %s is outside network.allow", ErrRefused, a)
 }
 
 // DialFunc returns a dial function for an instance. A host name is

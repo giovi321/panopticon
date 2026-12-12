@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/state"
@@ -38,7 +39,31 @@ type Webhook struct {
 	Tokens map[string]string // token -> sender name
 	State  *state.State
 	Now    func() time.Time
+
+	// live replaces Tokens once SetTokens has been called.
+	live atomic.Pointer[map[string]string]
 }
+
+func (h *Webhook) tokens() map[string]string {
+	if m := h.live.Load(); m != nil {
+		return *m
+	}
+	return h.Tokens
+}
+
+// SetTokens replaces the senders (token -> sender name) while the webhook
+// serves. The map is copied.
+func (h *Webhook) SetTokens(m map[string]string) {
+	c := make(map[string]string, len(m))
+	for t, name := range m {
+		c[t] = name
+	}
+	h.live.Store(&c)
+}
+
+// HasSenders reports whether any sender is configured. Without one the
+// endpoint does not exist.
+func (h *Webhook) HasSenders() bool { return len(h.tokens()) > 0 }
 
 const maxEntries = 1000
 
@@ -110,7 +135,7 @@ func (h *Webhook) sender(r *http.Request) (string, bool) {
 		return "", false
 	}
 	found := ""
-	for t, name := range h.Tokens {
+	for t, name := range h.tokens() {
 		if subtle.ConstantTimeCompare([]byte(t), []byte(tok)) == 1 {
 			found = name
 		}
@@ -119,6 +144,10 @@ func (h *Webhook) sender(r *http.Request) (string, bool) {
 }
 
 func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !h.HasSenders() {
+		http.NotFound(w, r)
+		return
+	}
 	sender, ok := h.sender(r)
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="panopticon"`)

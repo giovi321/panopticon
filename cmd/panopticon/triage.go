@@ -13,6 +13,7 @@ import (
 	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/mcp"
 	"github.com/giovi321/panopticon/internal/mcpwrite"
+	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/topo"
 	"github.com/giovi321/panopticon/internal/triage"
@@ -22,7 +23,7 @@ import (
 // MCP server, and runs the triage service until ctx ends. The MCP server
 // is always on: the read-only toolbox over the vault copy and the state,
 // and the write toolset (dashboards, rules, mutes, map bindings).
-func startTriage(ctx context.Context, cfg config.Config, db *store.Store, eng *engine.Engine, mp *topo.Map, mq *ingest.MQTT,
+func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mp *topo.Map, mq *ingest.MQTT,
 	now func() time.Time, log *slog.Logger, srv *api.Server) error {
 	tc := cfg.Triage
 	src := triage.Sources{Issues: eng, State: srv.State, Links: mp.Links}
@@ -43,6 +44,29 @@ func startTriage(ctx context.Context, cfg config.Config, db *store.Store, eng *e
 	}
 	srv.MCP = &mcp.Server{Tools: tools, Version: version, Write: write}
 
+	specs, err := triageTargets(tc, tools, write, mq, log, true)
+	if err != nil {
+		return err
+	}
+	b := &triage.Builder{Src: src, Vault: vault, MaxBytes: tc.MaxBundleBytes, Now: now,
+		Link: func(ref string) string { return channels.IssueLink(cfg.PublicURL, ref) }}
+	svc := &triage.Service{Engine: eng, Store: db, Builder: b, Targets: specs, MinInterval: tc.MinInterval.Duration, Now: now, Log: log}
+	srv.Triage = svc
+	if len(specs) == 0 {
+		log.Warn("no triage target enabled: triage requests are answered as not started")
+	}
+	// Targets, their limits and the bundle size follow the settings.
+	followTriage(ctx, live, svc, b, func(t config.Triage) ([]triage.TargetSpec, error) {
+		return triageTargets(t, tools, write, mq, log, false)
+	}, log)
+	go svc.Run(ctx)
+	return nil
+}
+
+// triageTargets builds the enabled targets in the configured order. At the
+// start a missing broker for the MQTT target stops the start; a claudecode
+// target whose key cannot be read is left out, so the next one takes over.
+func triageTargets(tc config.Triage, tools *triage.Toolbox, write *mcpwrite.Toolset, mq *ingest.MQTT, log *slog.Logger, start bool) ([]triage.TargetSpec, error) {
 	var specs []triage.TargetSpec
 	for _, name := range tc.Order {
 		if !tc.Enabled(name) {
@@ -73,20 +97,14 @@ func startTriage(ctx context.Context, cfg config.Config, db *store.Store, eng *e
 			t = triage.TargetSpec{Target: &triage.Webhook{URL: w.URL, Secret: w.Secret}, Timeout: w.Timeout.Duration}
 		case "mqtt":
 			if mq == nil {
-				return fmt.Errorf("triage.mqtt needs mqtt.broker")
+				return nil, fmt.Errorf("triage.mqtt needs mqtt.broker")
 			}
 			t = triage.TargetSpec{Target: &triage.MQTT{Prefix: tc.MQTT.Prefix, Conn: mq}, Timeout: tc.MQTT.Timeout.Duration}
 		}
 		specs = append(specs, t)
-		log.Info("triage target", "name", name, "timeout", t.Timeout, "dailyCapUSD", t.DailyCapUSD)
+		if start {
+			log.Info("triage target", "name", name, "timeout", t.Timeout, "dailyCapUSD", t.DailyCapUSD)
+		}
 	}
-	b := &triage.Builder{Src: src, Vault: vault, MaxBytes: tc.MaxBundleBytes, Now: now,
-		Link: func(ref string) string { return channels.IssueLink(cfg.PublicURL, ref) }}
-	svc := &triage.Service{Engine: eng, Store: db, Builder: b, Targets: specs, MinInterval: tc.MinInterval.Duration, Now: now, Log: log}
-	srv.Triage = svc
-	if len(specs) == 0 {
-		log.Warn("no triage target enabled: triage requests are answered as not started")
-	}
-	go svc.Run(ctx)
-	return nil
+	return specs, nil
 }

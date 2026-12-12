@@ -35,7 +35,8 @@ type Ops struct {
 	// KnownChannel says whether a channel id exists in the config; nil
 	// accepts any.
 	KnownChannel func(id string) bool
-	// Tester replays rules over history; nil switches the tests off.
+	// Tester replays rules over history; nil, or one whose fetcher has no
+	// source (sources can change at run time), switches the tests off.
 	Tester *ruletest.Tester
 	Now    func() time.Time
 }
@@ -226,7 +227,7 @@ func (r *TestRequest) Normalize() error {
 
 // TestStored tests the stored rule id, or req.Rule in its place.
 func (o *Ops) TestStored(ctx context.Context, id int64, req TestRequest) (ruletest.Result, error) {
-	if o.Tester == nil {
+	if !o.Tester.Available() {
 		return ruletest.Result{}, ErrNoTests
 	}
 	if err := req.Normalize(); err != nil {
@@ -271,7 +272,7 @@ func (o *Ops) TestStored(ctx context.Context, id int64, req TestRequest) (rulete
 
 // TestDraft tests a rule that is not saved yet; req.Rule must carry it.
 func (o *Ops) TestDraft(ctx context.Context, req TestRequest) (ruletest.Result, error) {
-	if o.Tester == nil {
+	if !o.Tester.Available() {
 		return ruletest.Result{}, ErrNoTests
 	}
 	if err := req.Normalize(); err != nil {

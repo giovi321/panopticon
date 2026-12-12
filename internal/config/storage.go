@@ -25,6 +25,23 @@ type Retention struct {
 	// ResolvedDays deletes resolved issues, with their events, this many
 	// days after they resolved. Default 400; 0 keeps everything.
 	ResolvedDays *int `yaml:"resolved_days"`
+	// NoticesDays, MCPAuditDays, SpendDays and SettingsAuditDays delete the
+	// rows of notices, MCP activity, triage spend and the settings audit
+	// older than this many days. Default 0 keeps everything.
+	NoticesDays       *int `yaml:"notices_days"`
+	MCPAuditDays      *int `yaml:"mcp_audit_days"`
+	SpendDays         *int `yaml:"spend_days"`
+	SettingsAuditDays *int `yaml:"settings_audit_days"`
+}
+
+// newRetention lists the keys of Retention that default to 0, by yaml name.
+func (r *Retention) newRetention() map[string]**int {
+	return map[string]**int{
+		"notices_days":        &r.NoticesDays,
+		"mcp_audit_days":      &r.MCPAuditDays,
+		"spend_days":          &r.SpendDays,
+		"settings_audit_days": &r.SettingsAuditDays,
+	}
 }
 
 func (s *Storage) applyDefaults() {
@@ -39,6 +56,12 @@ func (s *Storage) applyDefaults() {
 		v := 400
 		s.Retention.ResolvedDays = &v
 	}
+	for _, p := range s.Retention.newRetention() {
+		if *p == nil {
+			v := 0
+			*p = &v
+		}
+	}
 }
 
 func (s *Storage) validate() error {
@@ -50,6 +73,11 @@ func (s *Storage) validate() error {
 	}
 	if *s.Retention.ResolvedDays < 0 {
 		return fmt.Errorf("storage.retention.resolved_days: must not be negative; 0 keeps everything")
+	}
+	for name, p := range s.Retention.newRetention() {
+		if **p < 0 {
+			return fmt.Errorf("storage.retention.%s: must not be negative; 0 keeps everything", name)
+		}
 	}
 	return nil
 }

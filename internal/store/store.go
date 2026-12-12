@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,10 +28,16 @@ var migrations embed.FS
 type Store struct {
 	db   *sql.DB
 	path string
+
+	data dataState
 }
 
 func Open(path string) (*Store, error) {
-	dsn := path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	tmp, err := tempDir(path)
+	if err != nil {
+		return nil, err
+	}
+	dsn := path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&" + tempPragma(tmp)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -39,7 +48,24 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
+	s.probeDBStat()
 	return s, nil
+}
+
+// tempDir creates the folder for SQLite's temporary files (VACUUM and large
+// sorts spill there) under the database folder, and returns it. The default
+// places are /tmp and its kin, which a read-only container does not have.
+func tempDir(dbPath string) (string, error) {
+	dir := filepath.Join(filepath.Dir(dbPath), "tmp")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("temp folder %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// tempPragma is the DSN pragma that points the driver's temp files at dir.
+func tempPragma(dir string) string {
+	return "_pragma=" + url.QueryEscape("temp_store_directory('"+strings.ReplaceAll(dir, "'", "''")+"')")
 }
 
 func (s *Store) Close() error { return s.db.Close() }

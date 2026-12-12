@@ -408,3 +408,121 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Errorf("probes = %+v", c.Probes)
 	}
 }
+
+func TestSetConfigChangesTheChecksOfTheNextTick(t *testing.T) {
+	f := newFx(t, "  concurrency: 4\n")
+	f.host("alpha", "10.0.0.1")
+	f.s.Tick(context.Background())
+	if f.s.String() != "" {
+		t.Fatalf("probes = %q, want none", f.s.String())
+	}
+	next := loadCfg(t, "  concurrency: 4\n  checks:\n    - {id: web, node: alpha, type: tcp, target: '10.0.0.1:80', interval: 30s}\n")
+	f.s.SetConfig(next)
+	f.s.Tick(context.Background())
+	if f.s.String() != "alpha/web" {
+		t.Fatalf("probes after SetConfig = %q", f.s.String())
+	}
+	if f.item("alpha", "probe/web/up") != "true" {
+		t.Errorf("the new check did not run: %s", f.item("alpha", "probe/web/up"))
+	}
+	// Removing the check stops it; the concurrency of the first config stays.
+	f.s.SetConfig(loadCfg(t, "  concurrency: 9\n"))
+	f.s.Tick(context.Background())
+	if f.s.String() != "" {
+		t.Errorf("probes after removal = %q", f.s.String())
+	}
+}
+
+func TestSetConfigIsSafeWhileRunning(t *testing.T) {
+	f := newFx(t, "")
+	f.host("alpha", "10.0.0.1")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.s.Run(ctx); close(done) }()
+	for i := 0; i < 50; i++ {
+		f.s.SetConfig(loadCfg(t, "  checks:\n    - {id: web, node: alpha, type: tcp, target: '10.0.0.1:80', interval: 30s}\n"))
+		f.s.SetConfig(loadCfg(t, ""))
+	}
+	cancel()
+	<-done
+}
+
+const oneCheckCfg = "  concurrency: 4\n  checks:\n    - {id: web, node: alpha, type: tcp, target: '10.0.0.1:80', interval: 30s, down_after: 2, back_after: 2}\n"
+const twoChecksCfg = "  concurrency: 4\n  checks:\n    - {id: web, node: alpha, type: tcp, target: '10.0.0.1:80', interval: 30s, down_after: 2, back_after: 2}\n    - {id: ssh, node: alpha, type: tcp, target: '10.0.0.1:22', interval: 30s, down_after: 2, back_after: 2}\n"
+
+// A check that took a node offline is removed: nothing decides about the node
+// any more, so it goes back online and the check's items are dropped.
+func TestRemovingFailingCheckBringsNodeBack(t *testing.T) {
+	f := newFx(t, oneCheckCfg)
+	f.host("alpha", "10.0.0.1")
+	f.dial.set("10.0.0.1:80", true)
+	f.advance(3 * time.Minute)
+	if f.avail("alpha") != "offline" || f.item("alpha", "probe/web/up") != "false" {
+		t.Fatalf("not offline: %q %s", f.avail("alpha"), f.item("alpha", "probe/web/up"))
+	}
+	f.s.SetConfig(loadCfg(t, "  concurrency: 4\n"))
+	f.advance(time.Minute)
+	if f.avail("alpha") != "online" {
+		t.Errorf("node stays offline after its check was removed: %q", f.avail("alpha"))
+	}
+	if got := f.item("alpha", "probe/web/up"); got != "<none>" {
+		t.Errorf("the removed check's item is still there: %s", got)
+	}
+}
+
+// With another check still on the node, the node is not set back.
+func TestRemovingOneOfTwoChecksKeepsVerdict(t *testing.T) {
+	f := newFx(t, twoChecksCfg)
+	f.host("alpha", "10.0.0.1")
+	f.dial.set("10.0.0.1:80", true)
+	f.dial.set("10.0.0.1:22", true)
+	f.advance(3 * time.Minute)
+	if f.avail("alpha") != "offline" {
+		t.Fatal("not offline")
+	}
+	f.s.SetConfig(loadCfg(t, oneCheckCfg))
+	f.advance(time.Minute)
+	if f.avail("alpha") != "offline" {
+		t.Errorf("the node was set back while a check still fails: %q", f.avail("alpha"))
+	}
+}
+
+// After a restart the removed check is gone from the config; the node the old
+// run took offline is set back.
+func TestRemovedFailingCheckAfterRestart(t *testing.T) {
+	f := newFx(t, oneCheckCfg)
+	f.host("alpha", "10.0.0.1")
+	f.dial.set("10.0.0.1:80", true)
+	f.advance(3 * time.Minute)
+	if f.avail("alpha") != "offline" {
+		t.Fatal("not offline")
+	}
+	f.s = probe.New(loadCfg(t, "  concurrency: 4\n"), probe.Deps{State: f.st, Now: f.clock, Dialer: f.dial, Jitter: func(time.Duration) time.Duration { return 0 }})
+	f.advance(time.Minute)
+	if f.avail("alpha") != "online" {
+		t.Errorf("node stuck offline after a restart without the check: %q", f.avail("alpha"))
+	}
+}
+
+// A group removed while it holds its node offline: the node goes back online.
+func TestRemovingGroupBringsGroupNodeBack(t *testing.T) {
+	f := newFx(t, groupCfg)
+	f.groupFixture()
+	f.dial.set("192.0.2.4:22", true)
+	f.dial.set("192.0.2.5:22", true)
+	f.advance(6 * time.Minute)
+	if f.avail("edge-group") != "offline" {
+		t.Fatalf("group not offline: %q", f.avail("edge-group"))
+	}
+	f.s.SetConfig(loadCfg(t, "  defaults: {interval: 60s, timeout: 2s, down_after: 2, back_after: 2}\n  from_map: true\n"))
+	f.advance(time.Minute)
+	if f.avail("edge-group") != "online" {
+		t.Errorf("group node stays offline: %q", f.avail("edge-group"))
+	}
+	if got := f.item("edge-group", "probe/group/up"); got != "<none>" {
+		t.Errorf("group item still there: %s", got)
+	}
+	if f.avail("kestrel") != "offline" {
+		t.Errorf("a member that is still down was touched: %q", f.avail("kestrel"))
+	}
+}
