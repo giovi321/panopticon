@@ -291,9 +291,8 @@ func IsOverrideSample(p engine.Issue) bool {
 }
 
 // seedMemoryIssue replaces the open "Memory usage" issue of orion: it
-// raised above 90 %, then the owner gave the node its own raise above 95 %
-// (SeedOverrides), and the value (about 93 %) sits between the limits, so
-// the issue stays open. It carries the fingerprint the engine computes for
+// raised above 95 % under the node's own limit (SeedOverrides), then the
+// value fell to about 93 %, between the limits, so the issue stays open. It carries the fingerprint the engine computes for
 // rule, node and item, so the engine keeps it rather than closing it or
 // opening a second one.
 func seedMemoryIssue(repo IssueRepo, rules []engine.Rule, now time.Time) error {

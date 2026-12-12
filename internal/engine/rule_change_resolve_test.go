@@ -127,6 +127,13 @@ func TestOtherLimitChangesDoNotResolve(t *testing.T) {
 			}
 		})
 	}
+	t.Run("cosmetic raise edit", func(t *testing.T) {
+		e, r, p := deadBand(t)
+		patchRaise(t, e, r.ID, "[VALUE]>90.0")
+		if q, ok := e.issueOn("orion"); !ok || q.ID != p.ID {
+			t.Fatal("issue resolved by a rewrite of the same condition")
+		}
+	})
 	t.Run("override clear only", func(t *testing.T) {
 		e, r, p := deadBand(t)
 		e.override(r.ID, engine.Override{Node: "orion", Clear: "[VALUE] < 70"})

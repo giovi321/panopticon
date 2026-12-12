@@ -1046,7 +1046,7 @@ On the webhook channel a notice arrives as `{"kind": "maintenance_started" | "ma
 
 ## Per-node limits
 
-A rule can give one node, or one item on a node, its own limits. An override replaces only the fields it sets (`raise`, `raiseFor`, `clear`, `clearFor`, `worse`, `worseFor`); a field left empty means "as the rule". Evaluation looks up the override for the node and item key first, then the one for the node alone, then the rule. The fingerprint does not change, so an open issue continues under the new limits, and the engine keeps its hold clocks, as a rule edit does. Migration 0031 (`rule_overrides`).
+A rule can give one node, or one item on a node, its own limits. An override replaces only the fields it sets (`raise`, `raiseFor`, `clear`, `clearFor`, `worse`, `worseFor`); a field left empty means "as the rule". Evaluation looks up the override for the node and item key first, then the one for the node alone, then the rule. The fingerprint does not change, so an open issue continues under the new limits, and the engine keeps its hold clocks, as a rule edit does. When a change of the raise condition (of the rule or of an override) means it no longer holds on the item's current value, the issue resolves at once with a `closed` event ("rule changed"); a change of the clear level, a duration or the severity alone does not. Migration 0031 (`rule_overrides`).
 
 Every rule answer carries `overrides`, sorted by node then key:
 

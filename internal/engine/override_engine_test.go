@@ -366,15 +366,15 @@ func TestAnnounceIgnoresRawDifferences(t *testing.T) {
 func TestIdenticalOverrideResaveAddsNoEvent(t *testing.T) {
 	e, r := memEnv(t, "memory_used")
 	e.runAll("memory_used", 11*time.Minute, map[string]string{"orion": "91"})
-	o := engine.Override{Node: "orion", Raise: "[VALUE] > 95", Clear: "[VALUE] < 92"}
+	o := engine.Override{Node: "orion", Raise: "[VALUE] > 89", Clear: "[VALUE] < 85"}
 	e.override(r.ID, o)
 	e.now = e.now.Add(time.Hour)
 	got := e.override(r.ID, o)
-	all := e.issues(true)
-	if len(all) != 1 {
-		t.Fatalf("issues = %+v", all)
+	p, ok := e.issueOn("orion")
+	if !ok {
+		t.Fatal("issue closed although the raise still holds")
 	}
-	if ev := ruleChanged(all[0]); len(ev) != 1 {
+	if ev := ruleChanged(p); len(ev) != 1 {
 		t.Errorf("events = %q, want only the first save", ev)
 	}
 	// The save itself still stores who and when.

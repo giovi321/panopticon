@@ -473,7 +473,7 @@ func (e *Engine) step(now time.Time, r *compiled, fp string, n state.Node, key s
 	}
 
 	if old := e.recheck[r.ID]; old != nil && s.fresh && !s.raise &&
-		(p.State == StateOpen || p.State == StateSnoozed) && old.forItem(n.ID, key).Raise != r.Raise {
+		(p.State == StateOpen || p.State == StateSnoozed) && raiseChanged(old, n.ID, key, r) {
 		// The raise condition of this item changed and no longer holds.
 		e.closeLocked(p, now, fmt.Sprintf("rule changed: %s no longer holds (now %s)", r.Raise, s.value))
 		*t = tracker{}
