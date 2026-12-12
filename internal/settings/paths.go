@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/config"
@@ -151,6 +153,9 @@ func writeValue(cfg *config.Config, k Key, v any) error {
 
 // parseJSON decodes a stored or submitted value for k and checks it.
 func parseJSON(k Key, raw json.RawMessage) (any, error) {
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return nil, fmt.Errorf("%s: a value is required", k.Path)
+	}
 	var v any
 	var err error
 	switch k.Type {
@@ -268,6 +273,9 @@ func check(k Key, v any) error {
 		hasNum = false
 	}
 	if hasNum {
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return fmt.Errorf("must be a finite number")
+		}
 		if k.Min != nil && n < *k.Min {
 			return fmt.Errorf("must be at least %s", num2s(*k.Min, k.Type))
 		}
@@ -306,4 +314,53 @@ func display(v any) any {
 		return d.String()
 	}
 	return v
+}
+
+var (
+	fieldOnce sync.Once
+	fieldSet  map[string]bool
+)
+
+// hasField reports whether the config has a field for key path. A registered
+// key can be ahead of its field; its value then lives in the resolved values
+// only.
+func hasField(path string) bool {
+	fieldOnce.Do(func() {
+		fieldSet = map[string]bool{}
+		var probe config.Config
+		for _, k := range keys {
+			if k.Type == "list" || k.Type == "map" {
+				continue
+			}
+			_, ok := fieldAt(reflect.ValueOf(&probe).Elem(), k.Path, true)
+			fieldSet[k.Path] = ok
+		}
+	})
+	return fieldSet[path]
+}
+
+// ApplyBootstrapEnv returns file with the environment value of every
+// bootstrap key set. It runs no other check: it is for the keys needed before
+// the database opens, such as its path.
+func ApplyBootstrapEnv(file config.Config, getenv func(string) string) (config.Config, error) {
+	cfg := file.Clone()
+	for _, k := range keys {
+		if k.Class != Bootstrap || k.Secret || k.Type == "list" || k.Type == "map" || k.Type == "strings" {
+			continue
+		}
+		s := getenv(EnvName(k))
+		if s == "" {
+			continue
+		}
+		v, err := parseEnv(k, s)
+		if err != nil {
+			return config.Config{}, fmt.Errorf("%s (%s): %w", EnvName(k), k.Path, err)
+		}
+		if hasField(k.Path) {
+			if err := writeValue(&cfg, k, v); err != nil {
+				return config.Config{}, err
+			}
+		}
+	}
+	return cfg, nil
 }

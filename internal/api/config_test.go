@@ -63,7 +63,7 @@ func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eff, err := settings.Resolve(file, src, getenv, rows)
+	eff, err := settings.Resolve(file, src, getenv, rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestConfigGetSources(t *testing.T) {
 	}
 	rows, _ := r.db.SettingRows("")
 	file, src := loadCfgFile(t, "storage: {retention: {resolved_days: 400}}\nmaintenance: {switch_for: 3h}\n", r.env)
-	eff, err := settings.Resolve(file, src, func(k string) string { return r.env[k] }, rows)
+	eff, err := settings.Resolve(file, src, func(k string) string { return r.env[k] }, rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +274,40 @@ func TestPutInvalid400NamesKey(t *testing.T) {
 	}
 	if rows, _ := r.db.SettingRows(""); len(rows) != 0 {
 		t.Errorf("rows written: %v", rows)
+	}
+}
+
+func TestPutKeyWithoutConfigField(t *testing.T) {
+	const key = "storage.retention.notices_days"
+	r := newCfgRig(t, "", nil)
+	if w := r.do("PUT", "/api/config/data", `{"`+key+`": 30}`); w.Code != 200 {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	if v := r.get().Values[key]; v.Source != "db" || v.Value != float64(30) {
+		t.Errorf("after save: %+v", v)
+	}
+	if w := r.do("DELETE", "/api/config/"+key, ""); w.Code != 204 {
+		t.Fatalf("delete = %d %s", w.Code, w.Body)
+	}
+	if v := r.get().Values[key]; v.Source != "default" {
+		t.Errorf("after clear: %+v", v)
+	}
+}
+
+func TestPutNullAndCrossFieldWriteNothing(t *testing.T) {
+	r := newCfgRig(t, "channels:\n  - {id: bus, type: mqtt}\n", nil)
+	if w := r.do("PUT", "/api/config/data", `{"`+resolvedKey+`": null}`); w.Code != 400 {
+		t.Errorf("null = %d %s", w.Code, w.Body)
+	}
+	w := r.do("PUT", "/api/config/maintenance", `{"maintenance.paging_channels": ["bus"], "maintenance.switch_for": "3h"}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "maintenance.paging_channels") {
+		t.Fatalf("cross-field = %d %s", w.Code, w.Body)
+	}
+	if rows, _ := r.db.SettingRows(""); len(rows) != 0 {
+		t.Errorf("rows written: %v", rows)
+	}
+	if v := r.get().Values["maintenance.switch_for"]; v.Source != "default" {
+		t.Errorf("valid key applied next to the bad one: %+v", v)
 	}
 }
 

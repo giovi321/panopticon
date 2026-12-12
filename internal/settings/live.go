@@ -12,7 +12,18 @@ type Live struct {
 	cur atomic.Pointer[Effective]
 	mu  sync.Mutex
 	sub map[string][]chan struct{}
+
+	save sync.Mutex
 }
+
+// Lock takes the save lock. A save reads the current settings, builds the
+// candidate, writes the stored rows and swaps; holding the lock for all four
+// steps keeps two concurrent saves from losing one another's change. Get and
+// Swap do not take it.
+func (l *Live) Lock() { l.save.Lock() }
+
+// Unlock releases the save lock.
+func (l *Live) Unlock() { l.save.Unlock() }
 
 // NewLive starts with e.
 func NewLive(e *Effective) *Live {

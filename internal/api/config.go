@@ -244,8 +244,8 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 	}
 	dry := r.URL.Query().Get("dry_run") != "" && r.URL.Query().Get("dry_run") != "0"
 
-	s.cfgMu.Lock()
-	defer s.cfgMu.Unlock()
+	s.Config.Lock()
+	defer s.Config.Unlock()
 	cur := s.Config.Get()
 	next, err := settings.Candidate(*cur, section, draft)
 	var blocked settings.ErrNotEditable
@@ -317,8 +317,8 @@ func (s *Server) configDelete(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusNotFound, "unknown setting", nil)
 		return
 	}
-	s.cfgMu.Lock()
-	defer s.cfgMu.Unlock()
+	s.Config.Lock()
+	defer s.Config.Unlock()
 	next, err := settings.Clear(*s.Config.Get(), key)
 	if err != nil {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
@@ -397,6 +397,8 @@ func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
 // belongs to that it changed.
 func (s *Server) secretChanged(name string) {
 	if k, ok := settings.Lookup(name); ok && k.Secret {
+		s.Config.Lock()
+		defer s.Config.Unlock()
 		s.Config.Swap(s.Config.Get(), []string{k.Section})
 	}
 }

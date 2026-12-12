@@ -43,6 +43,7 @@ import (
 	"github.com/giovi321/panopticon/internal/mcptoken"
 	"github.com/giovi321/panopticon/internal/probe"
 	"github.com/giovi321/panopticon/internal/ruletest"
+	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/storage"
@@ -159,6 +160,8 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			return err
 		}
 	}
+	// The flag replaces the file's value; PANOPTICON_LISTEN, when set, wins
+	// over both (environment first).
 	if addr != "" {
 		cfg.Listen = addr
 	}
@@ -167,9 +170,14 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	defer stop()
 
 	// The database holds the settings saved in the UI, so it opens before
-	// anything reads the config. Its path is a bootstrap key: file or
-	// environment only.
-	db, err := store.Open(cfg.Database)
+	// anything reads the config. Its path is a bootstrap key (file or
+	// environment), so the environment is applied first and the store opens at
+	// the effective path; the settings then resolve again with the stored rows.
+	boot, err := settings.ApplyBootstrapEnv(cfg, os.Getenv)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	db, err := store.Open(boot.Database)
 	if err != nil {
 		return err
 	}
@@ -178,13 +186,21 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err != nil {
 		return fmt.Errorf("read stored settings: %w", err)
 	}
-	eff, err := settings.Resolve(cfg, src, os.Getenv, rows)
+	sealer, _ := sealing.FromEnv(os.Getenv) // no key: stored secrets read as unreadable
+	eff, err := settings.Resolve(cfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db))
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
 	cfg = eff.Config
 	if keys := eff.DBKeys(); len(keys) > 0 {
 		log.Info("settings from the database", "keys", keys)
+	}
+	if bad := eff.BadRows(); len(bad) > 0 {
+		msgs := make([]string, 0, len(bad))
+		for _, k := range bad {
+			msgs = append(msgs, eff.Values[k].Error)
+		}
+		log.Warn("stored settings not used", "keys", bad, "errors", msgs)
 	}
 
 	authn, err := auth.New(ctx, cfg.Auth, log)

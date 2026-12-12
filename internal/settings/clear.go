@@ -6,15 +6,20 @@ import "github.com/giovi321/panopticon/internal/store"
 // they had never been saved: each key falls back to the environment, the file
 // or its default. Keys without a stored value are ignored.
 func Clear(cur Effective, keys ...string) (Effective, error) {
+	return rebuild(cur, withoutRows(cur.rows, keys))
+}
+
+// withoutRows returns rows less the ones for the given keys.
+func withoutRows(rows []store.StoredSetting, keys []string) []store.StoredSetting {
 	drop := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		drop[k] = true
 	}
-	rows := make([]store.StoredSetting, 0, len(cur.rows))
-	for _, r := range cur.rows {
+	out := make([]store.StoredSetting, 0, len(rows))
+	for _, r := range rows {
 		if !drop[r.Key] {
-			rows = append(rows, r)
+			out = append(out, r)
 		}
 	}
-	return rebuild(cur, rows)
+	return out
 }

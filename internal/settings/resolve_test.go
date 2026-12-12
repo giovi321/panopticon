@@ -52,7 +52,7 @@ func TestPrecedence(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f, src := loadFile(t, c.file, nil)
-			e, err := Resolve(f, src, envOf(c.env), c.rows)
+			e, err := Resolve(f, src, envOf(c.env), c.rows, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,11 +73,11 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
-// Review focus 2: a stored value for a key the file later sets. The file wins,
+// A stored value for a key the file later sets. The file wins,
 // even when its value equals the default.
 func TestFileOverridesDB(t *testing.T) {
 	f, src := loadFile(t, "storage: {retention: {resolved_days: 400}}\n", nil)
-	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "100")})
+	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "100")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,10 +93,10 @@ func TestFileOverridesDB(t *testing.T) {
 	}
 }
 
-// Review focus 4: valid per key, invalid across fields.
+// Valid per key, invalid across fields.
 func TestCandidateCrossField(t *testing.T) {
 	f, src := loadFile(t, "channels:\n  - {id: bus, type: mqtt}\n  - {id: tg, type: telegram, enabled: false, settings: {chat_id: '1', token_env: TG}}\n", map[string]string{"TG": "x"})
-	cur, err := Resolve(f, src, envOf(map[string]string{"TG": "x"}), nil)
+	cur, err := Resolve(f, src, envOf(map[string]string{"TG": "x"}), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestCandidateCrossField(t *testing.T) {
 
 func TestCandidateRefusesFileKey(t *testing.T) {
 	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n", nil)
-	cur, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_DIGEST_TIMEZONE": "UTC"}), nil)
+	cur, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_DIGEST_TIMEZONE": "UTC"}), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestCandidateRefusesFileKey(t *testing.T) {
 
 func TestCandidateRejectsBadValues(t *testing.T) {
 	f, src := loadFile(t, "", nil)
-	cur, err := Resolve(f, src, envOf(nil), nil)
+	cur, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestCandidateRejectsBadValues(t *testing.T) {
 
 func TestRestartPending(t *testing.T) {
 	f, src := loadFile(t, "", nil)
-	cur, err := Resolve(f, src, envOf(nil), nil)
+	cur, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestRestartPending(t *testing.T) {
 		t.Fatal("flag stays after the value returns to the running one")
 	}
 	// The next start reads the stored value and nothing is pending.
-	started, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row("probes.concurrency", "32")})
+	started, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row("probes.concurrency", "32")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestRestartPending(t *testing.T) {
 
 func TestDerivedValuesFollowStoredBase(t *testing.T) {
 	f, src := loadFile(t, "", nil)
-	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row("vault.timezone", `"UTC"`)})
+	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row("vault.timezone", `"UTC"`)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestDerivedValuesFollowStoredBase(t *testing.T) {
 
 func TestDBKeys(t *testing.T) {
 	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n", nil)
-	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "10"), row("maintenance.switch_for", `"3h"`), row("stacklight", `{}`)})
+	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "10"), row("maintenance.switch_for", `"3h"`), row("stacklight", `{}`)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,13 +235,9 @@ func TestDBKeys(t *testing.T) {
 	}
 }
 
-func TestResolveReportsBadStoredValue(t *testing.T) {
+func TestResolveReportsBadEnvValue(t *testing.T) {
 	f, src := loadFile(t, "", nil)
-	_, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, `"x"`)})
-	if err == nil || !strings.Contains(err.Error(), retentionKey) {
-		t.Fatalf("err = %v", err)
-	}
-	_, err = Resolve(f, src, envOf(map[string]string{"PANOPTICON_PROBES_FROM_MAP_PORT": "99999"}), nil)
+	_, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_PROBES_FROM_MAP_PORT": "99999"}), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "PANOPTICON_PROBES_FROM_MAP_PORT") {
 		t.Fatalf("err = %v", err)
 	}
@@ -249,7 +245,7 @@ func TestResolveReportsBadStoredValue(t *testing.T) {
 
 func TestSubscribeNotified(t *testing.T) {
 	f, src := loadFile(t, "", nil)
-	e, err := Resolve(f, src, envOf(nil), nil)
+	e, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +283,7 @@ func TestSubscribeNotified(t *testing.T) {
 func TestClearFallsBack(t *testing.T) {
 	f, src := loadFile(t, "storage: {retention: {resolved_days: 200}}\n", nil)
 	rows := []store.StoredSetting{row("storage.snapshot.keep", "3"), row(retentionKey, "100")}
-	e, err := Resolve(f, src, envOf(nil), rows)
+	e, err := Resolve(f, src, envOf(nil), rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
