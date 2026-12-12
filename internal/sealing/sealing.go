@@ -28,12 +28,12 @@ const (
 
 var (
 	// ErrNoKey means PANOPTICON_SECRETS_KEY is not set, so no secret can be stored.
-	ErrNoKey = errors.New("secrets: " + KeyEnv + " is not set")
+	ErrNoKey = errors.New("sealing: " + KeyEnv + " is not set")
 	// ErrWrongKey means the secret was sealed with a different key.
-	ErrWrongKey = errors.New("secrets: stored with a key this instance no longer has")
+	ErrWrongKey = errors.New("sealing: stored with a key this instance no longer has")
 	// ErrCorrupt means the secret failed authentication under the right key:
 	// altered data, or opened under another name.
-	ErrCorrupt = errors.New("secrets: stored secret is corrupt")
+	ErrCorrupt = errors.New("sealing: stored secret is corrupt")
 )
 
 // Sealer encrypts and decrypts secrets under one key.
@@ -51,7 +51,7 @@ func FromEnv(getenv func(string) string) (*Sealer, error) {
 		return nil, ErrNoKey
 	}
 	if len(raw) < minKeyLen {
-		return nil, fmt.Errorf("secrets: %s must be at least %d bytes, got %d", KeyEnv, minKeyLen, len(raw))
+		return nil, fmt.Errorf("sealing: %s must be at least %d bytes, got %d", KeyEnv, minKeyLen, len(raw))
 	}
 	key, err := hkdf.Key(sha256.New, []byte(raw), nil, label, 32)
 	if err != nil {
@@ -74,6 +74,9 @@ func FromEnv(getenv func(string) string) (*Sealer, error) {
 
 // Seal encrypts plain with a fresh nonce, binding it to name.
 func (s *Sealer) Seal(name string, plain []byte) (store.SealedSecret, error) {
+	if s == nil {
+		return store.SealedSecret{}, ErrNoKey
+	}
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return store.SealedSecret{}, err
@@ -85,6 +88,9 @@ func (s *Sealer) Seal(name string, plain []byte) (store.SealedSecret, error) {
 // Open decrypts c for name. A secret sealed under another key returns
 // ErrWrongKey; any other failure returns ErrCorrupt.
 func (s *Sealer) Open(name string, c store.SealedSecret) (Value, error) {
+	if s == nil {
+		return Value{}, ErrNoKey
+	}
 	if string(c.KeyID) != string(s.keyID) {
 		return Value{}, ErrWrongKey
 	}
@@ -95,15 +101,25 @@ func (s *Sealer) Open(name string, c store.SealedSecret) (Value, error) {
 	if err != nil {
 		return Value{}, ErrCorrupt
 	}
-	return Value{plain: string(plain)}, nil
+	return Value{p: &plaintext{s: string(plain)}}, nil
 }
+
+// plaintext is held behind a pointer so fmt never prints the string when a
+// Value sits in an unexported field or is formatted with a verb that skips
+// String.
+type plaintext struct{ s string }
 
 // Value is an opened secret. Every formatting path prints [redacted]; only
 // Reveal returns the plaintext.
-type Value struct{ plain string }
+type Value struct{ p *plaintext }
 
-// Reveal returns the plaintext.
-func (v Value) Reveal() string { return v.plain }
+// Reveal returns the plaintext; the zero Value reveals an empty string.
+func (v Value) Reveal() string {
+	if v.p == nil {
+		return ""
+	}
+	return v.p.s
+}
 
 func (Value) String() string                    { return redacted }
 func (Value) GoString() string                  { return redacted }

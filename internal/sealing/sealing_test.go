@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/giovi321/panopticon/internal/store"
 	"gopkg.in/yaml.v3"
 )
 
@@ -43,7 +44,10 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	if v.Reveal() != "sk-example" {
 		t.Fatalf("got %q", v.Reveal())
 	}
-	again, _ := s.Seal("ai.api_key", []byte("sk-example"))
+	again, err := s.Seal("ai.api_key", []byte("sk-example"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if bytes.Equal(again.Nonce, sealed.Nonce) || bytes.Equal(again.Ciphertext, sealed.Ciphertext) {
 		t.Fatal("nonce reused")
 	}
@@ -95,8 +99,60 @@ func TestCorruptCiphertext(t *testing.T) {
 	}
 }
 
+func secretValue(s string) Value { return Value{p: &plaintext{s: s}} }
+
+func TestNilSealerReturnsErrNoKey(t *testing.T) {
+	var s *Sealer
+	if _, err := s.Seal("a", []byte("x")); !errors.Is(err, ErrNoKey) {
+		t.Fatalf("Seal: got %v", err)
+	}
+	if _, err := s.Open("a", store.SealedSecret{}); !errors.Is(err, ErrNoKey) {
+		t.Fatalf("Open: got %v", err)
+	}
+}
+
+func TestErrorPrefix(t *testing.T) {
+	for _, e := range []error{ErrNoKey, ErrWrongKey, ErrCorrupt} {
+		if !strings.HasPrefix(e.Error(), "sealing: ") {
+			t.Fatalf("prefix: %q", e)
+		}
+	}
+	_, err := FromEnv(func(string) string { return "short" })
+	if err == nil || !strings.HasPrefix(err.Error(), "sealing: ") {
+		t.Fatalf("short key: %v", err)
+	}
+}
+
+func TestZeroValueReveal(t *testing.T) {
+	if (Value{}).Reveal() != "" {
+		t.Fatal("zero value reveals text")
+	}
+}
+
+func TestValueInUnexportedFieldNeverPrints(t *testing.T) {
+	type holder struct {
+		key Value
+	}
+	h := holder{key: secretValue("sk-secret-value")}
+	// A variable format string keeps go vet from rejecting %d on a string-backed type.
+	dFormat := "%d"
+	var logged bytes.Buffer
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("x", "h", h, "ptr", &h)
+	outs := []string{
+		fmt.Sprintf("%v", h), fmt.Sprintf("%+v", h), fmt.Sprintf("%#v", h),
+		fmt.Sprintf(dFormat, secretValue("sk-secret-value")),
+		fmt.Sprintf(dFormat, h),
+		logged.String(),
+	}
+	for _, o := range outs {
+		if strings.Contains(o, "sk-secret-value") {
+			t.Fatalf("leak: %s", o)
+		}
+	}
+}
+
 func TestValueNeverPrints(t *testing.T) {
-	v := Value{plain: "sk-secret-value"}
+	v := secretValue("sk-secret-value")
 	type holder struct {
 		Key Value `json:"key" yaml:"key"`
 	}
