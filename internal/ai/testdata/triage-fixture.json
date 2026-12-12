@@ -1,0 +1,13 @@
+{
+  "issue": {
+    "id": 1,
+    "ref": "L1",
+    "title": "Disk usage on host1 above 90 percent",
+    "node": "host1",
+    "severity": "warning",
+    "state": "open"
+  },
+  "question": "What is the most likely cause and what should be checked next?",
+  "bundle": "# Issue L1\n\nDisk usage on host1 reached 91 percent at 2026-01-15T10:00:00Z.\n\n## Events\n\n- 2026-01-15T09:40:00Z disk_used_percent=88 on host1\n- 2026-01-15T10:00:00Z disk_used_percent=91 on host1\n\n## Notes\n\nNo vault notes matched this issue.\n",
+  "files": []
+}

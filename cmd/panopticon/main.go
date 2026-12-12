@@ -8,6 +8,7 @@
 //	panopticon record -config panopticon.yaml -out week.jsonl [-until 2026-12-14T17:30:00Z]
 //	panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-json out.json]
 //	panopticon compare -replay out.json -alerts n8n.csv [-tolerance 10m]
+//	panopticon runner-test -host 192.0.2.10 -user triage -key ./key   checks a runner host against runner contract v1
 package main
 
 import (
@@ -69,6 +70,8 @@ func main() {
 			err = runReplay(os.Args[2:], os.Stdout)
 		case "compare":
 			err = compare(os.Args[2:], os.Stdout)
+		case "runner-test":
+			err = runnerTest(os.Args[2:], os.Stdout)
 		case "vault-plan":
 			err = vaultPlan(os.Args[2:], os.Stdout)
 		default:
