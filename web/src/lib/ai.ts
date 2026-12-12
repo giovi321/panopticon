@@ -218,6 +218,13 @@ export function needsWriteConfirm(was: string, now: string): boolean {
   return now === "read-write" && was !== "read-write"
 }
 
+// applyToolsChoice routes a change of the tools select: choosing read-write
+// asks first and leaves the value as it was, any other choice is set at once.
+export function applyToolsChoice(was: string, now: string, set: (v: string) => void, ask: () => void) {
+  if (needsWriteConfirm(was, now)) ask()
+  else set(now)
+}
+
 // hostOf is the host the target talks to over HTTP, for the allowlist; empty
 // for the types that do not use the outbound guard.
 export function hostOf(type: string, f: Form): string {
@@ -230,21 +237,194 @@ export function hostOf(type: string, f: Form): string {
   }
 }
 
+// endpointKey is what the server compares to see whether the endpoint changed:
+// the host with its port, or the provider's address when the endpoint is empty.
+export function endpointKey(type: string, f: Form): string {
+  const ep = t(f, "api_endpoint")
+  if (ep === "") return PROVIDER_HOST[type] ?? ""
+  try {
+    return new URL(ep).host.toLowerCase()
+  } catch {
+    return ep.toLowerCase()
+  }
+}
+
+// keyWillClear is whether saving the form drops the stored key: a key does not
+// survive a change of the endpoint host.
+export function keyWillClear(type: string, base: Record<string, unknown>, f: Form, keyStored: boolean): boolean {
+  return keyStored && isApiType(type) && endpointKey(type, formOf(base)) !== endpointKey(type, f)
+}
+
+// keyHint is the line under the API key field.
+export function keyHint(clears: boolean, typed: boolean, stored: boolean): string | undefined {
+  if (clears) return typed ? "The endpoint host changed: saving clears the stored key and stores the one you typed" : "The endpoint host changed: saving clears the stored key. Enter the key again"
+  return stored ? "A key is stored. Leave empty to keep it; a new value replaces it" : undefined
+}
+
 // targetHost is hostOf for a stored target.
 export function targetHost(cfg: Record<string, unknown>): string {
   const type = text(cfg.type)
   return hostOf(type, formOf(cfg))
 }
 
-// isAllowed is whether network.allow names the host (a range is not tried: a
-// missing exact entry only makes the page propose it).
-export function isAllowed(host: string, allow: string[]): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "")
-  return allow.some((e) => e.trim().toLowerCase().replace(/^\[|\]$/g, "") === h)
+// ---- network.allow ----
+//
+// The outbound guard matches a host name exactly and an address by range. An
+// address that is loopback, link-local or unspecified is reached only through
+// an entry that is that single address; a range or a name never does. The
+// page follows the same rules when it decides what to propose.
+
+type Ip = { v: 4 | 6; n: bigint }
+
+function parseV4(s: string): bigint | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s)
+  if (!m) return null
+  let n = 0n
+  for (let i = 1; i <= 4; i++) {
+    const o = Number(m[i])
+    if (o > 255) return null
+    n = (n << 8n) | BigInt(o)
+  }
+  return n
 }
 
-export function allowQuestion(host: string): string {
-  return `Add ${host} to network.allow?`
+function parseV6(s: string): bigint | null {
+  if (s.includes("%")) return null
+  let tail: bigint[] = []
+  const last = s.lastIndexOf(":")
+  let body = s
+  if (s.includes(".")) {
+    const v4 = parseV4(s.slice(last + 1))
+    if (v4 === null) return null
+    tail = [v4 >> 16n, v4 & 0xffffn]
+    body = s.slice(0, last + 1) + "0:0"
+  }
+  const halves = body.split("::")
+  if (halves.length > 2) return null
+  const groups = (x: string) => (x === "" ? [] : x.split(":"))
+  const head = groups(halves[0])
+  const rest = halves.length === 2 ? groups(halves[1]) : []
+  const total = head.length + rest.length
+  if (halves.length === 1 ? total !== 8 : total > 7) return null
+  const all = [...head, ...Array(8 - total).fill("0"), ...rest]
+  let n = 0n
+  for (const g of all) {
+    if (!/^[0-9a-f]{1,4}$/i.test(g)) return null
+    n = (n << 16n) | BigInt(parseInt(g, 16))
+  }
+  if (tail.length) n = (n & ~0xffffffffn) | (tail[0] << 16n) | tail[1]
+  return n
+}
+
+// parseIp reads an address as the guard does: an IPv4-mapped IPv6 address is
+// the IPv4 address.
+export function parseIp(raw: string): Ip | null {
+  const s = raw.trim().toLowerCase().replace(/^\[|\]$/g, "")
+  const v4 = parseV4(s)
+  if (v4 !== null) return { v: 4, n: v4 }
+  if (!s.includes(":")) return null
+  const v6 = parseV6(s)
+  if (v6 === null) return null
+  if (v6 >> 32n === 0xffffn) return { v: 4, n: v6 & 0xffffffffn }
+  return { v: 6, n: v6 }
+}
+
+type Net = { ip: Ip; bits: number }
+
+// parseEntry reads an entry of network.allow that is a CIDR or an address.
+function parseEntry(raw: string): Net | null {
+  const e = raw.trim()
+  const slash = e.indexOf("/")
+  if (slash < 0) {
+    const ip = parseIp(e)
+    return ip && { ip, bits: ip.v === 4 ? 32 : 128 }
+  }
+  const ip = parseIp(e.slice(0, slash))
+  const len = e.slice(slash + 1)
+  if (!ip || !/^\d{1,3}$/.test(len)) return null
+  const bits = Number(len)
+  // A prefix written as a mapped IPv6 address never holds an IPv4 address.
+  if (e.includes(":") && ip.v === 4) return null
+  const eff = bits
+  if (eff > (ip.v === 4 ? 32 : 128)) return null
+  return { ip, bits: eff }
+}
+
+const within = (net: Net, ip: Ip): boolean => {
+  if (net.ip.v !== ip.v) return false
+  const size = BigInt(ip.v === 4 ? 32 : 128)
+  const shift = size - BigInt(net.bits)
+  return net.ip.n >> shift === ip.n >> shift
+}
+
+function isSpecialIp(ip: Ip): "loopback" | "link-local" | "unspecified" | "multicast" | null {
+  if (ip.v === 4) {
+    if (ip.n === 0n) return "unspecified"
+    if (ip.n >> 24n === 127n) return "loopback"
+    if (ip.n >> 16n === 0xa9fen) return "link-local"
+    if (ip.n >> 28n === 0xen) return "multicast"
+    return null
+  }
+  if (ip.n === 0n) return "unspecified"
+  if (ip.n === 1n) return "loopback"
+  if (ip.n >> 118n === 0x3fan) return "link-local"
+  if (ip.n >> 120n === 0xffn) return "multicast"
+  return null
+}
+
+function ipText(ip: Ip): string {
+  if (ip.v === 4) return [24n, 16n, 8n, 0n].map((s) => String((ip.n >> s) & 255n)).join(".")
+  const g = Array.from({ length: 8 }, (_, i) => Number((ip.n >> BigInt(112 - 16 * i)) & 0xffffn))
+  // Compress the longest run of zero groups, as the address is usually written.
+  let best = { at: -1, len: 0 }
+  for (let i = 0; i < 8; ) {
+    if (g[i] !== 0) {
+      i++
+      continue
+    }
+    let j = i
+    while (j < 8 && g[j] === 0) j++
+    if (j - i > best.len) best = { at: i, len: j - i }
+    i = j
+  }
+  const h = g.map((x) => x.toString(16))
+  if (best.len < 2) return h.join(":")
+  return `${h.slice(0, best.at).join(":")}::${h.slice(best.at + best.len).join(":")}`
+}
+
+export type Proposal = {
+  host: string
+  // The entry to add; null when no entry can make the address reachable.
+  entry: string | null
+  reason: string
+}
+
+// allowProposal is what the page offers for a host that network.allow may not
+// reach, or null when the list already lets it through. A host name is
+// proposed by name; an address is proposed unless a listed range holds it; a
+// loopback or link-local address, and the name localhost, are proposed as one
+// address entry, because a range or a name never reaches them.
+export function allowProposal(rawHost: string, allow: string[]): Proposal | null {
+  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+  if (host === "") return null
+  const nets = allow.map(parseEntry).filter((x): x is Net => x !== null)
+  const names = allow.filter((e) => parseEntry(e) === null).map((e) => e.trim().toLowerCase().replace(/\.$/, ""))
+  const ip = host === "localhost" ? ({ v: 4, n: 0x7f000001n } as Ip) : parseIp(host)
+  if (!ip) return names.includes(host) ? null : { host, entry: host, reason: `${host} is not named in network.allow` }
+  const special = isSpecialIp(ip)
+  const text = ipText(ip)
+  if (special === "unspecified" || special === "multicast") return { host, entry: null, reason: `${text} is a ${special} address, which Panopticon never calls` }
+  if (special) {
+    if (nets.some((n) => n.bits === (n.ip.v === 4 ? 32 : 128) && n.ip.v === ip.v && n.ip.n === ip.n)) return null
+    const why = host === "localhost" ? "localhost is this host's loopback address" : `${text} is a ${special} address`
+    return { host, entry: text, reason: `${why}: only an entry that is that single address reaches it, a range or a name does not` }
+  }
+  if (nets.some((n) => within(n, ip))) return null
+  return { host, entry: text, reason: `${text} is not in a range or entry of network.allow` }
+}
+
+export function allowQuestion(entry: string): string {
+  return `Add ${entry} to network.allow?`
 }
 
 // ---- task lists ----
@@ -298,15 +478,40 @@ type Val = { value: unknown; source: string; envName?: string; filePath?: string
 
 // aliasNotes are the lines for a limit whose value comes from its old name:
 // the page shows the task key, the config file or environment still sets the
-// old one.
+// old one. A stored value has no old name: saving writes both keys alike.
 export function aliasNotes(values: Record<string, Val | undefined>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const { old, now } of LIMIT_ALIASES) {
     const o = values[old]
     const n = values[now]
-    if (!o || !n || o.source === "default" || o.source !== n.source || JSON.stringify(o.value) !== JSON.stringify(n.value)) continue
-    const where = o.source === "env" ? `the environment (${o.envName || old})` : o.source === "file" ? `the config file (${o.filePath || old})` : "a stored setting"
+    if (!o || !n || o.source === "default" || o.source !== n.source || o.source === "db" || JSON.stringify(o.value) !== JSON.stringify(n.value)) continue
+    const where = o.source === "env" ? `the environment (${o.envName || old})` : `the config file (${o.filePath || old})`
     out[now] = `This value comes from its old name ${old}, set in ${where}`
   }
   return out
 }
+
+// ---- host key pin ----
+
+// pinHostKey pins the key the user was shown. The server pins only when it is
+// still the key its last test saw, and answers 409 when it changed since.
+export function pinHostKey(f: typeof fetch, id: string, fingerprint: string) {
+  return call<{ fingerprint: string; repinned: boolean }>(f, "POST", targetUrl(id, "/pin"), { fingerprint })
+}
+
+// hostKeyChanged is whether a message reports a changed host key: that is the
+// security case and is shown as critical.
+export const hostKeyChanged = (message: string | undefined): boolean => /^host key changed/i.test((message ?? "").trim())
+
+// ---- reordering ----
+
+// reorderFocus is which arrow takes the focus after an item moved: the arrow
+// that was used is disabled when the item reached the end of the list.
+export function reorderFocus(dir: -1 | 1, index: number, length: number): "up" | "down" | null {
+  if (length < 2) return null
+  if (dir === -1 && index === 0) return "down"
+  if (dir === 1 && index === length - 1) return "up"
+  return null
+}
+
+export const movedText = (id: string, index: number, length: number) => `${id} moved to position ${index + 1} of ${length}`

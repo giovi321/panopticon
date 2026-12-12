@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
@@ -8,7 +8,7 @@ import { SignInAgain } from "@/components/sign-in-again"
 import { TargetEditor } from "@/ai-target-editor"
 import { useJSON } from "@/lib/data"
 import { stamp, type ConfigDoc } from "@/lib/config"
-import { TARGET_TYPES, TYPE_LABEL, allowQuestion, call, capNote, formOf, isAllowed, isType, targetHost, targetUrl, type TargetType, type TargetView } from "@/lib/ai"
+import { TARGET_TYPES, TYPE_LABEL, allowProposal, allowQuestion, call, capNote, formOf, isType, targetHost, targetUrl, type Proposal, type TargetType, type TargetView } from "@/lib/ai"
 
 // Settings > AI targets: where the model-backed tasks run. A target from the
 // config file is read only here; a saved one is edited in place.
@@ -16,14 +16,26 @@ import { TARGET_TYPES, TYPE_LABEL, allowQuestion, call, capNote, formOf, isAllow
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v))
 
+// capLine is the cap of a target in one line. A target whose cost is unknown
+// counts runs only, and says so here; the editor has the full sentence.
 export function capLine(v: TargetView): string {
   const cfg = v.config
   const cap = Number(cfg.daily_cap_usd)
+  const type = str(cfg.type)
+  const unmetered = isType(type) && capNote(type, formOf(cfg)) !== null
   const parts: string[] = []
-  if (cap > 0) parts.push(`cap USD ${cap.toFixed(2)} per day`)
+  if (cap > 0) parts.push(`cap USD ${cap.toFixed(2)} per day${unmetered ? ", not enforced" : ""}`)
   else parts.push("no cap")
+  if (unmetered) parts.push("counts runs only")
   if (typeof v.spendTodayUsd === "number") parts.push(`USD ${v.spendTodayUsd.toFixed(2)} today`)
   return parts.join(", ")
+}
+
+// storedLine is the right-hand column of a saved target.
+export function storedLine(v: Pick<TargetView, "updatedAt" | "updatedBy">): string {
+  const by = v.updatedBy ? `by ${v.updatedBy}` : ""
+  if (v.updatedAt) return `stored, ${stamp(v.updatedAt)}${by ? ` ${by}` : ""}`
+  return by ? `stored ${by}` : "stored"
 }
 
 // whatLine is where the target runs, in one line of Mono.
@@ -47,7 +59,7 @@ type RowProps = {
   v: TargetView
   shadowed: boolean
   open: boolean
-  allowMissing: string
+  proposal: Proposal | null
   secretsAvailable: boolean
   onEdit: () => void
   onRemove: () => void
@@ -58,7 +70,7 @@ type RowProps = {
 
 // TargetRow is one target. A file target has no input: it shows its source and
 // the way to change it.
-export function TargetRow({ v, shadowed, open, allowMissing, secretsAvailable, onEdit, onRemove, onMove, onAllow, children }: RowProps) {
+export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, onEdit, onRemove, onMove, onAllow, children }: RowProps) {
   const cfg = v.config
   const type = str(cfg.type)
   const file = v.source === "file"
@@ -66,7 +78,7 @@ export function TargetRow({ v, shadowed, open, allowMissing, secretsAvailable, o
   const on = cfg.enabled === true
   return (
     <li className="border-b border-rule px-3 py-2.5 last:border-b-0">
-      <div className="grid gap-x-4 gap-y-1 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,12rem)]">
+      <div className="grid gap-x-4 gap-y-1 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,14rem)]">
         <div className="min-w-0">
           <p className="break-all font-mono text-[0.8125rem] font-semibold">{v.id}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[0.75rem] text-ink-2">
@@ -78,7 +90,6 @@ export function TargetRow({ v, shadowed, open, allowMissing, secretsAvailable, o
           {str(cfg.name) && <p className="text-[0.875rem] font-semibold">{str(cfg.name)}</p>}
           <p className="break-words font-mono text-[0.75rem] text-ink-2">{whatLine(cfg)}</p>
           <p className="mt-0.5 font-mono text-[0.75rem] text-ink-2 tabular">{capLine(v)}</p>
-          {isType(type) && capNote(type, formOf(cfg)) && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{capNote(type, formOf(cfg))}</p>}
           {type === "ssh-agent" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.pinnedFingerprint ? `host key pinned ${v.pinnedFingerprint}` : "host key not pinned"}</p>}
           {isType(type) && type !== "ssh-agent" && type !== "mqtt" && type !== "webhook" && type !== "ollama" && type !== "openai-compatible" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.apiKeySet ? "key stored" : "no stored key"}</p>}
           {file && <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the config file (ai.targets). Change it there</p>}
@@ -89,16 +100,18 @@ export function TargetRow({ v, shadowed, open, allowMissing, secretsAvailable, o
               Not used: {v.error}
             </p>
           )}
-          {allowMissing && on && (
+          {proposal && on && (
             <p className="mt-0.5 text-[0.8125rem] text-ochre">
-              {allowMissing} is not in network.allow, so calls to it are refused.{" "}
-              <button type="button" className="font-semibold underline underline-offset-2" onClick={onAllow}>
-                Add it
-              </button>
+              {proposal.reason}. Calls to it may be refused.{" "}
+              {proposal.entry && (
+                <button type="button" className="font-semibold underline underline-offset-2" onClick={onAllow}>
+                  Add {proposal.entry}
+                </button>
+              )}
             </p>
           )}
           <div className="mt-1.5 flex flex-wrap gap-2">
-            {!file && (
+            {!file && !hidden && (
               <Button type="button" size="sm" variant="outline" aria-expanded={open} onClick={onEdit}>
                 {open ? "Close" : "Edit"}
               </Button>
@@ -115,7 +128,7 @@ export function TargetRow({ v, shadowed, open, allowMissing, secretsAvailable, o
             )}
           </div>
         </div>
-        <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">{file ? "file: ai.targets" : `stored, ${stamp(v.updatedAt)}${v.updatedBy ? ` by ${v.updatedBy}` : ""}`}</p>
+        <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">{file ? "file: ai.targets" : storedLine(v)}</p>
       </div>
       {children}
     </li>
@@ -126,21 +139,26 @@ type Allow = { list: string[]; editable: boolean; source: string }
 
 // AllowDialog asks before a host joins network.allow. Nothing is added unless
 // the user confirms.
-export function AllowDialog({ host, allow, onClose, onAdded }: { host: string | null; allow: Allow; onClose: () => void; onAdded: () => void }) {
+export function AllowDialog({ proposal, allow, onClose, onAdded }: { proposal: Proposal | null; allow: Allow; onClose: () => void; onAdded: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const add = async () => {
+    if (!proposal?.entry) return
     setBusy(true)
-    const r = await call(fetch, "PUT", "/api/config/network", { "network.allow": [...allow.list, host] })
+    const r = await call(fetch, "PUT", "/api/config/network", { "network.allow": [...allow.list, proposal.entry] })
     setBusy(false)
     if (!r.ok) return setError(r.message)
+    setError(null)
     onAdded()
   }
   return (
     <Dialog
-      open={host !== null}
-      onClose={onClose}
-      title={host ? allowQuestion(host) : ""}
+      open={proposal !== null}
+      onClose={() => {
+        setError(null)
+        onClose()
+      }}
+      title={proposal?.entry ? allowQuestion(proposal.entry) : ""}
       footer={
         <div className="ml-auto flex gap-2">
           <Button type="button" variant="outline" size="sm" onClick={onClose} data-autofocus>
@@ -156,8 +174,9 @@ export function AllowDialog({ host, allow, onClose, onAdded }: { host: string | 
     >
       <div className="space-y-2 p-4 text-sm text-ink-2">
         <p>
-          Panopticon calls out only to hosts in <span className="font-mono">network.allow</span>. This target talks to <span className="font-mono text-ink">{host}</span>.
+          Panopticon calls out only to hosts in <span className="font-mono">network.allow</span>. This target talks to <span className="font-mono text-ink">{proposal?.host}</span>.
         </p>
+        {proposal && proposal.entry !== proposal.host && <p>{proposal.reason}.</p>}
         {allow.editable ? <p>Nothing is added unless you confirm. The target does not work until the host is listed.</p> : <p>network.allow is set in the {allow.source === "env" ? "environment" : "config file"}. Add the host there.</p>}
         {error && (
           <p role="alert" className="font-semibold text-blaze">
@@ -173,6 +192,11 @@ function MoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: () 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [lines, setLines] = useState<string | null>(null)
+  const done = useRef<HTMLButtonElement>(null)
+  // The dialog opened on Cancel; once the lines show, Done takes the focus.
+  useEffect(() => {
+    if (lines !== null) done.current?.focus()
+  }, [lines])
   const close = () => {
     const moved = lines !== null
     setLines(null)
@@ -207,7 +231,7 @@ function MoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: () 
         ) : (
           <div className="ml-auto flex gap-2">
             <CopyButton text={lines} label="Copy" />
-            <Button type="button" size="sm" onClick={close} data-autofocus>
+            <Button ref={done} type="button" size="sm" onClick={close} data-autofocus>
               Done
             </Button>
           </div>
@@ -295,11 +319,16 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
   const [notice, setNotice] = useState<string | null>(null)
   const [removing, setRemoving] = useState<TargetView | null>(null)
   const [moving, setMoving] = useState<TargetView | null>(null)
-  const [propose, setPropose] = useState<string | null>(null)
-  const missing = (v: TargetView) => {
+  const [propose, setPropose] = useState<Proposal | null>(null)
+  const missing = (v: TargetView): Proposal | null => {
     const h = targetHost(v.config)
-    return h && !isAllowed(h, allow.list) ? h : ""
+    return h ? allowProposal(h, allow.list) : null
   }
+  const offer = (host: string) => {
+    const p = host ? allowProposal(host, allow.list) : null
+    if (p?.entry) setPropose(p)
+  }
+  const editable = (v: TargetView) => v.source === "db" && !v.hidden
   const shadowed = (v: TargetView) => targets.some((x) => x.id === v.id && x.source === "db" && x.hidden)
   const used = (v: TargetView) => !(v.source === "db" && v.hidden)
   return (
@@ -325,15 +354,15 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
                 key={`${v.source}:${v.id}`}
                 v={v}
                 shadowed={shadowed(v)}
-                open={editing === v.id && v.source === "db"}
-                allowMissing={used(v) ? missing(v) : ""}
+                open={editing === v.id && editable(v)}
+                proposal={used(v) ? missing(v) : null}
                 secretsAvailable={secretsAvailable}
                 onEdit={() => setEditing(editing === v.id ? null : v.id)}
                 onRemove={() => setRemoving(v)}
                 onMove={() => setMoving(v)}
                 onAllow={() => setPropose(missing(v))}
               >
-                {editing === v.id && v.source === "db" && isType(v.config.type) && (
+                {editing === v.id && editable(v) && isType(v.config.type) && (
                   <TargetEditor
                     key={v.updatedAt ?? v.id}
                     type={v.config.type}
@@ -347,7 +376,7 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
                       setNotice(note ?? `${id} saved`)
                       setEditing(null)
                       onChanged()
-                      if (host && !isAllowed(host, allow.list)) setPropose(host)
+                      offer(host)
                     }}
                   />
                 )}
@@ -387,7 +416,7 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
                   setNotice(note ?? `${id} saved`)
                   setAdding("")
                   onChanged()
-                  if (host && !isAllowed(host, allow.list)) setPropose(host)
+                  offer(host)
                 }}
               />
             </div>
@@ -405,11 +434,11 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
       />
       <MoveDialog v={moving} onClose={() => setMoving(null)} onDone={onChanged} />
       <AllowDialog
-        host={propose}
+        proposal={propose}
         allow={allow}
         onClose={() => setPropose(null)}
         onAdded={() => {
-          setNotice(`${propose} added to network.allow`)
+          setNotice(`${propose?.entry} added to network.allow`)
           setPropose(null)
           onChanged()
         }}

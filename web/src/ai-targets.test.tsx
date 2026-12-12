@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { isValidElement, type ReactElement, type ReactNode } from "react"
+import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { TargetsPage } from "@/ai-targets"
+import { TargetRow, TargetsPage, capLine, storedLine } from "@/ai-targets"
 import { TargetEditor, ToolsConfirm } from "@/ai-target-editor"
 import type { TargetView } from "@/lib/ai"
 
@@ -17,8 +18,37 @@ describe("TargetsPage", () => {
     expect(html).not.toContain("<input")
     expect(html).not.toContain(">Edit<")
   })
-  it("says the cap of a coding agent cannot be enforced", () => {
-    expect(renderToStaticMarkup(<TargetsPage {...page} targets={[file]} />)).toContain("The cap cannot be enforced")
+  it("says on the row that an unmetered target counts runs only, once", () => {
+    const html = renderToStaticMarkup(<TargetsPage {...page} targets={[file]} />)
+    expect(html).toContain("no cap, counts runs only")
+    expect(html).not.toContain("The cap cannot be enforced")
+  })
+  it("words the cap of an unmetered target that has one", () => {
+    expect(capLine({ ...file, config: { ...file.config, daily_cap_usd: 3 } })).toBe("cap USD 3.00 per day, not enforced, counts runs only")
+    expect(capLine(stored)).toBe("cap USD 5.00 per day, USD 0.42 today")
+  })
+  it("writes the stored line without a dangling comma", () => {
+    expect(storedLine({})).toBe("stored")
+    expect(storedLine({ updatedBy: "admin" })).toBe("stored by admin")
+    expect(storedLine({ updatedAt: "2026-12-12T10:00:00Z", updatedBy: "admin" })).toMatch(/^stored, .+ by admin$/)
+    expect(renderToStaticMarkup(<TargetsPage {...page} targets={[{ ...stored, updatedAt: undefined, updatedBy: undefined }]} />)).not.toContain("stored,<")
+  })
+  it("offers no Edit for a saved target hidden behind a file target, only Remove", () => {
+    const hidden = { ...stored, id: "host1", hidden: true }
+    const html = renderToStaticMarkup(<TargetRow v={hidden} shadowed={false} open={false} proposal={null} secretsAvailable onEdit={() => {}} onRemove={() => {}} onMove={() => {}} onAllow={() => {}} />)
+    expect(html).not.toContain(">Edit<")
+    expect(html).toContain(">Remove<")
+  })
+  it("proposes the loopback address for a local model, not localhost", () => {
+    const local: TargetView = { id: "local1", source: "db", hidden: false, config: { type: "ollama", enabled: true, api: { model: "m", endpoint: "http://localhost:11434" } }, apiKeySet: false, sshKeySet: false }
+    const html = renderToStaticMarkup(<TargetsPage {...page} targets={[local]} />)
+    expect(html).toContain("Add 127.0.0.1")
+    expect(html).not.toContain("Add localhost")
+    expect(html).toContain("may be refused")
+  })
+  it("says nothing about an address inside a listed range", () => {
+    const ip: TargetView = { id: "local2", source: "db", hidden: false, config: { type: "ollama", enabled: true, api: { model: "m", endpoint: "http://192.0.2.7:11434" } }, apiKeySet: false, sshKeySet: false }
+    expect(renderToStaticMarkup(<TargetsPage {...page} allow={{ ...page.allow, list: ["192.0.2.0/24"] }} targets={[ip]} />)).not.toContain("network.allow")
   })
   it("shows a stored target with its cap and today's spend", () => {
     const html = renderToStaticMarkup(<TargetsPage {...page} targets={[stored]} />)
@@ -28,7 +58,7 @@ describe("TargetsPage", () => {
   })
   it("flags an enabled target whose host is not in network.allow", () => {
     const html = renderToStaticMarkup(<TargetsPage {...page} targets={[stored]} />)
-    expect(html).toContain("api.openai.com is not in network.allow")
+    expect(html).toContain("api.openai.com is not named in network.allow")
   })
   it("says a saved target is hidden behind a file target of the same id", () => {
     const hidden = { ...stored, id: "host1", hidden: true }
@@ -40,7 +70,46 @@ describe("TargetsPage", () => {
 
 const editorProps = { takenIds: [], secretsAvailable: true, secretsReason: "", onSaved: () => {}, onChanged: () => {}, onCancel: () => {} }
 
+// find walks an element tree without a DOM and returns the elements that match.
+function find(node: ReactNode, test: (e: ReactElement<Record<string, unknown>>) => boolean, out: ReactElement<Record<string, unknown>>[] = []) {
+  if (Array.isArray(node)) node.forEach((n) => find(n, test, out))
+  else if (isValidElement<Record<string, unknown>>(node)) {
+    if (test(node)) out.push(node)
+    find(node.props.children as ReactNode, test, out)
+    find(node.props.footer as ReactNode, test, out)
+  }
+  return out
+}
+const buttonText = (label: string) => (e: ReactElement<Record<string, unknown>>) => e.props.children === label && typeof e.props.onClick === "function"
+
+describe("read-write confirmation", () => {
+  it("Cancel and Allow writes call their own handlers, and Cancel holds the focus mark", () => {
+    const onCancel = vi.fn()
+    const onConfirm = vi.fn()
+    const tree = ToolsConfirm({ open: true, onCancel, onConfirm })
+    const [cancel] = find(tree, buttonText("Cancel"))
+    const [allow] = find(tree, buttonText("Allow writes"))
+    expect(cancel.props["data-autofocus"]).toBe(true)
+    expect(allow.props["data-autofocus"]).toBeUndefined()
+    ;(cancel.props.onClick as () => void)()
+    expect(onCancel).toHaveBeenCalledOnce()
+    expect(onConfirm).not.toHaveBeenCalled()
+    ;(allow.props.onClick as () => void)()
+    expect(onConfirm).toHaveBeenCalledOnce()
+  })
+})
+
 describe("TargetEditor", () => {
+  it("keeps the stored-key hint while the endpoint host is unchanged", () => {
+    const v: TargetView = { ...stored, config: { type: "openai-compatible", enabled: true, api: { model: "m", endpoint: "https://llm.example.net/v1" } } }
+    const html = renderToStaticMarkup(<TargetEditor {...editorProps} type="openai-compatible" view={v} />)
+    expect(html).toContain("A key is stored. Leave empty to keep it")
+    expect(html).not.toContain("saving clears the stored key")
+  })
+  it("hints the price requirement for the providers that need prices", () => {
+    for (const type of ["anthropic", "openai"] as const) expect(renderToStaticMarkup(<TargetEditor {...editorProps} type={type} view={null} />)).toContain("unless the model has known prices")
+    expect(renderToStaticMarkup(<TargetEditor {...editorProps} type="openrouter" view={null} />)).not.toContain("known prices")
+  })
   it("shows the validation message when a paid target is enabled with cap 0", () => {
     const v: TargetView = { ...stored, config: { type: "anthropic", enabled: true, api: { model: "model-a" } } }
     const html = renderToStaticMarkup(<TargetEditor {...editorProps} type="anthropic" view={v} />)

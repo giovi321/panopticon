@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
-import { PAID_CAP_MESSAGE, aliasNotes, allowQuestion, candidates, capNote, checkTarget, formOf, hostOf, isAllowed, move, needsWriteConfirm, rowOf, type TargetView } from "@/lib/ai"
+import { describe, expect, it, vi } from "vitest"
+import { PAID_CAP_MESSAGE, aliasNotes, allowProposal, allowQuestion, applyToolsChoice, candidates, capNote, checkTarget, formOf, hostKeyChanged, hostOf, keyHint, keyWillClear, move, movedText, needsWriteConfirm, pinHostKey, reorderFocus, rowOf, type TargetView } from "@/lib/ai"
 
 const ctx = { hasKey: true, typedKey: false, pinned: true }
 const view = (id: string, type: string, extra: Partial<TargetView> = {}): TargetView => ({ id, source: "db", hidden: false, config: { type }, apiKeySet: false, sshKeySet: false, ...extra })
@@ -69,10 +69,123 @@ describe("allowlist", () => {
     expect(hostOf("openai-compatible", formOf({ api: { endpoint: "https://LLM.example.net:8443/v1" } }))).toBe("llm.example.net")
     expect(hostOf("ssh-agent", formOf({}))).toBe("")
   })
-  it("proposes a host that is not listed, never silently", () => {
-    expect(isAllowed("api.openai.com", ["api.anthropic.com"])).toBe(false)
-    expect(isAllowed("API.openai.com", ["api.openai.com"])).toBe(true)
+  it("proposes a host name that is not listed, and nothing for one that is", () => {
+    expect(allowProposal("api.openai.com", ["api.anthropic.com"])).toMatchObject({ entry: "api.openai.com" })
+    expect(allowProposal("API.openai.com", ["api.openai.com."])).toBeNull()
     expect(allowQuestion("api.openai.com")).toBe("Add api.openai.com to network.allow?")
+  })
+  it("never proposes localhost: loopback is one address entry", () => {
+    const p = allowProposal("localhost", [])
+    expect(p?.entry).toBe("127.0.0.1")
+    expect(p?.reason).toContain("single address")
+    expect(allowProposal("localhost", ["localhost"])?.entry).toBe("127.0.0.1")
+    expect(allowProposal("localhost", ["127.0.0.1"])).toBeNull()
+  })
+  it("proposes a loopback or link-local literal as that address, without brackets", () => {
+    expect(allowProposal("[::1]", [])?.entry).toBe("::1")
+    expect(allowProposal("::1", ["::1"])).toBeNull()
+    expect(allowProposal("127.0.0.1", [])?.entry).toBe("127.0.0.1")
+    expect(allowProposal("[fe80::1]", [])?.entry).toBe("fe80::1")
+    expect(allowProposal("169.254.10.2", [])?.entry).toBe("169.254.10.2")
+    // an IPv4-mapped entry is the IPv4 address, as the guard reads it
+    expect(allowProposal("127.0.0.1", ["::ffff:127.0.0.1"])).toBeNull()
+  })
+  it("does not count a range or a name as reaching loopback", () => {
+    expect(allowProposal("127.0.0.1", ["127.0.0.0/8", "localhost"])?.entry).toBe("127.0.0.1")
+    expect(allowProposal("[::1]", ["::/0"])?.entry).toBe("::1")
+    expect(allowProposal("169.254.10.2", ["169.254.0.0/16"])?.entry).toBe("169.254.10.2")
+  })
+  it("offers no entry for an unspecified or multicast address", () => {
+    expect(allowProposal("0.0.0.0", [])).toMatchObject({ entry: null })
+    expect(allowProposal("[::]", [])).toMatchObject({ entry: null })
+    expect(allowProposal("224.0.0.1", [])).toMatchObject({ entry: null })
+    expect(allowProposal("[ff02::1]", [])).toMatchObject({ entry: null })
+  })
+  it("treats an address inside a listed range as allowed", () => {
+    expect(allowProposal("192.0.2.7", ["192.0.2.0/24"])).toBeNull()
+    expect(allowProposal("192.0.2.7", ["192.0.2.7"])).toBeNull()
+    expect(allowProposal("192.0.2.7", ["198.51.100.0/24"])?.entry).toBe("192.0.2.7")
+    expect(allowProposal("[2001:db8::5]", ["2001:db8::/32"])).toBeNull()
+    expect(allowProposal("[2001:db8:1::5]", ["2001:db8::/48"])?.entry).toBe("2001:db8:1::5")
+    expect(allowProposal("192.0.2.7", ["2001:db8::/32"])?.entry).toBe("192.0.2.7")
+  })
+  it("never words a proposal as a certain refusal", () => {
+    for (const h of ["api.example.net", "192.0.2.7", "localhost"]) expect(allowProposal(h, [])?.reason).not.toMatch(/refused/)
+  })
+})
+
+describe("host key pin", () => {
+  it("sends the fingerprint the user saw", async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ fingerprint: "SHA256:abc", repinned: false }), { status: 200 }))
+    const r = await pinHostKey(f as unknown as typeof fetch, "host1", "SHA256:abc")
+    expect(r.ok).toBe(true)
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe("/api/ai/targets/host1/pin")
+    expect(init.method).toBe("POST")
+    expect(JSON.parse(String(init.body))).toEqual({ fingerprint: "SHA256:abc" })
+  })
+  it("returns the 409 message as the changed-key state", async () => {
+    const msg = "Host key changed since the test; test the connection again"
+    const f = vi.fn(async () => new Response(JSON.stringify({ error: msg }), { status: 409 }))
+    const r = await pinHostKey(f as unknown as typeof fetch, "host1", "SHA256:abc")
+    expect(r).toEqual({ ok: false, status: 409, message: msg })
+    expect(hostKeyChanged(r.ok ? "" : r.message)).toBe(true)
+    expect(hostKeyChanged("The host key is not pinned yet")).toBe(false)
+  })
+})
+
+describe("stored key and endpoint", () => {
+  const base = { type: "openai-compatible", api: { endpoint: "https://llm.example.net/v1", model: "m" } }
+  it("clears the key when the host changes, not when the path does", () => {
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "https://llm2.example.net/v1" }, true)).toBe(true)
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "https://llm.example.net/other" }, true)).toBe(false)
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "https://llm.example.net:8443/v1" }, true)).toBe(true)
+  })
+  it("does nothing without a stored key, and treats an empty endpoint as the provider's host", () => {
+    expect(keyWillClear("openai-compatible", base, { ...formOf(base), api_endpoint: "https://x.example.net" }, false)).toBe(false)
+    const own = { type: "anthropic", api: { model: "m" } }
+    expect(keyWillClear("anthropic", own, { ...formOf(own), api_endpoint: "https://proxy.example.net" }, true)).toBe(true)
+    expect(keyWillClear("anthropic", own, { ...formOf(own), api_endpoint: "https://api.anthropic.com/v1" }, true)).toBe(false)
+  })
+  it("tells the user before save that the key will be cleared", () => {
+    expect(keyHint(true, false, true)).toContain("saving clears the stored key. Enter the key again")
+    expect(keyHint(true, true, true)).toContain("stores the one you typed")
+    expect(keyHint(false, false, true)).toContain("Leave empty to keep it")
+    expect(keyHint(false, false, false)).toBeUndefined()
+  })
+  it("makes an enabled keyed target ask for the key again once the key is cleared", () => {
+    const f = { ...formOf({ type: "anthropic", enabled: true, daily_cap_usd: 5, api: { model: "m" } }) }
+    expect(checkTarget("anthropic", f, { hasKey: false, typedKey: false, pinned: true })?.field).toBe("api_key")
+  })
+})
+
+describe("tools select", () => {
+  it("asks for read-write and sets nothing until confirmed", () => {
+    const set = vi.fn()
+    const ask = vi.fn()
+    applyToolsChoice("read", "read-write", set, ask)
+    expect(ask).toHaveBeenCalledOnce()
+    expect(set).not.toHaveBeenCalled()
+  })
+  it("sets any other choice at once", () => {
+    const set = vi.fn()
+    const ask = vi.fn()
+    applyToolsChoice("read-write", "read", set, ask)
+    applyToolsChoice("read", "off", set, ask)
+    expect(set.mock.calls).toEqual([["read"], ["off"]])
+    expect(ask).not.toHaveBeenCalled()
+  })
+})
+
+describe("reordering", () => {
+  it("moves the focus to the other arrow when one reaches an end", () => {
+    expect(reorderFocus(-1, 0, 3)).toBe("down")
+    expect(reorderFocus(1, 2, 3)).toBe("up")
+    expect(reorderFocus(-1, 1, 3)).toBeNull()
+    expect(reorderFocus(1, 0, 1)).toBeNull()
+  })
+  it("announces the new position", () => {
+    expect(movedText("cloud1", 0, 3)).toBe("cloud1 moved to position 1 of 3")
   })
 })
 
@@ -97,5 +210,8 @@ describe("alias note", () => {
   it("says nothing when the old key is at its default or the values differ", () => {
     expect(aliasNotes({ "triage.min_interval": val("default", "5m"), "ai.tasks.triage.min_interval": val("default", "5m") })).toEqual({})
     expect(aliasNotes({ "triage.min_interval": val("file", "10m"), "ai.tasks.triage.min_interval": val("db", "3m") })).toEqual({})
+  })
+  it("says nothing for a stored value, which both names carry alike", () => {
+    expect(aliasNotes({ "triage.min_interval": val("db", "10m"), "ai.tasks.triage.min_interval": val("db", "10m") })).toEqual({})
   })
 })

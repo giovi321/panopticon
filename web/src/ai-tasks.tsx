@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/input"
@@ -6,7 +6,7 @@ import { SignInAgain } from "@/components/sign-in-again"
 import { ConfigSection } from "@/settings-config"
 import { useJSON } from "@/lib/data"
 import type { ConfigDoc } from "@/lib/config"
-import { LIMIT_ALIASES, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, typeOf, type TargetView, type TaskView } from "@/lib/ai"
+import { LIMIT_ALIASES, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetView, type TaskView } from "@/lib/ai"
 
 // Settings > AI tasks: for each task, the ordered list of targets it tries.
 
@@ -30,12 +30,29 @@ export function TaskPanel({ task, view, targets, onSaved }: PanelProps) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const [moved, setMoved] = useState("")
+  const [focus, setFocus] = useState<{ id: string; arrow: "up" | "down" } | null>(null)
+  const listRef = useRef<HTMLOListElement>(null)
+  // A button that reached the end of the list is disabled; the other arrow
+  // takes the focus so keyboard use goes on.
+  useEffect(() => {
+    if (!focus) return
+    listRef.current?.querySelector<HTMLElement>(`[data-move="${focus.arrow}"][data-id="${CSS.escape(focus.id)}"]`)?.focus()
+    setFocus(null)
+  }, [focus])
   const dirty = JSON.stringify(list) !== JSON.stringify(view.targets)
   const options = candidates(targets, view.accepts, list)
   const change = (l: string[]) => {
     setList(l)
     setDone(false)
     setError(null)
+  }
+  const reorder = (id: string, i: number, dir: -1 | 1) => {
+    change(move(list, i, dir))
+    const j = i + dir
+    setMoved(movedText(id, j, list.length))
+    const arrow = reorderFocus(dir, j, list.length)
+    if (arrow) setFocus({ id, arrow })
   }
   const save = async () => {
     setSaving(true)
@@ -56,7 +73,7 @@ export function TaskPanel({ task, view, targets, onSaved }: PanelProps) {
         {list.length === 0 ? (
           <p className="px-4 py-3 text-sm text-ink-2">{view.saved ? "The saved list is empty: this task has no target." : NO_LIST[task.id]}</p>
         ) : (
-          <ol>
+          <ol ref={listRef}>
             {list.map((id, i) => {
               const type = typeOf(targets, id)
               return (
@@ -66,10 +83,10 @@ export function TaskPanel({ task, view, targets, onSaved }: PanelProps) {
                     <span className="break-all font-mono text-[0.8125rem] font-semibold">{id}</span>
                     <span className="ml-2 text-[0.75rem] text-ink-2">{isType(type) ? TYPE_LABEL[type] : "not in use"}</span>
                   </span>
-                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${id} up`} disabled={i === 0} onClick={() => change(move(list, i, -1))}>
+                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${id} up`} data-move="up" data-id={id} disabled={i === 0} onClick={() => reorder(id, i, -1)}>
                     <ArrowUp aria-hidden />
                   </Button>
-                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${id} down`} disabled={i === list.length - 1} onClick={() => change(move(list, i, 1))}>
+                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${id} down`} data-move="down" data-id={id} disabled={i === list.length - 1} onClick={() => reorder(id, i, 1)}>
                     <ArrowDown aria-hidden />
                   </Button>
                   <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Remove ${id} from ${task.label}`} onClick={() => change(list.filter((x) => x !== id))}>
@@ -106,6 +123,9 @@ export function TaskPanel({ task, view, targets, onSaved }: PanelProps) {
           </Button>
         </div>
       </div>
+      <p role="status" aria-live="polite" className="sr-only">
+        {moved}
+      </p>
       {task.id === "smart-review" && <p className="mt-1.5 text-[0.75rem] text-ink-3">A webhook or an MQTT topic cannot be added: they do not answer in the call.</p>}
       {error && (
         <div role="alert" className="mt-3 border border-blaze bg-blaze-wash p-3 text-sm">

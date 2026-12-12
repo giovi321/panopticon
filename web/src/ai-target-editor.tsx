@@ -15,7 +15,11 @@ import {
   isApiType,
   isPaid,
   keyedApiType,
-  needsWriteConfirm,
+  applyToolsChoice,
+  hostKeyChanged,
+  keyHint as keyHintText,
+  keyWillClear,
+  pinHostKey,
   rowOf,
   targetHost,
   targetUrl,
@@ -84,6 +88,9 @@ export function ToolsConfirm({ open, onCancel, onConfirm }: { open: boolean; onC
   )
 }
 
+const priceHint = (type: TargetType): string | undefined =>
+  type === "openai-compatible" ? "With a price the endpoint is metered and needs a cap" : type === "anthropic" || type === "openai" ? "Needed unless the model has known prices" : undefined
+
 type Test = { status: string; runner?: string; kinds: string[]; hostKeyFingerprint?: string; message?: string }
 
 // SshActions are the key, test and pin steps of a saved ssh-agent target.
@@ -93,6 +100,7 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
   const [msg, setMsg] = useState<string | null>(null)
   const [gen, setGen] = useState<{ line: string; fingerprint: string } | null>(null)
   const [test, setTest] = useState<Test | null>(null)
+  const [changed, setChanged] = useState<string | null>(null)
   if (!view || view.source !== "db") return <Note>Save the target first. Then generate its key, test the connection and pin the host key here</Note>
   const id = view.id
   const sshCfg = (view.config.ssh ?? {}) as Record<string, unknown>
@@ -110,23 +118,33 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
   const runTest = async () => {
     setBusy("test")
     setMsg(null)
+    setChanged(null)
     setTest(null)
     const r = await call<Test>(fetch, "POST", targetUrl(id, "/test"))
     setBusy("")
     if (!r.ok) return setMsg(r.message)
     setTest(r.data)
   }
+  const seen = test?.hostKeyFingerprint
   const pin = async () => {
+    if (!seen) return
     setDialog("")
     setBusy("pin")
-    const r = await call<{ fingerprint: string; repinned: boolean }>(fetch, "POST", targetUrl(id, "/pin"))
+    // The pin carries the fingerprint the user was shown. A host that presented
+    // another key since the test is refused, and the user tests again.
+    const r = await pinHostKey(fetch, id, seen)
     setBusy("")
-    if (!r.ok) return setMsg(r.message)
+    if (!r.ok) {
+      if (hostKeyChanged(r.message)) {
+        setTest(null)
+        return setChanged(r.message)
+      }
+      return setMsg(r.message)
+    }
     setMsg(r.data.repinned ? `Host key pinned again: ${r.data.fingerprint}` : `Host key pinned: ${r.data.fingerprint}`)
     setTest(null)
     onChanged()
   }
-  const seen = test?.hostKeyFingerprint
   const pinned = view.pinnedFingerprint
   const canPin = !!seen && seen !== pinned
   return (
@@ -158,12 +176,18 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
         </div>
         {test && (
           <div role="status" className="mt-2 border border-rule-strong bg-surface p-2.5 text-[0.8125rem]">
-            <p className={test.status === "ok" ? "font-semibold" : "font-semibold text-ochre"}>
+            <p className={test.status === "ok" ? "font-semibold" : hostKeyChanged(test.message) ? "font-semibold text-blaze" : "font-semibold text-ochre"}>
               {test.status === "ok" ? `Connected${test.runner ? `: ${test.runner}` : ""}` : test.status === "unpinned" ? "Host key not pinned yet" : "Test failed"}
             </p>
             {test.message && <p className="mt-0.5 text-ink-2">{test.message}</p>}
             {seen && <p className="mt-1 break-all font-mono text-[0.75rem]">host presents {seen}</p>}
             {test.kinds.length > 0 && <p className="mt-1 font-mono text-[0.75rem] text-ink-2">kinds: {test.kinds.join(", ")}</p>}
+          </div>
+        )}
+        {changed && (
+          <div role="alert" className="mt-2 border border-blaze bg-blaze-wash p-2.5 text-[0.8125rem]">
+            <p className="font-semibold text-blaze">{changed}</p>
+            <p className="mt-0.5 text-ink-2">Nothing was pinned. Compare the new fingerprint with the runner host before you pin it.</p>
           </div>
         )}
         {problem && <Note tone="ochre">{problem}</Note>}
@@ -254,8 +278,10 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
 
   const sshCfg = (base.ssh ?? {}) as Record<string, unknown>
   const webhookCfg = (base.webhook ?? {}) as Record<string, unknown>
+  // A stored key does not survive a change of the endpoint host.
+  const clears = type !== "ssh-agent" && keyWillClear(type, base, form, view?.apiKeySet === true)
   const ctx = {
-    hasKey: type === "ssh-agent" ? view?.sshKeySet === true : view?.apiKeySet === true,
+    hasKey: type === "ssh-agent" ? view?.sshKeySet === true : view?.apiKeySet === true && !clears,
     typedKey: apiKey !== "",
     pinned: !!view?.pinnedFingerprint || !!sshCfg.known_hosts_env,
     hasRef: !!webhookCfg.secret_env,
@@ -273,25 +299,30 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
     setError(null)
     let row = rowOf(type, base, form)
     // A webhook's signing secret is stored under its row-secret name first.
+    // The typed value stays in the form until the row is saved.
+    let secretName = ""
     if (type === "webhook" && apiKey !== "") {
-      const name = rowSecretName("ai.targets", id, "secret_env")
-      const r = await call(fetch, "PUT", `/api/config/secrets/${encodeURIComponent(name)}`, { value: apiKey })
+      secretName = rowSecretName("ai.targets", id, "secret_env")
+      const r = await call(fetch, "PUT", `/api/config/secrets/${encodeURIComponent(secretName)}`, { value: apiKey })
       if (!r.ok) {
         setSaving(false)
         return setError(r.message)
       }
-      row = { ...row, webhook: { ...(row.webhook as Record<string, unknown>), secret_env: `secret:${name}` } }
-      setApiKey("")
+      row = { ...row, webhook: { ...(row.webhook as Record<string, unknown>), secret_env: `secret:${secretName}` } }
     }
     const body = type !== "webhook" && apiKey !== "" ? { ...row, apiKey } : row
     const r = await call<{ changed: string[]; keyCleared: boolean }>(fetch, "PUT", targetUrl(id), body)
     setSaving(false)
-    if (!r.ok) return setError(r.message)
+    if (!r.ok) {
+      // A secret stored for a target that was not saved would be left behind.
+      if (secretName && !webhookCfg.secret_env) await call(fetch, "DELETE", `/api/config/secrets/${encodeURIComponent(secretName)}`)
+      return setError(r.message)
+    }
     setApiKey("")
     onSaved(id, hostOf(type, form) || targetHost(row), r.data.keyCleared ? "The stored key was cleared because the endpoint host changed. Enter the key again before enabling" : undefined)
   }
 
-  const keyHint = view?.apiKeySet ? "A key is stored. Leave empty to keep it; a new value replaces it" : undefined
+  const keyHint = keyHintText(clears, apiKey !== "", view?.apiKeySet === true)
   return (
     <div className="mt-2 min-w-0 space-y-4 border-t border-rule pt-3">
       <div className="grid items-start gap-x-6 gap-y-3 sm:grid-cols-2">
@@ -356,7 +387,7 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
             <Field id={fid("key")} label="API key" hint={keyHint ?? "Write only: stored sealed, never shown again"} error={err("api_key")}>
               {(a) =>
                 secretsAvailable ? (
-                  <Input {...a} type="password" autoComplete="new-password" spellCheck={false} placeholder={view?.apiKeySet ? "stored" : ""} value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="max-w-[22rem]" />
+                  <Input {...a} type="password" autoComplete="new-password" spellCheck={false} placeholder={view?.apiKeySet && !clears ? "stored" : ""} value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="max-w-[22rem]" />
                 ) : (
                   <p className="text-[0.8125rem] text-ink-2">{secretsReason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}</p>
                 )
@@ -378,10 +409,10 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
           <Field id={fid("tokens")} label="Tokens per run" hint="Empty is the provider default" error={err("api_tokens_per_run")}>
             {(a) => <Input {...a} inputMode="numeric" value={String(form.api_tokens_per_run)} autoComplete="off" onChange={(e) => set("api_tokens_per_run", e.target.value)} className="max-w-[10rem]" />}
           </Field>
-          <Field id={fid("in")} label="Input price (USD per million tokens)" hint={type === "openai-compatible" ? "With a price the endpoint is metered and needs a cap" : undefined} error={err("api_in_usd_per_mtok")}>
+          <Field id={fid("in")} label="Input price (USD per million tokens)" hint={priceHint(type)} error={err("api_in_usd_per_mtok")}>
             {(a) => <Input {...a} inputMode="decimal" value={String(form.api_in_usd_per_mtok)} autoComplete="off" onChange={(e) => set("api_in_usd_per_mtok", e.target.value)} className="max-w-[10rem]" />}
           </Field>
-          <Field id={fid("out")} label="Output price (USD per million tokens)" error={err("api_out_usd_per_mtok")}>
+          <Field id={fid("out")} label="Output price (USD per million tokens)" hint={type === "anthropic" || type === "openai" ? "Both prices are needed unless the model has known prices" : undefined} error={err("api_out_usd_per_mtok")}>
             {(a) => <Input {...a} inputMode="decimal" value={String(form.api_out_usd_per_mtok)} autoComplete="off" onChange={(e) => set("api_out_usd_per_mtok", e.target.value)} className="max-w-[10rem]" />}
           </Field>
           <div className="min-w-0 sm:col-span-2">
@@ -390,10 +421,7 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
                 <Select
                   {...a}
                   value={String(form.api_tools)}
-                  onChange={(e) => {
-                    if (needsWriteConfirm(String(form.api_tools), e.target.value)) setConfirmTools(true)
-                    else set("api_tools", e.target.value)
-                  }}
+                  onChange={(e) => applyToolsChoice(String(form.api_tools), e.target.value, (v) => set("api_tools", v), () => setConfirmTools(true))}
                   className="max-w-[12rem] font-mono"
                 >
                   {["off", "read", "read-write"].map((o) => (
