@@ -133,6 +133,7 @@ export function checkRow(spec: ListSpec, v: Record<string, Raw>): { field: strin
     const text = String(v[f.name] ?? "").trim()
     if (f.required && text === "") return { field: f.name, message: "is required" }
     if (text === "") continue
+    if (text === "(withheld)") return { field: f.name, message: "is hidden here; enter this value again" }
     const key = { path: f.name, section: "", label: f.label, type: f.kind === "text" ? "string" : f.kind, class: "hot", secret: false, enum: f.options } as SchemaKey
     if (f.kind === "int" || f.kind === "duration" || f.kind === "enum") {
       const m = checkValue(key, text)

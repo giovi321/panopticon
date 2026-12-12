@@ -147,3 +147,20 @@ func TestEveryRestartSecretIsHeldBack(t *testing.T) {
 		}
 	}
 }
+
+// A sign-in secret is read from the file or the environment only: a row in
+// the secrets table is never opened for it.
+func TestBootstrapSecretIgnoresStoredRow(t *testing.T) {
+	f, src := loadFile(t, "")
+	table := fakeSecrets{"auth.session_key_env": "stored-key-value-that-is-long-enough"}
+	e, err := Resolve(f, src, envOf(nil), nil, table.open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := e.Values["auth.session_key_env"]; v.Source != "default" || v.Unreadable {
+		t.Errorf("stored sign-in secret read: %+v", v)
+	}
+	if e.Config.Auth.SessionKey != "" {
+		t.Error("stored value reached the config")
+	}
+}

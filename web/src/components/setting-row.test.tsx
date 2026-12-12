@@ -136,4 +136,10 @@ describe("SecretRow", () => {
     expect(html).not.toContain("<input")
     expect(html).toContain("Set in the environment (ANTHROPIC_API_KEY). Change it there")
   })
+  it("offers no entry field for a secret that only the file or the environment sets", () => {
+    const key: SchemaKey = { path: "auth.session_key_env", section: "general", label: "Session key", type: "secret", class: "bootstrap", secret: true }
+    const html = renderToStaticMarkup(<SecretRow k={key} s={{ set: false, source: "default", unreadable: false, restartPending: false }} available reason="" onSave={noop} onClear={noop} />)
+    expect(html).toContain("Set in the config file or the environment only")
+    expect(html).not.toContain('type="password"')
+  })
 })

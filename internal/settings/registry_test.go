@@ -194,7 +194,11 @@ func TestEnvNameFixedAndSecret(t *testing.T) {
 }
 
 func TestBootstrapKeys(t *testing.T) {
-	for _, p := range []string{"listen", "database", "mqtt.broker", "mqtt.username", "mqtt.client_id", "auth.mode"} {
+	want := []string{"listen", "database", "mqtt.broker", "mqtt.username", "mqtt.client_id", "auth.mode"}
+	// The sign-in keys are file or environment only until sign-in has an
+	// administrator check of its own.
+	want = append(want, "auth.session_key_env", "auth.oidc.issuer", "auth.oidc.client_id", "auth.oidc.client_secret_env", "auth.oidc.redirect_url", "auth.oidc.scopes", "auth.oidc.allowed_groups")
+	for _, p := range want {
 		k, ok := Lookup(p)
 		if !ok {
 			t.Errorf("%s not registered", p)
@@ -210,8 +214,8 @@ func TestBootstrapKeys(t *testing.T) {
 			n++
 		}
 	}
-	if n != 6 {
-		t.Errorf("%d bootstrap keys, want exactly the six", n)
+	if n != len(want) {
+		t.Errorf("%d bootstrap keys, want exactly %d", n, len(want))
 	}
 }
 

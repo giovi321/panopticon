@@ -161,6 +161,8 @@ export function SecretRow({
       )}
       {fromEnv ? (
         <p className="mt-1 text-[0.8125rem] text-ink-2">{s.envName ? `Set in the environment (${s.envName}). Change it there` : "Set in the environment. Change it there"}</p>
+      ) : k.class === "bootstrap" ? (
+        <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the config file or the environment only. Change it there</p>
       ) : !available ? (
         <p role="status" className="mt-1 text-[0.8125rem] text-ink-2">
           {reason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}

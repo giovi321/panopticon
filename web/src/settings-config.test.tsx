@@ -201,6 +201,12 @@ describe("list rows on a page", () => {
   it("keeps a list without a row editor read only", () => {
     expect(renderToStaticMarkup(<ConfigForm {...base} />)).toContain("Set in the config file (auth.basic.users). Change it there")
   })
+  it("says an empty read only list is not set and where to set it", () => {
+    const empty = { ...d, lists: { ...d.lists, "auth.basic.users": [] } }
+    const html = renderToStaticMarkup(<ConfigForm {...base} doc={empty} />)
+    expect(html).toContain("Not set. Set it in the config file (auth.basic.users)")
+    expect(html).not.toContain("No items")
+  })
   it("hides the keys it is told to", () => {
     expect(renderToStaticMarkup(<ConfigForm {...base} hide={["ingest.senders"]} />)).not.toContain("Ingest senders")
   })

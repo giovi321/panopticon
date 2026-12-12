@@ -471,6 +471,10 @@ func isZero(v any) bool {
 // the name of the variable the loader reads.
 func secretSource(cfg *config.Config, k Key, r *Resolved, src config.Sources, getenv func(string) string, fixed string, open Opener, storedSecret map[string]string, standIn map[string]bool) {
 	r.Source = "default"
+	if k.Class == Bootstrap {
+		// A bootstrap secret comes from the file or the environment only.
+		open = nil
+	}
 	fileVar := ""
 	if src.InFile(k.Path) {
 		r.Source, r.FilePath = "file", k.Path
@@ -750,13 +754,6 @@ func markDropped(vals map[string]Resolved, dropped map[string]droppedRow) {
 // config holds.
 var restartSecrets = map[string]func(config.Config) string{
 	"mqtt.password_env":    func(c config.Config) string { return c.MQTT.Password },
-	"auth.session_key_env": func(c config.Config) string { return c.Auth.SessionKey },
-	"auth.oidc.client_secret_env": func(c config.Config) string {
-		if c.Auth.OIDC == nil {
-			return ""
-		}
-		return c.Auth.OIDC.ClientSecret
-	},
 }
 
 // recordOpen wraps open so that what it returns for each secret key is noted

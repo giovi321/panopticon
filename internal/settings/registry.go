@@ -130,15 +130,18 @@ var keys = []Key{
 	k("mqtt.server_status.shutdown_grace", "general", "Shutdown grace", "duration", Restart, def("10m"), atLeast(0)),
 
 	k("auth.mode", "general", "Auth mode", "enum", Bootstrap, enum("none"), env("PANOPTICON_AUTH_MODE")),
-	k("auth.session_key_env", "general", "Session key", "secret", Restart, secret),
+	// The sign-in keys are file or environment only until sign-in has its own
+	// administrator check: they take effect at the next start and any signed-in
+	// user can write the database.
+	k("auth.session_key_env", "general", "Session key", "secret", Bootstrap, secret),
 	k("auth.session_ttl", "general", "Session lifetime", "duration", Restart, def("12h"), atLeast(1)),
 	k("auth.basic.users", "general", "Basic auth users", "list", Restart),
-	k("auth.oidc.issuer", "general", "OIDC issuer", "string", Restart, pat(hurl), env("PANOPTICON_OIDC_ISSUER")),
-	k("auth.oidc.client_id", "general", "OIDC client id", "string", Restart, env("PANOPTICON_OIDC_CLIENT_ID")),
-	k("auth.oidc.client_secret_env", "general", "OIDC client secret", "secret", Restart, secret, env("PANOPTICON_OIDC_CLIENT_SECRET")),
-	k("auth.oidc.redirect_url", "general", "OIDC redirect URL", "string", Restart, pat(hurl)),
-	k("auth.oidc.scopes", "general", "OIDC scopes", "strings", Restart),
-	k("auth.oidc.allowed_groups", "general", "OIDC allowed groups", "strings", Restart),
+	k("auth.oidc.issuer", "general", "OIDC issuer", "string", Bootstrap, pat(hurl), env("PANOPTICON_OIDC_ISSUER")),
+	k("auth.oidc.client_id", "general", "OIDC client id", "string", Bootstrap, env("PANOPTICON_OIDC_CLIENT_ID")),
+	k("auth.oidc.client_secret_env", "general", "OIDC client secret", "secret", Bootstrap, secret, env("PANOPTICON_OIDC_CLIENT_SECRET")),
+	k("auth.oidc.redirect_url", "general", "OIDC redirect URL", "string", Bootstrap, pat(hurl)),
+	k("auth.oidc.scopes", "general", "OIDC scopes", "strings", Bootstrap),
+	k("auth.oidc.allowed_groups", "general", "OIDC allowed groups", "strings", Bootstrap),
 
 	k("ingest.senders", "general", "Ingest senders", "list", Hot),
 

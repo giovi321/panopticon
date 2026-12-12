@@ -162,6 +162,7 @@ function ClearStored({ keys, onDone }: { keys: string[]; onDone: () => void }) {
 }
 
 function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: ConfigDoc; section: string; onSaved: () => void }) {
+  const [savedLists, setSavedLists] = useState<string[]>([])
   if (keys.length === 0) return null
   return (
     <div className="border-t border-rule-strong">
@@ -180,6 +181,8 @@ function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: Config
               secretsAvailable={doc.secretsAvailable}
               secretsReason={doc.secretsReason}
               onSaved={onSaved}
+              savedNotice={savedLists.includes(k.path)}
+              onSavedNotice={(shown) => setSavedLists((l) => (shown ? [...l.filter((x) => x !== k.path), k.path] : l.filter((x) => x !== k.path)))}
             />
           )
         return (
@@ -189,9 +192,15 @@ function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: Config
               <p className="mt-0.5 break-all font-mono text-[0.6875rem] text-ink-3">{k.path}</p>
             </div>
             <div className="min-w-0 text-[0.8125rem]">
-              <p className="font-mono font-medium tabular">{items.length === 0 ? "No items" : `${items.length} ${items.length === 1 ? "item" : "items"}`}</p>
-              {items.length > 0 && <p className="mt-1 break-words font-mono text-[0.75rem] text-ink-2">{items.map((i) => i.id).join(", ")}</p>}
-              <p className="mt-1 text-ink-2">Set in the config file ({k.path}). Change it there</p>
+              {items.length === 0 ? (
+                <p className="text-ink-2">Not set. Set it in the config file ({k.path})</p>
+              ) : (
+                <>
+                  <p className="font-mono font-medium tabular">{`${items.length} ${items.length === 1 ? "item" : "items"}`}</p>
+                  <p className="mt-1 break-words font-mono text-[0.75rem] text-ink-2">{items.map((i) => i.id).join(", ")}</p>
+                  <p className="mt-1 text-ink-2">Set in the config file ({k.path}). Change it there</p>
+                </>
+              )}
             </div>
           </div>
         )

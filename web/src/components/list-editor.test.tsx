@@ -39,6 +39,10 @@ describe("ListEditor", () => {
     const html = renderToStaticMarkup(<ListEditor {...props} secretsAvailable={false} secretsReason="unset" openAll />)
     expect(html).toContain("Secrets cannot be stored: PANOPTICON_SECRETS_KEY is not set. Set it in the environment, or name a variable here")
   })
+  it("keeps the saved notice the page hands it, so it survives the remount after a save", () => {
+    expect(renderToStaticMarkup(<ListEditor {...props} />)).not.toContain("Saved.")
+    expect(renderToStaticMarkup(<ListEditor {...props} savedNotice />)).toContain("Saved.")
+  })
   it("offers to add a row and saves nothing until something changed", () => {
     const html = renderToStaticMarkup(<ListEditor {...props} />)
     expect(html).toContain("Add sender")

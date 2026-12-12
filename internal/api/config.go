@@ -210,6 +210,10 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return out
 		}
+		if k, reg := settings.Lookup(name); reg && k.Class == settings.Bootstrap {
+			// Never read from the table, whatever it holds.
+			return out
+		}
 		out.Source = "db"
 		if !m.UpdatedAt.IsZero() {
 			out.UpdatedAt = m.UpdatedAt.UTC().Format(time.RFC3339)
@@ -601,6 +605,10 @@ func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !validSecretName(name) {
 		configError(w, http.StatusBadRequest, "invalid secret name", nil)
+		return
+	}
+	if k, ok := settings.Lookup(name); ok && k.Class == settings.Bootstrap {
+		configError(w, http.StatusBadRequest, "this secret is set in the config file or the environment only", []string{name})
 		return
 	}
 	sealer, err := s.sealer()

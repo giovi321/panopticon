@@ -377,6 +377,22 @@ func TestSecretWrite412WithoutKey(t *testing.T) {
 	}
 }
 
+func TestSecretWriteRefusedForFileOnlyKeys(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	for _, name := range []string{"auth.session_key_env", "auth.oidc.client_secret_env"} {
+		w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`)
+		if w.Code != 400 || strings.Contains(w.Body.String(), secretVal) {
+			t.Errorf("%s: put = %d %s", name, w.Code, w.Body)
+		}
+		if _, ok, _ := r.db.Secret(name); ok {
+			t.Errorf("%s stored", name)
+		}
+	}
+	if w := r.do("PUT", "/api/config/general", `{"auth.oidc.issuer": "https://id.example.net"}`); w.Code != 409 && w.Code != 400 {
+		t.Errorf("issuer save = %d %s", w.Code, w.Body)
+	}
+}
+
 func TestSecretWriteAndClear(t *testing.T) {
 	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
 	const name = "triage.claudeapi.api_key_env"

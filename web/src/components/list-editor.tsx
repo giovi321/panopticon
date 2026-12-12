@@ -143,6 +143,8 @@ export function ListEditor({
   secretsAvailable,
   secretsReason,
   onSaved,
+  savedNotice = false,
+  onSavedNotice,
   openAll = false,
 }: {
   k: SchemaKey
@@ -152,6 +154,10 @@ export function ListEditor({
   secretsAvailable: boolean
   secretsReason: string
   onSaved: () => void
+  // The page keeps the "Saved." notice, because the editor is mounted again
+  // when the saved rows come back.
+  savedNotice?: boolean
+  onSavedNotice?: (shown: boolean) => void
   openAll?: boolean
 }) {
   const [rows, setRows] = useState<Row[]>(() => fromItems(spec, items, openAll))
@@ -175,10 +181,14 @@ export function ListEditor({
     }
     setFieldError(null)
     setSaving(true)
+    onSavedNotice?.(false)
     const res = await saveList(fetch, section, spec.path, payloadOf(spec, rows))
     setSaving(false)
     setResult(res)
-    if (res.kind === "saved") onSaved()
+    if (res.kind === "saved") {
+      onSavedNotice?.(true)
+      onSaved()
+    }
   }
 
   return (
@@ -285,7 +295,7 @@ export function ListEditor({
           )}
         </div>
       )}
-      {result?.kind === "saved" && (
+      {(result?.kind === "saved" || (savedNotice && !dirty)) && (
         <p role="status" className="mt-3 text-sm text-ink-2">
           Saved.
         </p>

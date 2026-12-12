@@ -26,9 +26,10 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 		pub = mq
 	}
 	var vault *tracker.Vault
-	// build makes the specs of a config. At the start a channel that cannot
-	// be built stops the start; later, in a reload, it is left out and
-	// logged, and the vault channel only works if the vault was set up at the
+	// build makes the specs of a config. At the start a channel of the config
+	// file that cannot be built stops the start, and a saved one is skipped
+	// and reported; later, in a reload, a channel that cannot be built is left
+	// out and logged, and the vault channel only works if the vault was set up at the
 	// start (its folder is a restart-class setting).
 	build := func(cfg config.Config, start bool) ([]channels.Spec, error) {
 		saved := savedChannelIDs(live.Get())

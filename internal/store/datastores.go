@@ -400,7 +400,7 @@ var builtinStores = []StoreDef{
 		ID: "notices", Label: "Notices",
 		Tables:       []string{"notices"},
 		RetentionKey: "storage.retention.notices_days",
-		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.NoticesDays) },
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.NoticesDays) },
 		Oldest: func(s *Store) (string, error) {
 			var t *int64
 			if err := s.db.QueryRow(`SELECT min(created_ms) FROM notices`).Scan(&t); err != nil || t == nil {
@@ -418,7 +418,7 @@ var builtinStores = []StoreDef{
 		ID: "mcp_audit", Label: "MCP activity",
 		Tables:       []string{"mcp_audit"},
 		RetentionKey: "storage.retention.mcp_audit_days",
-		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.MCPAuditDays) },
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.MCPAuditDays) },
 		Oldest:       minText(`SELECT coalesce(min(at), '') FROM mcp_audit`),
 		Prune: func(s *Store, cutoff time.Time) (int64, error) {
 			return pruneBatched(s.deleteLimited(`DELETE FROM mcp_audit WHERE id IN
@@ -429,7 +429,7 @@ var builtinStores = []StoreDef{
 		ID: "spend", Label: "Triage spend",
 		Tables:       []string{"triage_spend"},
 		RetentionKey: "storage.retention.spend_days",
-		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.SpendDays) },
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.SpendDays) },
 		Oldest:       minText(`SELECT coalesce(min(day), '') FROM triage_spend`),
 		Prune: func(s *Store, cutoff time.Time) (int64, error) {
 			return pruneBatched(s.deleteLimited(`DELETE FROM triage_spend WHERE rowid IN
@@ -440,7 +440,7 @@ var builtinStores = []StoreDef{
 		ID: "settings_audit", Label: "Settings audit",
 		Tables:       []string{"settings_audit"},
 		RetentionKey: "storage.retention.settings_audit_days",
-		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.SettingsAuditDays) },
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.SettingsAuditDays) },
 		Oldest:       minText(`SELECT coalesce(min(at), '') FROM settings_audit`),
 		Prune: func(s *Store, cutoff time.Time) (int64, error) {
 			return pruneBatched(s.deleteLimited(`DELETE FROM settings_audit WHERE id IN

@@ -35,6 +35,11 @@ describe("list rows", () => {
     expect(checkRow(senders, { name: "host1", token_env: "secret:list:ingest.senders/host1/token_env" })).toBeNull()
     expect(checkRow(senders, { name: "host1", token_env: "" })).toBeNull()
   })
+  it("refuses the placeholder of a withheld value", () => {
+    const bad = checkRow(checks, { ...valuesOf(checks, {}), node: "host1", id: "web", type: "http", target: "(withheld)" })
+    expect(bad?.field).toBe("target")
+    expect(bad?.message).toContain("enter this value again")
+  })
   it("names the stored secret of a row field", () => {
     expect(rowSecretName("ingest.senders", "host1", "token_env")).toBe("list:ingest.senders/host1/token_env")
   })
