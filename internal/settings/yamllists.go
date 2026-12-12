@@ -283,7 +283,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 		seen[id] = true
 		label := listLabel(list, id)
 		if fileIDs[id] {
-			plan.Skipped = append(plan.Skipped, label)
+			plan.skip(label, SkipFile)
 			continue
 		}
 		old, had := existing[id]

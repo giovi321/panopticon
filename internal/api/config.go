@@ -531,7 +531,14 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"dryRun": dry, "added": nonNil(plan.Added), "changed": nonNil(plan.Changed),
-		"unchanged": nonNil(plan.Unchanged), "skipped": nonNil(plan.Skipped), "restartPending": nonNil(pending)})
+		"unchanged": nonNil(plan.Unchanged), "skipped": nonNil(plan.Skipped), "skippedWhy": nonNilMap(plan.SkippedWhy), "restartPending": nonNil(pending)})
+}
+
+func nonNilMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
 }
 
 func nonNil(v []string) []string {

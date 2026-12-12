@@ -16,13 +16,24 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// The reasons a key is skipped by an import.
+const (
+	SkipFile      = "file"
+	SkipEnv       = "env"
+	SkipBootstrap = "bootstrap"
+	SkipVariable  = "config-file setting: name the variable in panopticon.yaml"
+)
+
 // ImportPlan is what importing a YAML document would do. Added, Changed,
 // Unchanged and Skipped list key paths in order; a key is skipped when the
 // environment or the config file sets it, or when only the file and the
 // environment can. Rows are the stored values to write for Added and Changed.
 type ImportPlan struct {
 	Added, Changed, Unchanged, Skipped []string
-	Rows                               []store.SettingRow
+	// SkippedWhy says why each Skipped entry was left out: SkipFile,
+	// SkipEnv, SkipBootstrap or SkipVariable.
+	SkippedWhy map[string]string
+	Rows       []store.SettingRow
 	// Lists are the list items to save: each entry is the whole saved set of
 	// one list after the import.
 	Lists []store.ListPut
@@ -239,8 +250,8 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 	drafts := map[string]map[string]json.RawMessage{}
 	for _, p := range paths {
 		k, _ := Lookup(p)
-		if s := e.Values[p].Source; k.Secret || k.Class == Bootstrap || s == "env" || s == "file" {
-			plan.Skipped = append(plan.Skipped, p)
+		if why := skipWhy(k, e.Values[p].Source); why != "" {
+			plan.skip(p, why)
 			continue
 		}
 		v, err := parseJSON(k, leaves[p])
@@ -513,4 +524,28 @@ func scalarValue(n *yaml.Node) (any, error) {
 		return v, nil
 	}
 	return n.Value, nil
+}
+
+// skipWhy is the reason an import leaves key k out, or "" when it can be
+// stored. source is where the key's value comes from now.
+func skipWhy(k Key, source string) string {
+	switch {
+	case k.Secret:
+		return SkipVariable
+	case k.Class == Bootstrap:
+		return SkipBootstrap
+	case source == "env":
+		return SkipEnv
+	case source == "file":
+		return SkipFile
+	}
+	return ""
+}
+
+func (p *ImportPlan) skip(label, why string) {
+	p.Skipped = append(p.Skipped, label)
+	if p.SkippedWhy == nil {
+		p.SkippedWhy = map[string]string{}
+	}
+	p.SkippedWhy[label] = why
 }

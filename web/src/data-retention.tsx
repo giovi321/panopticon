@@ -1,0 +1,239 @@
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { SignInAgain } from "@/components/sign-in-again"
+import { ConfigSection } from "@/settings-config"
+import { useJSON } from "@/lib/data"
+import { bytes, when } from "@/lib/about"
+import { formatDuration, parseGoDuration, sourceText, type ConfigValue } from "@/lib/config"
+import type { SchemaKey } from "@/lib/config"
+
+// Data and retention (#/settings/data): one row per store with its size, its
+// oldest row, its retention and the last retention run, the actions that run
+// the nightly steps now, and the keys of the page.
+
+export type Store = {
+  id: string
+  label: string
+  tables: string[]
+  rows: number
+  bytes: number
+  oldest?: string
+  retentionKey?: string
+  lastRun?: string
+  lastResult?: string
+  retention?: ConfigValue
+}
+
+// retentionWord is a retention value in words: 0 keeps everything.
+export function retentionWord(key: string, v: unknown): string {
+  if (key.endsWith("_days")) return v === 0 ? "keep everything" : `${v} days`
+  if (key === "storage.snapshot.keep") return v === 0 ? "none kept" : `${v} kept`
+  if (typeof v === "string") {
+    const s = parseGoDuration(v)
+    return s === null ? v : s === 0 ? "keep everything" : formatDuration(s)
+  }
+  return String(v)
+}
+
+// keepsAll says whether a store's retention deletes nothing.
+export function keepsAll(s: Store): boolean {
+  const v = s.retention?.value
+  if (!s.retentionKey || v === undefined) return true
+  if (s.retentionKey === "storage.snapshot.keep") return false
+  return v === 0 || (typeof v === "string" && parseGoDuration(v) === 0)
+}
+
+type Outcome = { tone: "ok" | "error"; text: string }
+
+async function act(url: string): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+  try {
+    const r = await fetch(url, { method: "POST", headers: { Accept: "application/json" } })
+    const data = (await r.json().catch(() => ({}))) as Record<string, unknown>
+    return { ok: r.ok, data }
+  } catch {
+    return { ok: false, data: { error: "Panopticon could not be reached" } }
+  }
+}
+
+function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }: { s: Store; busy: boolean; confirming: boolean; onApply: () => void; onConfirm: () => void; onCancel: () => void; result?: Outcome }) {
+  const k = s.retentionKey
+  const r = s.retention
+  const apply = k && s.id !== "snapshots"
+  return (
+    <li className="border-b border-rule px-4 py-3 last:border-b-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <p className="text-[0.9375rem] font-semibold">{s.label}</p>
+          <p className="mt-0.5 break-words font-mono text-[0.6875rem] text-ink-3">{s.tables.join(", ")}</p>
+        </div>
+        {apply && (
+          <div className="min-w-0 sm:text-right">
+            {confirming ? (
+              <div className="text-[0.8125rem]">
+                <p>Delete what the retention allows, now.</p>
+                <div className="mt-1.5 flex gap-2 sm:justify-end">
+                  <Button size="sm" disabled={busy} onClick={onApply}>
+                    Apply retention
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={onCancel}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button size="sm" variant="outline" disabled={busy || keepsAll(s)} title={keepsAll(s) ? "Retention 0 keeps everything" : undefined} onClick={onConfirm}>
+                Apply retention now
+              </Button>
+            )}
+            {result && (
+              <p role={result.tone === "error" ? "alert" : "status"} className={result.tone === "error" ? "mt-1 text-[0.8125rem] font-semibold text-blaze" : "mt-1 font-mono text-[0.8125rem] tabular text-ink-2"}>
+                {result.text}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 font-mono text-[0.8125rem] tabular sm:grid-cols-[6rem_6rem_10rem_minmax(0,1fr)]">
+        <div>
+          <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Rows</dt>
+          <dd>{s.rows.toLocaleString("en")}</dd>
+        </div>
+        <div>
+          <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Size</dt>
+          <dd>{bytes(s.bytes)}</dd>
+        </div>
+        <div>
+          <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Oldest</dt>
+          <dd>{when(s.oldest, true) ?? "none"}</dd>
+        </div>
+        <div className="col-span-2 min-w-0 sm:col-span-1">
+          <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Retention</dt>
+          {k && r ? (
+            <dd>
+              {retentionWord(k, r.value)}
+              <span className="block break-all text-[0.75rem] text-ink-3">{sourceText({ path: k } as SchemaKey, r)}</span>
+            </dd>
+          ) : (
+            <dd className="font-sans text-ink-2">No retention setting</dd>
+          )}
+        </div>
+      </dl>
+      <p className="mt-1.5 font-mono text-[0.75rem] text-ink-3 tabular">
+        {s.lastRun ? `Last run ${when(s.lastRun, false) ?? s.lastRun}${s.lastResult ? `, ${s.lastResult}` : ""}` : "No run since the start"}
+      </p>
+    </li>
+  )
+}
+
+export function DataRetentionSection({ tick }: { tick: number }) {
+  const [version, setVersion] = useState(0)
+  const stores = useJSON<Store[]>("/api/data/stores", tick + version * 1000003)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<string | null>(null)
+  const [confirmCompact, setConfirmCompact] = useState(false)
+  const [results, setResults] = useState<Record<string, Outcome>>({})
+  const set = (id: string, o: Outcome) => setResults((r) => ({ ...r, [id]: o }))
+
+  const apply = async (id: string) => {
+    setBusy(id)
+    setConfirm(null)
+    const r = await act(`/api/data/stores/${encodeURIComponent(id)}/apply-retention`)
+    set(id, r.ok ? { tone: "ok", text: `${Number(r.data.deleted ?? 0).toLocaleString("en")} rows deleted` } : { tone: "error", text: String(r.data.error ?? "failed") })
+    setBusy(null)
+    setVersion((v) => v + 1)
+  }
+  const compact = async () => {
+    setBusy("compact")
+    setConfirmCompact(false)
+    const r = await act("/api/data/compact")
+    const d = r.data as { before?: number; after?: number; error?: string }
+    set("compact", r.ok ? { tone: "ok", text: `Compacted: ${bytes(d.before ?? 0)} to ${bytes(d.after ?? 0)}` } : { tone: "error", text: d.error ?? "failed" })
+    setBusy(null)
+    setVersion((v) => v + 1)
+  }
+  const snapshot = async () => {
+    setBusy("snapshot")
+    const r = await act("/api/data/snapshot")
+    set("snapshot", r.ok ? { tone: "ok", text: `Snapshot taken: ${String(r.data.name)}` } : { tone: "error", text: String(r.data.error ?? "failed") })
+    setBusy(null)
+    setVersion((v) => v + 1)
+  }
+
+  return (
+    <div className="min-w-0 max-w-[60rem] space-y-8">
+      <section aria-labelledby="data-stores-h">
+        <div className="mb-4">
+          <h2 id="data-stores-h" className="text-xl font-bold tracking-[-0.01em]">
+            Data and retention
+          </h2>
+          <p className="mt-0.5 text-sm text-ink-2">What Panopticon keeps, how much space it takes, and for how long. A retention of 0 keeps everything.</p>
+        </div>
+        {stores.signedOut ? (
+          <SignInAgain />
+        ) : stores.error ? (
+          <div role="alert" className="border border-blaze bg-blaze-wash p-4 text-sm">
+            <p className="font-semibold text-blaze">Could not load the stores</p>
+            <p className="mt-1 text-ink-2">{stores.error}.</p>
+          </div>
+        ) : !stores.data ? (
+          <span aria-hidden className="skeleton h-40!" />
+        ) : (
+          <>
+            <ul className="border border-rule-strong bg-surface">
+              {stores.data.map((s) => (
+                <StoreRow
+                  key={s.id}
+                  s={s}
+                  busy={busy !== null}
+                  confirming={confirm === s.id}
+                  onConfirm={() => setConfirm(s.id)}
+                  onCancel={() => setConfirm(null)}
+                  onApply={() => apply(s.id)}
+                  result={results[s.id]}
+                />
+              ))}
+            </ul>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className="border border-rule-strong bg-surface p-4">
+                <h3 className="text-base font-bold">Compact the database</h3>
+                <p className="mt-0.5 text-[0.8125rem] text-ink-2">Locks writes while it runs and needs free disk space about the size of the database.</p>
+                {confirmCompact ? (
+                  <div className="mt-2 flex gap-2">
+                    <Button size="sm" disabled={busy !== null} onClick={compact}>
+                      Compact now
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmCompact(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button className="mt-2" size="sm" variant="outline" disabled={busy !== null} onClick={() => setConfirmCompact(true)}>
+                    Compact database
+                  </Button>
+                )}
+                {results.compact && (
+                  <p role={results.compact.tone === "error" ? "alert" : "status"} className={results.compact.tone === "error" ? "mt-2 text-[0.8125rem] font-semibold text-blaze" : "mt-2 font-mono text-[0.8125rem] tabular text-ink-2"}>
+                    {results.compact.text}
+                  </p>
+                )}
+              </div>
+              <div className="border border-rule-strong bg-surface p-4">
+                <h3 className="text-base font-bold">Snapshot</h3>
+                <p className="mt-0.5 text-[0.8125rem] text-ink-2">Takes the nightly snapshot now. The oldest ones beyond the number to keep are removed.</p>
+                <Button className="mt-2" size="sm" variant="outline" disabled={busy !== null} onClick={snapshot}>
+                  Take snapshot now
+                </Button>
+                {results.snapshot && (
+                  <p role={results.snapshot.tone === "error" ? "alert" : "status"} className={results.snapshot.tone === "error" ? "mt-2 text-[0.8125rem] font-semibold text-blaze" : "mt-2 break-all font-mono text-[0.8125rem] text-ink-2"}>
+                    {results.snapshot.text}
+                  </p>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+      <ConfigSection section="data" title="Retention and snapshot settings" tick={tick} embedded />
+    </div>
+  )
+}

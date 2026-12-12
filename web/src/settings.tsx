@@ -6,6 +6,10 @@ import { StackLightSection } from "@/stacklight-settings"
 import { IntegrationsSection } from "@/integrations"
 import { McpSection } from "@/mcp-settings"
 import { McpActivitySection } from "@/mcp-activity"
+import { ConfigSection } from "@/settings-config"
+import { DataRetentionSection } from "@/data-retention"
+import { SettingsActivitySection } from "@/settings-activity"
+import { LaterSection } from "@/settings-later"
 import { cn } from "@/lib/utils"
 
 // Settings sections, in menu order. A new section is one entry here: its
@@ -13,12 +17,54 @@ import { cn } from "@/lib/utils"
 type Section = { slug: string; label: string; render: (tick: number) => ReactNode }
 
 const SECTIONS: Section[] = [
+  {
+    slug: "general",
+    label: "General",
+    render: (tick) => <ConfigSection section="general" title="General" intro="Timing, the public address, the broker and sign-in." tick={tick} />,
+  },
+  {
+    slug: "maintenance",
+    label: "Maintenance and digest",
+    render: (tick) => <ConfigSection section="maintenance" title="Maintenance and digest" intro="Maintenance mode and the daily digest." tick={tick} />,
+  },
+  { slug: "data", label: "Data and retention", render: (tick) => <DataRetentionSection tick={tick} /> },
   { slug: "channels", label: "Channels", render: (tick) => <ChannelsSection tick={tick} /> },
-  { slug: "status-light", label: "Status light", render: (tick) => <StackLightSection tick={tick} /> },
+  {
+    slug: "vault",
+    label: "Vault and outbox",
+    render: (tick) => <ConfigSection section="vault" title="Vault and outbox" intro="Issue notes in the vault and the retry of deliveries." tick={tick} />,
+  },
+  {
+    slug: "probes",
+    label: "Probes",
+    render: (tick) => <ConfigSection section="probes" title="Probes" intro="Defaults for the checks Panopticon runs itself." tick={tick} />,
+  },
+  {
+    slug: "history",
+    label: "History sources",
+    render: (tick) => <ConfigSection section="history" title="History sources" intro="Where series come from, and how long Panopticon keeps its own." tick={tick} />,
+  },
   { slug: "integrations", label: "Integrations", render: (tick) => <IntegrationsSection tick={tick} /> },
+  {
+    slug: "ai-targets",
+    label: "AI targets",
+    render: () => <LaterSection id="ai-targets" title="AI targets" text="AI targets are configured here in a later release." />,
+  },
+  {
+    slug: "ai-tasks",
+    label: "AI tasks",
+    render: () => <LaterSection id="ai-tasks" title="AI tasks" text="AI tasks are configured here in a later release." />,
+  },
+  {
+    slug: "agents",
+    label: "Agents",
+    render: () => <LaterSection id="agents" title="Agents" text="The configuration each host publishes is shown here in a later release." />,
+  },
   { slug: "dashboard", label: "Dashboard", render: (tick) => <DashboardSection tick={tick} /> },
+  { slug: "status-light", label: "Status light", render: (tick) => <StackLightSection tick={tick} /> },
   { slug: "mcp", label: "MCP", render: (tick) => <McpSection tick={tick} /> },
   { slug: "mcp-activity", label: "MCP activity", render: (tick) => <McpActivitySection tick={tick} /> },
+  { slug: "settings-activity", label: "Settings activity", render: (tick) => <SettingsActivitySection tick={tick} /> },
   { slug: "about", label: "About", render: (tick) => <AboutSection tick={tick} /> },
 ]
 

@@ -125,6 +125,9 @@ storage:
 	eq("changed", plan.Changed, retentionKey)
 	eq("unchanged", plan.Unchanged, noFieldKey)
 	eq("skipped", plan.Skipped, "storage.snapshot.at")
+	if got := plan.SkippedWhy["storage.snapshot.at"]; got != "file" {
+		t.Errorf("reason for a file key = %q", got)
+	}
 	if len(plan.Rows) != 2 {
 		t.Fatalf("rows: %+v", plan.Rows)
 	}
@@ -237,6 +240,9 @@ func TestImportEnvKeyNeedsVariableName(t *testing.T) {
 	if len(plan.Skipped) != 1 || plan.Skipped[0] != "triage.claudeapi.api_key_env" {
 		t.Errorf("skipped: %v", plan.Skipped)
 	}
+	if got := plan.SkippedWhy["triage.claudeapi.api_key_env"]; got != "config-file setting: name the variable in panopticon.yaml" {
+		t.Errorf("reason for a variable name = %q", got)
+	}
 	for _, lit := range []string{"sk-live-abcdef", "123:ABC", "has space", "7up"} {
 		_, err := PlanImport(e, []byte("triage:\n  claudeapi:\n    api_key_env: \""+lit+"\"\n"))
 		if err == nil {
@@ -250,5 +256,19 @@ func TestImportEnvKeyNeedsVariableName(t *testing.T) {
 	// A secret-like field outside the registry stays refused with its value.
 	if _, err := PlanImport(e, []byte("triage:\n  claudeapi:\n    api_key: ANTHROPIC_API_KEY\n")); err == nil {
 		t.Error("a literal api_key accepted")
+	}
+}
+
+func TestImportSkipReasonsBootstrapAndEnv(t *testing.T) {
+	e := resolved(t, "", nil, nil, nil)
+	plan, err := PlanImport(e, []byte("listen: 127.0.0.1:9\nstorage: {snapshot: {keep: 3}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plan.SkippedWhy["listen"]; got != "bootstrap" {
+		t.Errorf("reason for a bootstrap key = %q", got)
+	}
+	if _, ok := plan.SkippedWhy["storage.snapshot.keep"]; ok {
+		t.Errorf("a stored key has a skip reason: %v", plan.SkippedWhy)
 	}
 }

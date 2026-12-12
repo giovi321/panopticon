@@ -751,9 +751,13 @@ func TestImportDryRunWritesNothing(t *testing.T) {
 	var out struct {
 		DryRun                             bool
 		Added, Changed, Unchanged, Skipped []string
+		SkippedWhy                         map[string]string
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
+	}
+	if out.SkippedWhy == nil {
+		t.Errorf("no skippedWhy in %s", w.Body)
 	}
 	if !out.DryRun || len(out.Changed) != 1 || out.Changed[0] != resolvedKey || len(out.Added) != 2 {
 		t.Errorf("plan: %s", w.Body)
