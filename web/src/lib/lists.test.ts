@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { checkRow, hiddenLine, LIST_SPECS, rowOf, rowSecretName, saveList, valuesOf } from "@/lib/lists"
+import { checkRow, hiddenLine, LIST_SPECS, rowOf, rowSecretName, saveList, valuesOf, withSaved } from "@/lib/lists"
 
 const checks = LIST_SPECS["probes.checks"]
 const senders = LIST_SPECS["ingest.senders"]
@@ -62,5 +62,17 @@ describe("saveList", () => {
   it("reports a 409 with the rows and a 400 with the loader message", async () => {
     expect(await saveList((() => resp(409, { error: "file rows", keys: ["ingest.senders[host1]"] })) as unknown as typeof fetch, "general", "ingest.senders", [])).toEqual({ kind: "conflict", message: "file rows", keys: ["ingest.senders[host1]"] })
     expect(await saveList((() => resp(400, { error: "ingest.senders[host2]: token_env: must be a reference" })) as unknown as typeof fetch, "general", "ingest.senders", [])).toEqual({ kind: "invalid", message: "ingest.senders[host2]: token_env: must be a reference" })
+  })
+})
+
+describe("withSaved", () => {
+  it("keeps the mark of a saved list through the editor being mounted again, and clears it on request", () => {
+    let saved = withSaved([], "ingest.senders", true)
+    expect(saved).toEqual(["ingest.senders"])
+    // the editor unmounts and mounts again with the reloaded rows: the page's marks are untouched
+    expect(withSaved(saved, "probes.checks", true)).toEqual(["ingest.senders", "probes.checks"])
+    saved = withSaved(saved, "ingest.senders", true)
+    expect(saved).toEqual(["ingest.senders"])
+    expect(withSaved(saved, "ingest.senders", false)).toEqual([])
   })
 })

@@ -186,3 +186,11 @@ export function hiddenLine(id: string): string {
 export function storedItems(items: ListItem[]): ListItem[] {
   return items.filter((i) => i.source === "db")
 }
+
+// withSaved marks a list as saved (the "Saved." notice shows) or clears the
+// mark. The page keeps these marks, because the editor of a list is mounted
+// again with the reloaded rows after a save.
+export function withSaved(saved: string[], list: string, shown: boolean): string[] {
+  const rest = saved.filter((x) => x !== list)
+  return shown ? [...rest, list] : rest
+}

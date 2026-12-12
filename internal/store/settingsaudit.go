@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -70,29 +69,4 @@ func (s *Store) SettingsAudit(limit int, before int64) ([]AuditRow, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// AddSettingsAudit writes one audit row that changes nothing else, for an
-// action such as a key export. note is a short word, never a value.
-func (s *Store) AddSettingsAudit(key, actor, via, note string) error {
-	if err := checkVia(via); err != nil {
-		return err
-	}
-	return insertAudit(s.db, time.Now().UTC(), actor, via, key, nil, &note)
-}
-
-// LastSettingsAudit is the newest audit row of key.
-func (s *Store) LastSettingsAudit(key string) (AuditRow, bool, error) {
-	var r AuditRow
-	var at string
-	err := s.db.QueryRow(`SELECT id, at, actor, via, key, old, new, note FROM settings_audit WHERE key = ? ORDER BY id DESC LIMIT 1`, key).
-		Scan(&r.ID, &at, &r.Actor, &r.Via, &r.Key, &r.Old, &r.New, &r.Note)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AuditRow{}, false, nil
-	}
-	if err != nil {
-		return AuditRow{}, false, err
-	}
-	r.At = parseTS(at)
-	return r, true, nil
 }

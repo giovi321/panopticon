@@ -250,29 +250,3 @@ func TestSecretsMetaHasNoContents(t *testing.T) {
 		t.Fatalf("meta: %+v %v", m, err)
 	}
 }
-
-func TestAddAndLastSettingsAudit(t *testing.T) {
-	s := openTemp(t)
-	if _, ok, err := s.LastSettingsAudit("secrets-key-export"); err != nil || ok {
-		t.Fatalf("last on an empty audit: %v %v", ok, err)
-	}
-	if err := s.AddSettingsAudit("secrets-key-export", "ann", "ui", "exported"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.AddSettingsAudit("other", "bob", "ui", "x"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.AddSettingsAudit("secrets-key-export", "cy", "ui", "exported"); err != nil {
-		t.Fatal(err)
-	}
-	r, ok, err := s.LastSettingsAudit("secrets-key-export")
-	if err != nil || !ok || r.Actor != "cy" || r.Via != "ui" || r.At.IsZero() {
-		t.Fatalf("last = %+v %v %v", r, ok, err)
-	}
-	if r.New == nil || *r.New != "exported" {
-		t.Errorf("new = %v", r.New)
-	}
-	if err := s.AddSettingsAudit("k", "ann", "nowhere", "x"); err == nil {
-		t.Error("unknown source accepted")
-	}
-}

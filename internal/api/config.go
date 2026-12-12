@@ -31,8 +31,8 @@ type ConfigStore interface {
 	SecretsMeta() ([]store.SecretMeta, error)
 	PutSecret(name string, sealed store.SealedSecret, actor, via string) error
 	DeleteSecret(name, actor, via string) error
-	AddSettingsAudit(key, actor, via, note string) error
-	LastSettingsAudit(key string) (store.AuditRow, bool, error)
+	RecordKeyBackup(actor, via, keyID string, at time.Time) error
+	LastKeyBackup() (store.KeyBackup, bool, error)
 }
 
 const (

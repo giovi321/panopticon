@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"errors"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +31,29 @@ const (
 	secretVal    = "known-secret-123"
 )
 
+// authPrefix is the auth block a rig adds: none, unless yaml sets its own.
+func authPrefix(yaml string) string {
+	if strings.HasPrefix(yaml, "auth:") {
+		return ""
+	}
+	return "auth: {mode: none}\n"
+}
+
+// flakyStore fails the backup write on demand.
+type flakyStore struct {
+	*store.Store
+	fail *atomic.Bool
+}
+
+func (f *flakyStore) RecordKeyBackup(actor, via, keyID string, at time.Time) error {
+	if f.fail.Load() {
+		return errors.New("disk full")
+	}
+	return f.Store.RecordKeyBackup(actor, via, keyID, at)
+}
+
 type cfgRig struct {
+	failBackup atomic.Bool
 	t     *testing.T
 	db    *store.Store
 	live  *settings.Live
@@ -57,7 +81,7 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 	}
 	getenv := func(k string) string { return r.env[k] }
 	p := filepath.Join(t.TempDir(), "c.yaml")
-	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+yaml), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(authPrefix(yaml)+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	file, src, err := config.LoadWithSources(p, getenv)
@@ -90,7 +114,7 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 	now := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 	srv := &api.Server{
 		State: state.New(now, 5*time.Minute), Now: now,
-		Config: r.live, ConfigStore: db, Getenv: getenv,
+		Config: r.live, ConfigStore: &flakyStore{Store: db, fail: &r.failBackup}, Data: db, Getenv: getenv,
 		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		Stop:   func() { r.mu.Lock(); r.stop++; r.mu.Unlock() },
 		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },

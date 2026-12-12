@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BackupBanner, SecretsKeyView, type CardProps } from "@/secrets-key-card"
-import { backupFileName, downloadKeyBackup, EXPORT_URL, needsBackupWarning, type SecretsKeyState } from "@/lib/secrets-key"
+import { backupFileName, countStored, downloadKeyBackup, EXPORT_URL, needsBackupWarning, type SecretsKeyState } from "@/lib/secrets-key"
 
 const never: SecretsKeyState = { set: true, keyId: "0a1b2c3d4e5f6071" }
 const done: SecretsKeyState = { set: true, keyId: "0a1b2c3d4e5f6071", lastBackup: { at: "2026-12-11T14:02:00Z", actor: "admin" } }
@@ -71,5 +71,28 @@ describe("downloadKeyBackup", () => {
     const nokey = async () => new Response(JSON.stringify({ error: "Secrets cannot be stored: PANOPTICON_SECRETS_KEY is not set. Set it in the environment, or name a variable here" }), { status: 412 })
     expect((await downloadKeyBackup(nokey as unknown as typeof fetch, save, "f.txt")).kind).toBe("failed")
     expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe("sign-in off", () => {
+  it("shows the sentence instead of the button when the export is refused for auth.mode none", () => {
+    const html = card({ ...never, signInRequired: true })
+    expect(html).toContain("Key export needs sign-in. With auth.mode none, copy PANOPTICON_SECRETS_KEY from the environment instead.")
+    expect(html).not.toContain("Download key backup")
+    expect(card(never)).toContain("Download key backup")
+  })
+})
+
+describe("countStored", () => {
+  it("counts the secrets of list rows with the others, and leaves out env and default ones", () => {
+    expect(
+      countStored({
+        "triage.claudeapi.api_key_env": { source: "db" },
+        "list:ingest.senders/host1/token_env": { source: "db" },
+        "mqtt.password": { source: "env" },
+        "ntfy.token": { source: "default" },
+      }),
+    ).toBe(2)
+    expect(countStored(undefined)).toBe(0)
   })
 })

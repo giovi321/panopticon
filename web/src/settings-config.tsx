@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SignInAgain } from "@/components/sign-in-again"
 import { ListEditor } from "@/components/list-editor"
-import { LIST_SPECS } from "@/lib/lists"
+import { LIST_SPECS, withSaved } from "@/lib/lists"
 import { useJSON } from "@/lib/data"
 import {
   afterEdit,
@@ -182,7 +182,7 @@ function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: Config
               secretsReason={doc.secretsReason}
               onSaved={onSaved}
               savedNotice={savedLists.includes(k.path)}
-              onSavedNotice={(shown) => setSavedLists((l) => (shown ? [...l.filter((x) => x !== k.path), k.path] : l.filter((x) => x !== k.path)))}
+              onSavedNotice={(shown) => setSavedLists((l) => withSaved(l, k.path, shown))}
             />
           )
         return (

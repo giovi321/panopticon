@@ -4,7 +4,7 @@ import { Dialog } from "@/components/ui/dialog"
 import { useJSON } from "@/lib/data"
 import { when } from "@/lib/about"
 import type { ConfigDoc } from "@/lib/config"
-import { backupFileName, CONFIRM_WARNING, downloadKeyBackup, KEY_DOCS_URL, NO_BACKUP_WARNING, needsBackupWarning, saveBlob, type Download, type SecretsKeyState } from "@/lib/secrets-key"
+import { backupFileName, CONFIRM_WARNING, countStored, downloadKeyBackup, KEY_DOCS_URL, NO_BACKUP_WARNING, NO_EXPORT_WITHOUT_SIGN_IN, needsBackupWarning, saveBlob, type Download, type SecretsKeyState } from "@/lib/secrets-key"
 
 // Back up the secrets key, on Data and retention. A banner stays above the
 // page until a backup was done; the card shows the key id and the last backup
@@ -53,13 +53,17 @@ export function SecretsKeyView(p: CardProps) {
             <dd className="break-all">{s.keyId}</dd>
             <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Last backup</dt>
             <dd>{last ? `${when(last.at, true) ?? last.at} by ${last.actor || "unknown"}` : "never"}</dd>
-            <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Stored secrets</dt>
+            <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Stored secrets (settings and list rows)</dt>
             <dd>{p.storedSecrets}</dd>
           </dl>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button size="sm" variant="outline" disabled={p.busy} onClick={p.onAsk}>
-              Download key backup
-            </Button>
+            {s.signInRequired ? (
+              <p className="min-w-0 text-[0.8125rem] font-semibold">{NO_EXPORT_WITHOUT_SIGN_IN}</p>
+            ) : (
+              <Button size="sm" variant="outline" disabled={p.busy} onClick={p.onAsk}>
+                Download key backup
+              </Button>
+            )}
             {p.result?.kind === "done" && (
               <p role="status" className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2">
                 Downloaded {p.result.fileName}
@@ -116,7 +120,7 @@ export type SecretsKeyData = { state: SecretsKeyState | undefined; stored: numbe
 export function useSecretsKey(tick: number): SecretsKeyData {
   const [version, setVersion] = useState(0)
   const config = useJSON<ConfigDoc & { secretsKey?: SecretsKeyState }>("/api/config", tick + version * 1000003)
-  const stored = Object.values(config.data?.secrets ?? {}).filter((x) => x.source === "db").length
+  const stored = countStored(config.data?.secrets)
   return { state: config.data?.secretsKey, stored, reload: () => setVersion((v) => v + 1) }
 }
 

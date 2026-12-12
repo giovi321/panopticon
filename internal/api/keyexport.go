@@ -15,22 +15,35 @@ import (
 )
 
 const (
-	// keyExportAudit is the audit key of a key backup. The row says who and
-	// when, never the key.
-	keyExportAudit = "secrets-key-export"
 	// exportsPerHour is how many key exports one instance answers in an hour.
 	exportsPerHour = 3
 	exportWindow   = time.Hour
+	// noExportWithoutSignIn is the answer, and the card text, when sign-in is
+	// off.
+	noExportWithoutSignIn = "Key export needs sign-in. With auth.mode none, copy PANOPTICON_SECRETS_KEY from the environment instead."
 )
 
-// exportLimiter allows exportsPerHour exports in any window of an hour.
+// exportLimiter allows exportsPerHour exports in any window of an hour. It is
+// seeded once from the durable backup times, so a restart does not reset it.
 type exportLimiter struct {
 	mu   sync.Mutex
 	done []time.Time
+	seed sync.Once
 }
 
-// allow records an export at now and answers true, or answers false with the
-// time to wait until the oldest export leaves the window.
+// seeded loads the recent backup times from load, once.
+func (l *exportLimiter) seeded(load func() []time.Time) {
+	l.seed.Do(func() {
+		times := load()
+		l.mu.Lock()
+		l.done = append(l.done, times...)
+		l.mu.Unlock()
+	})
+}
+
+// allow takes a slot at now and answers true, or answers false with the time
+// to wait until the oldest export leaves the window. A slot that was not used
+// goes back with release.
 func (l *exportLimiter) allow(now time.Time) (time.Duration, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -48,9 +61,22 @@ func (l *exportLimiter) allow(now time.Time) (time.Duration, bool) {
 	return 0, true
 }
 
+// release gives back the slot taken at now.
+func (l *exportLimiter) release(now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := len(l.done) - 1; i >= 0; i-- {
+		if l.done[i].Equal(now) {
+			l.done = append(l.done[:i], l.done[i+1:]...)
+			return
+		}
+	}
+}
+
 type keyBackup struct {
 	At    string `json:"at"`
 	Actor string `json:"actor"`
+	KeyID string `json:"keyId,omitempty"`
 }
 
 type secretsKeyState struct {
@@ -58,24 +84,35 @@ type secretsKeyState struct {
 	KeyID      string     `json:"keyId,omitempty"`
 	Reason     string     `json:"reason,omitempty"`
 	LastBackup *keyBackup `json:"lastBackup,omitempty"`
+	// SignInRequired is true when the export is refused because auth.mode is
+	// none.
+	SignInRequired bool `json:"signInRequired,omitempty"`
 }
 
 // secretsKeyState says whether a key is set, its id and the last backup from
-// the audit. The key itself is never part of it.
+// the durable backup state, which the settings audit retention does not
+// touch. The key itself is never part of it.
 func (s *Server) secretsKeyState(sealer *sealing.Sealer, keyErr error) secretsKeyState {
 	out := secretsKeyState{Set: keyErr == nil && sealer != nil, Reason: secretsReason(keyErr)}
 	if out.Set {
 		out.KeyID = sealer.KeyID()
 	}
-	if row, ok, err := s.ConfigStore.LastSettingsAudit(keyExportAudit); err == nil && ok {
-		out.LastBackup = &keyBackup{At: row.At.UTC().Format(time.RFC3339), Actor: row.Actor}
+	out.SignInRequired = s.authOff()
+	if b, ok, err := s.ConfigStore.LastKeyBackup(); err == nil && ok {
+		out.LastBackup = &keyBackup{At: b.At.UTC().Format(time.RFC3339), Actor: b.Actor, KeyID: b.KeyID}
 	}
 	return out
 }
 
+// authOff says whether sign-in is switched off (auth.mode none).
+func (s *Server) authOff() bool {
+	return s.Config != nil && s.Config.Get().Config.Auth.Mode == "none"
+}
+
 // sameOrigin says whether the request comes from a page of this host: its
-// Origin, or when it has none its Referer, must name the request's host.
-func sameOrigin(r *http.Request) bool {
+// Origin, or when it has none its Referer, must name the request's host or
+// the host of the configured public URL (a proxy may rewrite Host).
+func (s *Server) sameOrigin(r *http.Request) bool {
 	from := r.Header.Get("Origin")
 	if from == "" {
 		from = r.Header.Get("Referer")
@@ -87,7 +124,15 @@ func sameOrigin(r *http.Request) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if s.Config != nil {
+		if p, err := url.Parse(s.Config.Get().Config.PublicURL); err == nil && p.Host != "" {
+			return strings.EqualFold(u.Host, p.Host)
+		}
+	}
+	return false
 }
 
 // instanceURL is the address of this instance for the backup file.
@@ -106,7 +151,7 @@ func (s *Server) instanceURL(r *http.Request) string {
 
 // POST /api/config/secrets-key/export answers the secrets key as a text file
 // to download. It needs {"confirm": true} and a request from a page of this
-// host, writes an audit row without the key, is limited to three an hour and
+// host, writes an audit row and the durable backup state, neither with the key, is limited to three an hour and
 // is never cached or logged.
 func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -117,7 +162,11 @@ func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	if !s.configReady(w) {
 		return
 	}
-	if !sameOrigin(r) {
+	if s.authOff() {
+		configError(w, http.StatusForbidden, noExportWithoutSignIn, nil)
+		return
+	}
+	if !s.sameOrigin(r) {
 		configError(w, http.StatusForbidden, "the request must come from this Panopticon's own page", nil)
 		return
 	}
@@ -144,12 +193,19 @@ func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	if s.Now != nil {
 		now = s.Now()
 	}
+	s.keyExports.seeded(func() []time.Time {
+		if b, ok, err := s.ConfigStore.LastKeyBackup(); err == nil && ok {
+			return b.Recent
+		}
+		return nil
+	})
 	if wait, ok := s.keyExports.allow(now); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		configError(w, http.StatusTooManyRequests, "the key was exported too often; try again later", nil)
 		return
 	}
-	if err := s.ConfigStore.AddSettingsAudit(keyExportAudit, actor.From(r.Context()), configVia, "exported"); err != nil {
+	if err := s.ConfigStore.RecordKeyBackup(actor.From(r.Context()), configVia, sealer.KeyID(), now); err != nil {
+		s.keyExports.release(now)
 		configError(w, http.StatusInternalServerError, "the export could not be audited, so the key was not released", nil)
 		return
 	}

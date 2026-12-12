@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/giovi321/panopticon/internal/sealing"
 )
@@ -27,9 +28,17 @@ func (r *cfgRig) doExport(body string, hdr map[string]string) *httptest.Response
 
 var sameOrigin = map[string]string{"Origin": "http://example.com"}
 
+// signedIn is a config with sign-in on (the export is refused without it).
+const signedIn = "auth: {basic: {users: [{name: alex, password_hash_env: TEST_PW}]}}\n"
+
+func signedInEnv(env map[string]string) map[string]string {
+	env["TEST_PW"] = "$2a$10$0123456789012345678901234567890123456789012345678901"
+	return env
+}
+
 func keyedRig(t *testing.T) *cfgRig {
 	t.Helper()
-	return newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	return newCfgRig(t, signedIn, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal}))
 }
 
 func auditKeys(t *testing.T, r *cfgRig) []string {
@@ -143,12 +152,12 @@ func TestKeyExportIsAuditedWithoutTheValue(t *testing.T) {
 }
 
 func TestKeyExport412WithoutKeyAndWithShortKey(t *testing.T) {
-	r := newCfgRig(t, "", nil)
+	r := newCfgRig(t, signedIn, signedInEnv(map[string]string{}))
 	w := r.doExport(`{"confirm": true}`, sameOrigin)
 	if w.Code != 412 || !strings.Contains(w.Body.String(), "Secrets cannot be stored: PANOPTICON_SECRETS_KEY is not set. Set it in the environment, or name a variable here") {
 		t.Errorf("no key = %d %s", w.Code, w.Body)
 	}
-	short := newCfgRig(t, "", map[string]string{sealing.KeyEnv: "too-short-key"})
+	short := newCfgRig(t, signedIn, signedInEnv(map[string]string{sealing.KeyEnv: "too-short-key"}))
 	w = short.doExport(`{"confirm": true}`, sameOrigin)
 	if w.Code != 412 || strings.Contains(w.Body.String(), "too-short-key") {
 		t.Errorf("short key = %d %s", w.Code, w.Body)
@@ -186,6 +195,9 @@ func TestKeyNeverInOtherConfigAnswersOrLogs(t *testing.T) {
 	r.do("PUT", "/api/config/secrets/triage.claudeapi.api_key_env", `{"value":"`+secretVal+`"}`)
 	for _, p := range []string{"/api/config", "/api/config/schema", "/api/config/audit", "/api/config/export", "/api/config/export?section=general", "/api/data/stores"} {
 		w := r.do("GET", p, "")
+		if w.Code != 200 {
+			t.Errorf("%s = %d", p, w.Code)
+		}
 		if strings.Contains(w.Body.String(), secretKeyVal) {
 			t.Errorf("%s carries the key", p)
 		}
@@ -229,9 +241,101 @@ func TestConfigGetTellsKeyIDAndLastBackup(t *testing.T) {
 	if d.SecretsKey.LastBackup == nil || d.SecretsKey.LastBackup.Actor != "alex" || d.SecretsKey.LastBackup.At == "" {
 		t.Errorf("after a backup: %+v", d.SecretsKey)
 	}
-	d, _ = read(newCfgRig(t, "", nil))
+	d, _ = read(newCfgRig(t, signedIn, signedInEnv(map[string]string{})))
 	if d.SecretsKey.Set || d.SecretsKey.KeyID != "" || d.SecretsKey.Reason != "unset" {
 		t.Errorf("without a key: %+v", d.SecretsKey)
 	}
 	_ = http.StatusOK
+}
+
+func TestKeyExportRefusedWithoutSignIn(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	w := r.doExport(`{"confirm": true}`, sameOrigin)
+	want := "Key export needs sign-in. With auth.mode none, copy PANOPTICON_SECRETS_KEY from the environment instead."
+	if w.Code != 403 || !strings.Contains(w.Body.String(), want) || strings.Contains(w.Body.String(), secretKeyVal) {
+		t.Errorf("auth none = %d %s", w.Code, w.Body)
+	}
+	if len(auditKeys(t, r)) != 0 {
+		t.Error("audit written by a refused export")
+	}
+	var d struct {
+		SecretsKey struct {
+			SignInRequired bool `json:"signInRequired"`
+		} `json:"secretsKey"`
+	}
+	if err := json.Unmarshal(r.do("GET", "/api/config", "").Body.Bytes(), &d); err != nil || !d.SecretsKey.SignInRequired {
+		t.Errorf("config does not say sign-in is required: %+v %v", d, err)
+	}
+	var on struct {
+		SecretsKey struct {
+			SignInRequired bool `json:"signInRequired"`
+		} `json:"secretsKey"`
+	}
+	if err := json.Unmarshal(keyedRig(t).do("GET", "/api/config", "").Body.Bytes(), &on); err != nil || on.SecretsKey.SignInRequired {
+		t.Errorf("signed-in config says sign-in is required: %+v %v", on, err)
+	}
+}
+
+func TestKeyExportAcceptsThePublicURLHost(t *testing.T) {
+	r := newCfgRig(t, signedIn+"public_url: https://monitor.example.net\n", signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal}))
+	// A proxy rewrote Host to the upstream address (httptest uses example.com).
+	if w := r.doExport(`{"confirm": true}`, map[string]string{"Origin": "https://monitor.example.net"}); w.Code != 200 {
+		t.Errorf("public URL host = %d %s", w.Code, w.Body)
+	}
+	if w := r.doExport(`{"confirm": true}`, map[string]string{"Origin": "https://evil.example.net"}); w.Code != 403 {
+		t.Errorf("other host = %d", w.Code)
+	}
+}
+
+func TestKeyBackupStateSurvivesAuditPruning(t *testing.T) {
+	r := keyedRig(t)
+	if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 200 {
+		t.Fatalf("export = %d", w.Code)
+	}
+	if _, err := r.db.PruneStore("settings_audit", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(auditKeys(t, r)); n != 0 {
+		t.Fatalf("audit not pruned: %d rows", n)
+	}
+	var d struct {
+		SecretsKey struct {
+			LastBackup *struct {
+				Actor string `json:"actor"`
+			} `json:"lastBackup"`
+		} `json:"secretsKey"`
+	}
+	if err := json.Unmarshal(r.do("GET", "/api/config", "").Body.Bytes(), &d); err != nil || d.SecretsKey.LastBackup == nil || d.SecretsKey.LastBackup.Actor != "alex" {
+		t.Errorf("after pruning: %+v %v", d, err)
+	}
+}
+
+func TestKeyExportLimitSurvivesARestart(t *testing.T) {
+	env := signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal})
+	r := newCfgRig(t, signedIn, env)
+	for i := 0; i < 3; i++ {
+		if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 200 {
+			t.Fatalf("export %d = %d", i, w.Code)
+		}
+	}
+	again := newCfgRigWithDB(t, signedIn, env, r.db)
+	if w := again.doExport(`{"confirm": true}`, sameOrigin); w.Code != 429 {
+		t.Errorf("fourth export after a restart = %d, want 429", w.Code)
+	}
+}
+
+func TestKeyExportFailedAuditKeepsTheSlot(t *testing.T) {
+	r := keyedRig(t)
+	r.failBackup.Store(true)
+	for i := 0; i < 5; i++ {
+		if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 500 || strings.Contains(w.Body.String(), secretKeyVal) {
+			t.Fatalf("failing export %d = %d %s", i, w.Code, w.Body)
+		}
+	}
+	r.failBackup.Store(false)
+	for i := 0; i < 3; i++ {
+		if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 200 {
+			t.Errorf("export %d after the failures = %d (a failed audit used a slot)", i, w.Code)
+		}
+	}
 }

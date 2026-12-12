@@ -6,13 +6,23 @@ export type SecretsKeyState = {
   set: boolean
   keyId?: string
   reason?: string
-  lastBackup?: { at: string; actor: string }
+  lastBackup?: { at: string; actor: string; keyId?: string }
+  // The export is refused because auth.mode is none.
+  signInRequired?: boolean
 }
 
 export const EXPORT_URL = "/api/config/secrets-key/export"
 export const KEY_DOCS_URL = "https://giovi321.github.io/panopticon/admin-guide/configuration/#secrets"
 export const CONFIRM_WARNING = "Anyone with this file can read every stored secret. Keep it in a password manager."
 export const NO_BACKUP_WARNING = "The secrets key has not been backed up. If it is lost, every stored secret is lost and each one has to be entered again."
+
+export const NO_EXPORT_WITHOUT_SIGN_IN = "Key export needs sign-in. With auth.mode none, copy PANOPTICON_SECRETS_KEY from the environment instead."
+
+// countStored counts the secrets held in the database, those of list rows
+// (list:<list>/<id>/<field>) included: all of them are sealed with the key.
+export function countStored(secrets: Record<string, { source: string }> | undefined): number {
+  return Object.values(secrets ?? {}).filter((x) => x.source === "db").length
+}
 
 export function backupFileName(keyId: string): string {
   return `panopticon-secrets-key-${keyId}.txt`
