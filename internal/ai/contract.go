@@ -60,10 +60,10 @@ type Request struct {
 type Answer struct {
 	Status, Text, Session, Model, Runner string
 	// Kinds lists the request kinds a probe answer says the runner handles.
-	Kinds []string
-	CostUSD                              *float64
-	TokensIn, TokensOut                  int64
-	Duration                             time.Duration
+	Kinds               []string
+	CostUSD             *float64
+	TokensIn, TokensOut int64
+	Duration            time.Duration
 }
 
 // Target runs requests.
