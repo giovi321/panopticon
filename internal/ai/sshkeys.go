@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -52,12 +54,27 @@ func GenerateKey(comment string) (private, public string, err error) {
 	return string(pem.EncodeToMemory(block)), line, nil
 }
 
+// ErrControlInCommand is returned for a command with a control character: it
+// would end the authorized_keys line or add one.
+var ErrControlInCommand = errors.New("the command must not contain control characters or line breaks")
+
+// HasControl reports whether s has a control character (a line break, tab or
+// NUL, among others).
+func HasControl(s string) bool {
+	return strings.ContainsFunc(s, unicode.IsControl)
+}
+
 // AuthorizedKeysLine is the authorized_keys line that lets publicKey run only
 // command: command="<command>",restrict <key>. publicKey is a one-line public
-// key; its comment, if any, is kept.
-func AuthorizedKeysLine(command, publicKey string) string {
-	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(strings.TrimSpace(command))
-	return `command="` + esc + `",restrict ` + strings.TrimSpace(publicKey)
+// key; its comment, if any, is kept. A command with a control character is
+// refused.
+func AuthorizedKeysLine(command, publicKey string) (string, error) {
+	if HasControl(command) {
+		return "", ErrControlInCommand
+	}
+	command = strings.TrimSpace(command)
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(command)
+	return `command="` + esc + `",restrict ` + strings.TrimSpace(publicKey), nil
 }
 
 // Fingerprint is the SHA256 fingerprint of a public key given as an
@@ -128,7 +145,7 @@ func HostKeyFromKnownHosts(content, host string, port int) (string, error) {
 		port = 22
 	}
 	want := knownhosts.Normalize(net.JoinHostPort(host, strconv.Itoa(port)))
-	var all, match []ssh.PublicKey
+	var all, match, revoked []ssh.PublicKey
 	rest := []byte(content)
 	for len(rest) > 0 {
 		marker, hosts, key, _, r, err := ssh.ParseKnownHosts(rest)
@@ -139,6 +156,10 @@ func HostKeyFromKnownHosts(content, host string, port int) (string, error) {
 			return "", fmt.Errorf("known_hosts: %w", err)
 		}
 		rest = r
+		if marker == "revoked" || marker == "@revoked" {
+			revoked = append(revoked, key)
+			continue
+		}
 		if marker != "" {
 			continue
 		}
@@ -159,6 +180,11 @@ func HostKeyFromKnownHosts(content, host string, port int) (string, error) {
 	}
 	if len(pick) == 0 {
 		return "", errors.New("known_hosts has no key for this host")
+	}
+	for _, r := range revoked {
+		if bytes.Equal(r.Marshal(), pick[0].Marshal()) {
+			return "", errors.New("known_hosts marks this host key as revoked")
+		}
 	}
 	return pick[0].Type() + " " + b64(pick[0]), nil
 }

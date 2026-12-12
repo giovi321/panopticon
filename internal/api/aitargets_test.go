@@ -35,7 +35,10 @@ type aiRig struct {
 	env  map[string]string
 }
 
-func newAIRig(t *testing.T, yaml string) *aiRig {
+func newAIRig(t *testing.T, yaml string) *aiRig { return newAIRigRows(t, yaml, nil) }
+
+// newAIRigRows starts with rows already saved in the database.
+func newAIRigRows(t *testing.T, yaml string, saved map[string][]store.ListRow) *aiRig {
 	t.Helper()
 	r := &aiRig{t: t, env: map[string]string{sealing.KeyEnv: secretKeyVal}}
 	getenv := func(k string) string { return r.env[k] }
@@ -53,6 +56,11 @@ func newAIRig(t *testing.T, yaml string) *aiRig {
 	}
 	t.Cleanup(func() { db.Close() })
 	r.db = db
+	for list, rows := range saved {
+		if err := db.PutConfig(nil, []store.ListPut{{List: list, Rows: rows, Redact: settings.RedactRow}}, "test", "ui"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rows, _ := db.SettingRows("")
 	lists, err := settings.StoredLists(db)
 	if err != nil {
@@ -254,7 +262,7 @@ func TestHostKeyChangedFails(t *testing.T) {
 	}
 
 	// Pin what the host presented, then the probe runs.
-	r.ok("POST", "/api/ai/targets/host1/pin", `{}`)
+	r.ok("POST", "/api/ai/targets/host1/pin", `{"fingerprint":"`+ssh.FingerprintSHA256(fx.HostKey)+`"}`)
 	res = struct {
 		Status, Message    string
 		HostKeyFingerprint string
@@ -278,7 +286,7 @@ func TestUnpinnedHostAnswersFingerprint(t *testing.T) {
 	fx := aitest.Start(t)
 	r := newAIRig(t, "")
 	r.ok("PUT", "/api/ai/targets/host1", sshRow(fx.Host, fx.Port, ""))
-	if w := r.do("POST", "/api/ai/targets/host1/pin", `{}`); w.Code != 409 {
+	if w := r.do("POST", "/api/ai/targets/host1/pin", `{"fingerprint":"`+ssh.FingerprintSHA256(fx.HostKey)+`"}`); w.Code != 409 {
 		t.Errorf("pin before test = %d", w.Code)
 	}
 	var res struct{ Status, HostKeyFingerprint string }
@@ -286,7 +294,7 @@ func TestUnpinnedHostAnswersFingerprint(t *testing.T) {
 	if res.Status != "unpinned" || res.HostKeyFingerprint != ssh.FingerprintSHA256(fx.HostKey) {
 		t.Errorf("test = %+v", res)
 	}
-	r.ok("POST", "/api/ai/targets/host1/pin", `{}`)
+	r.ok("POST", "/api/ai/targets/host1/pin", `{"fingerprint":"`+res.HostKeyFingerprint+`"}`)
 	if r.targets()["host1"].PinnedFingerprint != res.HostKeyFingerprint {
 		t.Error("not pinned")
 	}

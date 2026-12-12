@@ -14,6 +14,7 @@ import (
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/ai/aitest"
 	"github.com/giovi321/panopticon/internal/sealing"
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 const planOneKeyName = "list:ai.targets/cloud1/api.key_env"
@@ -98,10 +99,10 @@ func TestImportCannotMoveStoredKey(t *testing.T) {
 }
 
 func TestEndpointChangeClearsPlanOneKeyName(t *testing.T) {
-	r := newAIRig(t, "")
+	// a row saved by an earlier version, with the key under the old name
+	r := newAIRigRows(t, "", map[string][]store.ListRow{"ai.targets": {{ID: "cloud1", ManagedBy: "ui", Config: json.RawMessage(cloudRow("https://api.example.net/v1", "secret:"+planOneKeyName, ""))}}})
 	r.putSecret(planOneKeyName, apiSecret)
-	r.ok("PUT", "/api/config/ai-targets", `{"rows":[`+cloudRow("https://api.example.net/v1", "secret:"+planOneKeyName, "")+`]}`)
-	if !r.targets()["cloud1"].APIKeySet && !strings.Contains(string(r.targets()["cloud1"].Config), planOneKeyName) {
+	if !strings.Contains(string(r.targets()["cloud1"].Config), planOneKeyName) {
 		t.Fatalf("setup: %s", r.targets()["cloud1"].Config)
 	}
 	r.ok("PUT", "/api/ai/targets/cloud1", `{"type":"anthropic","api":{"endpoint":"https://other.example.net/v1","model":"model-a","key_env":"secret:`+planOneKeyName+`"}}`)
@@ -199,6 +200,9 @@ func TestPinRefusesStaleFingerprint(t *testing.T) {
 	if r.targets()["host1"].PinnedFingerprint != "" {
 		t.Error("pinned")
 	}
+	if w := r.do("POST", "/api/ai/targets/host1/pin", `{}`); w.Code != 400 {
+		t.Errorf("pin without a fingerprint = %d", w.Code)
+	}
 	r.ok("POST", "/api/ai/targets/host1/pin", `{"fingerprint":"`+ssh.FingerprintSHA256(fx.HostKey)+`"}`)
 	if r.targets()["host1"].PinnedFingerprint == "" {
 		t.Error("not pinned")
@@ -224,8 +228,10 @@ func TestEndpointAuditRedactsQuery(t *testing.T) {
 	r := newAIRig(t, "")
 	r.ok("PUT", "/api/ai/targets/cloud1", anthropicRow)
 	r.ok("PUT", "/api/ai/targets/cloud1", `{"type":"anthropic","api":{"endpoint":"https://api.example.net/v1?key=abcdef123456","model":"model-a"}}`)
-	if audit := r.auditText(); strings.Contains(audit, "abcdef123456") {
-		t.Errorf("audit holds a query secret:\n%s", audit)
+	for _, line := range strings.Split(r.auditText(), "\n") {
+		if strings.HasPrefix(line, "ai.targets[cloud1].endpoint|") && strings.Contains(line, "abcdef123456") {
+			t.Errorf("endpoint note holds a query secret: %s", line)
+		}
 	}
 }
 

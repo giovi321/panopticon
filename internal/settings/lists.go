@@ -629,6 +629,13 @@ func fileItemJSON(item any) json.RawMessage {
 // references), then the whole config goes through the loader's checks, so a
 // list that breaks a rule across keys is refused with the loader's message.
 func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effective, []store.ListRow, error) {
+	return CandidateListWithKeys(cur, list, rows, nil)
+}
+
+// CandidateListWithKeys is CandidateList for a caller that has just stored
+// the API key of the targets in freshKeys: only their rows may name a stored
+// key they did not hold before.
+func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, freshKeys []string) (Effective, []store.ListRow, error) {
 	k, ok := listKindOf(list)
 	if !ok {
 		return Effective{}, nil, fmt.Errorf("%s: unknown list setting", list)
@@ -670,6 +677,15 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 	for key, d := range cur.droppedLists {
 		if strings.HasPrefix(key, list+"[") {
 			old[d.row.ID] = d.row
+		}
+	}
+	if list == "ai.targets" {
+		for _, it := range items {
+			if it.dropped == nil {
+				if err := checkStoredKey(it.id, it.norm, old, freshKeys); err != nil {
+					return Effective{}, nil, err
+				}
+			}
 		}
 	}
 	var blocked []string

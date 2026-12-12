@@ -98,6 +98,9 @@ type aiTargetView struct {
 	PinnedFingerprint string          `json:"pinnedFingerprint,omitempty"`
 	UpdatedAt         string          `json:"updatedAt,omitempty"`
 	UpdatedBy         string          `json:"updatedBy,omitempty"`
+	// SpendTodayUsd is the spend of the UTC day in USD; null for a target
+	// that is not metered or whose spend cannot be read.
+	SpendTodayUsd *float64 `json:"spendTodayUsd"`
 }
 
 func decodeObject(raw json.RawMessage) map[string]any {
@@ -140,12 +143,33 @@ func (s *Server) aiTargetsGet(w http.ResponseWriter, r *http.Request) {
 		v := aiTargetView{ID: it.ID, Source: it.Source, Hidden: it.Hidden, Error: it.Error, Config: it.Config,
 			APIKeySet: stored[ai.SecretName(it.ID, ai.APIKeySecret)], SSHKeySet: stored[ai.SecretName(it.ID, ai.SSHKeySecret)],
 			UpdatedAt: it.UpdatedAt, UpdatedBy: it.UpdatedBy}
+		v.SpendTodayUsd = s.spendToday(it.ID, decodeObject(it.Config))
 		if pin := str(sub(decodeObject(it.Config), "ssh"), "pinned_host"); pin != "" {
 			v.PinnedFingerprint, _ = ai.Fingerprint(pin)
 		}
 		out = append(out, v)
 	}
 	writeJSON(w, map[string]any{"targets": out})
+}
+
+// spendToday is the spend of a target on the current UTC day. It is null for
+// a target without a daily cap and without recorded spend (not metered), and
+// when the spend cannot be read.
+func (s *Server) spendToday(id string, cfg map[string]any) *float64 {
+	sp, ok := s.AITasks.(ai.SpendStore)
+	if !ok {
+		return nil
+	}
+	total, _, err := sp.SpendDay(s.Now().UTC().Format("2006-01-02"), id)
+	if err != nil {
+		return nil
+	}
+	if capUSD, _ := cfg["daily_cap_usd"].(json.Number); total == 0 {
+		if v, err := capUSD.Float64(); err != nil || v <= 0 {
+			return nil
+		}
+	}
+	return &total
 }
 
 // ---- saving rows ----
@@ -164,9 +188,10 @@ func savedRows(cur *settings.Effective) (ids []string, rows []map[string]any) {
 }
 
 type rowChange struct {
-	id     string
-	row    map[string]any // nil removes the row
-	remove bool
+	id        string
+	row       map[string]any // nil removes the row
+	remove    bool
+	freshKeys []string // ids whose API key the caller has just stored
 }
 
 // commitRows replaces the saved rows with those of cur changed by ch, runs the
@@ -197,7 +222,7 @@ func (s *Server) commitRows(r *http.Request, cur *settings.Effective, ch rowChan
 		}
 		raws = append(raws, b)
 	}
-	next, out, err := settings.CandidateList(*cur, aiTargetsList, raws)
+	next, out, err := settings.CandidateListWithKeys(*cur, aiTargetsList, raws, ch.freshKeys)
 	var blocked settings.ErrNotEditable
 	switch {
 	case errors.As(err, &blocked):
@@ -261,19 +286,6 @@ func (s *Server) storeSecret(w http.ResponseWriter, r *http.Request, name, value
 
 func (s *Server) audit(r *http.Request, key, note string) {
 	s.ConfigStore.AddSettingsAudit(key, actor.From(r.Context()), configVia, note)
-}
-
-// endpointHost is the host an API target talks to: its endpoint's, or the
-// provider's own.
-func endpointHost(typ, endpoint string) string {
-	if endpoint == "" {
-		return ai.ProviderHost(typ)
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return strings.ToLower(endpoint)
-	}
-	return strings.ToLower(u.Host)
 }
 
 func readBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
@@ -348,8 +360,11 @@ func (s *Server) aiTargetPut(w http.ResponseWriter, r *http.Request) {
 	keyRef := "secret:" + keyName
 	who := actor.From(r.Context())
 
-	// A changed endpoint host must not send the stored key to the new host.
-	hostChanged := old != nil && endpointHost(str(old, "type"), str(oldAPI, "endpoint")) != endpointHost(str(body, "type"), str(newAPI, "endpoint"))
+	// A key follows its target's endpoint: a changed origin, or a new target
+	// that finds a key left under its id, must not use the stored key. Both
+	// names a key is kept under are cleared.
+	originChanged := old == nil || ai.EndpointOrigin(str(old, "type"), str(oldAPI, "endpoint")) != ai.EndpointOrigin(str(body, "type"), str(newAPI, "endpoint"))
+	keyNames := []string{keyName, settings.RowSecretName(aiTargetsList, id, "api.key_env")}
 	var undo []secretUndo
 	rollback := func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -357,19 +372,23 @@ func (s *Server) aiTargetPut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cleared := false
-	if hostChanged {
-		if _, had, _ := s.ConfigStore.Secret(keyName); had {
-			undo = append(undo, s.rememberSecret(keyName))
-			if err := s.ConfigStore.DeleteSecret(keyName, who, configVia); err != nil {
-				configError(w, http.StatusInternalServerError, "the stored key could not be cleared", nil)
-				return
+	if originChanged {
+		for _, n := range keyNames {
+			if _, had, _ := s.ConfigStore.Secret(n); had {
+				undo = append(undo, s.rememberSecret(n))
+				if err := s.ConfigStore.DeleteSecret(n, who, configVia); err != nil {
+					rollback()
+					configError(w, http.StatusInternalServerError, "the stored key could not be cleared", nil)
+					return
+				}
+				cleared = true
 			}
-			cleared = true
-		}
-		if str(newAPI, "key_env") == keyRef {
-			delete(newAPI, "key_env")
+			if newAPI != nil && str(newAPI, "key_env") == "secret:"+n {
+				delete(newAPI, "key_env")
+			}
 		}
 	}
+	var fresh []string
 	if apiKey != "" {
 		if newAPI == nil {
 			newAPI = map[string]any{}
@@ -381,21 +400,57 @@ func (s *Server) aiTargetPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		newAPI["key_env"] = keyRef
+		fresh = []string{id}
 	}
-	if _, code, err := s.commitRows(r, cur, rowChange{id: id, row: body}); err != nil {
+	if _, code, err := s.commitRows(r, cur, rowChange{id: id, row: body, freshKeys: fresh}); err != nil {
 		rollback()
 		configError(w, code, err.Error(), nil)
 		return
 	}
 
+	changed := s.auditTargetChange(r, id, old, body)
+	if apiKey != "" {
+		changed = append(changed, "api_key")
+		s.audit(r, "ai.targets["+id+"].api_key", "set")
+	} else if cleared {
+		changed = append(changed, "api_key")
+		why := "the endpoint host changed"
+		if old == nil {
+			why = "a key was left under this id"
+		}
+		s.audit(r, "ai.targets["+id+"].api_key", "cleared: "+why)
+	}
+	slices.Sort(changed)
+	writeJSON(w, map[string]any{"id": id, "changed": nonNil(changed), "keyCleared": cleared})
+}
+
+// redactEndpoint is an endpoint for the audit: no credentials, no query.
+func redactEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return ai.Redact(endpoint, nil, endpoint)
+	}
+	u.User, u.Fragment = nil, ""
+	if u.RawQuery != "" {
+		u.RawQuery = "..."
+	}
+	return u.String()
+}
+
+// auditTargetChange writes one audit row for each of endpoint, model, tools
+// and key reference that differ between the old and the new row of a target
+// (old is nil for a new one), and answers their names. Every save path of an
+// AI target calls it.
+func (s *Server) auditTargetChange(r *http.Request, id string, old, now map[string]any) []string {
+	oldAPI, newAPI := sub(old, "api"), sub(now, "api")
 	var changed []string
-	note := func(field, was, now string) {
-		if was != now {
+	note := func(field, was, is string) {
+		if was != is {
 			changed = append(changed, field)
-			s.audit(r, "ai.targets["+id+"]."+field, "changed: "+was+" -> "+now)
+			s.audit(r, "ai.targets["+id+"]."+field, "changed: "+was+" -> "+is)
 		}
 	}
-	note("endpoint", str(oldAPI, "endpoint"), str(newAPI, "endpoint"))
+	note("endpoint", redactEndpoint(str(oldAPI, "endpoint")), redactEndpoint(str(newAPI, "endpoint")))
 	note("model", str(oldAPI, "model"), str(newAPI, "model"))
 	if old != nil || newAPI != nil {
 		wasT, nowT := "", ""
@@ -407,16 +462,23 @@ func (s *Server) aiTargetPut(w http.ResponseWriter, r *http.Request) {
 		}
 		note("tools", wasT, nowT)
 	}
-	switch {
-	case apiKey != "":
-		changed = append(changed, "api_key")
-		s.audit(r, "ai.targets["+id+"].api_key", "set")
-	case cleared:
-		changed = append(changed, "api_key")
-		s.audit(r, "ai.targets["+id+"].api_key", "cleared: the endpoint host changed")
-	}
+	note("key_env", str(oldAPI, "key_env"), str(newAPI, "key_env"))
 	slices.Sort(changed)
-	writeJSON(w, map[string]any{"id": id, "changed": nonNil(changed), "keyCleared": cleared})
+	return changed
+}
+
+// auditTargetRows audits the rows a list save or an import writes to
+// ai.targets against the saved rows before it.
+func (s *Server) auditTargetRows(r *http.Request, cur *settings.Effective, rows []store.ListRow) {
+	was := map[string]map[string]any{}
+	for _, it := range cur.Lists[aiTargetsList] {
+		if it.Source == "db" {
+			was[it.ID] = decodeObject(it.Config)
+		}
+	}
+	for _, row := range rows {
+		s.auditTargetChange(r, row.ID, was[row.ID], decodeObject(row.Config))
+	}
 }
 
 // DELETE /api/ai/targets/{id} removes a saved target, its stored keys and its
@@ -437,7 +499,8 @@ func (s *Server) aiTargetDelete(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusNotFound, "no saved target with this id", nil)
 		return
 	}
-	if _, code, err := s.commitRows(r, cur, rowChange{id: id, remove: true}); err != nil {
+	next, code, err := s.commitRows(r, cur, rowChange{id: id, remove: true})
+	if err != nil {
 		configError(w, code, err.Error(), nil)
 		return
 	}
@@ -445,8 +508,15 @@ func (s *Server) aiTargetDelete(w http.ResponseWriter, r *http.Request) {
 	for _, kind := range []string{ai.APIKeySecret, ai.SSHKeySecret} {
 		s.ConfigStore.DeleteSecret(ai.SecretName(id, kind), who, configVia)
 	}
+	s.ConfigStore.DeleteSecret(settings.RowSecretName(aiTargetsList, id, "api.key_env"), who, configVia)
 	s.aiPins.drop(id)
-	if s.AITasks != nil {
+	// A file target with this id stays in use, so it keeps its place in the
+	// task lists.
+	fileStays := false
+	for _, it := range next.Lists[aiTargetsList] {
+		fileStays = fileStays || (it.ID == id && it.Source == "file")
+	}
+	if s.AITasks != nil && !fileStays {
 		if lists, err := s.AITasks.TaskTargets(); err == nil {
 			touched := false
 			for task, ids := range lists {
@@ -528,7 +598,13 @@ func (s *Server) aiTargetTest(w http.ResponseWriter, r *http.Request) {
 		res.HostKeyFingerprint = hk.Fingerprint
 		switch pinned := strings.TrimSpace(tc.SSH.PinnedHostKey); {
 		case pinned != "":
-			if fp, err := ai.Fingerprint(pinned); err == nil && fp != hk.Fingerprint {
+			fp, err := ai.Fingerprint(pinned)
+			if err != nil {
+				res.Status, res.Message = "error", "the pinned host key cannot be read: pin the host key again"
+				writeJSON(w, res)
+				return
+			}
+			if fp != hk.Fingerprint {
 				res.Status, res.Message = "error", "Host key changed: the host presented another key than the pinned one"
 				writeJSON(w, res)
 				return
@@ -621,6 +697,15 @@ func (s *Server) aiTargetPin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	body, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	shown, _ := body["fingerprint"].(string)
+	if shown == "" {
+		configError(w, http.StatusBadRequest, "fingerprint is required: the one the test returned", nil)
+		return
+	}
 	s.Config.Lock()
 	defer s.Config.Unlock()
 	cur := s.Config.Get()
@@ -642,6 +727,10 @@ func (s *Server) aiTargetPin(w http.ResponseWriter, r *http.Request) {
 	}
 	if seen.addr != net.JoinHostPort(str(sshm, "host"), itoa(port)) {
 		configError(w, http.StatusConflict, "the host changed since the last test; test the connection again", nil)
+		return
+	}
+	if shown != seen.key.Fingerprint {
+		configError(w, http.StatusConflict, "Host key changed since the test; test the connection again", nil)
 		return
 	}
 	was := ""
@@ -684,7 +773,12 @@ func (s *Server) aiTargetGenerateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sshm := ensureSub(row, "ssh")
-	command := strings.TrimSpace(str(sshm, "command"))
+	command := str(sshm, "command")
+	if ai.HasControl(command) {
+		configError(w, http.StatusBadRequest, "the target's command must not contain control characters or line breaks", nil)
+		return
+	}
+	command = strings.TrimSpace(command)
 	if command == "" {
 		configError(w, http.StatusBadRequest, "set the target's command first: the key is restricted to it", nil)
 		return
@@ -712,7 +806,12 @@ func (s *Server) aiTargetGenerateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "ai.targets["+id+"].ssh_key", note)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, map[string]any{"publicKey": pub, "fingerprint": fp, "authorizedKeysLine": ai.AuthorizedKeysLine(command, pub)})
+	line, err := ai.AuthorizedKeysLine(command, pub)
+	if err != nil {
+		configError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	writeJSON(w, map[string]any{"publicKey": pub, "fingerprint": fp, "authorizedKeysLine": line})
 }
 
 // POST /api/ai/targets/{id}/move-to-db reads the key file and the known_hosts

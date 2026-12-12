@@ -92,6 +92,9 @@ func validateSSH(t TargetConfig, l string) error {
 	if s.KnownHostsRef == "" && s.PinnedHostKey == "" {
 		return fmt.Errorf("%s: a pinned host key or a known_hosts reference is required", l)
 	}
+	if HasControl(s.Command) {
+		return fmt.Errorf("%s: command must not contain control characters or line breaks", l)
+	}
 	return nil
 }
 

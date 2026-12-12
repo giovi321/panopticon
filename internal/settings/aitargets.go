@@ -1,11 +1,14 @@
 package settings
 
 import (
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 // mergeLegacyTargets puts the targets of the old triage block on the file's
@@ -96,4 +99,46 @@ func ReadableRef(name string) string {
 		return "file:" + strings.TrimPrefix(name, rowFilePrefix)
 	}
 	return name
+}
+
+// storedKeyOf reads the stored API key a target row refers to (either name a
+// target's key is kept under) and the origin its requests go to.
+func storedKeyOf(id string, raw json.RawMessage) (ref, origin string) {
+	m, err := decodeJSONObject(raw)
+	if err != nil {
+		return "", ""
+	}
+	api, _ := m["api"].(map[string]any)
+	key, _ := api["key_env"].(string)
+	if key != "secret:"+ai.SecretName(id, ai.APIKeySecret) && key != "secret:"+RowSecretName("ai.targets", id, "api.key_env") {
+		return "", ""
+	}
+	typ, _ := m["type"].(string)
+	endpoint, _ := api["endpoint"].(string)
+	return key, ai.EndpointOrigin(typ, endpoint)
+}
+
+// checkStoredKey refuses a target row that names a stored key it must not
+// have: a key follows the target's endpoint, so the row of a changed host
+// must not keep the reference, and a row that did not hold the key cannot
+// take one over (a leftover of a removed target of the same id). freshKeys
+// are the ids whose key the caller has just stored.
+func checkStoredKey(id string, norm json.RawMessage, old map[string]store.ListRow, freshKeys []string) error {
+	ref, origin := storedKeyOf(id, norm)
+	if ref == "" || slices.Contains(freshKeys, id) {
+		return nil
+	}
+	label := listLabel("ai.targets", id)
+	prev, had := old[id]
+	if !had {
+		return fmt.Errorf("%s: the stored key belongs to no saved target of this id: set the key again", label)
+	}
+	prevRef, prevOrigin := storedKeyOf(id, prev.Config)
+	switch {
+	case prevRef != ref:
+		return fmt.Errorf("%s: the target did not hold this stored key: set the key again", label)
+	case prevOrigin != origin:
+		return fmt.Errorf("%s: the endpoint host changed: set the key again", label)
+	}
+	return nil
 }

@@ -419,6 +419,9 @@ func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section s
 			configError(w, http.StatusInternalServerError, err.Error(), nil)
 			return
 		}
+		if list == aiTargetsList {
+			s.auditTargetRows(r, cur, out)
+		}
 		next = next.WithListActor(list, who)
 		s.Config.Swap(&next, []string{section})
 	}
@@ -521,6 +524,11 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 			if err := s.ConfigStore.PutConfig(plan.Rows, plan.Lists, who, importVia); err != nil {
 				configError(w, http.StatusInternalServerError, err.Error(), nil)
 				return
+			}
+			for _, l := range plan.Lists {
+				if l.List == aiTargetsList {
+					s.auditTargetRows(r, s.Config.Get(), l.Rows)
+				}
 			}
 			var sections []string
 			seen := map[string]bool{}

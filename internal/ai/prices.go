@@ -1,6 +1,9 @@
 package ai
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // ProviderHost is the host name of a provider's own API, which a target of
 // that type reaches when it sets no endpoint. It is what Settings proposes
@@ -61,4 +64,21 @@ func (c APIConfig) prices(typ string) (in, out float64, ok bool) {
 		return c.InUSDPerMTok, c.OutUSDPerMTok, true
 	}
 	return DefaultPrices(typ, c.Model)
+}
+
+// EndpointOrigin is where the requests of an API target go: scheme and host
+// of its endpoint, or of the provider's own API when it sets none. A stored
+// key may only follow a target whose origin does not change.
+func EndpointOrigin(typ, endpoint string) string {
+	if strings.TrimSpace(endpoint) == "" {
+		if h := ProviderHost(typ); h != "" {
+			return "https://" + h
+		}
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimSpace(endpoint))
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
