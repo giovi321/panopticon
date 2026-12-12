@@ -15,17 +15,32 @@ import (
 
 const retentionKey = "storage.retention.resolved_days"
 
-func loadFile(t *testing.T, body string, env map[string]string) (config.Config, config.Sources) {
+func loadFile(t *testing.T, body string) (config.Config, config.Sources) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "c.yaml")
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, src, err := config.LoadWithSources(p, func(k string) string { return env[k] })
+	c, src, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c, src
+}
+
+// startFrom loads the file and resolves it the way the binary starts, with
+// one environment for both steps.
+func startFrom(t *testing.T, body string, env map[string]string, rows []store.StoredSetting, open Opener) (Effective, error) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, src, err := config.LoadFile(p)
+	if err != nil {
+		return Effective{}, err
+	}
+	return Resolve(f, src, envOf(env), rows, open)
 }
 
 func row(key, json string) store.StoredSetting {
@@ -51,7 +66,7 @@ func TestPrecedence(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f, src := loadFile(t, c.file, nil)
+			f, src := loadFile(t, c.file)
 			e, err := Resolve(f, src, envOf(c.env), c.rows, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -76,7 +91,7 @@ func TestPrecedence(t *testing.T) {
 // A stored value for a key the file later sets. The file wins,
 // even when its value equals the default.
 func TestFileOverridesDB(t *testing.T) {
-	f, src := loadFile(t, "storage: {retention: {resolved_days: 400}}\n", nil)
+	f, src := loadFile(t, "storage: {retention: {resolved_days: 400}}\n")
 	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "100")}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +110,7 @@ func TestFileOverridesDB(t *testing.T) {
 
 // Valid per key, invalid across fields.
 func TestCandidateCrossField(t *testing.T) {
-	f, src := loadFile(t, "channels:\n  - {id: bus, type: mqtt}\n  - {id: tg, type: telegram, enabled: false, settings: {chat_id: '1', token_env: TG}}\n", map[string]string{"TG": "x"})
+	f, src := loadFile(t, "channels:\n  - {id: bus, type: mqtt}\n  - {id: tg, type: telegram, enabled: false, settings: {chat_id: '1', token_env: TG}}\n")
 	cur, err := Resolve(f, src, envOf(map[string]string{"TG": "x"}), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +135,7 @@ func TestCandidateCrossField(t *testing.T) {
 }
 
 func TestCandidateRefusesFileKey(t *testing.T) {
-	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n", nil)
+	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n")
 	cur, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_DIGEST_TIMEZONE": "UTC"}), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +154,7 @@ func TestCandidateRefusesFileKey(t *testing.T) {
 }
 
 func TestCandidateRejectsBadValues(t *testing.T) {
-	f, src := loadFile(t, "", nil)
+	f, src := loadFile(t, "")
 	cur, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +180,7 @@ func TestCandidateRejectsBadValues(t *testing.T) {
 }
 
 func TestRestartPending(t *testing.T) {
-	f, src := loadFile(t, "", nil)
+	f, src := loadFile(t, "")
 	cur, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +229,7 @@ func TestRestartPending(t *testing.T) {
 }
 
 func TestDerivedValuesFollowStoredBase(t *testing.T) {
-	f, src := loadFile(t, "", nil)
+	f, src := loadFile(t, "")
 	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row("vault.timezone", `"UTC"`)}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +240,7 @@ func TestDerivedValuesFollowStoredBase(t *testing.T) {
 }
 
 func TestDBKeys(t *testing.T) {
-	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n", nil)
+	f, src := loadFile(t, "maintenance: {switch_for: 1h}\n")
 	e, err := Resolve(f, src, envOf(nil), []store.StoredSetting{row(retentionKey, "10"), row("maintenance.switch_for", `"3h"`), row("stacklight", `{}`)}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +251,7 @@ func TestDBKeys(t *testing.T) {
 }
 
 func TestResolveReportsBadEnvValue(t *testing.T) {
-	f, src := loadFile(t, "", nil)
+	f, src := loadFile(t, "")
 	_, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_PROBES_FROM_MAP_PORT": "99999"}), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "PANOPTICON_PROBES_FROM_MAP_PORT") {
 		t.Fatalf("err = %v", err)
@@ -244,7 +259,7 @@ func TestResolveReportsBadEnvValue(t *testing.T) {
 }
 
 func TestSubscribeNotified(t *testing.T) {
-	f, src := loadFile(t, "", nil)
+	f, src := loadFile(t, "")
 	e, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +296,7 @@ func TestSubscribeNotified(t *testing.T) {
 }
 
 func TestClearFallsBack(t *testing.T) {
-	f, src := loadFile(t, "storage: {retention: {resolved_days: 200}}\n", nil)
+	f, src := loadFile(t, "storage: {retention: {resolved_days: 200}}\n")
 	rows := []store.StoredSetting{row("storage.snapshot.keep", "3"), row(retentionKey, "100")}
 	e, err := Resolve(f, src, envOf(nil), rows, nil)
 	if err != nil {
@@ -302,5 +317,126 @@ func TestClearFallsBack(t *testing.T) {
 	}
 	if len(n.DBKeys()) != 0 {
 		t.Errorf("db keys: %v", n.DBKeys())
+	}
+}
+
+// A stored row that breaks a check across keys does not stop the start: the
+// row is dropped and its key carries the loader's message. Here the webhook
+// was switched on in the page, and its stored secret was sealed with a key the
+// process no longer has.
+func TestStoredRowNeedingUnreadableSecretIsDropped(t *testing.T) {
+	rows := []store.StoredSetting{
+		row("triage.webhook.enabled", "true"),
+		row("triage.webhook.url", `"https://host1.example.net/hook"`),
+		row("storage.snapshot.keep", "3"),
+	}
+	e, err := startFrom(t, "", nil, rows, fakeSecrets{secretKey: "!wrong-key"}.open)
+	if err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	if e.Config.Triage.Webhook.Enabled {
+		t.Error("the webhook runs without its secret")
+	}
+	v := e.Values["triage.webhook.enabled"]
+	if v.Source != "default" || v.Value != false || !strings.Contains(v.Error, "triage.webhook") || v.UpdatedBy != "" {
+		t.Errorf("dropped row: %+v", v)
+	}
+	for _, k := range []string{"triage.webhook.url", "storage.snapshot.keep"} {
+		if e.Values[k].Source != "db" || e.Values[k].Error != "" {
+			t.Errorf("%s dropped with the failing row: %+v", k, e.Values[k])
+		}
+	}
+	if !e.Values[secretKey].Unreadable {
+		t.Errorf("secret: %+v", e.Values[secretKey])
+	}
+	if got := e.BadRows(); len(got) != 1 || got[0] != "triage.webhook.enabled" {
+		t.Errorf("BadRows = %v", got)
+	}
+	// Other saves go on; the mark stays on the dropped key.
+	next, err := Candidate(e, "data", map[string]json.RawMessage{"storage.snapshot.keep": json.RawMessage(`4`)})
+	if err != nil {
+		t.Fatalf("unrelated save: %v", err)
+	}
+	if next.Values["triage.webhook.enabled"].Error == "" {
+		t.Error("mark lost on a later save")
+	}
+	// Saving the same value again is refused with the loader's message.
+	_, err = Candidate(e, "ai-targets", map[string]json.RawMessage{"triage.webhook.enabled": json.RawMessage(`true`)})
+	if err == nil || !strings.Contains(err.Error(), "triage.webhook") {
+		t.Errorf("save of the failing value: %v", err)
+	}
+	// Clearing the dropped key removes the mark.
+	cleared, err := Clear(e, "triage.webhook.enabled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := cleared.Values["triage.webhook.enabled"]; v.Error != "" || v.Source != "default" {
+		t.Errorf("after clear: %+v", v)
+	}
+}
+
+// A stored paging channel the file no longer has does not stop the start.
+func TestStoredRowNamingRemovedChannelIsDropped(t *testing.T) {
+	rows := []store.StoredSetting{
+		row("maintenance.paging_channels", `["tg"]`),
+		row("maintenance.switch_for", `"3h"`),
+	}
+	file := "channels:\n  - {id: bus, type: mqtt}\n"
+	e, err := startFrom(t, file, nil, rows, nil)
+	if err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	v := e.Values["maintenance.paging_channels"]
+	if v.Source != "default" || !strings.Contains(v.Error, `no channel "tg"`) {
+		t.Errorf("dropped row: %+v", v)
+	}
+	if len(e.Config.Maintenance.PagingChannels) != 0 {
+		t.Errorf("config = %v", e.Config.Maintenance.PagingChannels)
+	}
+	if v := e.Values["maintenance.switch_for"]; v.Source != "db" || e.Config.Maintenance.SwitchFor.Duration != 3*time.Hour {
+		t.Errorf("good row: %+v", v)
+	}
+	// A page save of the same value is still refused whole.
+	_, err = Candidate(e, "maintenance", map[string]json.RawMessage{
+		"maintenance.paging_channels": json.RawMessage(`["tg"]`),
+		"maintenance.switch_for":      json.RawMessage(`"4h"`),
+	})
+	if err == nil || !strings.Contains(err.Error(), "maintenance.paging_channels") {
+		t.Errorf("save: %v", err)
+	}
+}
+
+// A config the file and the environment break still fails the start, stored
+// rows or not.
+func TestBrokenFileStillFailsWithStoredRows(t *testing.T) {
+	file := "triage: {webhook: {enabled: true, url: 'https://host1.example.net/hook', secret_env: WH}}\n"
+	_, err := startFrom(t, file, nil, []store.StoredSetting{row("storage.snapshot.keep", "3")}, nil)
+	if err == nil || !strings.Contains(err.Error(), "WH") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A draft value the loader would not use (a zero it treats as unset) is
+// refused, and an environment zero keeps its source.
+func TestCandidateRefusesValueNotUsed(t *testing.T) {
+	const key = "triage.min_interval"
+	e, err := startFrom(t, "", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Candidate(e, "ai-tasks", map[string]json.RawMessage{key: json.RawMessage(`"0s"`)}); err == nil || !strings.Contains(err.Error(), key) {
+		t.Errorf("zero accepted: %v", err)
+	}
+	e, err = startFrom(t, "", map[string]string{"PANOPTICON_TRIAGE_MIN_INTERVAL": "0s"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := e.Values[key]
+	if v.Source != "env" || v.Error == "" || v.EnvName != "PANOPTICON_TRIAGE_MIN_INTERVAL" {
+		t.Errorf("environment zero: %+v", v)
+	}
+	var blocked ErrNotEditable
+	if _, err := Candidate(e, "ai-tasks", map[string]json.RawMessage{key: json.RawMessage(`"1m"`)}); !errors.As(err, &blocked) {
+		t.Errorf("save over an environment key: %v", err)
 	}
 }

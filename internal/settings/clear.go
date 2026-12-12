@@ -10,7 +10,7 @@ import (
 // they had never been saved: each key falls back to the environment, the file
 // or its default. Keys without a stored value are ignored.
 func Clear(cur Effective, keys ...string) (Effective, error) {
-	return rebuild(cur, withoutRows(cur.rows, keys))
+	return rebuild(cur.forget(keys), withoutRows(cur.rows, keys))
 }
 
 // withoutRows returns rows less the ones for the given keys.
@@ -30,17 +30,9 @@ func withoutRows(rows []store.StoredSetting, keys []string) []store.StoredSettin
 
 // Refresh resolves cur's inputs again after the stored secret called name was
 // written or cleared, so a hot key takes the new value. A restart-class
-// secret key is marked RestartPending: the change counts from the start on,
-// and a later restore of the old secret does not clear the mark.
+// secret keeps the value the process runs on and reads RestartPending while
+// the stored secret a restart would use differs from it.
 func Refresh(cur Effective, name string) (Effective, error) {
-	if k, ok := Lookup(name); ok && k.Secret && k.Class == Restart {
-		pending := maps.Clone(cur.secretPending)
-		if pending == nil {
-			pending = map[string]bool{}
-		}
-		pending[name] = true
-		cur.secretPending = pending
-	}
 	return rebuild(cur, cur.rows)
 }
 

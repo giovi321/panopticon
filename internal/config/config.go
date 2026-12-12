@@ -209,6 +209,21 @@ func Load(path string, getenv func(string) string) (Config, error) {
 
 // LoadWithSources is Load plus a record of which keys the file sets.
 func LoadWithSources(path string, getenv func(string) string) (Config, Sources, error) {
+	c, src, err := LoadFile(path)
+	if err != nil {
+		return Config{}, Sources{}, err
+	}
+	if err := c.Resolve(getenv); err != nil {
+		return Config{}, Sources{}, err
+	}
+	return c, src, nil
+}
+
+// LoadFile reads the file at path, records which keys it sets and applies the
+// defaults. It reads no secret and runs no check: a secret may come from a
+// fixed variable or from the database, so the caller finishes with Resolve
+// once every source is known.
+func LoadFile(path string) (Config, Sources, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, Sources{}, err
@@ -219,24 +234,14 @@ func LoadWithSources(path string, getenv func(string) string) (Config, Sources, 
 	}
 	src := Sources{paths: map[string]bool{}}
 	collectSources(&doc, "", src.paths)
-	c, err := build(path, &doc, getenv)
-	if err != nil {
-		return Config{}, Sources{}, err
-	}
-	return c, src, nil
-}
-
-func build(path string, doc *yaml.Node, getenv func(string) string) (Config, error) {
 	var c Config
 	if doc.Kind != 0 {
 		if err := doc.Decode(&c); err != nil {
-			return Config{}, fmt.Errorf("%s: %w", path, err)
+			return Config{}, Sources{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	if err := c.Resolve(getenv); err != nil {
-		return Config{}, err
-	}
-	return c, nil
+	c.applyDefaults()
+	return c, src, nil
 }
 
 // Resolve applies the defaults, reads the secrets the config names through

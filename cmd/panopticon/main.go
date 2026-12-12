@@ -155,8 +155,11 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	cfg := config.Default()
 	var src config.Sources
 	if cfgPath != "" {
+		// The file is read without its secrets and checks: a secret may come
+		// from a fixed variable or from the database, so settings.Resolve
+		// below runs every check once all sources are known.
 		var err error
-		if cfg, src, err = config.LoadWithSources(cfgPath, os.Getenv); err != nil {
+		if cfg, src, err = config.LoadFile(cfgPath); err != nil {
 			return err
 		}
 	}
@@ -186,7 +189,11 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err != nil {
 		return fmt.Errorf("read stored settings: %w", err)
 	}
-	sealer, _ := sealing.FromEnv(os.Getenv) // no key: stored secrets read as unreadable
+	// Without a usable key, stored secrets read as unreadable.
+	sealer, err := sealing.FromEnv(os.Getenv)
+	if err != nil && !errors.Is(err, sealing.ErrNoKey) {
+		log.Warn("stored secrets cannot be read", "variable", sealing.KeyEnv, "err", err)
+	}
 	eff, err := settings.Resolve(cfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db))
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
@@ -200,7 +207,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		for _, k := range bad {
 			msgs = append(msgs, eff.Values[k].Error)
 		}
-		log.Warn("stored settings not used", "keys", bad, "errors", msgs)
+		log.Warn("stored or environment settings not used; the next source or the default applies", "keys", bad, "errors", msgs)
 	}
 
 	authn, err := auth.New(ctx, cfg.Auth, log)

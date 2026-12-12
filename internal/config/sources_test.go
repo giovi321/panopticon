@@ -54,3 +54,25 @@ func TestSourcesListIDs(t *testing.T) {
 		t.Fatal("channels[tg2] reported present")
 	}
 }
+
+// LoadFile reads the file and applies the defaults but reads no secret and
+// runs no check, so a file that relies on a secret from elsewhere loads.
+func TestLoadFileReadsNoSecrets(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte("mqtt: {broker: 'tcp://host1:1883', username: u}\nstorage: {retention: {resolved_days: 400}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, s, err := LoadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MQTT.Username != "u" || c.MQTT.Password != "" || c.Database != "panopticon.db" {
+		t.Errorf("%+v", c.MQTT)
+	}
+	if !s.InFile("storage.retention.resolved_days") {
+		t.Error("sources not recorded")
+	}
+	if _, _, err := LoadFile(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Error("a missing file loaded")
+	}
+}

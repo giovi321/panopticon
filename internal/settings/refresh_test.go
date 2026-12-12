@@ -6,7 +6,7 @@ import (
 )
 
 func TestWithActorSurvivesLaterSaves(t *testing.T) {
-	f, src := loadFile(t, "", nil)
+	f, src := loadFile(t, "")
 	e, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestWithActorSurvivesLaterSaves(t *testing.T) {
 }
 
 func TestRefreshReadsChangedSecret(t *testing.T) {
-	f, src := loadFile(t, "triage: {webhook: {enabled: true, url: 'https://host1.example.net/hook', secret_env: WH}}\n", map[string]string{"WH": "x"})
+	f, src := loadFile(t, "triage: {webhook: {enabled: true, url: 'https://host1.example.net/hook', secret_env: WH}}\n")
 	table := fakeSecrets{secretKey: "one"}
 	e, err := Resolve(f, src, envOf(nil), nil, table.open)
 	if err != nil {
@@ -58,7 +58,7 @@ func TestRefreshReadsChangedSecret(t *testing.T) {
 }
 
 func TestRefreshMarksRestartSecretPending(t *testing.T) {
-	f, src := loadFile(t, "mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n", map[string]string{"PW": "x"})
+	f, src := loadFile(t, "mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n")
 	table := fakeSecrets{"mqtt.password_env": "one"}
 	e, err := Resolve(f, src, envOf(nil), nil, table.open)
 	if err != nil {
@@ -75,6 +75,9 @@ func TestRefreshMarksRestartSecretPending(t *testing.T) {
 	if !e2.Values["mqtt.password_env"].RestartPending {
 		t.Error("a restart-class secret change is not marked pending")
 	}
+	if e2.Config.MQTT.Password != "one" {
+		t.Errorf("running config took the new secret: %q", e2.Config.MQTT.Password)
+	}
 	// The mark survives a later save on another key.
 	e3, err := Candidate(e2, "data", map[string]json.RawMessage{"storage.snapshot.keep": json.RawMessage(`30`)})
 	if err != nil {
@@ -82,5 +85,65 @@ func TestRefreshMarksRestartSecretPending(t *testing.T) {
 	}
 	if !e3.Values["mqtt.password_env"].RestartPending {
 		t.Error("pending mark lost on a later save")
+	}
+	if e3.Config.MQTT.Password != "one" {
+		t.Errorf("a later save moved the new secret in: %q", e3.Config.MQTT.Password)
+	}
+	// Restoring the old secret clears the mark.
+	table["mqtt.password_env"] = "one"
+	e4, err := Refresh(e3, "mqtt.password_env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e4.Values["mqtt.password_env"].RestartPending {
+		t.Error("mark kept after the old secret was restored")
+	}
+}
+
+// A stored secret the environment shadows changes nothing at a restart, so it
+// is not marked.
+func TestShadowedRestartSecretIsNotPending(t *testing.T) {
+	f, src := loadFile(t, "mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n")
+	table := fakeSecrets{"mqtt.password_env": "one"}
+	e, err := Resolve(f, src, envOf(map[string]string{"PW": "from-env"}), nil, table.open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table["mqtt.password_env"] = "two"
+	e2, err := Refresh(e, "mqtt.password_env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := e2.Values["mqtt.password_env"]; v.RestartPending || e2.Config.MQTT.Password != "from-env" {
+		t.Errorf("shadowed secret: %+v %q", v, e2.Config.MQTT.Password)
+	}
+}
+
+// Clearing a restart-class secret that was never stored marks nothing.
+func TestClearingUnstoredRestartSecretIsNotPending(t *testing.T) {
+	f, src := loadFile(t, "")
+	e, err := Resolve(f, src, envOf(nil), nil, fakeSecrets{}.open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2, err := Refresh(e, "auth.session_key_env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range restartSecrets {
+		if e2.Values[k].RestartPending {
+			t.Errorf("%s marked", k)
+		}
+	}
+}
+
+// Every restart-class secret key has a reader for the secret the config
+// holds, so it can be held back until the restart.
+func TestEveryRestartSecretIsHeldBack(t *testing.T) {
+	for _, k := range keys {
+		_, ok := restartSecrets[k.Path]
+		if want := k.Secret && k.Class == Restart; ok != want {
+			t.Errorf("%s: reader %v, restart-class secret %v", k.Path, ok, want)
+		}
 	}
 }

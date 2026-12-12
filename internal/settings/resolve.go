@@ -2,7 +2,9 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 	"strings"
@@ -51,9 +53,18 @@ type Effective struct {
 	rows    []store.StoredSetting // stored values now
 	runRows []store.StoredSetting // stored values the running config was built from
 	running map[string]any        // restart-class values at the start
-	// secretPending names restart-class secret keys whose stored secret
-	// changed after the start.
-	secretPending map[string]bool
+	// opened records what open returned at the start for each restart-class
+	// secret key it was asked for; the plain value itself stays in Config.
+	opened map[string]openState
+	// dropped holds the stored rows the start left out because the loader
+	// refused them, with the loader's message, until the key is saved or
+	// cleared.
+	dropped map[string]string
+}
+
+type openState struct {
+	found bool
+	err   error
 }
 
 // ErrNotEditable is returned for a draft that names keys the page cannot
@@ -74,19 +85,24 @@ var derived = []string{"digest.timezone", "triage.issues_dir", "triage.docs_dir"
 // says which keys the file sets. Rows for keys the registry does not know, for
 // lists, secrets and bootstrap keys are ignored. A stored value that fails
 // its checks does not stop the start: the key reads as default and carries
-// the error. A bad environment value, or a config that fails to resolve, is
-// an error that names the key.
+// the error. Stored rows that make the loader fail are left out the same way,
+// each with the loader's message. A bad environment value, or a config the
+// file and the environment alone fail to resolve, is an error that names the
+// key.
 //
 // A secret key takes its secret from the first of: the variable the file
 // names, the registry's fixed variable, the stored secret that open reads
 // (open may be nil).
 func Resolve(file config.Config, src config.Sources, getenv func(string) string, rows []store.StoredSetting, open Opener) (Effective, error) {
-	e := Effective{file: file, src: src, getenv: getenv, open: open, rows: rows, runRows: rows}
-	cfg, vals, err := apply(file, src, getenv, open, rows)
+	opened := map[string]openState{}
+	rec := recordOpen(open, opened)
+	cfg, vals, kept, dropped, err := applyDropping(file, src, getenv, rec, rows)
 	if err != nil {
 		return Effective{}, err
 	}
-	e.Config, e.Values = cfg, vals
+	markDropped(vals, dropped)
+	e := Effective{Config: cfg, Values: vals, file: file, src: src, getenv: getenv, open: open,
+		rows: kept, runRows: kept, opened: opened, dropped: dropped}
 	e.running = map[string]any{}
 	for _, k := range keys {
 		if k.Class == Restart {
@@ -158,16 +174,43 @@ func Candidate(cur Effective, section string, draft map[string]json.RawMessage) 
 		rows = append(rows, store.StoredSetting{Key: name, Value: draft[name], UpdatedAt: now})
 	}
 
-	return rebuild(cur, rows)
+	next, err := rebuild(cur.forget(names), rows)
+	if err != nil {
+		return Effective{}, err
+	}
+	// A value the loader would not use (a zero it treats as unset) is not
+	// saved.
+	for _, name := range names {
+		if draft[name] != nil && next.Values[name].Error != "" {
+			return Effective{}, errors.New(next.Values[name].Error)
+		}
+	}
+	return next, nil
+}
+
+// forget returns cur without the dropped-row marks of the given keys, which
+// are being saved or cleared.
+func (cur Effective) forget(names []string) Effective {
+	if len(cur.dropped) == 0 {
+		return cur
+	}
+	d := maps.Clone(cur.dropped)
+	for _, n := range names {
+		delete(d, n)
+	}
+	cur.dropped = d
+	return cur
 }
 
 // rebuild resolves cur's inputs again with rows as the stored values, keeping
 // the values of restart keys the running config was built from.
 func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
-	next := Effective{file: cur.file, src: cur.src, getenv: cur.getenv, open: cur.open, rows: rows, runRows: cur.runRows, running: cur.running, secretPending: cur.secretPending}
-	// Values and validation use the new rows. The config the services read
-	// keeps the running value of every restart-class key.
-	_, vals, err := apply(cur.file, cur.src, cur.getenv, cur.open, rows)
+	next := Effective{file: cur.file, src: cur.src, getenv: cur.getenv, open: cur.open, rows: rows, runRows: cur.runRows,
+		running: cur.running, opened: cur.opened, dropped: cur.dropped}
+	// Values and validation use the new rows and the secrets as stored now.
+	// The config the services read keeps the running value of every
+	// restart-class key, secrets included.
+	live, vals, err := apply(cur.file, cur.src, cur.getenv, cur.open, rows)
 	if err != nil {
 		return Effective{}, err
 	}
@@ -182,22 +225,25 @@ func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
 			frozen = append(frozen, r)
 		}
 	}
-	cfg, _, err := apply(cur.file, cur.src, cur.getenv, cur.open, frozen)
+	cfg, _, err := apply(cur.file, cur.src, cur.getenv, cur.frozenOpen(), frozen)
 	if err != nil {
 		return Effective{}, err
 	}
 	for _, k := range keys {
-		if k.Class == Restart {
-			r := vals[k.Path]
-			r.RestartPending = !reflect.DeepEqual(r.Value, cur.running[k.Path])
-			vals[k.Path] = r
+		if k.Class != Restart {
+			continue
 		}
+		r := vals[k.Path]
+		if plain, ok := restartSecrets[k.Path]; ok {
+			// Pending when a restart would read another secret than the
+			// one the process runs on.
+			r.RestartPending = plain(live) != plain(cur.Config)
+		} else {
+			r.RestartPending = !reflect.DeepEqual(r.Value, cur.running[k.Path])
+		}
+		vals[k.Path] = r
 	}
-	for path := range cur.secretPending {
-		r := vals[path]
-		r.RestartPending = true
-		vals[path] = r
-	}
+	markDropped(vals, cur.dropped)
 	next.Config, next.Values = cfg, vals
 	return next, nil
 }
@@ -336,7 +382,7 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		return getenv(name)
 	}
 	if err := cfg.Resolve(read); err != nil {
-		return config.Config{}, nil, err
+		return config.Config{}, nil, hideStandIns(err, standIn)
 	}
 	for _, k := range keys {
 		if k.Type == "list" || k.Type == "map" {
@@ -357,7 +403,11 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		if z, ok := zeros[k.Path]; ok {
 			if v, ok := readValue(&cfg, k); ok && !isZero(v) {
 				r.Error = fmt.Sprintf("%s: %s is treated as unset; the default applies", k.Path, z)
-				r.Source, r.UpdatedAt, r.UpdatedBy, r.Overridden = "default", "", "", false
+				if r.Source != "env" {
+					// The environment still sets the key, so the page
+					// must not offer it; a stored zero is not used.
+					r.Source, r.UpdatedAt, r.UpdatedBy, r.Overridden = "default", "", "", false
+				}
 			}
 		}
 		vals[k.Path] = r
@@ -439,4 +489,141 @@ func secretFieldUsable(cfg *config.Config, k Key) bool {
 		return cfg.History.OpenObserve.TokenEnv == ""
 	}
 	return true
+}
+
+// hideStandIns replaces the names stored secrets are read under in a loader
+// message with the key the secret belongs to.
+func hideStandIns(err error, standIn map[string]bool) error {
+	msg := err.Error()
+	if !strings.Contains(msg, secretPrefix) {
+		return err
+	}
+	for path := range standIn {
+		name := secretPrefix + path
+		msg = strings.ReplaceAll(msg, "environment variable "+name, "stored secret "+path)
+		msg = strings.ReplaceAll(msg, name, "stored secret "+path)
+	}
+	return errors.New(msg)
+}
+
+// applyDropping is apply that leaves out stored rows the loader refuses. When
+// the loader fails with the rows, it tries again without each used row in
+// turn, in key order, and drops the first one whose absence lets the config
+// resolve. If no single row does, it drops every used row. A config that fails
+// without any used row is the file's or the environment's fault: that error
+// is returned. dropped maps each left-out key to the loader's message.
+func applyDropping(file config.Config, src config.Sources, getenv func(string) string, open Opener, rows []store.StoredSetting) (cfg config.Config, vals map[string]Resolved, kept []store.StoredSetting, dropped map[string]string, err error) {
+	cfg, vals, err = apply(file, src, getenv, open, rows)
+	if err == nil {
+		return cfg, vals, rows, nil, nil
+	}
+	var used []int
+	for i, r := range rows {
+		if usedRow(r, src, getenv) {
+			used = append(used, i)
+		}
+	}
+	if len(used) == 0 {
+		return config.Config{}, nil, nil, nil, err
+	}
+	sort.SliceStable(used, func(a, b int) bool { return rows[used[a]].Key < rows[used[b]].Key })
+	msg := err.Error()
+	without := func(skip map[int]bool) []store.StoredSetting {
+		out := make([]store.StoredSetting, 0, len(rows))
+		for i, r := range rows {
+			if !skip[i] {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	for _, i := range used {
+		rest := without(map[int]bool{i: true})
+		if c, v, e := apply(file, src, getenv, open, rest); e == nil {
+			return c, v, rest, map[string]string{rows[i].Key: msg}, nil
+		}
+	}
+	skip := map[int]bool{}
+	dropped = map[string]string{}
+	for _, i := range used {
+		skip[i] = true
+		dropped[rows[i].Key] = msg
+	}
+	rest := without(skip)
+	cfg, vals, err = apply(file, src, getenv, open, rest)
+	if err != nil {
+		return config.Config{}, nil, nil, nil, err
+	}
+	return cfg, vals, rest, dropped, nil
+}
+
+// usedRow reports whether a stored row takes part in the config: a known key
+// the page saves that neither the environment nor the file sets.
+func usedRow(r store.StoredSetting, src config.Sources, getenv func(string) string) bool {
+	k, ok := Lookup(r.Key)
+	if !ok || k.Secret || k.Class == Bootstrap || k.Type == "list" || k.Type == "map" {
+		return false
+	}
+	return getenv(EnvName(k)) == "" && !src.InFile(k.Path)
+}
+
+// markDropped records on each dropped key why its stored value is not used.
+func markDropped(vals map[string]Resolved, dropped map[string]string) {
+	for path, msg := range dropped {
+		r := vals[path]
+		r.Error = msg
+		r.Overridden = false
+		vals[path] = r
+	}
+}
+
+// restartSecrets reads, for each restart-class secret key, the secret the
+// config holds.
+var restartSecrets = map[string]func(config.Config) string{
+	"mqtt.password_env":    func(c config.Config) string { return c.MQTT.Password },
+	"auth.session_key_env": func(c config.Config) string { return c.Auth.SessionKey },
+	"auth.oidc.client_secret_env": func(c config.Config) string {
+		if c.Auth.OIDC == nil {
+			return ""
+		}
+		return c.Auth.OIDC.ClientSecret
+	},
+}
+
+// recordOpen wraps open so that what it returns for restart-class secret keys
+// is noted in opened (found and error only).
+func recordOpen(open Opener, opened map[string]openState) Opener {
+	if open == nil {
+		return nil
+	}
+	return func(name string) (string, bool, error) {
+		plain, found, err := open(name)
+		if _, ok := restartSecrets[name]; ok {
+			opened[name] = openState{found: found, err: err}
+		}
+		return plain, found, err
+	}
+}
+
+// frozenOpen is the opener the running config is rebuilt with: restart-class
+// secret keys get what they had at the start, taken from the running config;
+// every other secret is read as stored now.
+func (cur Effective) frozenOpen() Opener {
+	if cur.open == nil {
+		return nil
+	}
+	return func(name string) (string, bool, error) {
+		plain, ok := restartSecrets[name]
+		if !ok {
+			return cur.open(name)
+		}
+		st := cur.opened[name]
+		switch {
+		case !st.found:
+			return "", false, nil
+		case st.err != nil:
+			return "", true, st.err
+		}
+		return plain(cur.Config), true, nil
+	}
 }
