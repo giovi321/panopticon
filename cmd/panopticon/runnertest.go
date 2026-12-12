@@ -32,12 +32,16 @@ func runnerTest(args []string, w io.Writer) error {
 	command := fs.String("command", "", "command line to send; empty for a forced command (the session id is appended)")
 	known := fs.String("known-hosts", "", "known_hosts file; default ~/.ssh/known_hosts")
 	hostKey := fs.String("host-key", "", "pinned host key as a known_hosts line or a bare public key; wins over -known-hosts")
-	timeout := fs.Duration("timeout", 5*time.Minute, "time for the whole check")
+	deadline := fs.Duration("deadline", ai.DefaultConformanceDeadline, "deadline_s sent to the runner and the time each request may take; the triage request calls the real agent")
+	timeout := fs.Duration("timeout", 12*time.Minute, "time for the whole check; must exceed twice -deadline")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *host == "" || *user == "" || *keyPath == "" {
 		return errors.New("runner-test needs -host, -user and -key")
+	}
+	if *timeout <= 2**deadline {
+		return errors.New("runner-test: -timeout must be more than twice -deadline")
 	}
 	key, err := os.ReadFile(*keyPath)
 	if err != nil {
@@ -57,7 +61,7 @@ func runnerTest(args []string, w io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	fails := ai.RunConformance(ctx, r, *command)
+	fails := ai.RunConformance(ctx, r, *command, *deadline)
 	if len(fails) == 0 {
 		fmt.Fprintln(w, "runner-test: pass (probe and triage replies conform to runner contract v1)")
 		return nil

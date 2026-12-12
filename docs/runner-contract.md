@@ -14,7 +14,7 @@ Put the runner behind a forced command in the key's `authorized_keys` line, with
 
 ## Request
 
-stdin is one JSON object, UTF-8, at most 1 MiB. A runner ignores fields it does not know, so Panopticon can add fields within version 1.
+stdin is one JSON object, UTF-8. A runner may refuse a payload over 1 MiB with `error`. A runner ignores fields it does not know, so Panopticon can add fields within version 1.
 
 | Field | Meaning |
 |---|---|
@@ -22,11 +22,11 @@ stdin is one JSON object, UTF-8, at most 1 MiB. A runner ignores fields it does 
 | `kind` | `panopticon.triage`, `panopticon.smart-review` or `panopticon.probe` |
 | `session` | the session id, the same as in the command |
 | `model` | a model hint, omitted when the target sets none; the runner may ignore it |
-| `deadline_s` | whole seconds the runner has, omitted when there is no deadline |
+| `deadline_s` | whole seconds the runner has, omitted when there is no deadline. The reference runners allow themselves 300 s without one and refuse a deadline under 20 s |
 
 Fields by kind:
 
-- `panopticon.triage`: `issue` (an object with `id`, `ref`, `title`, `node`, `severity`, `state`), `question` (optional text from the user), `bundle` (the context as markdown, at most 400000 characters), `files` (a list of `{path, status}` naming the notes the bundle considered)
+- `panopticon.triage`: `issue` (an object with `id`, `ref`, `title`, `node`, `severity`, `state`), `question` (optional text from the user), `bundle` (the context as markdown, at most the configured `max_bundle_bytes`, 120000 bytes by default), `files` (a list of `{path, status}` naming the notes the bundle considered). The `issue` object can carry more fields than listed, such as `number`, `note` and `link`; ignore what you do not use
 - `panopticon.smart-review`: `instructions` (the system prompt) and `bundle` (the data to review). The runner replies with text only and gives the agent no tools
 - `panopticon.probe`: no further fields. The runner answers without calling a model
 
@@ -46,7 +46,7 @@ stdout may hold anything. The last non-empty line is one JSON object, which is t
 | `tokens_in`, `tokens_out` | token counts |
 | `model` | the model that answered |
 | `duration_ms` | run time in milliseconds |
-| `runner` | the runner's name and version, for example `claude-code.sh/1` |
+| `runner` | the runner's name and version, for example `claude-code.sh/1`. An object `{"name": "triage-run", "version": "2"}` is read as `triage-run 2` |
 
 Panopticon also reads `total_cost_usd` when `cost_usd` is absent, so a runner written before this contract keeps working.
 
@@ -55,7 +55,9 @@ Statuses:
 - `ok`: the answer is in `result`
 - `error`: the run failed; `result` says why in one line. A timeout, an expired login or a bad payload are errors
 - `busy`: the agent is rate limited or at its usage limit; the task moves to its next target
-- `refused`: the runner does not handle this request, for example an unknown `kind`; the task moves to its next target
+- `refused`: the runner does not handle this request, for example an unknown `kind` or a review it cannot run without tools; the task moves to its next target
+
+Any other status, for example `timeout`, `usage-limit`, `auth` or `bad-output`, is read as `error` with the status kept in the text.
 
 An older runner may answer an unknown kind with `rejected`. Panopticon treats `rejected` as `refused`, and "Test connection" then reports that the runner predates the probe.
 
@@ -79,6 +81,6 @@ panopticon runner-test -host 192.0.2.10 -user triage -key ./key
 
 The command connects, sends a probe and a fixture triage payload, and checks each reply: the last non-empty line is one JSON object, `v` is 1, `status` is one of the four statuses and is `ok`, a triage reply has a non-empty `result`, a `cost_usd` is not negative, and the probe reply names the runner and lists `panopticon.triage` in `kinds`. It prints each failed check and exits 1, or exits 0 when all pass.
 
-Options: `-port` (default 22), `-command` (sent as is, with the session id appended; leave it empty for a forced command), `-known-hosts` (default `~/.ssh/known_hosts`) or `-host-key` (a known_hosts line or a public key) to verify the host, and `-timeout`.
+Options: `-deadline` (the `deadline_s` sent and the time each request may take, default 300 s, so a real triage fits), `-timeout` (the whole check, default 12 minutes, which must be more than twice `-deadline`), `-port` (default 22), `-command` (sent as is, with the session id appended; leave it empty for a forced command), `-known-hosts` (default `~/.ssh/known_hosts`) or `-host-key` (a known_hosts line or a public key) to verify the host, .
 
 The check does not call a model for the probe. The triage payload does call the agent, so it can cost money and takes as long as a real triage.

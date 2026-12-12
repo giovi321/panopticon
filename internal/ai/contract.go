@@ -94,17 +94,17 @@ func (e *StatusError) Error() string {
 }
 
 type runnerLine struct {
-	Status       string   `json:"status"`
-	Result       string   `json:"result"`
-	SessionID    string   `json:"session_id"`
-	CostUSD      *float64 `json:"cost_usd"`
-	TotalCostUSD *float64 `json:"total_cost_usd"`
-	TokensIn     int64    `json:"tokens_in"`
-	TokensOut    int64    `json:"tokens_out"`
-	Model        string   `json:"model"`
-	DurationMS   int64    `json:"duration_ms"`
-	Runner       string   `json:"runner"`
-	Kinds        []string `json:"kinds"`
+	Status       string     `json:"status"`
+	Result       string     `json:"result"`
+	SessionID    string     `json:"session_id"`
+	CostUSD      *float64   `json:"cost_usd"`
+	TotalCostUSD *float64   `json:"total_cost_usd"`
+	TokensIn     int64      `json:"tokens_in"`
+	TokensOut    int64      `json:"tokens_out"`
+	Model        string     `json:"model"`
+	DurationMS   int64      `json:"duration_ms"`
+	Runner       runnerName `json:"runner"`
+	Kinds        []string   `json:"kinds"`
 }
 
 // ParseRunnerOutput reads the last non-empty line of a runner's stdout as the
@@ -124,7 +124,7 @@ func ParseRunnerOutput(stdout []byte) (Answer, error) {
 	if err := json.Unmarshal(line, &r); err != nil {
 		return Answer{}, fmt.Errorf("runner output is not JSON: %s", clipText(redact.StripSecrets(string(line)), 200))
 	}
-	a := Answer{Session: r.SessionID, Model: r.Model, Runner: r.Runner, TokensIn: r.TokensIn, TokensOut: r.TokensOut,
+	a := Answer{Session: r.SessionID, Model: r.Model, Runner: string(r.Runner), TokensIn: r.TokensIn, TokensOut: r.TokensOut,
 		Duration: time.Duration(r.DurationMS) * time.Millisecond, CostUSD: r.CostUSD, Kinds: r.Kinds, Text: strings.TrimSpace(r.Result)}
 	if a.CostUSD == nil {
 		a.CostUSD = r.TotalCostUSD
@@ -215,4 +215,23 @@ func TestConnection(ctx context.Context, t Target) (ProbeResult, error) {
 		return ProbeResult{Reachable: true, Message: "runner predates the probe"}, nil
 	}
 	return ProbeResult{}, err
+}
+
+// runnerName is the runner's name and version. A runner prints it as a string
+// ("name/1") or as an object ({"name": "name", "version": "1"}); the object
+// reads as "name version".
+type runnerName string
+
+func (n *runnerName) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*n = runnerName(s)
+		return nil
+	}
+	var o struct{ Name, Version string }
+	if err := json.Unmarshal(b, &o); err != nil {
+		return fmt.Errorf("runner is neither a string nor an object with a name")
+	}
+	*n = runnerName(strings.TrimSpace(o.Name + " " + o.Version))
+	return nil
 }

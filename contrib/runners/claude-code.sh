@@ -3,31 +3,50 @@
 #
 # Install as the forced command of the triage user's authorized_keys line (see
 # README.md). Override the CLI path with RUNNER_CLI (default: claude on PATH).
-# A triage run may read files and search; a smart review runs with no tools.
+# A triage run may read files and search. A smart review runs with no tools, in
+# an empty directory, with the instructions as the system prompt.
 RUNNER="claude-code.sh/1"
 CLI=${RUNNER_CLI:-claude}
+KINDS='["panopticon.triage","panopticon.smart-review","panopticon.probe"]'
+REVIEW=yes
 
 # Runner contract v1: one JSON object on stdin, one JSON object as the last
 # line of stdout. Once the script ran it exits 0; the status says how it went.
-# Requires jq and coreutils timeout.
+# Requires jq and coreutils timeout. Without deadline_s the runner allows
+# itself 300 s; a deadline_s under 20 is refused as too short for a run.
 set -u
 START=$(date +%s)
 SESSION=
-MODEL=
 EXTRA='{}'
-KINDS='["panopticon.triage","panopticon.smart-review","panopticon.probe"]'
+dir=
+LIMIT_RE='usage limit|rate.?limit|limit reached|limit will reset|resets at|quota|429|overloaded'
+UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
-# emit STATUS RESULT [COST_USD] prints the answer line and exits.
+# emit STATUS RESULT [COST_USD] prints the answer line and exits. The text goes
+# through a file, because one argument is limited to 128 KiB.
 emit() {
-	jq -cn --arg s "$1" --arg r "$2" --arg runner "$RUNNER" --arg sid "$SESSION" \
-		--arg model "$MODEL" --arg cost "${3:-}" --argjson extra "$EXTRA" \
+	if [ -z "$dir" ]; then
+		printf '%s\n' '{"v":1,"status":"error","result":"the runner has no working directory"}'
+		exit 0
+	fi
+	printf '%s' "$2" >"$dir/result"
+	jq -cn --arg s "$1" --rawfile r "$dir/result" --arg runner "$RUNNER" --arg sid "$SESSION" \
+		--arg cost "${3:-}" --argjson extra "$EXTRA" \
 		--argjson ms "$((($(date +%s) - START) * 1000))" \
 		'{v: 1, status: $s, result: $r, runner: $runner, duration_ms: $ms}
 		+ (if $sid != "" then {session_id: $sid} else {} end)
-		+ (if $model != "" then {model: $model} else {} end)
 		+ (if $cost != "" then {cost_usd: ($cost | tonumber)} else {} end)
 		+ $extra'
 	exit 0
+}
+
+# fail TEXT answers busy when the text reads like a usage or rate limit, else
+# error with the text as the reason.
+fail() {
+	if printf '%s' "$1" | grep -Eqi "$LIMIT_RE"; then
+		emit busy "$1"
+	fi
+	emit error "$1"
 }
 
 command -v jq >/dev/null 2>&1 || {
@@ -35,42 +54,43 @@ command -v jq >/dev/null 2>&1 || {
 	exit 0
 }
 dir=$(mktemp -d) || emit error "cannot create a temporary directory"
-trap 'rm -rf "$dir"' EXIT HUP INT TERM
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 1' HUP INT TERM
 
 # Read the payload, at most 1 MiB.
 head -c 1048577 >"$dir/in"
 [ "$(wc -c <"$dir/in" | tr -d ' ')" -le 1048576 ] || emit error "payload is larger than 1 MiB"
 jq -e 'type == "object"' "$dir/in" >/dev/null 2>&1 || emit error "payload is not one JSON object"
+[ "$(jq -r '.v // empty' "$dir/in")" = 1 ] || emit refused "this runner speaks runner contract version 1"
 
 kind=$(jq -r '.kind // empty' "$dir/in")
-sid=$(jq -r '.session // empty' "$dir/in")
-case $sid in *[!0-9a-f-]*) sid= ;; esac
-[ "${#sid}" -eq 36 ] && SESSION=$sid
+SESSION=$(jq -r --arg re "$UUID_RE" '.session // empty | select(test($re))' "$dir/in")
 
 # The model is a hint. It goes to the CLI as one argument, so refuse anything
 # that could pass for an option.
 MODEL=$(jq -r '.model // empty' "$dir/in")
 case $MODEL in
--* | *[!A-Za-z0-9._:/-]*)
-	MODEL=
-	emit error "the model hint has characters this runner does not accept"
-	;;
+-* | *[!A-Za-z0-9._:/-]*) emit error "the model hint has characters this runner does not accept" ;;
 esac
 
-# deadline_s is the time the caller waits. Keep a margin for the answer.
-deadline=$(jq -r '(.deadline_s // 120) | floor' "$dir/in" 2>/dev/null)
-case $deadline in '' | *[!0-9]*) deadline=120 ;; esac
-budget=$((deadline - 5))
-[ "$budget" -ge 1 ] || budget=1
+# deadline_s is the time the caller waits. Keep a margin for the kill grace and
+# the answer.
+deadline=$(jq -r '(.deadline_s // 300) | floor' "$dir/in" 2>/dev/null)
+case $deadline in '' | *[!0-9]*) deadline=300 ;; esac
+[ "$deadline" -ge 20 ] || emit refused "deadline_s $deadline is too short for a run"
+budget=$((deadline - 10))
 
 case $kind in
 panopticon.probe)
 	version=$("$CLI" --version 2>/dev/null | head -n 1)
-	EXTRA=$(jq -cn --arg v "$version" '{kinds: $kinds, agent_version: $v}' --argjson kinds "$KINDS")
+	EXTRA=$(jq -cn --argjson kinds "$KINDS" --arg v "$version" '{kinds: $kinds, agent_version: $v}')
 	emit ok ""
 	;;
-panopticon.triage | panopticon.smart-review) ;;
-*) emit refused "unknown kind; this runner supports panopticon.triage, panopticon.smart-review and panopticon.probe" ;;
+panopticon.triage) ;;
+panopticon.smart-review)
+	[ "$REVIEW" = yes ] || emit refused "this runner cannot run a review without tools"
+	;;
+*) emit refused "unknown kind" ;;
 esac
 
 jq -e '(.bundle | type) == "string" and (.bundle | length) > 0' "$dir/in" >/dev/null 2>&1 ||
@@ -80,7 +100,9 @@ jq -e '(.bundle | type) == "string" and (.bundle | length) > 0' "$dir/in" >/dev/
 if [ "$kind" = panopticon.smart-review ]; then
 	jq -e '(.instructions | type) == "string" and (.instructions | length) > 0' "$dir/in" >/dev/null 2>&1 ||
 		emit error "the payload has no instructions"
-	jq -r '.instructions + "\n\nBEGIN DATA\n" + .bundle + "\nEND DATA\n"' "$dir/in" >"$dir/prompt"
+	jq -j '.instructions' "$dir/in" >"$dir/instructions"
+	[ "$(wc -c <"$dir/instructions" | tr -d ' ')" -le 100000 ] || emit error "the instructions are longer than 100000 bytes"
+	jq -j '.bundle' "$dir/in" >"$dir/prompt"
 else
 	jq -r '
 		"You triage one issue from a monitoring service. You are read-only: change nothing on any host.\n"
@@ -93,30 +115,35 @@ else
 		+ "Reply in at most 12 short lines of plain text. If you are unsure, say so."' "$dir/in" >"$dir/prompt"
 fi
 
-# run_cli ARG... runs the CLI under the deadline with the prompt on stdin.
+# run_cli ARG... runs the CLI under the deadline with the prompt on stdin and
+# sets rc. A timeout ends the run here; any other exit status is left to the
+# caller, because a CLI reports a usage limit as JSON together with a non-zero
+# exit.
 run_cli() {
 	if command -v timeout >/dev/null 2>&1; then
-		timeout "$budget" "$@" <"$dir/prompt" >"$dir/out" 2>"$dir/err"
+		timeout -k 3 "$budget" "$@" <"$dir/prompt" >"$dir/out" 2>"$dir/err"
 	else
 		"$@" <"$dir/prompt" >"$dir/out" 2>"$dir/err"
 	fi
 	rc=$?
-	if [ "$rc" -eq 124 ]; then
+	if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
 		emit error "timed out after ${budget}s"
-	fi
-	if [ "$rc" -ne 0 ]; then
-		emit error "the CLI exited with status $rc: $(head -c 500 "$dir/err")"
 	fi
 }
 
-# finish TEXT [IS_ERROR] [COST_USD] maps the CLI's text to the answer.
+# failed_exit says why the CLI failed when it printed no usable answer.
+failed_exit() {
+	reason=$(head -c 500 "$dir/err")
+	[ -n "$reason" ] || reason=$(head -c 500 "$dir/out")
+	fail "the CLI exited with status $rc${reason:+: $reason}"
+}
+
+# finish TEXT [IS_ERROR] [COST_USD] maps the CLI's text to the answer. At most
+# 100000 bytes of text are kept.
 finish() {
-	text=$(printf '%s' "$1" | head -c 200000)
-	if [ "${2:-false}" = true ]; then
-		if printf '%s' "$text" | grep -Eqi 'usage limit|rate.?limit|overloaded|429'; then
-			emit busy "$text"
-		fi
-		emit error "$text"
+	text=$(printf '%s' "$1" | head -c 100000)
+	if [ "${2:-false}" = true ] || [ "$rc" -ne 0 ]; then
+		fail "${text:-the CLI exited with status $rc}"
 	fi
 	[ -n "$text" ] || emit error "the CLI returned an empty result"
 	emit ok "$text" "${3:-}"
@@ -126,12 +153,24 @@ set -- "$CLI" -p --output-format json
 [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
 [ -n "$SESSION" ] && set -- "$@" --session-id "$SESSION"
 if [ "$kind" = panopticon.smart-review ]; then
-	set -- "$@" --tools ""
+	# --tools "" allows no tool; the deny list and --strict-mcp-config are the
+	# second layer. The empty directory keeps a project instruction file from
+	# being loaded.
+	set -- "$@" --system-prompt "$(cat "$dir/instructions")" --tools "" \
+		--disallowedTools Read Grep Glob Bash Write Edit NotebookEdit WebFetch WebSearch Task Agent Skill \
+		--strict-mcp-config
+	mkdir "$dir/cwd" && cd "$dir/cwd" || emit error "cannot create a working directory"
 else
-	set -- "$@" --allowedTools "Read,Grep,Glob"
+	set -- "$@" --allowedTools Read Grep Glob \
+		--disallowedTools Write Edit NotebookEdit Bash WebFetch WebSearch --strict-mcp-config
 fi
 run_cli "$@"
 
-jq -e 'type == "object"' "$dir/out" >/dev/null 2>&1 || emit error "the CLI printed no JSON result"
+if ! jq -e 'type == "object"' "$dir/out" >/dev/null 2>&1; then
+	[ "$rc" -ne 0 ] && failed_exit
+	emit error "the CLI printed no JSON result"
+fi
+own=$(jq -r --arg re "$UUID_RE" '.session_id // empty | select(test($re))' "$dir/out")
+[ -n "$own" ] && SESSION=$own
 finish "$(jq -r '.result // ""' "$dir/out")" "$(jq -r '.is_error // false' "$dir/out")" \
 	"$(jq -r '.total_cost_usd // empty' "$dir/out")"

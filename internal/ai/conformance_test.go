@@ -36,7 +36,7 @@ func TestConformanceGoodRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fails := RunConformance(context.Background(), r, "/usr/local/bin/runner"); len(fails) != 0 {
+	if fails := RunConformance(context.Background(), r, "/usr/local/bin/runner", 0); len(fails) != 0 {
 		t.Errorf("good runner failed: %v", fails)
 	}
 	if got := len(f.Gate.Commands()); got != 2 {
@@ -94,7 +94,7 @@ func TestRunConformanceNamesKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fails := RunConformance(context.Background(), r, "")
+	fails := RunConformance(context.Background(), r, "", 0)
 	if len(fails) < 2 || !strings.HasPrefix(fails[0], KindProbe+": ") || !strings.Contains(strings.Join(fails, "\n"), KindTriage+": field status is missing") {
 		t.Errorf("fails %v", fails)
 	}
@@ -117,11 +117,14 @@ func TestRunnersAreShellcheckClean(t *testing.T) {
 }
 
 // localRunner runs a script on this machine, as the forced command would.
-type localRunner struct{ script, cli string }
+type localRunner struct {
+	script string
+	env    []string
+}
 
 func (l localRunner) Run(ctx context.Context, _ string, stdin []byte) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, "sh", l.script)
-	cmd.Env = append(os.Environ(), "RUNNER_CLI="+l.cli)
+	cmd.Env = append(os.Environ(), l.env...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -129,19 +132,49 @@ func (l localRunner) Run(ctx context.Context, _ string, stdin []byte) ([]byte, [
 	return out.Bytes(), errb.Bytes(), err
 }
 
-const stubBody = `
+// stubCLI is a stand-in for a runner's CLI. STUB_MODE selects ok, big (a reply
+// over 200 KiB), limit (a usage limit and exit 1) or fail (another failure
+// and exit 1); STUB_ARGV and STUB_STDIN name files that record the call.
+var stubCLIs = map[string]string{
+	"claude-code.sh": `
+case "$1" in --version) echo "9.9.9"; exit 0;; esac
+[ -n "${STUB_ARGV:-}" ] && printf '%s\n' "$@" >"$STUB_ARGV"
+cat >"${STUB_STDIN:-/dev/null}"
+case "${STUB_MODE:-ok}" in
+ok) echo '{"type":"result","is_error":false,"result":"stub answer","session_id":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","total_cost_usd":0.01}';;
+big) printf '{"is_error":false,"result":"%s"}\n' "$(head -c 250000 /dev/zero | tr '\0' a)";;
+limit) echo '{"is_error":true,"result":"Claude usage limit reached"}'; exit 1;;
+fail) echo '{"is_error":true,"result":"something broke"}'; exit 1;;
+esac`,
+	"codex.sh": `
 case "$1" in --version) echo "9.9.9"; exit 0;; esac
 cat >/dev/null
-`
-
-var stubCLIs = map[string]string{
-	"claude-code.sh": stubBody + `echo '{"type":"result","is_error":false,"result":"stub answer","session_id":"s-1","total_cost_usd":0.01,"duration_ms":5}'`,
-	"codex.sh": stubBody + `while [ $# -gt 0 ]; do [ "$1" = "--output-last-message" ] && { shift; echo "stub answer" >"$1"; }; shift; done
-echo "progress noise"`,
-	"gemini.sh": stubBody + `echo '{"response":"stub answer"}'`,
+out=
+while [ $# -gt 0 ]; do [ "$1" = "--output-last-message" ] && { shift; out=$1; }; shift; done
+case "${STUB_MODE:-ok}" in
+ok) echo "stub answer" >"$out";;
+big) head -c 250000 /dev/zero | tr '\0' a >"$out";;
+limit) echo "429 rate limit exceeded" >&2; exit 1;;
+fail) echo "something broke" >&2; exit 1;;
+esac`,
+	"gemini.sh": `
+case "$1" in --version) echo "9.9.9"; exit 0;; esac
+cat >/dev/null
+case "${STUB_MODE:-ok}" in
+ok) echo '{"response":"stub answer"}';;
+big) printf '{"response":"%s"}\n' "$(head -c 250000 /dev/zero | tr '\0' a)";;
+limit) echo '{"error":{"message":"quota exceeded"}}'; exit 1;;
+fail) echo '{"error":{"message":"something broke"}}'; exit 1;;
+esac`,
 }
 
-func TestReferenceRunnersConform(t *testing.T) {
+const (
+	stubSession = "11111111-2222-4333-8444-555555555555"
+	stubReview  = `{"v":1,"kind":"panopticon.smart-review","session":"` + stubSession + `","instructions":"the system rules","bundle":"the data","deadline_s":60}`
+	stubTriage  = `{"v":1,"kind":"panopticon.triage","session":"` + stubSession + `","issue":{"ref":"L1","title":"t"},"bundle":"b","deadline_s":60}`
+)
+
+func TestReferenceRunners(t *testing.T) {
 	for _, bin := range []string{"sh", "jq"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skip(bin + " is not on PATH")
@@ -155,28 +188,99 @@ func TestReferenceRunnersConform(t *testing.T) {
 				t.Fatal(err)
 			}
 			script, _ := filepath.Abs(filepath.Join("../../contrib/runners", name))
-			r := localRunner{script: script, cli: cli}
-			if fails := RunConformance(context.Background(), r, ""); len(fails) != 0 {
+			run := func(mode, req string, extra ...string) Answer {
+				t.Helper()
+				r := localRunner{script: script, env: append([]string{"RUNNER_CLI=" + cli, "STUB_MODE=" + mode}, extra...)}
+				out, _, err := r.Run(context.Background(), "", []byte(req))
+				if err != nil {
+					t.Fatalf("%s: %v", mode, err)
+				}
+				a, perr := ParseRunnerOutput(out)
+				if perr != nil {
+					t.Fatalf("%s: %v; stdout %.200q", mode, perr, out)
+				}
+				return a
+			}
+			isClaude := name == "claude-code.sh"
+
+			if fails := RunConformance(context.Background(), localRunner{script: script, env: []string{"RUNNER_CLI=" + cli}}, "", 0); len(fails) != 0 {
 				t.Errorf("fails %v", fails)
 			}
-			// An unknown kind is refused, and a review is answered.
-			out, _, err := r.Run(context.Background(), "", []byte(`{"v":1,"kind":"panopticon.other","session":"11111111-2222-4333-8444-555555555555"}`))
-			if err != nil {
-				t.Fatal(err)
+			if a := run("ok", `{"v":1,"kind":"panopticon.other","session":"`+stubSession+`"}`); a.Status != StatusRefused {
+				t.Errorf("unknown kind: %+v", a)
 			}
-			if a, perr := ParseRunnerOutput(out); perr != nil || a.Status != StatusRefused {
-				t.Errorf("unknown kind: %q %v", out, perr)
+			if a := run("ok", `{"v":2,"kind":"panopticon.probe"}`); a.Status != StatusRefused {
+				t.Errorf("version 2: %+v", a)
 			}
-			out, _, err = r.Run(context.Background(), "", []byte(`{"v":1,"kind":"panopticon.smart-review","session":"11111111-2222-4333-8444-555555555555","instructions":"review","bundle":"data","deadline_s":30}`))
-			if a, perr := ParseRunnerOutput(out); err != nil || perr != nil || a.Status != StatusOK || a.Text != "stub answer" {
-				t.Errorf("review: %q %v %v", out, err, perr)
+			if a := run("ok", `{"v":1,"kind":"panopticon.triage","bundle":"b","deadline_s":5}`); a.Status != StatusRefused {
+				t.Errorf("short deadline: %+v", a)
 			}
-			// Not JSON on stdin is an error answer, not a crash.
-			out, _, _ = r.Run(context.Background(), "", []byte("not json"))
-			if a, perr := ParseRunnerOutput(out); perr != nil || a.Status != StatusFailed {
-				t.Errorf("bad payload: %q %v", out, perr)
+			if a := run("ok", `not json`); a.Status != StatusFailed {
+				t.Errorf("bad payload: %+v", a)
+			}
+			if a := run("ok", `{"v":1,"kind":"panopticon.triage","bundle":"b","model":"--dangerously-skip-permissions"}`); a.Status != StatusFailed {
+				t.Errorf("option as model: %+v", a)
+			}
+
+			// A reply over 128 KiB still gets a reply line, cut to 100000 bytes.
+			if a := run("big", stubTriage); a.Status != StatusOK || len(a.Text) < 90000 || len(a.Text) > 100000 {
+				t.Errorf("big reply: status %s, %d bytes", a.Status, len(a.Text))
+			}
+			// A usage limit is busy and a failure is an error, both with the reason.
+			if a := run("limit", stubTriage); a.Status != StatusBusy {
+				t.Errorf("limit: %+v", a)
+			}
+			if a := run("fail", stubTriage); a.Status != StatusFailed || !strings.Contains(a.Text, "something broke") {
+				t.Errorf("fail: %+v", a)
+			}
+
+			if isClaude {
+				argv, stdin := filepath.Join(dir, "argv"), filepath.Join(dir, "stdin")
+				a := run("ok", stubReview, "STUB_ARGV="+argv, "STUB_STDIN="+stdin)
+				if a.Status != StatusOK || a.Text != "stub answer" || a.Session != "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" {
+					t.Errorf("review: %+v", a)
+				}
+				got, _ := os.ReadFile(argv)
+				for _, want := range []string{"--system-prompt\nthe system rules\n", "--tools\n\n", "--strict-mcp-config", "--disallowedTools\nRead\n", "--session-id\n" + stubSession} {
+					if !strings.Contains(string(got), want) {
+						t.Errorf("review argv lacks %q:\n%s", want, got)
+					}
+				}
+				if in, _ := os.ReadFile(stdin); string(in) != "the data" {
+					t.Errorf("review stdin %q", in)
+				}
+				run("ok", stubTriage, "STUB_ARGV="+argv)
+				got, _ = os.ReadFile(argv)
+				if !strings.Contains(string(got), "--strict-mcp-config") || !strings.Contains(string(got), "--disallowedTools\nWrite\nEdit\nNotebookEdit\nBash") || strings.Contains(string(got), "--tools") {
+					t.Errorf("triage argv:\n%s", got)
+				}
+			} else {
+				if a := run("ok", stubReview); a.Status != StatusRefused {
+					t.Errorf("review: %+v", a)
+				}
+				out, _, _ := localRunner{script: script, env: []string{"RUNNER_CLI=" + cli}}.Run(context.Background(), "", []byte(`{"v":1,"kind":"panopticon.probe"}`))
+				if strings.Contains(string(out), KindSmartReview) {
+					t.Errorf("probe advertises a review: %s", out)
+				}
 			}
 		})
 	}
 }
 
+func TestRunnerNameShapes(t *testing.T) {
+	for _, raw := range []string{
+		`{"v":1,"status":"ok","runner":{"name":"triage-run","version":"2"},"kinds":["panopticon.triage"]}`,
+		`{"v":1,"status":"ok","runner":"triage-run 2","kinds":["panopticon.triage"]}`,
+	} {
+		a, err := ParseRunnerOutput([]byte(raw))
+		if err != nil || a.Runner != "triage-run 2" {
+			t.Errorf("%s: runner %q err %v", raw, a.Runner, err)
+		}
+		if fails := CheckReply(KindProbe, a, []byte(raw)); len(fails) != 0 {
+			t.Errorf("%s: %v", raw, fails)
+		}
+	}
+	if _, err := ParseRunnerOutput([]byte(`{"v":1,"status":"ok","runner":5}`)); err == nil {
+		t.Error("a number is not a runner name")
+	}
+}

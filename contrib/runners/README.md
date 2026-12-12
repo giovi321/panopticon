@@ -4,19 +4,22 @@ Three POSIX sh runners for [runner contract v1](../../docs/runner-contract.md). 
 
 | Runner | CLI | Status |
 |---|---|---|
-| `claude-code.sh` | Claude Code (`claude`) | tested |
+| `claude-code.sh` | Claude Code (`claude`) | tested with a stand-in CLI; its flags and output fields follow a Claude Code runner in daily use |
 | `codex.sh` | Codex CLI (`codex`) | conformance check only |
 | `gemini.sh` | Gemini CLI (`gemini`) | conformance check only |
 
-"Conformance check only" means the runner passes `panopticon runner-test` and the repository's tests with a stand-in CLI. It has not been run against a real issue, and the CLI flags it uses may differ between CLI versions. Run `panopticon runner-test` after installing it and read one real reply before relying on it.
+`claude-code.sh` itself has not run against the real CLI yet; run `panopticon runner-test` after installing it and read one real reply.
 
-Codex CLI and Gemini CLI report no cost, so their targets count runs only and a daily cost cap cannot be enforced for them. A triage through `codex.sh` runs in Codex's read-only sandbox; `codex.sh` cannot run a review without tools, so give it to the triage task only.
+"Conformance check only" means the runner passes `panopticon runner-test` and the repository's tests with a stand-in CLI. The CLI flags and output fields `codex.sh` and `gemini.sh` use were written from the CLIs' documentation and have never been run against a real Codex CLI or Gemini CLI. Check them against `codex exec --help` and `gemini --help` for the installed version before use. For Gemini CLI, `-p` is deprecated in newer releases in favour of a positional prompt, and `--output-format json` needs a release from mid-2025 on.
+
+Codex CLI and Gemini CLI report no cost, so their targets count runs only and a daily cost cap cannot be enforced for them. Both can still read files in headless mode, so `codex.sh` and `gemini.sh` answer a smart review with `refused` and do not list it in the probe; give them the triage task only. `claude-code.sh` runs a review with no tools.
 
 ## Requirements on the runner host
 
 - `sh`, `jq`, and coreutils `timeout`
 - the CLI installed and logged in as the user that runs the runner
-- a user for Panopticon, here `triage`, with no password
+- a user for Panopticon, here `triage`, with no password. The agent can read every file that user can read, including the CLI's own login or token file, and bundle text can carry instructions: keep nothing else secret readable by that user
+- a reply longer than 100000 bytes is cut
 
 ## Set up
 

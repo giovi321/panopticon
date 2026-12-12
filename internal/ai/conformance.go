@@ -14,8 +14,9 @@ import (
 //go:embed testdata/triage-fixture.json
 var triageFixture []byte
 
-// conformanceDeadline is the deadline_s a conformance run tells the runner.
-const conformanceDeadline = 120 * time.Second
+// DefaultConformanceDeadline is the deadline_s a conformance run tells the
+// runner: long enough for a real triage.
+const DefaultConformanceDeadline = 300 * time.Second
 
 // CheckReply checks one runner reply against runner contract v1 and returns
 // the checks that failed, empty when the reply conforms. kind is the request
@@ -68,7 +69,7 @@ func CheckReply(kind string, a Answer, raw []byte) []string {
 
 func checkProbe(m map[string]json.RawMessage) []string {
 	var fails []string
-	var name string
+	var name runnerName
 	if r, ok := m["runner"]; !ok || json.Unmarshal(r, &name) != nil || name == "" {
 		fails = append(fails, "probe reply has no runner name")
 	}
@@ -94,8 +95,13 @@ func isNonNegNumber(b json.RawMessage) bool {
 // RunConformance sends a probe and the fixture triage payload through r and
 // checks each reply with CheckReply. command is the command line sent over
 // SSH, without the session id. It returns the failed checks, each prefixed
-// with the kind it belongs to; an empty list means the runner conforms.
-func RunConformance(ctx context.Context, r Runner, command string) []string {
+// with the kind it belongs to; an empty list means the runner conforms. deadline
+// is the deadline_s sent to the runner and the time each request may take; 0
+// means DefaultConformanceDeadline.
+func RunConformance(ctx context.Context, r Runner, command string, deadline time.Duration) []string {
+	if deadline <= 0 {
+		deadline = DefaultConformanceDeadline
+	}
 	var fixture map[string]any
 	if err := json.Unmarshal(triageFixture, &fixture); err != nil {
 		return []string{"internal: fixture is not JSON: " + err.Error()}
@@ -106,12 +112,12 @@ func RunConformance(ctx context.Context, r Runner, command string) []string {
 		{Kind: KindTriage, Fields: fixture},
 	} {
 		req.Session = NewSessionID()
-		req.Deadline = conformanceDeadline
+		req.Deadline = deadline
 		body, err := req.payload("")
 		if err != nil {
 			return []string{"internal: " + err.Error()}
 		}
-		cctx, cancel := context.WithTimeout(ctx, conformanceDeadline)
+		cctx, cancel := context.WithTimeout(ctx, deadline)
 		stdout, stderr, err := r.Run(cctx, strings.TrimSpace(command+" "+req.Session), body)
 		cancel()
 		if err != nil {
