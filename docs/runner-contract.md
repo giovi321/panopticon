@@ -6,6 +6,8 @@ The contract is versioned by the field `v` in the request and in the reply. This
 
 Reference runners for Claude Code, Codex CLI and Gemini CLI are in `contrib/runners/`. `panopticon runner-test` checks a runner against this page.
 
+The target that points at a runner is set up in Settings > AI targets (`docs/UI.md`); its generate-key, test and pin steps are described in `docs/API.md`, "AI targets and AI tasks".
+
 ## Call
 
 Panopticon runs `<command> <session>` over SSH, with the payload on stdin and EOF after it. `<command>` is the target's command setting and `<session>` is a fresh lowercase UUID.

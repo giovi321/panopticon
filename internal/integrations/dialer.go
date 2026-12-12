@@ -190,8 +190,10 @@ func (g *Guard) Check(a netip.Addr, extra []netip.Prefix) error {
 // check decides one address of one connection. host is the name the caller
 // dialled, empty for an address. With explicit set, an entry of network.allow
 // that names exactly this address also reaches loopback, link-local and this
-// host's own addresses; a range or a host name never does, and unspecified
-// and multicast addresses are refused in every mode.
+// host's own addresses; a range or a host name never does, and for the
+// network.allow entries unspecified and multicast addresses are refused in
+// every mode. An instance's own allow_networks (extra) is checked first and
+// can still open them.
 func (g *Guard) check(host string, a netip.Addr, extra []netip.Prefix, explicit bool) error {
 	a = a.Unmap()
 	for _, p := range extra {

@@ -1337,6 +1337,8 @@ Size cap `triage.max_bundle_bytes` (default 120000). Parts 1 to 3 come first; th
 
 ### Targets
 
+Targets are AI targets now (see "AI targets and AI tasks" below). The table describes what each of the four file targets does; the old `triage:` block is read as targets with one deprecation line.
+
 | Target | How | Answer |
 |---|---|---|
 | `claudecode` | SSH to the triage host as `triage` with a dedicated key (`triage.claudecode.key_file`, host key pinned in `known_hosts`). Command `<triage home>/bin/triage-run.sh --panopticon <session>`, payload on stdin. That key's `authorized_keys` line forces the gate script with `--panopticon`, which runs Claude Code headless in `ops-notes` with Read, Grep, Glob, `ssh triage@<host>` and, when configured there, this MCP server | The gate's one JSON line: `status` `ok` gives the answer (`result`), anything else (`timeout`, `usage-limit`, `auth`, `bad-output`, `error`, `rejected`) is a failure. `total_cost_usd` counts toward the daily cap |
@@ -1344,7 +1346,99 @@ Size cap `triage.max_bundle_bytes` (default 120000). Parts 1 to 3 come first; th
 | `webhook` | `POST` of the payload with `X-Panopticon-Signature: sha256=<hex HMAC>` | `200` with `{"answer": "...", "cost_usd": 0.1}` or `{"error": "..."}`; `202` means the answer comes later through `POST /api/issues/{ref}/notes` |
 | `mqtt` | Publishes the payload on `<prefix>/requests/<issue id>` (the local number; prefix `homelab/triage`) | The first message on `<prefix>/replies/<session>`, same JSON as the webhook reply |
 
-Guardrails: a timeout per target, a daily spend cap per Claude target (UTC days, from the cost each run reports; stored in `triage_spend`), a per-issue token budget for `claudeapi`, one run at a time per issue and at most one start per `min_interval`.
+Guardrails: a timeout per target, a daily spend cap per Claude target (UTC days, from the cost each run reports; stored in `ai_spend`), a per-issue token budget for `claudeapi`, one run at a time per issue and at most one start per `min_interval`.
+
+## AI targets and AI tasks
+
+An AI target is a place an AI task can run: a coding agent reached over SSH, a model API, a webhook or an MQTT topic. An AI task (`triage`, `smart-review`) keeps an ordered list of targets and tries them in that order. Targets come from two places: the config file (`ai.targets`, or the old `triage:` block, which is read as targets with one deprecation line) and the database (saved from Settings or through the API). The two share one id space. A target of the file wins over a saved one with the same id; the saved one is listed as `hidden`. All endpoints sit behind auth and answer `503` when settings are off. Errors are JSON, `{"error": "..."}`. No key, signing secret or private key is part of any response.
+
+The `pin`, `generate-key` and `move-to-db` endpoints change credentials or read host files, so the request must carry an `Origin` or `Referer` that names the request's host (or the host of `public_url`); otherwise `403`. Browsers send it. Bodies are at most 64 KiB (`413`).
+
+### GET /api/ai/targets
+
+`{"targets": [...]}`, the file's targets first, then the saved ones. Each:
+
+| Field | Meaning |
+|---|---|
+| `id` | The target id |
+| `source` | `file` or `db` |
+| `hidden` | `true` for a saved target hidden behind a file target with the same id |
+| `error` | Why the target cannot be used (failed validation), else absent |
+| `config` | The target as the config file writes it (see "Target fields"). References to secrets (`*_env`) appear as written, never their values |
+| `apiKeySet`, `sshKeySet` | Whether a key is stored sealed for the target (`ai.<id>.api_key`, `ai.<id>.ssh_key`) |
+| `pinnedFingerprint` | `SHA256:...` of the pinned host key of an `ssh-agent` target, if any |
+| `updatedAt`, `updatedBy` | Of the saved row |
+| `spendTodayUsd` | USD spent today (UTC day, from the `ai_spend` table), or `null` for a target that is not metered (no cap and no recorded spend) or whose spend cannot be read |
+
+### Target fields
+
+`id` (required), `name`, `type` (required), `enabled`, `timeout` (duration), `daily_cap_usd`, `notes`, and the section of the type:
+
+| Type | Section | Fields |
+|---|---|---|
+| `ssh-agent` | `ssh` | `host`, `port` (default 22), `user`, `command`, `agent_label`, `model_hint`, `key_env`, `known_hosts_env`, `pinned_host` |
+| `anthropic`, `openai`, `openrouter`, `ollama`, `openai-compatible` | `api` | `endpoint`, `model`, `key_env`, `effort`, `tokens_per_run`, `in_usd_per_mtok`, `out_usd_per_mtok`, `tools` (`off`, `read` default, `read-write`) |
+| `webhook` | `webhook` | `url`, `secret_env` |
+| `mqtt` | `mqtt` | `prefix` |
+
+A `*_env` field holds a reference (`env:NAME`, `file:NAME` or `secret:NAME`), never a value. A saved target's `env:` references need the `PANOPTICON_INT_` prefix and its `file:` references read from `integrations.secrets_dir`; only the config file can name any variable.
+
+Cap rules. A paid target (`anthropic`, `openai`, `openrouter`, and `openai-compatible` with prices) needs `daily_cap_usd` above 0 before it can be enabled, and prices unless the provider reports cost (`openrouter`) or the model has a built-in price (only `claude-opus-5-5`, USD 4 in and 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: they are allowed without a cap and count runs only, so a cap on them is not enforced (an `ssh-agent` target is metered only when its runner reports `total_cost_usd`). A capped target whose spend cannot be read is skipped, not run.
+
+### PUT /api/ai/targets/{id}
+
+Saves one target in the database. Body: the target as the file writes it, plus an optional write-only `apiKey` string. `id` in the body, when present, must equal the id in the address. The key is stored sealed as `ai.<id>.api_key` and the row's `api.key_env` is set to its `secret:` reference; a key written into the row itself is refused. Answers `{"id", "changed": [...], "keyCleared": bool}`, with `changed` naming `endpoint`, `model`, `tools`, `key_env` and `api_key` as far as they differ. `400` for a body that fails validation (the message names the field), `409` for an id a file target declares, `412` without `PANOPTICON_SECRETS_KEY` when a key is sent.
+
+Stored-key rule. A stored key belongs to the endpoint origin (scheme, host and port) it was stored for. A save that changes the origin, or creates a target that finds a key left under its id, clears the stored key (`keyCleared: true`) and the key must be entered again. The same rule holds for every path that writes the rows: a generic list save (`PUT /api/config/ai-targets` with `rows`) or an import (`POST /api/config/import`) that names a stored key (`secret:ai.<id>.api_key` or the plain-row name `list:ai.targets/<id>/api.key_env`) for a row whose origin changed, or for a new row, is refused with `400`. The SSH private key is not tied to the host: it is never sent to the host, and the pinned host key protects the connection.
+
+Changes to endpoint (query string and credentials removed), model, tools, key reference and keys are audited in Settings activity.
+
+### DELETE /api/ai/targets/{id}
+
+Removes a saved target, its stored keys and its place in the task lists. `204`. `404` for an id with no saved row (a file target stays). A key that cannot be deleted is logged and noted in the audit; the request still succeeds.
+
+### POST /api/ai/targets/{id}/test
+
+Sends the connection probe to the target in use (file or saved, saved ones tested as stored, not as edited). Answers `{"status", "runner", "kinds", "hostKeyFingerprint", "message"}`. `status` is `ok`, `error` or `unpinned`. For an `ssh-agent` target the host key is read first: a pinned key that differs gives `error` with "Host key changed"; an unpinned host gives `unpinned` and its `hostKeyFingerprint`, which is what the pin step confirms. `kinds` lists the runner's task kinds when the runner reports them. A runner that predates the probe gives an error that says so. `404` when no target with the id is in use (unknown, or one whose row failed validation), `503` when testing is not available. The call waits at most 30 s.
+
+### POST /api/ai/targets/{id}/pin
+
+Body `{"fingerprint": "SHA256:..."}`: the fingerprint the test showed. Stores the host key presented at that test as `ssh.pinned_host`; pinning again replaces it and the audit row has both fingerprints. Answers `{"fingerprint", "repinned": bool}`.
+
+| Status | When |
+|---|---|
+| `400` | `fingerprint` missing, or the target is not an `ssh-agent` target |
+| `403` | No same-origin `Origin` or `Referer` |
+| `404` | No saved target with the id |
+| `409` | No test since the start ("test the connection first"), the host or port changed since the test, the host now presents another key than the `fingerprint` sent, or the target is declared in the config file |
+
+### POST /api/ai/targets/{id}/generate-key
+
+For a saved `ssh-agent` target with a `command` set. Makes an ed25519 key, stores the private half sealed as `ai.<id>.ssh_key`, sets `ssh.key_env` to it and answers `{"publicKey", "fingerprint", "authorizedKeysLine"}` with `Cache-Control: no-store`. The line restricts the key to the target's command; it is shown once and never stored in plain form. Generating again replaces the key. `400` for a missing command or one with control characters or line breaks, `403` without same origin, `409` for a file target, `412` without `PANOPTICON_SECRETS_KEY`.
+
+### POST /api/ai/targets/{id}/move-to-db
+
+Moves an `ssh-agent` target the config file declares into the database. Panopticon reads the key file and the known_hosts of the target on its own host, stores the key sealed, pins the host key (from `pinned_host`, else the known_hosts line for host and port) and saves a row with the same id. Answers `{"id", "fingerprint", "deleteFromConfigFile"}`, where `deleteFromConfigFile` is the text to delete from the file (the `triage:` block of an old target, else the `ai.targets` entry). Until those lines are deleted the file's target stays in use and the saved row stays hidden. `400` for a target that is not `ssh-agent`, a key that cannot be read or is encrypted, or no known_hosts line for the host; `403` without same origin; `404` for an id the file does not declare.
+
+### GET /api/ai/tasks/{task}
+
+`{"task", "targets": [ids], "saved": bool, "accepts": [types]}` for `triage` or `smart-review` (`404` otherwise). `saved: false` means no list is saved: triage then tries the targets of the old `triage.order`, then the other enabled targets in `ai.targets` order; smart-review has none. `accepts` lists the target types the task takes: `smart-review` needs its answer in the same call and refuses `webhook` and `mqtt`. `503` when task lists are off.
+
+### PUT /api/ai/tasks/{task}
+
+Body `{"targets": ["id", ...]}`. Saves the ordered list and applies it without a restart. `400` for an id that is not a usable target or a type the task does not accept. Answers `{"task", "targets"}`. An empty list is saved as empty: the task then has no target.
+
+### Spend
+
+Every run writes its cost to `ai_spend` (UTC day, target, task, USD, runs, tokens). The daily cap of a target is shared by the tasks that use it. The only read endpoint is `spendTodayUsd` on `GET /api/ai/targets`; the store's retention is `storage.retention.spend_days` (Settings > Data and retention).
+
+### Network policy
+
+Every AI target connection, from the file or saved, goes through `network.allow`: the private ranges plus the CIDRs, single addresses and host names listed there. A provider API host (for example `api.anthropic.com`) must be listed. Loopback, link-local and this host's own addresses are reachable only through a single-address entry (`127.0.0.1`) or a host name entry, never a range. A webhook target's receiver must be listed the same way. At start, a file or legacy target whose host is outside `network.allow` logs one warning naming the host to add, once per target and host. An `ssh-agent` target's SSH connection is not checked against `network.allow`.
+
+### GET /api/agents/configs and GET /api/agents/{node}/config
+
+The configuration each host's `server-status` agent published (agent 1.6.0 and later), read-only. `GET /api/agents/configs` answers an array, one row per node that has an agent or a stored config, sorted by node: `{"node", "version", "publishesConfig", "receivedAt", "config"}`. `config` is the payload the agent published with `receivedAt` added, passed through as received; `receivedAt` and `config` are absent until the agent has published. `publishesConfig` is `false` for an agent that predates the feature. `GET /api/agents/{node}/config` answers that payload alone, or `404` `{"error": "no config published"}`. A payload that is not a JSON object is withheld. The config is removed when the node is deleted. Nothing here changes an agent: it is edited in the agent's own file on its host.
 
 ## Stack light
 
