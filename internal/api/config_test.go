@@ -2,8 +2,8 @@ package api_test
 
 import (
 	"bytes"
-	"errors"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -54,16 +54,16 @@ func (f *flakyStore) RecordKeyBackup(actor, via, keyID string, at time.Time) err
 
 type cfgRig struct {
 	failBackup atomic.Bool
-	t     *testing.T
-	db    *store.Store
-	live  *settings.Live
-	h     http.Handler
-	env   map[string]string
-	exit  chan int
-	mu    sync.Mutex
-	stop  int
-	exits int
-	user  string
+	t          *testing.T
+	db         *store.Store
+	live       *settings.Live
+	h          http.Handler
+	env        map[string]string
+	exit       chan int
+	mu         sync.Mutex
+	stop       int
+	exits      int
+	user       string
 }
 
 func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
