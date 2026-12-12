@@ -72,6 +72,10 @@ type Options struct {
 type Keeper struct {
 	db DB
 
+	// snapMu holds one snapshot at a time: they share a temp file name per
+	// day, and a second one would unlink the first one's file.
+	snapMu sync.Mutex
+
 	mu      sync.Mutex
 	opt     Options
 	hour    int
@@ -220,7 +224,7 @@ func (k *Keeper) RunOnce() {
 	// applies to the next run.
 	o := k.options()
 	if o.Keep > 0 {
-		if err := k.takeSnapshot(o); err != nil {
+		if _, err := k.takeSnapshot(o); err != nil {
 			o.Log.Error("snapshot", "err", err)
 		}
 	}
@@ -305,9 +309,12 @@ func (k *Keeper) apply(id string, o Options) (int64, error) {
 	return n, err
 }
 
-// takeSnapshot writes the snapshot and records its time or error.
-func (k *Keeper) takeSnapshot(o Options) error {
-	err := k.snapshot(o)
+// takeSnapshot writes the snapshot, one at a time, and records its time or
+// error. It returns the file name.
+func (k *Keeper) takeSnapshot(o Options) (string, error) {
+	k.snapMu.Lock()
+	defer k.snapMu.Unlock()
+	name, err := k.snapshot(o)
 	k.mu.Lock()
 	k.lastErr = err
 	if err == nil {
@@ -321,20 +328,18 @@ func (k *Keeper) takeSnapshot(o Options) error {
 			pr.RecordRetentionRun("snapshots", o.Clock.Now(), "snapshot taken")
 		}
 	}
-	return err
+	return name, err
 }
 
 // SnapshotNow takes the snapshot step of the nightly run, outside the
-// schedule, and returns the file name. It refuses when snapshots are off.
+// schedule, and returns the file name. It refuses when snapshots are off. A
+// snapshot taken on the same day as the nightly one replaces it.
 func (k *Keeper) SnapshotNow() (string, error) {
 	o := k.options()
 	if o.Keep <= 0 {
 		return "", ErrSnapshotsOff
 	}
-	if err := k.takeSnapshot(o); err != nil {
-		return "", err
-	}
-	return "panopticon-" + o.Clock.Now().In(o.Zone).Format("2006-01-02") + ".db", nil
+	return k.takeSnapshot(o)
 }
 
 // SnapshotInfo counts the snapshot files this feature wrote: how many, their
@@ -365,23 +370,25 @@ func (k *Keeper) SnapshotInfo() (rows, bytes int64, oldest string, err error) {
 	return rows, bytes, oldest, nil
 }
 
-func (k *Keeper) snapshot(o Options) error {
+// snapshot writes the file and returns its name; the day in the name comes
+// from one clock read.
+func (k *Keeper) snapshot(o Options) (string, error) {
 	if err := os.MkdirAll(o.Dir, 0o750); err != nil {
-		return err
+		return "", err
 	}
-	day := o.Clock.Now().In(o.Zone).Format("2006-01-02")
-	final := filepath.Join(o.Dir, "panopticon-"+day+".db")
+	name := "panopticon-" + o.Clock.Now().In(o.Zone).Format("2006-01-02") + ".db"
+	final := filepath.Join(o.Dir, name)
 	tmp := final + ".tmp"
 	if err := k.db.Snapshot(tmp); err != nil {
 		os.Remove(tmp)
-		return err
+		return "", err
 	}
 	if err := os.Rename(tmp, final); err != nil {
 		os.Remove(tmp)
-		return err
+		return "", err
 	}
 	_, err := prune(o)
-	return err
+	return name, err
 }
 
 // prune deletes snapshot files this feature wrote beyond the newest Keep, and

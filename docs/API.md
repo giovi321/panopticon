@@ -2061,7 +2061,7 @@ Deletes the stored layout and answers like GET with the default layout. The page
 |---|---|
 | `GET /api/data/stores` | One row per store: `id`, `label`, `tables`, `rows`, `bytes`, `oldest`, `retentionKey`, `retention` (effective value and source, as in `GET /api/config`), `lastRun` and `lastResult` (last retention run since the start) |
 | `POST /api/data/stores/{id}/apply-retention` | Runs the nightly deletion for that store now. Answers `{"deleted": n}`; a retention of `0` deletes nothing. `404` for an unknown store |
-| `POST /api/data/compact` | Runs `VACUUM`. Reads and writes wait until it ends. Answers `{"before": bytes, "after": bytes}`; `409` when the free disk space in the database folder is below the size of the database, or cannot be read |
+| `POST /api/data/compact` | Runs `VACUUM`. Reads and writes wait until it ends. Answers `{"before": bytes, "after": bytes}`; `409` when the free disk space in the database folder is below twice the size of the database plus its write-ahead log, or cannot be read. SQLite writes its temporary files to a `tmp` folder next to the database, so a read-only root file system does not stop it |
 | `POST /api/data/snapshot` | Takes a snapshot now and answers `{"name": file}`; `409` when `storage.snapshot.keep` is `0` |
 
 Sizes come from SQLite's `dbstat` table; when it is missing, from the share of the database pages that the rows of the store make. Each manual action is logged with the signed-in user.

@@ -2,11 +2,15 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/config"
 )
 
 func storeIDs(t *testing.T, s *Store) []string {
@@ -187,23 +191,54 @@ func TestInfoRowsOldestAndRun(t *testing.T) {
 	}
 }
 
-// The page counts stand in when dbstat is missing.
+// The page counts stand in when dbstat is missing: with enough rows the
+// estimate is the share of the file, well above the one-page minimum.
 func TestSizeFallback(t *testing.T) {
 	s := openTemp(t)
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
-	addNotices(t, s, 20, now, "sent")
+	addNotices(t, s, 2000, now, "sent")
+	var page int64
+	if err := s.db.QueryRow(`PRAGMA page_size`).Scan(&page); err != nil {
+		t.Fatal(err)
+	}
 	s.data.dbstat = false
 	infos, err := s.DataStores()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, i := range infos {
-		if i.ID == "notices" && i.Bytes <= 0 {
-			t.Errorf("fallback size %d", i.Bytes)
+		if i.ID == "notices" && i.Bytes <= 4*page {
+			t.Errorf("fallback size %d, page %d: the share was not used", i.Bytes, page)
 		}
-		if i.ID == "mcp_audit" && i.Rows == 0 && i.Bytes < 0 {
-			t.Errorf("empty store size %d", i.Bytes)
+		if i.ID == "mcp_audit" && i.Rows == 0 && i.Bytes != page {
+			t.Errorf("empty store size %d, want one page", i.Bytes)
 		}
+	}
+}
+
+// The fallback counts the tables once per call, not once per store.
+func TestSizeFallbackCountsTablesOnce(t *testing.T) {
+	s := openTemp(t)
+	s.data.dbstat = false
+	if _, err := s.DataStores(); err != nil {
+		t.Fatal(err)
+	}
+	first := s.data.scans
+	if first == 0 {
+		t.Fatal("fallback counted nothing")
+	}
+	if _, err := s.DataStores(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.data.scans - first; got != first {
+		t.Errorf("second call counted %d tables, first %d", got, first)
+	}
+	var tables int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if first != tables {
+		t.Errorf("counted %d tables in one call, the database has %d", first, tables)
 	}
 }
 
@@ -223,6 +258,87 @@ func TestRegisterStore(t *testing.T) {
 	}
 	if n, err := s.PruneStore("extra", time.Now()); err != nil || n != 7 || !called {
 		t.Errorf("n %d err %v called %v", n, err, called)
+	}
+}
+
+// A store that registers a retention function is pruned from the policy,
+// with no entry added anywhere else.
+func TestRegisteredStoreCarriesRetention(t *testing.T) {
+	RegisterStore(StoreDef{ID: "extra2", Label: "Extra", RetentionKey: "x.days",
+		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.SpendDays) },
+		Prune:     func(*Store, time.Time) (int64, error) { return 0, nil }})
+	t.Cleanup(func() { unregisterStore("extra2") })
+	d := 30
+	var cfg config.Config
+	cfg.Storage.Retention.SpendDays = &d
+	p := RetentionPolicy(cfg)
+	if p["extra2"] != 30*24*time.Hour {
+		t.Errorf("extra2 retention %v", p["extra2"])
+	}
+	if _, ok := p["snapshots"]; ok {
+		t.Error("snapshots has a retention function")
+	}
+}
+
+// The temp files of VACUUM go to a folder under the database folder, so a
+// read-only /tmp does not stop Compact.
+func TestCompactTempFilesUnderDatabaseFolder(t *testing.T) {
+	s := openTemp(t)
+	tmp := filepath.Join(filepath.Dir(s.path), "tmp")
+	if fi, err := os.Stat(tmp); err != nil || !fi.IsDir() {
+		t.Fatalf("temp folder: %v", err)
+	}
+	pad := strings.Repeat("x", 900)
+	for i := 0; i < 12000; i++ {
+		if _, err := s.db.Exec(`INSERT INTO mcp_audit (at, actor, tool, outcome, arguments) VALUES (?, 'a', 't', 'ok', ?)`,
+			fmt.Sprintf("2026-01-01T00:00:%02d.%06dZ", i%60, i), pad); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.SetFreeDisk(func(string) (uint64, error) { return 1 << 40, nil })
+	// Put a file where the folder was: a VACUUM that spills there fails.
+	if err := os.Remove(tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmp, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Compact(); err == nil {
+		t.Fatal("compact did not use the temp folder")
+	}
+	if err := os.Remove(tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Compact(); err != nil {
+		t.Fatalf("compact with the folder back: %v", err)
+	}
+}
+
+// The free-space check counts the log, and the temp copy that lands in the
+// database folder: 2 x database + log.
+func TestCompactNeedCountsWALAndTempCopy(t *testing.T) {
+	s := openTemp(t)
+	addNotices(t, s, 200, time.Now(), "sent")
+	db, err := os.Stat(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wal, err := os.Stat(s.path + "-wal")
+	if err != nil || wal.Size() == 0 {
+		t.Fatalf("no wal to count: %v", err)
+	}
+	want := uint64(2*db.Size() + wal.Size())
+	s.SetFreeDisk(func(string) (uint64, error) { return want - 1, nil })
+	_, err = s.Compact()
+	var low *LowDiskError
+	if !errors.As(err, &low) {
+		t.Fatalf("err %v", err)
+	}
+	if low.Need != want {
+		t.Errorf("need %d, want %d", low.Need, want)
 	}
 }
 

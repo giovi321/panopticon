@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -17,7 +18,7 @@ func (s *Store) Snapshot(dest string) error {
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	db, err := sql.Open("sqlite", s.path+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", s.path+"?_pragma=busy_timeout(5000)&"+tempPragma(filepath.Join(filepath.Dir(s.path), "tmp")))
 	if err != nil {
 		return err
 	}

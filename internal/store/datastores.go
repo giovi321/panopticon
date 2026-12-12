@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/config"
 )
 
 // pruneBatch is how many rows one delete statement removes. The database has a
@@ -33,6 +35,32 @@ type StoreDef struct {
 	// Prune deletes the rows older than cutoff and returns how many. It is
 	// never called with a zero cutoff: that means keep everything.
 	Prune func(s *Store, cutoff time.Time) (int64, error)
+	// Retention reads from the config how long the store keeps its rows;
+	// 0 or nil keeps everything. The nightly run prunes a registered store
+	// with it, so a store that registers a Prune and a Retention needs no
+	// other wiring.
+	Retention func(cfg config.Config) time.Duration
+}
+
+// days turns a retention key in days into a duration; unset, zero and
+// negative keep everything.
+func days(p *int) time.Duration {
+	if p == nil || *p <= 0 {
+		return 0
+	}
+	return time.Duration(*p) * 24 * time.Hour
+}
+
+// RetentionPolicy reads the retention of every registered store that has a
+// Retention function, by store id.
+func RetentionPolicy(cfg config.Config) map[string]time.Duration {
+	out := map[string]time.Duration{}
+	for _, d := range storeDefs() {
+		if d.Retention != nil {
+			out[d.ID] = d.Retention(cfg)
+		}
+	}
+	return out
 }
 
 // StoreInfo is a store as the page shows it. Retention and its source come
@@ -112,6 +140,8 @@ type dataState struct {
 	free   func(dir string) (uint64, error)
 	snap   func() (rows, bytes int64, oldest string, err error)
 	runs   map[string]run
+	// scans counts the tables the size fallback counted; for tests.
+	scans int
 }
 
 // probeDBStat checks, once at start, whether the driver has the dbstat table.
@@ -175,6 +205,16 @@ func (s *Store) DataStores() ([]StoreInfo, error) {
 	}
 	s.data.mu.Unlock()
 
+	// Without dbstat the sizes come from the rows of every table, counted
+	// once for the whole call.
+	var all *fallbackTotals
+	if !dbstat {
+		var err error
+		if all, err = s.fallbackTotals(); err != nil {
+			return nil, fmt.Errorf("sizes: %w", err)
+		}
+	}
+
 	var out []StoreInfo
 	for _, d := range storeDefs() {
 		info := StoreInfo{ID: d.ID, Label: d.Label, Tables: append([]string{}, d.Tables...), RetentionKey: d.RetentionKey}
@@ -194,7 +234,7 @@ func (s *Store) DataStores() ([]StoreInfo, error) {
 				info.Rows += n
 			}
 			var err error
-			if info.Bytes, err = s.tablesBytes(d.Tables, info.Rows, dbstat); err != nil {
+			if info.Bytes, err = s.tablesBytes(d.Tables, info.Rows, all); err != nil {
 				return nil, fmt.Errorf("%s size: %w", d.ID, err)
 			}
 			if d.Oldest != nil {
@@ -219,37 +259,28 @@ func quoteList(names []string) string {
 	return strings.Join(q, ",")
 }
 
-// tablesBytes is the space the tables and their indexes take: from dbstat
-// when the driver has it, else the share of the database's pages that the
-// rows of these tables make of all rows (at least a page per table).
-func (s *Store) tablesBytes(tables []string, rows int64, dbstat bool) (int64, error) {
-	if len(tables) == 0 {
-		return 0, nil
+// fallbackTotals is what the size estimate without dbstat needs from the
+// whole database.
+type fallbackTotals struct{ pages, pageSize, rows int64 }
+
+func (s *Store) fallbackTotals() (*fallbackTotals, error) {
+	t := &fallbackTotals{}
+	if err := s.db.QueryRow(`PRAGMA page_count`).Scan(&t.pages); err != nil {
+		return nil, err
 	}
-	if dbstat {
-		var n int64
-		err := s.db.QueryRow(`SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name IN
-			(SELECT name FROM sqlite_master WHERE tbl_name IN (` + quoteList(tables) + `))`).Scan(&n)
-		return n, err
+	if err := s.db.QueryRow(`PRAGMA page_size`).Scan(&t.pageSize); err != nil {
+		return nil, err
 	}
-	var pages, size int64
-	if err := s.db.QueryRow(`PRAGMA page_count`).Scan(&pages); err != nil {
-		return 0, err
-	}
-	if err := s.db.QueryRow(`PRAGMA page_size`).Scan(&size); err != nil {
-		return 0, err
-	}
-	var all int64
 	r, err := s.db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var names []string
 	for r.Next() {
 		var n string
 		if err := r.Scan(&n); err != nil {
 			r.Close()
-			return 0, err
+			return nil, err
 		}
 		names = append(names, n)
 	}
@@ -257,13 +288,33 @@ func (s *Store) tablesBytes(tables []string, rows int64, dbstat bool) (int64, er
 	for _, n := range names {
 		var c int64
 		if err := s.db.QueryRow(`SELECT count(*) FROM "` + n + `"`).Scan(&c); err != nil {
-			return 0, err
+			return nil, err
 		}
-		all += c
+		t.rows += c
+		s.data.mu.Lock()
+		s.data.scans++
+		s.data.mu.Unlock()
 	}
-	est := size * int64(len(tables))
-	if all > 0 {
-		if share := pages * size * rows / all; share > est {
+	return t, nil
+}
+
+// tablesBytes is the space the tables and their indexes take: from dbstat
+// when the driver has it (all is nil), else the share of the database's
+// pages that the rows of these tables make of all rows (at least a page per
+// table).
+func (s *Store) tablesBytes(tables []string, rows int64, all *fallbackTotals) (int64, error) {
+	if len(tables) == 0 {
+		return 0, nil
+	}
+	if all == nil {
+		var n int64
+		err := s.db.QueryRow(`SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name IN
+			(SELECT name FROM sqlite_master WHERE tbl_name IN (` + quoteList(tables) + `))`).Scan(&n)
+		return n, err
+	}
+	est := all.pageSize * int64(len(tables))
+	if all.rows > 0 {
+		if share := all.pages * all.pageSize * rows / all.rows; share > est {
 			est = share
 		}
 	}
@@ -316,6 +367,12 @@ var builtinStores = []StoreDef{
 		ID: "history", Label: "History samples",
 		Tables:       []string{"history", "history_series"},
 		RetentionKey: "history.retention",
+		Retention: func(c config.Config) time.Duration {
+			if r := c.History.Retention; r != nil && r.Duration > 0 {
+				return r.Duration
+			}
+			return 0
+		},
 		Oldest: func(s *Store) (string, error) {
 			var t *int64
 			if err := s.db.QueryRow(`SELECT min(t) FROM history`).Scan(&t); err != nil || t == nil {
@@ -329,6 +386,7 @@ var builtinStores = []StoreDef{
 		ID: "notices", Label: "Notices",
 		Tables:       []string{"notices"},
 		RetentionKey: "storage.retention.notices_days",
+		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.NoticesDays) },
 		Oldest: func(s *Store) (string, error) {
 			var t *int64
 			if err := s.db.QueryRow(`SELECT min(created_ms) FROM notices`).Scan(&t); err != nil || t == nil {
@@ -346,6 +404,7 @@ var builtinStores = []StoreDef{
 		ID: "mcp_audit", Label: "MCP activity",
 		Tables:       []string{"mcp_audit"},
 		RetentionKey: "storage.retention.mcp_audit_days",
+		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.MCPAuditDays) },
 		Oldest:       minText(`SELECT coalesce(min(at), '') FROM mcp_audit`),
 		Prune: func(s *Store, cutoff time.Time) (int64, error) {
 			return pruneBatched(s.deleteLimited(`DELETE FROM mcp_audit WHERE id IN
@@ -356,6 +415,7 @@ var builtinStores = []StoreDef{
 		ID: "spend", Label: "Triage spend",
 		Tables:       []string{"triage_spend"},
 		RetentionKey: "storage.retention.spend_days",
+		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.SpendDays) },
 		Oldest:       minText(`SELECT coalesce(min(day), '') FROM triage_spend`),
 		Prune: func(s *Store, cutoff time.Time) (int64, error) {
 			return pruneBatched(s.deleteLimited(`DELETE FROM triage_spend WHERE rowid IN
@@ -366,6 +426,7 @@ var builtinStores = []StoreDef{
 		ID: "settings_audit", Label: "Settings audit",
 		Tables:       []string{"settings_audit"},
 		RetentionKey: "storage.retention.settings_audit_days",
+		Retention: func(c config.Config) time.Duration { return days(c.Storage.Retention.SettingsAuditDays) },
 		Oldest:       minText(`SELECT coalesce(min(at), '') FROM settings_audit`),
 		Prune: func(s *Store, cutoff time.Time) (int64, error) {
 			return pruneBatched(s.deleteLimited(`DELETE FROM settings_audit WHERE id IN
@@ -396,7 +457,7 @@ type CompactResult struct {
 var ErrFreeDiskUnknown = errors.New("free disk space unknown")
 
 // LowDiskError is returned by Compact when the free space where the database
-// lives is below the size of the database.
+// lives is below what the compaction needs.
 type LowDiskError struct{ Need, Have uint64 }
 
 func (e *LowDiskError) Error() string {
@@ -404,13 +465,20 @@ func (e *LowDiskError) Error() string {
 }
 
 // Compact runs VACUUM. The database has one connection, so every read and
-// write waits until it ends. It refuses to start when the free space in the
-// database directory is below the size of the database, or cannot be read.
+// write waits until it ends. VACUUM writes every page of the new database
+// into the log, and its temporary copy lands in the database folder, so it
+// needs 2 x database + log free there. It refuses to start when the free
+// space is below that, or cannot be read.
 func (s *Store) Compact() (CompactResult, error) {
 	st, err := os.Stat(s.path)
 	if err != nil {
 		return CompactResult{}, err
 	}
+	var wal int64
+	if w, err := os.Stat(s.path + "-wal"); err == nil {
+		wal = w.Size()
+	}
+	need := uint64(2*st.Size() + wal)
 	s.data.mu.Lock()
 	free := s.data.free
 	s.data.mu.Unlock()
@@ -421,15 +489,18 @@ func (s *Store) Compact() (CompactResult, error) {
 	if err != nil {
 		return CompactResult{}, fmt.Errorf("%w: %v", ErrFreeDiskUnknown, err)
 	}
-	if have < uint64(st.Size()) {
-		return CompactResult{}, &LowDiskError{Need: uint64(st.Size()), Have: have}
+	if have < need {
+		return CompactResult{}, &LowDiskError{Need: need, Have: have}
 	}
 	if _, err := s.db.Exec(`VACUUM`); err != nil {
 		return CompactResult{}, fmt.Errorf("vacuum: %w", err)
 	}
 	// Under WAL the vacuumed pages sit in the log until a checkpoint moves
-	// them into the file and cuts it.
-	s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	// them into the file and cuts it. A reader that holds the log open stops
+	// the cut, so the size after may still include it.
+	if _, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		slog.Warn("compact: checkpoint failed, the size after may include the log", "err", err)
+	}
 	res := CompactResult{Before: st.Size()}
 	if st, err := os.Stat(s.path); err == nil {
 		res.After = st.Size()

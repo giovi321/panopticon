@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/store"
 )
 
@@ -58,18 +60,77 @@ func TestApplyRetentionReportsRows(t *testing.T) {
 	}
 }
 
-// A new key left at 0 keeps everything.
+// seedOld puts a row older than any retention into every store of the page.
+func seedOld(t *testing.T, s *store.Store, now time.Time) {
+	t.Helper()
+	old := now.Add(-900 * day)
+	oldNotices(t, s, 4, old)
+	if err := s.PutMCPAudit(store.MCPAuditRow{At: old, Actor: "a", Tool: "t", Outcome: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSpend(old.Format("2006-01-02"), "t", 0.5); err != nil {
+		t.Fatal(err)
+	}
+	// The audit row takes the real time, so it is not old, but it is seeded.
+	if err := s.PutSettings([]store.SettingRow{{Key: "k", Value: json.RawMessage(`1`)}}, "a", "ui"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rowsOf(t *testing.T, s *store.Store) map[string]int64 {
+	t.Helper()
+	infos, err := s.DataStores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]int64{}
+	for _, i := range infos {
+		out[i.ID] = i.Rows
+	}
+	return out
+}
+
+// A new key left at 0 keeps everything, in every store.
 func TestNewRetentionDefaultKeeps(t *testing.T) {
 	k, s, _, now := retentionRig(t, map[string]time.Duration{"notices": 0})
-	oldNotices(t, s, 4, now.Add(-900*day))
+	seedOld(t, s, now)
+	before := rowsOf(t, s)
 	for _, id := range []string{"notices", "mcp_audit", "spend", "settings_audit", "history"} {
 		if n, err := k.ApplyRetention(id); err != nil || n != 0 {
 			t.Errorf("%s: deleted %d err %v", id, n, err)
 		}
 	}
 	k.RunOnce()
-	if ns, _ := s.Notices(); len(ns) != 4 {
-		t.Errorf("%d notices left, want 4", len(ns))
+	after := rowsOf(t, s)
+	for _, id := range []string{"notices", "mcp_audit", "spend", "settings_audit"} {
+		if before[id] == 0 {
+			t.Errorf("%s was not seeded", id)
+		}
+		if after[id] != before[id] {
+			t.Errorf("%s: %d rows before, %d after", id, before[id], after[id])
+		}
+	}
+}
+
+// A store a later feature registers is pruned by the nightly run, from its
+// own retention function. It stays registered: it is inert for the other
+// tests, whose policy has no entry for it.
+func TestRegisteredStoreIsPrunedByRunOnce(t *testing.T) {
+	var cutoff time.Time
+	store.RegisterStore(store.StoreDef{ID: "later", Label: "Later", RetentionKey: "later.days",
+		Retention: func(config.Config) time.Duration { return 10 * day },
+		Prune:     func(_ *store.Store, c time.Time) (int64, error) { cutoff = c; return 2, nil }})
+	s, dir := openStore(t)
+	now := time.Date(2026, 12, 12, 3, 30, 0, 0, time.UTC)
+	fc := &fakeClock{now: now}
+	k, err := New(s, Options{Dir: filepath.Join(dir, "snaps"), Keep: 2, At: "03:30", Clock: fc.clock(), Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.SetPolicy(func() map[string]time.Duration { return PolicyFrom(config.Config{}) })
+	k.RunOnce()
+	if !cutoff.Equal(now.Add(-10 * day)) {
+		t.Errorf("cutoff %v", cutoff)
 	}
 }
 
