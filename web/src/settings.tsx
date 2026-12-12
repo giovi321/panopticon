@@ -11,6 +11,8 @@ import { ConfigSection } from "@/settings-config"
 import { DataRetentionSection } from "@/data-retention"
 import { SettingsActivitySection } from "@/settings-activity"
 import { LaterSection } from "@/settings-later"
+import { AiTargetsSection } from "@/ai-targets"
+import { AiTasksSection } from "@/ai-tasks"
 import { SettingsImport } from "@/settings-import"
 import { cn } from "@/lib/utils"
 
@@ -67,12 +69,12 @@ const SECTIONS: Section[] = [
   {
     slug: "ai-targets",
     label: "AI targets",
-    render: () => <LaterSection id="ai-targets" title="AI targets" text="AI targets are configured here in a later release." />,
+    render: (tick) => <AiTargetsSection tick={tick} />,
   },
   {
     slug: "ai-tasks",
     label: "AI tasks",
-    render: () => <LaterSection id="ai-tasks" title="AI tasks" text="AI tasks are configured here in a later release." />,
+    render: (tick) => <AiTasksSection tick={tick} />,
   },
   {
     slug: "agents",
