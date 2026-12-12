@@ -140,6 +140,7 @@ func Resolve(file config.Config, src config.Sources, getenv func(string) string,
 // show their new value with RestartPending, while Config keeps the value the
 // process runs on.
 func Candidate(cur Effective, section string, draft map[string]json.RawMessage) (Effective, error) {
+	draft = mirrorAlias(cur, draft)
 	names := make([]string, 0, len(draft))
 	for name := range draft {
 		names = append(names, name)
