@@ -158,7 +158,13 @@ func validateAPI(t TargetConfig, l string) error {
 		if t.DailyCapUSD <= 0 {
 			return fmt.Errorf("%s: a paid target needs daily_cap_usd above 0", l)
 		}
-		if !reportsCost(t.Type) && (a.InUSDPerMTok <= 0 || a.OutUSDPerMTok <= 0) {
+		in, out := a.InUSDPerMTok, a.OutUSDPerMTok
+		if in <= 0 && out <= 0 {
+			if di, do, ok := DefaultPrices(t.Type, a.Model); ok {
+				in, out = di, do
+			}
+		}
+		if !reportsCost(t.Type) && (in <= 0 || out <= 0) {
 			return fmt.Errorf("%s: the provider does not report cost, so in_usd_per_mtok and out_usd_per_mtok are required", l)
 		}
 	}

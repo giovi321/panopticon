@@ -18,7 +18,9 @@ import (
 // Go SDK: streaming, adaptive thinking, the bundle cached in the system
 // prompt. The connections go through the guarded client.
 func runAnthropic(ctx context.Context, b *apiBase, req Request) (Answer, error) {
-	opts := []option.RequestOption{option.WithHTTPClient(b.client), option.WithBaseURL(b.endpoint)}
+	// The credentials and headers come from the target only, never from the
+	// process environment (ANTHROPIC_API_KEY, ANTHROPIC_CUSTOM_HEADERS).
+	opts := []option.RequestOption{option.WithoutEnvironmentDefaults(), option.WithHTTPClient(b.client), option.WithBaseURL(b.endpoint)}
 	if b.key != nil {
 		opts = append(opts, option.WithAPIKey(b.key.Reveal()))
 	}

@@ -36,11 +36,13 @@ type IntegrationInstance struct {
 type Network struct {
 	// Allow are the CIDRs, single addresses and host names Panopticon may
 	// connect to. Empty means the private ranges (10/8, 172.16/12,
-	// 192.168/16, fc00::/7). A host name allows the connections to that name,
-	// whatever address it resolves to (model API providers are reached this
-	// way). Loopback, link-local and this host's own addresses need an entry
-	// in the instance's own allow_networks, or for an AI target an entry of
-	// their own here (a single address or a host name, not a range).
+	// 192.168/16, fc00::/7), and so does a list of host names only (they add
+	// to the private ranges); a list with an address range or a single
+	// address replaces them. A host name allows the connections to that name
+	// (model API providers are reached this way), but never to loopback,
+	// link-local or this host's own addresses: those need an entry in the
+	// instance's own allow_networks, or for an AI target an entry here that
+	// names the single address.
 	Allow []string `yaml:"allow"`
 }
 

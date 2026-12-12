@@ -59,9 +59,10 @@ type Guard struct {
 	// replaces it while checks run.
 	Allow []netip.Prefix
 	// AllowHosts are the host names of network.allow: a connection to one of
-	// them is allowed whatever address it resolves to (loopback and
-	// link-local included only for the explicit callers, see
-	// DialFuncExplicit).
+	// them is allowed for any address it resolves to except loopback,
+	// link-local, unspecified, multicast and this host's own addresses, which
+	// a host name never opens (see DialFuncExplicit for the address entry
+	// that does).
 	AllowHosts []string
 	// Own are this host's addresses and its gateway.
 	Own map[netip.Addr]bool
@@ -83,7 +84,7 @@ type Guard struct {
 func (g *Guard) SetAllow(allow []netip.Prefix) {
 	g.mu.Lock()
 	if !g.set {
-		g.liveHosts = g.AllowHosts
+		g.liveHosts = normalizeHosts(g.AllowHosts)
 	}
 	g.live, g.set = append([]netip.Prefix(nil), allow...), true
 	g.mu.Unlock()
@@ -188,8 +189,9 @@ func (g *Guard) Check(a netip.Addr, extra []netip.Prefix) error {
 
 // check decides one address of one connection. host is the name the caller
 // dialled, empty for an address. With explicit set, an entry of network.allow
-// that names exactly this address or this host also reaches loopback,
-// link-local and this host's own addresses; a range never does.
+// that names exactly this address also reaches loopback, link-local and this
+// host's own addresses; a range or a host name never does, and unspecified
+// and multicast addresses are refused in every mode.
 func (g *Guard) check(host string, a netip.Addr, extra []netip.Prefix, explicit bool) error {
 	a = a.Unmap()
 	for _, p := range extra {
@@ -200,16 +202,15 @@ func (g *Guard) check(host string, a netip.Addr, extra []netip.Prefix, explicit 
 	prefixes, hosts := g.allowList()
 	named := host != "" && slices.Contains(hosts, strings.ToLower(strings.TrimSuffix(host, ".")))
 	if g.special(a) {
-		if explicit {
-			if named {
-				return nil
-			}
+		if explicit && !a.IsUnspecified() && !a.IsMulticast() && !a.IsInterfaceLocalMulticast() {
+			// Only an entry that names this very address reaches it: a
+			// range, or a host name that happens to resolve here, does not.
 			for _, p := range prefixes {
 				if p.IsSingleIP() && p.Addr() == a {
 					return nil
 				}
 			}
-			return fmt.Errorf("%w: %s is loopback, link-local or this host; add it to network.allow as its own entry to reach it", ErrRefused, a)
+			return fmt.Errorf("%w: %s is loopback, link-local or this host; add that address to network.allow as its own entry to reach it", ErrRefused, a)
 		}
 		return fmt.Errorf("%w: %s is loopback, link-local or this host; list it in the instance's allow_networks to reach it", ErrRefused, a)
 	}
@@ -237,8 +238,8 @@ func (g *Guard) DialFunc(extra []netip.Prefix) func(ctx context.Context, network
 
 // DialFuncExplicit is DialFunc for the connections of AI targets, which have
 // no list of their own: network.allow is their only policy, and an entry
-// that names a single address or a host (not a range) may be loopback or
-// link-local.
+// that names a single address (not a range, not a host name) may be loopback,
+// link-local or this host.
 func (g *Guard) DialFuncExplicit() func(ctx context.Context, network, address string) (net.Conn, error) {
 	return g.dial(nil, true)
 }

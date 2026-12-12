@@ -57,8 +57,33 @@ func TestHostNameEntry(t *testing.T) {
 	if err := dial(t, g, false, "local.example.net"); !errors.Is(err, ErrRefused) {
 		t.Errorf("loopback behind a host name, not explicit: %v", err)
 	}
-	if err := dial(t, g, true, "local.example.net"); errors.Is(err, ErrRefused) {
-		t.Errorf("explicit host entry to loopback: %v", err)
+	if err := dial(t, g, true, "local.example.net"); !errors.Is(err, ErrRefused) {
+		t.Errorf("a host entry must not reach loopback in explicit mode either: %v", err)
+	}
+}
+
+// A listed host that resolves (or is rebound) to an address a host name never
+// opens is refused in both modes, even when the address itself is listed for
+// unspecified and multicast.
+func TestHostNameNeverOpensSpecialAddresses(t *testing.T) {
+	for _, ip := range []string{"169.254.169.254", "127.0.0.1", "0.0.0.0", "224.0.0.1", "::1", "fe80::1"} {
+		res := &stubResolver{answers: map[string][][]netip.Addr{"api.example.net": {{netip.MustParseAddr(ip)}, {netip.MustParseAddr(ip)}}}}
+		g := &Guard{AllowHosts: []string{"api.example.net"}, Resolver: res}
+		for _, explicit := range []bool{false, true} {
+			if err := dial(t, g, explicit, "api.example.net"); !errors.Is(err, ErrRefused) {
+				t.Errorf("%s explicit=%v: %v", ip, explicit, err)
+			}
+		}
+	}
+	for _, ip := range []string{"0.0.0.0", "224.0.0.1"} {
+		g := &Guard{Allow: mustPrefixes(t, ip+"/32")}
+		if err := dial(t, g, true, ip); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s listed on its own: %v", ip, err)
+		}
+	}
+	g := &Guard{Allow: mustPrefixes(t, "169.254.169.254/32")}
+	if err := dial(t, g, true, "169.254.169.254"); errors.Is(err, ErrRefused) {
+		t.Errorf("a single-address entry: %v", err)
 	}
 }
 
@@ -86,5 +111,13 @@ func TestSetAllowListReplacesBoth(t *testing.T) {
 	g.SetAllow(mustPrefixes(t, "10.0.0.0/8"))
 	if _, hosts = g.allowList(); !reflect.DeepEqual(hosts, []string{"b.example.net"}) {
 		t.Errorf("SetAllow dropped the hosts: %v", hosts)
+	}
+}
+
+func TestSetAllowNormalisesHosts(t *testing.T) {
+	g := &Guard{AllowHosts: []string{"API.Example.net."}}
+	g.SetAllow(mustPrefixes(t, "10.0.0.0/8"))
+	if _, hosts := g.allowList(); !reflect.DeepEqual(hosts, []string{"api.example.net"}) {
+		t.Errorf("hosts %v", hosts)
 	}
 }

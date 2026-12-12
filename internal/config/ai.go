@@ -44,6 +44,9 @@ type AITarget struct {
 	API         *AIAPI     `yaml:"api,omitempty"`
 	Webhook     *AIWebhook `yaml:"webhook,omitempty"`
 	MQTT        *AIMQTT    `yaml:"mqtt,omitempty"`
+	// ManagedBy is "file" for a target the config file (or the old triage
+	// block) declares and "ui" for a saved one; the loader sets it.
+	ManagedBy string `yaml:"-"`
 }
 
 // AISSH is the section of an ssh-agent target.

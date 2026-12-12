@@ -298,9 +298,13 @@ func (a *SSHAgent) Run(ctx context.Context, req Request) (Answer, error) {
 		defer cancel()
 	}
 	stdout, stderr, err := a.Runner.Run(ctx, strings.TrimSpace(a.Command+" "+req.Session), body)
-	if ctx.Err() != nil {
+	// The connection's own deadline is the context's deadline, so the read
+	// can fail a moment before the context timer fires; the clock decides.
+	dl, hasDL := ctx.Deadline()
+	late := hasDL && !time.Now().Before(dl)
+	if ctx.Err() != nil || (err != nil && late) {
 		why := "canceled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+		if late || errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 			why = "timeout"
 		}
 		return Answer{Session: req.Session, Status: StatusFailed}, fmt.Errorf("%w (%s); resume session %s on the host", ErrNoAnswer, why, req.Session)

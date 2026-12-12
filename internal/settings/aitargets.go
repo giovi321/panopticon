@@ -46,6 +46,13 @@ func mergeLegacyTargets(cfg *config.Config, nFile int, view map[string][]ListIte
 		fileItems = append(fileItems, ListItem{ID: t.ID, Source: "file", Config: fileItemJSON(t)})
 	}
 
+	for i := range fileRows {
+		fileRows[i].ManagedBy = "file"
+	}
+	dbRows = slices.Clone(dbRows)
+	for i := range dbRows {
+		dbRows[i].ManagedBy = "ui"
+	}
 	var keep []config.AITarget
 	var shown []ListItem
 	for i, t := range fileRows {

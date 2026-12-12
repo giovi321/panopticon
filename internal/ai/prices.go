@@ -38,9 +38,12 @@ type price struct{ in, out float64 }
 // model. An entry is added only from the provider's published price list and
 // carries the date it was read. A model that is not listed has no default
 // price: the target's own prices are used, and a paid target without them
-// cannot be enabled.
+// cannot be enabled. A target that sets neither price uses the default, in
+// Validate and in the cost of a run.
 var knownPrices = map[string]price{
-	// The default of the former triage.claudeapi block (input 4, output 20).
+	// The default of the former triage.claudeapi block (input 4, output 20);
+	// no date was recorded for it, so check it against the provider's list
+	// before relying on it.
 	TypeAnthropic + "/claude-opus-5-5": {4, 20},
 }
 

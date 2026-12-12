@@ -242,6 +242,25 @@ func TestNetworkAllowHotReload(t *testing.T) {
 	waitUntil(t, "the default list", func() bool { return len(g.get()) == len(integrations.DefaultAllowNetworks) })
 }
 
+// Host names alone add to the private ranges; a list with a range replaces them.
+func TestAllowHostsKeepPrivateDefaults(t *testing.T) {
+	cfg := config.Config{Network: config.Network{Allow: []string{"api.example.net"}}}
+	p, h, err := allowPrefixes(cfg)
+	if err != nil || len(p) != len(integrations.DefaultAllowNetworks) || len(h) != 1 || h[0] != "api.example.net" {
+		t.Fatalf("hosts only: %v %v %v", p, h, err)
+	}
+	g := &integrations.Guard{}
+	g.SetAllowList(p, h)
+	if err := g.Check(netip.MustParseAddr("10.1.2.3"), nil); err != nil {
+		t.Errorf("private range lost: %v", err)
+	}
+	cfg.Network.Allow = []string{"198.51.100.0/24", "api.example.net"}
+	p, h, _ = allowPrefixes(cfg)
+	if len(p) != 1 || len(h) != 1 {
+		t.Errorf("a range list replaces the defaults: %v %v", p, h)
+	}
+}
+
 // The old name in the file is reported once, naming network.allow, and is the
 // effective list with source file.
 func TestAllowNetworksAlias(t *testing.T) {

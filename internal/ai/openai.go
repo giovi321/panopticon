@@ -98,6 +98,11 @@ func runOpenAI(ctx context.Context, b *apiBase, req Request) (Answer, error) {
 			cost += (float64(resp.Usage.PromptTokens)*inPrice + float64(resp.Usage.CompletionTokens)*outPrice) / 1e6
 		default:
 			costKnown = false
+			if b.cfg.Type == TypeOpenRouter {
+				b.noCost.Do(func() {
+					b.log.Warn("openrouter reported no cost and the target has no prices; the run counts but its cost is unknown, so the daily cap does not see it", "target", b.cfg.ID)
+				})
+			}
 		}
 		var msg oaiMessage
 		json.Unmarshal(resp.Choices[0].Message, &msg)

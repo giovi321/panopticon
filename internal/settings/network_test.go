@@ -87,6 +87,16 @@ func TestNetworkAllowStored(t *testing.T) {
 		!strings.Contains(err.Error(), "network.allow") {
 		t.Errorf("bad CIDR: %v", err)
 	}
+	for _, bad := range []string{"bad_host!", "-x.example.net", "https://api.example.net"} {
+		if _, err := Candidate(e, "network", map[string]json.RawMessage{"network.allow": json.RawMessage(`["` + bad + `"]`)}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	for _, ok := range []string{"api.example.net", "192.0.2.7"} {
+		if _, err := Candidate(e, "network", map[string]json.RawMessage{"network.allow": json.RawMessage(`["` + ok + `"]`)}); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
 }
 
 // The integrations instances are declared in the file only: nothing reloads

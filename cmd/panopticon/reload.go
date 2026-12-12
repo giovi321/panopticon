@@ -205,7 +205,16 @@ func allowPrefixes(cfg config.Config) ([]netip.Prefix, []string, error) {
 	if len(list) == 0 {
 		list = integrations.DefaultAllowNetworks
 	}
-	return integrations.ParseAllow(list)
+	prefixes, hosts, err := integrations.ParseAllow(list)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(prefixes) == 0 {
+		// Host names alone add to the private ranges; a list with an address
+		// range or an address replaces them.
+		prefixes, _, err = integrations.ParseAllow(integrations.DefaultAllowNetworks)
+	}
+	return prefixes, hosts, err
 }
 
 // followNetwork applies network.allow to the guard every outgoing connection

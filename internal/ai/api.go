@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -27,6 +29,10 @@ const (
 	// defaultHeaderWait is how long a provider has to start its answer when
 	// the target sets no timeout.
 	defaultHeaderWait = 5 * time.Minute
+	// DefaultRunBound ends a run of a target that sets no timeout, so a
+	// stalled stream cannot hold the run (and the task that waits for it)
+	// for ever.
+	DefaultRunBound = 10 * time.Minute
 )
 
 // APIOption changes how an API target is built.
@@ -42,6 +48,13 @@ func withSDKOptions(o ...option.RequestOption) APIOption {
 	return func(b *apiBase) { b.sdk = append(b.sdk, o...) }
 }
 
+// WithLogger sets the logger for the notes a target makes about a provider
+// (slog.Default when not set).
+func WithLogger(l *slog.Logger) APIOption { return func(b *apiBase) { b.log = l } }
+
+// withRunBound replaces DefaultRunBound (tests).
+func withRunBound(d time.Duration) APIOption { return func(b *apiBase) { b.bound = d } }
+
 type apiBase struct {
 	cfg      TargetConfig
 	key      Secret
@@ -49,12 +62,16 @@ type apiBase struct {
 	endpoint string
 	tools    ToolSet
 	sdk      []option.RequestOption
+	log      *slog.Logger
+	bound    time.Duration
+	// noCost makes the "provider reported no cost" note appear once.
+	noCost sync.Once
 }
 
 // APITarget is a target that calls a model API: Anthropic, an OpenAI style
 // chat endpoint (OpenAI, OpenRouter or any compatible server) or Ollama.
 type APITarget struct {
-	apiBase
+	*apiBase
 	run func(ctx context.Context, b *apiBase, req Request) (Answer, error)
 }
 
@@ -69,7 +86,10 @@ func NewAPITarget(t TargetConfig, key Secret, guard *integrations.Guard, opts ..
 	if t.API == nil {
 		return nil, fmt.Errorf("target %s: no api section", t.ID)
 	}
-	b := apiBase{cfg: t, key: key}
+	if t.Type == TypeAnthropic && (key == nil || strings.TrimSpace(key.Reveal()) == "") {
+		return nil, fmt.Errorf("target %s: an API key is required", t.ID)
+	}
+	b := apiBase{cfg: t, key: key, bound: DefaultRunBound, log: slog.Default()}
 	for _, o := range opts {
 		o(&b)
 	}
@@ -88,7 +108,7 @@ func NewAPITarget(t TargetConfig, key Secret, guard *integrations.Guard, opts ..
 		wait = defaultHeaderWait
 	}
 	b.client = integrations.SlowHTTPClient(guard.DialFuncExplicit(), integrations.TLSOptions{}, wait)
-	at := &APITarget{apiBase: b}
+	at := &APITarget{apiBase: &b}
 	switch t.Type {
 	case TypeAnthropic:
 		at.run = runAnthropic
@@ -106,15 +126,34 @@ func (t *APITarget) ID() string          { return t.cfg.ID }
 func (t *APITarget) Type() string        { return t.cfg.Type }
 func (t *APITarget) AnswersInCall() bool { return true }
 
-// redactedError carries a message with the secrets taken out and the error
-// it came from, so errors.Is and errors.As still work.
+// redactedError carries a message with the secrets taken out. It does not
+// unwrap to the raw error (whose text may hold the key or URL credentials);
+// errors.Is answers for the sentinels callers test, and errors.As gives a
+// copy of the StatusError with its text redacted.
 type redactedError struct {
-	msg string
-	err error
+	msg    string
+	err    error
+	status *StatusError
 }
 
 func (e *redactedError) Error() string { return e.msg }
-func (e *redactedError) Unwrap() error { return e.err }
+
+func (e *redactedError) Is(target error) bool {
+	for _, s := range []error{ErrNoAnswer, integrations.ErrRefused, context.DeadlineExceeded, context.Canceled} {
+		if target == s {
+			return errors.Is(e.err, s)
+		}
+	}
+	return false
+}
+
+func (e *redactedError) As(target any) bool {
+	if p, ok := target.(**StatusError); ok && e.status != nil {
+		*p = e.status
+		return true
+	}
+	return false
+}
 
 // Run sends the request and runs the tool loop. An error text is redacted
 // (the key and URL credentials a provider echoes are taken out) before it
@@ -130,8 +169,13 @@ func (t *APITarget) Run(ctx context.Context, req Request) (Answer, error) {
 		ctx, cancel = context.WithTimeout(ctx, req.Deadline)
 		defer cancel()
 	}
+	if t.cfg.Timeout <= 0 && req.Deadline <= 0 && t.bound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, t.bound)
+		defer cancel()
+	}
 	start := time.Now()
-	ans, err := t.run(ctx, &t.apiBase, req)
+	ans, err := t.run(ctx, t.apiBase, req)
 	ans.Duration = time.Since(start)
 	ans.Session = req.Session
 	ans.Runner = t.cfg.Type
@@ -150,7 +194,11 @@ func (t *APITarget) Run(ctx context.Context, req Request) (Answer, error) {
 	if ctx.Err() != nil && !errors.Is(err, ErrNoAnswer) {
 		err = fmt.Errorf("%w: %v", ErrNoAnswer, ctx.Err())
 	}
-	return ans, &redactedError{msg: Redact(err.Error(), t.key, t.endpoint), err: err}
+	re := &redactedError{msg: Redact(err.Error(), t.key, t.endpoint), err: err}
+	if se != nil {
+		re.status = &StatusError{Status: se.Status, Text: Redact(se.Text, t.key, t.endpoint)}
+	}
+	return ans, re
 }
 
 func (b *apiBase) modelFor(req Request) string {

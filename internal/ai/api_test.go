@@ -1,10 +1,12 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
@@ -299,6 +302,104 @@ func TestRedactErrorBody(t *testing.T) {
 	}
 }
 
+func TestStatusErrorTextRedacted(t *testing.T) {
+	const key = "sk-test-0123456789abcdef"
+	for _, typ := range []string{TypeOpenAI, TypeOllama, TypeAnthropic} {
+		for _, code := range []int{429, 529} {
+			g, ep := provider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+				io.WriteString(w, `{"error":"rate limited for key `+key+` at https://u:p@example.net/v1"}`)
+			}))
+			tg, _ := NewAPITarget(apiCfg(typ, ep), keyText(key), g, withSDKOptions(option.WithMaxRetries(0)))
+			_, err := tg.Run(context.Background(), apiReq())
+			var se *StatusError
+			if !errors.As(err, &se) || se.Status != StatusBusy {
+				t.Fatalf("%s %d: %v", typ, code, err)
+			}
+			if strings.Contains(se.Text, key) || strings.Contains(se.Text, "u:p") {
+				t.Errorf("%s %d: StatusError.Text leaks: %s", typ, code, se.Text)
+			}
+		}
+	}
+}
+
+func TestAnthropicIgnoresEnvironment(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-env-leak-0123456789")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "tok-env-leak-0123456789")
+	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Review: injected")
+	var rec recorder
+	g, ep := provider(t, answerFor(TypeAnthropic, &rec))
+	tg, err := NewAPITarget(apiCfg(TypeAnthropic, ep), keyText("sk-target-key-0123"), g, withSDKOptions(option.WithMaxRetries(0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tg.Run(context.Background(), apiReq()); err != nil {
+		t.Fatal(err)
+	}
+	h := rec.header[0]
+	got := h.Get("X-Api-Key") + h.Get("Authorization")
+	if !strings.Contains(got, "sk-target-key-0123") || strings.Contains(got, "leak") || h.Get("X-Review") != "" {
+		t.Errorf("headers %v", h)
+	}
+	if _, err := NewAPITarget(apiCfg(TypeAnthropic, ep), nil, g); err == nil {
+		t.Error("anthropic target without a key accepted")
+	}
+}
+
+// A target with no timeout still ends: the default bound cuts a stalled body.
+func TestRunBoundWithoutTimeout(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	g, ep := provider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	tg, _ := NewAPITarget(apiCfg(TypeOpenAI, ep), keyText("k"), g, withRunBound(300*time.Millisecond))
+	done := make(chan error, 1)
+	go func() { _, err := tg.Run(context.Background(), apiReq()); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrNoAnswer) {
+			t.Errorf("err %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a run without timeout did not end")
+	}
+}
+
+func TestOpenRouterNoCostFlagged(t *testing.T) {
+	var buf bytes.Buffer
+	g, ep := provider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, openaiAnswer("done", 10, 5, ""))
+	}))
+	tg, _ := NewAPITarget(apiCfg(TypeOpenRouter, ep), keyText("k"), g, WithLogger(slog.New(slog.NewTextHandler(&buf, nil))))
+	for i := 0; i < 2; i++ {
+		a, err := tg.Run(context.Background(), apiReq())
+		if err != nil || a.CostUSD != nil {
+			t.Fatalf("cost %v err %v", a.CostUSD, err)
+		}
+	}
+	if n := strings.Count(buf.String(), "reported no cost"); n != 1 {
+		t.Errorf("logged %d times: %s", n, buf.String())
+	}
+}
+
+func TestDefaultPriceEnablesTarget(t *testing.T) {
+	cfg := TargetConfig{ID: "a", Type: TypeAnthropic, Enabled: true, DailyCapUSD: 5,
+		API: &APIConfig{Model: "claude-opus-5-5", KeyRef: "env:PANOPTICON_INT_K"}}
+	if err := Validate(cfg); err != nil {
+		t.Errorf("known default price: %v", err)
+	}
+	cfg.API.Model = "unlisted-model"
+	if err := Validate(cfg); err == nil {
+		t.Error("unlisted model without prices accepted")
+	}
+}
+
 func TestRedactFunction(t *testing.T) {
 	const key = "abc123SECRETvalue"
 	out := Redact("bad key "+key+" at https://u:p@example.net/x?api_key=zzz9 and https://user2:pw2@example.net", keyText(key), "https://root:rootpw@example.net/v1?token=qq77")
@@ -324,7 +425,7 @@ func TestGuardRefusesUnlisted(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = tg.Run(context.Background(), apiReq())
-		if err == nil || !errors.Is(err, integrations.ErrRefused) && !strings.Contains(err.Error(), "network.allow") {
+		if err == nil || !errors.Is(err, integrations.ErrRefused) || !strings.Contains(err.Error(), "network.allow") {
 			t.Errorf("%s: %v", typ, err)
 		}
 	}

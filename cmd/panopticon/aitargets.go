@@ -32,6 +32,7 @@ type aiDeps struct {
 
 func (d aiDeps) resolver(secretsDir string) ai.KeyResolver {
 	return ai.KeyResolver{
+		SecretsDir: secretsDir,
 		Stored: func(name string) (ai.Secret, error) {
 			if d.Open == nil {
 				return nil, fmt.Errorf("secret:%s: stored secrets are not available", name)
@@ -67,7 +68,7 @@ func buildRouting(cfg config.Config, lists taskLists, d aiDeps) (ai.Routing, err
 		if !t.Enabled {
 			continue
 		}
-		tc := ai.FromFile(t, "")
+		tc := ai.FromFile(t, t.ManagedBy)
 		tgt, err := buildTarget(tc, keys, d, cfg.Integrations.SecretsDir)
 		if err != nil {
 			d.Log.Error("AI target left out", "target", t.ID, "err", err)
@@ -100,6 +101,12 @@ func buildRouting(cfg config.Config, lists taskLists, d aiDeps) (ai.Routing, err
 }
 
 func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir string) (ai.Target, error) {
+	// A target saved in Settings follows the rules of the integrations'
+	// secret references; one the config file declares (or the old triage
+	// block) may name any variable or path.
+	if tc.ManagedBy == "file" {
+		keys = keys.Trusting()
+	}
 	resolve := func(ref string) (ai.Secret, error) { return keys.Resolve(settings.ReadableRef(ref)) }
 	switch tc.Type {
 	case ai.TypeSSHAgent:
@@ -150,7 +157,18 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 			}
 			secret = k.Reveal()
 		}
-		return triage.AsAITarget(tc.ID, tc.Type, &triage.Webhook{URL: tc.Webhook.URL, Secret: secret}), nil
+		// One allowlist for integrations and AI targets: the webhook's
+		// connections go through the guard too.
+		if d.Guard == nil {
+			return nil, errors.New("a webhook target needs the network guard")
+		}
+		wait := tc.Timeout
+		if wait <= 0 {
+			wait = ai.DefaultRunBound
+		}
+		client := integrations.SlowHTTPClient(d.Guard.DialFuncExplicit(), integrations.TLSOptions{}, wait)
+		client.Timeout = wait
+		return triage.AsAITarget(tc.ID, tc.Type, &triage.Webhook{URL: tc.Webhook.URL, Secret: secret, Client: client}), nil
 	case ai.TypeMQTT:
 		if tc.MQTT == nil {
 			return nil, errors.New("no mqtt section")
