@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 )
 
@@ -33,17 +34,29 @@ type IntegrationInstance struct {
 // Network holds the one outbound policy every outgoing connection of
 // integrations (and, later, AI targets) is checked against.
 type Network struct {
-	// Allow are the CIDRs Panopticon may connect to. Empty means the private
-	// ranges (10/8, 172.16/12, 192.168/16, fc00::/7). Loopback, link-local and
-	// this host's own addresses need an entry in the instance's own
-	// allow_networks.
+	// Allow are the CIDRs, single addresses and host names Panopticon may
+	// connect to. Empty means the private ranges (10/8, 172.16/12,
+	// 192.168/16, fc00::/7). A host name allows the connections to that name,
+	// whatever address it resolves to (model API providers are reached this
+	// way). Loopback, link-local and this host's own addresses need an entry
+	// in the instance's own allow_networks, or for an AI target an entry of
+	// their own here (a single address or a host name, not a range).
 	Allow []string `yaml:"allow"`
 }
 
+var allowHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+
 func (n *Network) validate() error {
 	for _, a := range n.Allow {
-		if _, err := netip.ParsePrefix(strings.TrimSpace(a)); err != nil {
-			return fmt.Errorf("network.allow: %q is not a CIDR like 198.51.100.0/24", a)
+		e := strings.TrimSpace(a)
+		if _, err := netip.ParsePrefix(e); err == nil {
+			continue
+		}
+		if _, err := netip.ParseAddr(e); err == nil {
+			continue
+		}
+		if !allowHost.MatchString(strings.TrimSuffix(e, ".")) || len(e) > 253 {
+			return fmt.Errorf("network.allow: %q is not a CIDR like 198.51.100.0/24, an address or a host name like api.example.net", a)
 		}
 	}
 	return nil

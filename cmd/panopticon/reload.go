@@ -194,27 +194,29 @@ func followHistory(ctx context.Context, live *settings.Live, rec *history.Record
 }
 
 // allowSetter is the outbound allowlist of the integrations guard.
-type allowSetter interface{ SetAllow([]netip.Prefix) }
+type allowSetter interface {
+	SetAllowList([]netip.Prefix, []string)
+}
 
 // allowPrefixes reads network.allow; empty means the private ranges.
-func allowPrefixes(cfg config.Config) ([]netip.Prefix, error) {
+func allowPrefixes(cfg config.Config) ([]netip.Prefix, []string, error) {
 	list := cfg.Network.Allow
 	if len(list) == 0 {
 		list = integrations.DefaultAllowNetworks
 	}
-	return integrations.ParsePrefixes(list)
+	return integrations.ParseAllow(list)
 }
 
 // followNetwork applies network.allow to the guard every outgoing connection
 // of an integration goes through; connections already open stay.
 func followNetwork(ctx context.Context, live *settings.Live, g allowSetter, log *slog.Logger) {
 	onChange(ctx, live, func(cfg config.Config) {
-		allow, err := allowPrefixes(cfg)
+		allow, hosts, err := allowPrefixes(cfg)
 		if err != nil {
 			log.Error("network.allow not applied; the running list stays", "err", err)
 			return
 		}
-		g.SetAllow(allow)
+		g.SetAllowList(allow, hosts)
 	}, networkSections...)
 }
 

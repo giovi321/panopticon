@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -56,6 +58,11 @@ type Guard struct {
 	// Allow is network.allow. Set it before the guard is shared; SetAllow
 	// replaces it while checks run.
 	Allow []netip.Prefix
+	// AllowHosts are the host names of network.allow: a connection to one of
+	// them is allowed whatever address it resolves to (loopback and
+	// link-local included only for the explicit callers, see
+	// DialFuncExplicit).
+	AllowHosts []string
 	// Own are this host's addresses and its gateway.
 	Own map[netip.Addr]bool
 	// Resolver resolves host names; net.DefaultResolver when nil.
@@ -65,25 +72,77 @@ type Guard struct {
 	Dialer func(ctx context.Context, network, address string) (net.Conn, error)
 
 	mu   sync.RWMutex
-	live []netip.Prefix // set by SetAllow; replaces Allow
-	set  bool
+	live      []netip.Prefix // set by SetAllow; replaces Allow
+	liveHosts []string
+	set       bool
 }
 
 // SetAllow replaces the allowlist. Checks that run at the same time see the
 // old or the new list, never a mix; connections already open stay.
+// The host names stay as they are.
 func (g *Guard) SetAllow(allow []netip.Prefix) {
 	g.mu.Lock()
+	if !g.set {
+		g.liveHosts = g.AllowHosts
+	}
 	g.live, g.set = append([]netip.Prefix(nil), allow...), true
 	g.mu.Unlock()
 }
 
+// SetAllowList replaces the address ranges and the host names together.
+func (g *Guard) SetAllowList(allow []netip.Prefix, hosts []string) {
+	g.mu.Lock()
+	g.live, g.liveHosts, g.set = append([]netip.Prefix(nil), allow...), normalizeHosts(hosts), true
+	g.mu.Unlock()
+}
+
 func (g *Guard) allowed() []netip.Prefix {
+	p, _ := g.allowList()
+	return p
+}
+
+func (g *Guard) allowList() ([]netip.Prefix, []string) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	if g.set {
-		return g.live
+		return g.live, g.liveHosts
 	}
-	return g.Allow
+	return g.Allow, normalizeHosts(g.AllowHosts)
+}
+
+func normalizeHosts(h []string) []string {
+	out := make([]string, 0, len(h))
+	for _, x := range h {
+		out = append(out, strings.ToLower(strings.TrimSuffix(strings.TrimSpace(x), ".")))
+	}
+	return out
+}
+
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+// ParseAllow reads network.allow: CIDRs, single addresses and host names.
+// A single address is a /32 or /128 entry. Host names are returned in lower
+// case without a trailing dot.
+func ParseAllow(list []string) ([]netip.Prefix, []string, error) {
+	var prefixes []netip.Prefix
+	var hosts []string
+	for _, e := range list {
+		e = strings.TrimSpace(e)
+		if p, err := netip.ParsePrefix(e); err == nil {
+			prefixes = append(prefixes, p.Masked())
+			continue
+		}
+		if a, err := netip.ParseAddr(e); err == nil {
+			prefixes = append(prefixes, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			continue
+		}
+		h := strings.ToLower(strings.TrimSuffix(e, "."))
+		if h == "" || len(h) > 253 || !hostName.MatchString(h) {
+			return nil, nil, fmt.Errorf("%q is not a CIDR like 198.51.100.0/24, an address or a host name like api.example.net", e)
+		}
+		hosts = append(hosts, h)
+	}
+	return prefixes, hosts, nil
 }
 
 // ParsePrefixes reads a list of CIDRs.
@@ -124,19 +183,46 @@ func (g *Guard) special(a netip.Addr) bool {
 
 // Check reports whether an instance with its own list extra may reach a.
 func (g *Guard) Check(a netip.Addr, extra []netip.Prefix) error {
+	return g.check("", a, extra, false)
+}
+
+// check decides one address of one connection. host is the name the caller
+// dialled, empty for an address. With explicit set, an entry of network.allow
+// that names exactly this address or this host also reaches loopback,
+// link-local and this host's own addresses; a range never does.
+func (g *Guard) check(host string, a netip.Addr, extra []netip.Prefix, explicit bool) error {
 	a = a.Unmap()
 	for _, p := range extra {
 		if p.Contains(a) {
 			return nil
 		}
 	}
+	prefixes, hosts := g.allowList()
+	named := host != "" && slices.Contains(hosts, strings.ToLower(strings.TrimSuffix(host, ".")))
 	if g.special(a) {
+		if explicit {
+			if named {
+				return nil
+			}
+			for _, p := range prefixes {
+				if p.IsSingleIP() && p.Addr() == a {
+					return nil
+				}
+			}
+			return fmt.Errorf("%w: %s is loopback, link-local or this host; add it to network.allow as its own entry to reach it", ErrRefused, a)
+		}
 		return fmt.Errorf("%w: %s is loopback, link-local or this host; list it in the instance's allow_networks to reach it", ErrRefused, a)
 	}
-	for _, p := range g.allowed() {
+	for _, p := range prefixes {
 		if p.Contains(a) {
 			return nil
 		}
+	}
+	if named {
+		return nil
+	}
+	if host != "" {
+		return fmt.Errorf("%w: %s (%s) is outside network.allow; add the host name to it", ErrRefused, host, a)
 	}
 	return fmt.Errorf("%w: %s is outside network.allow", ErrRefused, a)
 }
@@ -146,14 +232,28 @@ func (g *Guard) Check(a netip.Addr, extra []netip.Prefix) error {
 // that changes between check and connect (rebinding) cannot reach another
 // address; the dialer's Control hook checks again on the socket.
 func (g *Guard) DialFunc(extra []netip.Prefix) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return g.dial(extra, false)
+}
+
+// DialFuncExplicit is DialFunc for the connections of AI targets, which have
+// no list of their own: network.allow is their only policy, and an entry
+// that names a single address or a host (not a range) may be loopback or
+// link-local.
+func (g *Guard) DialFuncExplicit() func(ctx context.Context, network, address string) (net.Conn, error) {
+	return g.dial(nil, true)
+}
+
+func (g *Guard) dial(extra []netip.Prefix, explicit bool) func(ctx context.Context, network, address string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, err
 		}
 		var addrs []netip.Addr
+		name := host
 		if a, err := netip.ParseAddr(host); err == nil {
 			addrs = []netip.Addr{a}
+			name = ""
 		} else {
 			r := g.Resolver
 			if r == nil {
@@ -168,7 +268,7 @@ func (g *Guard) DialFunc(extra []netip.Prefix) func(ctx context.Context, network
 		}
 		var refused error
 		for _, a := range addrs {
-			if err := g.Check(a, extra); err != nil {
+			if err := g.check(name, a, extra, explicit); err != nil {
 				refused = err
 				continue
 			}
@@ -181,7 +281,7 @@ func (g *Guard) DialFunc(extra []netip.Prefix) func(ctx context.Context, network
 				if err != nil {
 					return err
 				}
-				return g.Check(ap.Addr(), extra)
+				return g.check(name, ap.Addr(), extra, explicit)
 			}}
 			return d.DialContext(ctx, network, target)
 		}
@@ -241,13 +341,24 @@ func (o TLSOptions) config() (*tls.Config, error) {
 // redirects only to the same host and at most MaxRedirects, bodies capped
 // at MaxBody, RequestTimeout per request.
 func HTTPClient(dial func(ctx context.Context, network, address string) (net.Conn, error), o TLSOptions) *http.Client {
+	return httpClient(dial, o, RequestTimeout, RequestTimeout)
+}
+
+// SlowHTTPClient is HTTPClient for model APIs, which answer slowly: the
+// server has headerWait to start its answer and the request has no overall
+// timeout (the caller's context bounds it).
+func SlowHTTPClient(dial func(ctx context.Context, network, address string) (net.Conn, error), o TLSOptions, headerWait time.Duration) *http.Client {
+	return httpClient(dial, o, headerWait, 0)
+}
+
+func httpClient(dial func(ctx context.Context, network, address string) (net.Conn, error), o TLSOptions, headerWait, total time.Duration) *http.Client {
 	tc, err := o.config()
 	tr := &http.Transport{
 		Proxy:                 nil,
 		DialContext:           dial,
 		TLSClientConfig:       tc,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: RequestTimeout,
+		ResponseHeaderTimeout: headerWait,
 		MaxIdleConns:          8,
 		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
@@ -258,7 +369,7 @@ func HTTPClient(dial func(ctx context.Context, network, address string) (net.Con
 	}
 	return &http.Client{
 		Transport: rt,
-		Timeout:   RequestTimeout,
+		Timeout:   total,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > MaxRedirects {
 				return fmt.Errorf("more than %d redirects", MaxRedirects)

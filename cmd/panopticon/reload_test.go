@@ -218,7 +218,11 @@ type fakeAllow struct {
 	list []netip.Prefix
 }
 
-func (f *fakeAllow) SetAllow(p []netip.Prefix) { f.mu.Lock(); f.list = p; f.mu.Unlock() }
+func (f *fakeAllow) SetAllowList(p []netip.Prefix, _ []string) {
+	f.mu.Lock()
+	f.list = p
+	f.mu.Unlock()
+}
 func (f *fakeAllow) get() []netip.Prefix       { f.mu.Lock(); defer f.mu.Unlock(); return f.list }
 
 // network.allow reaches the guard; an empty list means the private ranges.
@@ -251,7 +255,7 @@ func TestAllowNetworksAlias(t *testing.T) {
 	if eff.Values["network.allow"].Source != "file" {
 		t.Errorf("source %q", eff.Values["network.allow"].Source)
 	}
-	allow, err := allowPrefixes(eff.Config)
+	allow, _, err := allowPrefixes(eff.Config)
 	if err != nil || len(allow) != 1 || allow[0] != netip.MustParsePrefix("198.51.100.0/24") {
 		t.Errorf("allow %v %v", allow, err)
 	}
