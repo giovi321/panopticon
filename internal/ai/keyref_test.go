@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/giovi321/panopticon/internal/config"
@@ -82,5 +83,21 @@ func TestKeyRefSavedRowsFollowIntegrationRules(t *testing.T) {
 	r.SecretsDir = ""
 	if _, err := r.Resolve("file:ai-key"); err == nil {
 		t.Error("file ref resolved without secrets_dir")
+	}
+}
+
+// A key pasted into a key reference field is never repeated in an error.
+func TestKeyRefLiteralKeyNotEchoed(t *testing.T) {
+	r := resolverFor(t)
+	for _, ref := range []string{"sk-ant-api03-AbC-123", "env:sk-ant-api03-AbC-123", "sk-ant-xyz:abc123"} {
+		for _, res := range []KeyResolver{r, r.Trusting()} {
+			_, err := res.Resolve(ref)
+			if err == nil {
+				t.Fatalf("%q resolved", ref)
+			}
+			if strings.Contains(err.Error(), "AbC-123") || strings.Contains(err.Error(), "abc123") {
+				t.Errorf("error repeats the reference: %v", err)
+			}
+		}
 	}
 }

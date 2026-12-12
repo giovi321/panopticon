@@ -209,3 +209,84 @@ func (failingSpend) AddSpend(string, string, string, float64, int64, int64) erro
 func (failingSpend) SpendDay(string, string) (float64, map[string]float64, error) {
 	return 0, nil, errors.New("db down")
 }
+
+type gateTarget struct {
+	id      string
+	started chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	runs    int
+}
+
+func (g *gateTarget) ID() string          { return g.id }
+func (g *gateTarget) Type() string        { return TypeAnthropic }
+func (g *gateTarget) AnswersInCall() bool { return true }
+func (g *gateTarget) Run(context.Context, Request) (Answer, error) {
+	g.mu.Lock()
+	g.runs++
+	g.mu.Unlock()
+	g.started <- struct{}{}
+	<-g.release
+	return ok("from "+g.id, 0.3), nil
+}
+
+// Runs that start together cannot all pass a cap that has room for one.
+func TestCapConcurrentRunsReserve(t *testing.T) {
+	sp := newSpend()
+	sp.set("a", TaskTriage, 1.5)
+	a := &gateTarget{id: "a", started: make(chan struct{}, 4), release: make(chan struct{})}
+	b := &fakeTarget{id: "b", inCall: true, ans: ok("from b", 0)}
+	r, _ := newRouter(sp, 0, Entry{Target: a, Cfg: TargetConfig{ID: "a", Type: TypeAnthropic, Enabled: true, DailyCapUSD: 2.0}}, entry(b, 0))
+	r.Estimate = func(c TargetConfig) float64 {
+		if c.ID == "a" {
+			return 0.3
+		}
+		return 0
+	}
+	var wg sync.WaitGroup
+	ids := make(chan string, 2)
+	run := func() {
+		defer wg.Done()
+		_, id, err := r.Run(context.Background(), TaskTriage, Request{})
+		if err != nil {
+			t.Error(err)
+		}
+		ids <- id
+	}
+	wg.Add(2)
+	go run()
+	<-a.started // the first run holds its reservation
+	go run()
+	// The second run cannot pass the cap and falls to b without waiting for a.
+	if id := <-ids; id != "b" {
+		t.Fatalf("second concurrent run went to %q, want b", id)
+	}
+	close(a.release)
+	wg.Wait()
+	if id := <-ids; id != "a" {
+		t.Errorf("first run went to %q", id)
+	}
+	if a.runs != 1 {
+		t.Errorf("a ran %d times", a.runs)
+	}
+	// The reservation is gone: the spend now holds the run and nothing is reserved.
+	if total, _, _ := sp.SpendDay("", "a"); total != 1.8 {
+		t.Errorf("spend of a = %v", total)
+	}
+	r.mu.Lock()
+	left := r.reserved["a"]
+	r.mu.Unlock()
+	if left > 1e-9 || left < -1e-9 {
+		t.Errorf("reservation left over: %v", left)
+	}
+}
+
+// A refused answer with no error moves to the next target too.
+func TestRouterFallsThroughOnRefusedAnswer(t *testing.T) {
+	a := &fakeTarget{id: "a", inCall: true, ans: Answer{Status: StatusRefused}}
+	b := &fakeTarget{id: "b", inCall: true, ans: ok("done", 0)}
+	r, _ := newRouter(newSpend(), 0, entry(a, 0), entry(b, 0))
+	if _, id, err := r.Run(context.Background(), TaskTriage, Request{}); err != nil || id != "b" {
+		t.Fatalf("%q %v", id, err)
+	}
+}

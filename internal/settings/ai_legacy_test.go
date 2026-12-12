@@ -95,3 +95,21 @@ func TestBadFileTargetLeftOut(t *testing.T) {
 		t.Errorf("error of p1 = %q", msg)
 	}
 }
+
+// Every row carries who manages it: the file's rows and the old block's are
+// "file", saved ones "ui". The key rules of the built targets follow it.
+func TestManagedByStamping(t *testing.T) {
+	env := map[string]string{"LEGACY_KEY": "x", "PANOPTICON_INT_K": "k"}
+	body := legacyTriage + "ai:\n  targets:\n    - id: f1\n      type: ssh-agent\n      enabled: true\n      ssh:\n        host: host2\n        key_env: env:PANOPTICON_INT_K\n        pinned_host: host2 ssh-ed25519 AAAA\n"
+	e := mustStart(t, body, env, map[string][]store.ListRow{"ai.targets": {lrowOf("a1", pinnedRow)}}, nil)
+	got := map[string]string{}
+	for _, tg := range e.Config.AI.Targets {
+		got[tg.ID] = tg.ManagedBy
+	}
+	want := map[string]string{"f1": "file", "claudecode": "file", "claudeapi": "file", "a1": "ui"}
+	for id, by := range want {
+		if got[id] != by {
+			t.Errorf("%s stamped %q, want %q (all: %v)", id, got[id], by, got)
+		}
+	}
+}

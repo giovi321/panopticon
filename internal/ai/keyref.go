@@ -1,12 +1,20 @@
 package ai
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/giovi321/panopticon/internal/integrations"
 )
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// errBareNotName never repeats the reference: what was typed there may be the
+// secret itself.
+var errBareNotName = errors.New("key reference is not a variable name; use env:NAME, file:PATH or secret:NAME (the key itself must not be written here)")
 
 // Text is a secret held as plain text, for a key read from the environment
 // or a file; a stored secret arrives as a sealing.Value, which satisfies
@@ -59,6 +67,11 @@ func (r KeyResolver) Resolve(ref string) (Secret, error) {
 	kind, name, ok := strings.Cut(ref, ":")
 	if !ok || kind == "" || strings.ContainsAny(kind, `/\ `) {
 		kind, name = "env", ref
+		// A bare reference is a variable name. Anything else may be the key
+		// itself pasted into the field, so it is never repeated.
+		if !envName.MatchString(ref) {
+			return nil, errBareNotName
+		}
 	}
 	get := r.Getenv
 	if get == nil {
@@ -71,6 +84,9 @@ func (r KeyResolver) Resolve(ref string) (Secret, error) {
 		}
 		return r.Stored(name)
 	case "env":
+		if !envName.MatchString(name) {
+			return nil, errBareNotName
+		}
 		if !r.Trusted {
 			if _, err := integrations.ParseSecretRef("env:" + name); err != nil {
 				return nil, err
@@ -104,5 +120,5 @@ func (r KeyResolver) Resolve(ref string) (Secret, error) {
 		}
 		return Text(v), nil
 	}
-	return nil, fmt.Errorf("key reference %q must be secret:NAME, env:NAME or file:PATH", ref)
+	return nil, errors.New("key reference must be secret:NAME, env:NAME or file:PATH")
 }

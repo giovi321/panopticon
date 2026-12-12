@@ -92,8 +92,9 @@ type Router struct {
 	Estimate func(TargetConfig) float64
 
 	live    atomic.Pointer[routing]
-	mu      sync.Mutex
-	outcome map[string]bool
+	mu       sync.Mutex
+	outcome  map[string]bool
+	reserved map[string]float64
 }
 
 type routing struct {
@@ -160,34 +161,56 @@ func (r *Router) log() *slog.Logger {
 	return slog.Default()
 }
 
-// skipReason says why a target must not start a run of task now, or "".
-// The daily cap is checked against the spend of every task on the target.
-func (r *Router) skipReason(e Entry, task, day string, opts TaskOptions) string {
+// reserve checks the daily cap for a run of task on the target and, when the
+// run may start, reserves its estimate until release is called, so runs that
+// start together cannot all pass a cap that has room for one. The check is
+// against the stored spend of every task plus the reservations of the runs
+// in flight. reason is "" when the run may start.
+func (r *Router) reserve(e Entry, task, day string, opts TaskOptions) (release func(), reason string) {
+	none := func() {}
 	cap := e.Cfg.DailyCapUSD
 	if cap <= 0 || r.Store == nil {
-		return ""
+		return none, ""
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	total, byTask, err := r.Store.SpendDay(day, e.Cfg.ID)
 	if err != nil {
 		r.log().Error("ai spend unreadable; target skipped", "target", e.Cfg.ID, "err", err)
-		return "spend could not be read"
+		return none, "spend could not be read"
 	}
 	est := EstimateRunUSD(e.Cfg)
 	if r.Estimate != nil {
 		est = r.Estimate(e.Cfg)
 	}
+	taskKey := e.Cfg.ID + "|" + task
+	total += r.reserved[e.Cfg.ID]
 	if total >= cap || total+est > cap {
-		return fmt.Sprintf("daily cap of USD %.2f reached", cap)
+		return none, fmt.Sprintf("daily cap of USD %.2f reached", cap)
 	}
 	if opts.CapShareKey != "" && r.CapShare != nil {
 		if share := r.CapShare(opts.CapShareKey); share > 0 && share < 1 {
 			limit := share * cap
-			if byTask[task] >= limit || byTask[task]+est > limit {
-				return fmt.Sprintf("the %s share of the daily cap (USD %.2f) reached", task, limit)
+			spent := byTask[task] + r.reserved[taskKey]
+			if spent >= limit || spent+est > limit {
+				return none, fmt.Sprintf("the %s share of the daily cap (USD %.2f) reached", task, limit)
 			}
 		}
 	}
-	return ""
+	if est <= 0 {
+		return none, ""
+	}
+	if r.reserved == nil {
+		r.reserved = map[string]float64{}
+	}
+	r.reserved[e.Cfg.ID] += est
+	r.reserved[taskKey] += est
+	return func() {
+		r.mu.Lock()
+		r.reserved[e.Cfg.ID] -= est
+		r.reserved[taskKey] -= est
+		r.mu.Unlock()
+	}, ""
 }
 
 // Run tries the targets of the task in order. A target that is refused,
@@ -213,7 +236,8 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 		if !ok || (opts.NeedsAnswerInCall && !e.Target.AnswersInCall()) {
 			continue
 		}
-		if reason := r.skipReason(e, task, day, opts); reason != "" {
+		release, reason := r.reserve(e, task, day, opts)
+		if reason != "" {
 			why = append(why, id+": "+reason)
 			continue
 		}
@@ -228,6 +252,8 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 		ans, err := e.Target.Run(tctx, treq)
 		timedOut := errors.Is(context.Cause(tctx), context.DeadlineExceeded)
 		cancel()
+		// The spend is recorded before the reservation is released, so the
+		// run is never missing from both.
 		if r.Store != nil {
 			usd := 0.0
 			if ans.CostUSD != nil {
@@ -237,6 +263,7 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 				r.log().Error("ai spend not recorded", "target", id, "task", task, "err", serr)
 			}
 		}
+		release()
 		r.setOutcome(id, err == nil || errors.Is(err, ErrDeferred))
 		if errors.Is(err, ErrDeferred) {
 			return ans, id, err

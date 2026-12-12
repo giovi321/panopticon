@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -59,4 +62,67 @@ func TestWebhookTargetUsesGuard(t *testing.T) {
 	if _, err := buildTarget(tc, d.resolver(""), aiDeps{Log: quietLog}, ""); err == nil {
 		t.Error("webhook built without a guard")
 	}
+}
+
+// A target of the old block that triage.order leaves out does not run; other
+// enabled targets follow the order.
+func TestTriageOrderSkipsOldBlockTargetsNotListed(t *testing.T) {
+	tc := config.Triage{Order: []string{"claudecode"}, Present: []string{"claudecode", "webhook"}}
+	tc.ClaudeCode.Enabled, tc.Webhook.Enabled = true, true
+	if got := strings.Join(triageOrder(tc, []string{"claudecode", "webhook", "extra"}), ","); got != "claudecode,extra" {
+		t.Errorf("order %s, want claudecode,extra", got)
+	}
+	tc.Order = []string{"webhook", "claudecode"}
+	if got := strings.Join(triageOrder(tc, []string{"claudecode", "webhook"}), ","); got != "webhook,claudecode" {
+		t.Errorf("order %s", got)
+	}
+}
+
+// The config file's targets, and the old block's, are stamped "file" and read
+// keys with the config file's rules; saved ones are stamped "ui" and read them
+// with the integrations' rules (PANOPTICON_INT_ variables only).
+func TestKeyRulesFollowTheStamp(t *testing.T) {
+	t.Setenv("PLAIN_KEY_VAR", "sk-one")
+	d := aiDeps{Log: quietLog, Guard: &integrations.Guard{}}
+	mk := func(by string) ai.TargetConfig {
+		return ai.TargetConfig{ID: "t1", Type: ai.TypeOpenAICompatible, Enabled: true, ManagedBy: by,
+			API: &ai.APIConfig{Endpoint: "http://127.0.0.1:9/v1", Model: "m", KeyRef: "env:PLAIN_KEY_VAR"}}
+	}
+	if _, err := buildTarget(mk("file"), d.resolver(""), d, ""); err != nil {
+		t.Errorf("file target with a plain variable: %v", err)
+	}
+	if _, err := buildTarget(mk("ui"), d.resolver(""), d, ""); err == nil {
+		t.Error("a saved target read a variable outside PANOPTICON_INT_")
+	}
+}
+
+// A file target whose host network.allow does not let through is logged once,
+// naming the host.
+func TestWarnsForFileTargetOutsideAllow(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	g := &integrations.Guard{Resolver: fixedAddr{netip.MustParseAddr("203.0.113.10")}}
+	g.SetAllowList(nil, nil)
+	cfg := config.Config{}
+	cfg.AI.Targets = []config.AITarget{
+		{ID: "a1", Type: "anthropic", Enabled: true, ManagedBy: "file", API: &config.AIAPI{}},
+		{ID: "a2", Type: "anthropic", Enabled: true, ManagedBy: "ui", API: &config.AIAPI{Endpoint: "https://other.example.net"}},
+	}
+	warnOutsideAllow(cfg, aiDeps{Log: log, Guard: g})
+	out := buf.String()
+	if strings.Count(out, "outside network.allow") != 1 || !strings.Contains(out, "api.anthropic.com") || strings.Contains(out, "other.example.net") {
+		t.Errorf("log:\n%s", out)
+	}
+	buf.Reset()
+	g.SetAllowList(nil, []string{"api.anthropic.com"})
+	warnOutsideAllow(cfg, aiDeps{Log: log, Guard: g})
+	if buf.Len() != 0 {
+		t.Errorf("warned for a listed host: %s", buf.String())
+	}
+}
+
+type fixedAddr struct{ a netip.Addr }
+
+func (f fixedAddr) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return []netip.Addr{f.a}, nil
 }

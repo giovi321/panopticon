@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
@@ -86,18 +89,80 @@ func buildRouting(cfg config.Config, lists taskLists, d aiDeps) (ai.Routing, err
 		rt.Tasks[task] = ids
 	}
 	if len(rt.Tasks[ai.TaskTriage]) == 0 {
-		_, legacy := ai.FromLegacy(cfg.Triage)
-		var order []string
-		seen := map[string]bool{}
-		for _, id := range append(legacy[ai.TaskTriage], enabled...) {
-			if !seen[id] {
-				seen[id] = true
-				order = append(order, id)
-			}
-		}
-		rt.Tasks[ai.TaskTriage] = order
+		rt.Tasks[ai.TaskTriage] = triageOrder(cfg.Triage, enabled)
 	}
+	warnOutsideAllow(cfg, d)
 	return rt, nil
+}
+
+// triageOrder is the order of the triage task when no list is saved: the old
+// triage.order, then the other enabled targets in list order. A target of the
+// old block that triage.order leaves out does not run, as before.
+func triageOrder(tc config.Triage, enabled []string) []string {
+	targets, legacy := ai.FromLegacy(tc)
+	old := map[string]bool{}
+	for _, t := range targets {
+		old[t.ID] = true
+	}
+	listed := map[string]bool{}
+	order := []string{}
+	for _, id := range legacy[ai.TaskTriage] {
+		listed[id] = true
+		order = append(order, id)
+	}
+	for _, id := range enabled {
+		if listed[id] || old[id] {
+			continue
+		}
+		listed[id] = true
+		order = append(order, id)
+	}
+	return order
+}
+
+// warnOutsideAllow logs, once for each enabled target the config file
+// declares (or the old triage block makes), the host the target connects to
+// when network.allow does not let it through, naming the entry to add. Such a
+// target is refused when it runs, like a saved one.
+func warnOutsideAllow(cfg config.Config, d aiDeps) {
+	if d.Guard == nil {
+		return
+	}
+	for _, t := range cfg.AI.Targets {
+		if !t.Enabled || t.ManagedBy != "file" {
+			continue
+		}
+		host := targetHost(t)
+		if host == "" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := d.Guard.CheckHost(ctx, host)
+		cancel()
+		if errors.Is(err, integrations.ErrRefused) {
+			d.Log.Warn("AI target host is outside network.allow; the target is refused until the host is added",
+				"target", t.ID, "host", host, "add_to", "network.allow")
+		}
+	}
+}
+
+// targetHost is the host name an API or webhook target connects to.
+func targetHost(t config.AITarget) string {
+	raw := ""
+	switch {
+	case t.API != nil:
+		raw = t.API.Endpoint
+		if raw == "" {
+			return ai.ProviderHost(t.Type)
+		}
+	case t.Webhook != nil:
+		raw = t.Webhook.URL
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir string) (ai.Target, error) {
