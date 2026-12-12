@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/engine"
@@ -109,8 +110,9 @@ type Manager struct {
 	now       func() time.Time
 	log       *slog.Logger
 	notify    Notifier
-	zone      *time.Location
-	switchFor time.Duration
+	// zone and switchFor change at run time (SetZone, SetSwitchFor).
+	zone      atomic.Pointer[time.Location]
+	switchFor atomic.Int64
 
 	mu      sync.Mutex
 	windows map[int64]*Window
@@ -128,9 +130,34 @@ func New(repo Repo, st *state.State, now func() time.Time, notify Notifier, zone
 	if switchFor <= 0 {
 		switchFor = DefaultSwitchFor
 	}
-	return &Manager{repo: repo, st: st, now: now, log: log, notify: notify, zone: zone, switchFor: switchFor,
+	m := &Manager{repo: repo, st: st, now: now, log: log, notify: notify,
 		windows: map[int64]*Window{}, subs: map[chan struct{}]struct{}{}}
+	m.zone.Store(zone)
+	m.switchFor.Store(int64(switchFor))
+	return m
 }
+
+// SetZone sets the time zone of the times in notices; nil means UTC.
+func (m *Manager) SetZone(loc *time.Location) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	m.zone.Store(loc)
+}
+
+// Zone is the time zone of the times in notices.
+func (m *Manager) Zone() *time.Location { return m.zone.Load() }
+
+// SetSwitchFor sets how long a window opened by the switch lasts. A value
+// below one minute keeps the one in force. Windows already open keep their
+// end.
+func (m *Manager) SetSwitchFor(d time.Duration) {
+	if d >= time.Minute {
+		m.switchFor.Store(int64(d))
+	}
+}
+
+func (m *Manager) switchDuration() time.Duration { return time.Duration(m.switchFor.Load()) }
 
 // SetNotifier sets where notices go. Call it before Run.
 func (m *Manager) SetNotifier(n Notifier) { m.notify = n }
@@ -488,7 +515,7 @@ func (m *Manager) Switch(on bool, reason, who string) ([]Window, bool, error) {
 		}
 		return out, false, nil
 	}
-	until := now.Add(m.switchFor)
+	until := now.Add(m.switchDuration())
 	if len(open) > 0 {
 		cur := open[0]
 		w := *cur
@@ -599,7 +626,7 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-func (m *Manager) clock(t time.Time) string { return t.In(m.zone).Format("Mon 2 Jan 15:04") }
+func (m *Manager) clock(t time.Time) string { return t.In(m.Zone()).Format("Mon 2 Jan 15:04") }
 
 func (m *Manager) startTitle(w Window) string {
 	return fmt.Sprintf("Maintenance started: %s until %s", w.Scope, m.clock(w.Until))
@@ -660,7 +687,7 @@ func (m *Manager) summary(w Window) (string, string, error) {
 		early = ", ended early"
 	}
 	title := fmt.Sprintf("Maintenance ended: %s, %s to %s (%s%s)", w.Scope, m.clock(w.From),
-		w.End().In(m.zone).Format("15:04"), dur(end.Sub(w.From)), early)
+		w.End().In(m.Zone()).Format("15:04"), dur(end.Sub(w.From)), early)
 	var b strings.Builder
 	if w.Reason != "" {
 		fmt.Fprintf(&b, "Reason: %s\n", w.Reason)
@@ -687,15 +714,15 @@ func (m *Manager) summary(w Window) (string, string, error) {
 		return s
 	}
 	section("Opened", opened, func(p engine.Issue) string {
-		s := base(p) + ", opened " + p.Opened.In(m.zone).Format("15:04")
+		s := base(p) + ", opened " + p.Opened.In(m.Zone()).Format("15:04")
 		if !p.Resolved.IsZero() && p.Resolved.Before(end) {
-			s += ", recovered " + p.Resolved.In(m.zone).Format("15:04")
+			s += ", recovered " + p.Resolved.In(m.Zone()).Format("15:04")
 		}
 		return s
 	})
 	section("Still open", still, base)
 	section("Recovered", recovered, func(p engine.Issue) string {
-		return base(p) + ", recovered " + p.Resolved.In(m.zone).Format("15:04")
+		return base(p) + ", recovered " + p.Resolved.In(m.Zone()).Format("15:04")
 	})
 	return title, strings.TrimRight(b.String(), "\n"), nil
 }
@@ -732,7 +759,7 @@ func (m *Manager) syncAgents() error {
 		req := reqs[node]
 		until := req.Until
 		if until.IsZero() {
-			until = now.Add(m.switchFor)
+			until = now.Add(m.switchDuration())
 		}
 		if until.Sub(now) > MaxLength {
 			until = now.Add(MaxLength)
@@ -749,7 +776,7 @@ func (m *Manager) syncAgents() error {
 			w := *cur
 			if req.Until.IsZero() {
 				// Open-ended: keep at least half the switch duration ahead.
-				if w.Until.Sub(now) >= m.switchFor/2 {
+				if w.Until.Sub(now) >= m.switchDuration()/2 {
 					continue
 				}
 			} else if w.Until.Equal(until) {

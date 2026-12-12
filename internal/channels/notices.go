@@ -151,12 +151,12 @@ func (o *Outbox) SetHolds(m Muter) { o.holds = m }
 // SetZone sets the time zone of digest times and of times in notices.
 func (o *Outbox) SetZone(loc *time.Location) {
 	if loc != nil {
-		o.zone = loc
+		o.zone.Store(loc)
 	}
 }
 
 // Zone is the time zone of digests and notices.
-func (o *Outbox) Zone() *time.Location { return o.zone }
+func (o *Outbox) Zone() *time.Location { return o.zone.Load() }
 
 // Notice queues one notice per enabled paging channel. ref keeps a notice
 // from being queued twice.
@@ -227,7 +227,7 @@ func (o *Outbox) flushDigests(now time.Time) (int, error) {
 				fmt.Fprintf(&b, "... and %d more\n", len(g)-maxDigestLines)
 				break
 			}
-			fmt.Fprintf(&b, "%s %s %s: %s\n", d.Event.At.In(o.zone).Format("Mon 15:04"), engine.LocalRef(d.IssueID), d.Title, d.Event.Text)
+			fmt.Fprintf(&b, "%s %s %s: %s\n", d.Event.At.In(o.Zone()).Format("Mon 15:04"), engine.LocalRef(d.IssueID), d.Title, d.Event.Text)
 		}
 		nn := NewNotice{Channel: k.channel, Kind: KindDigest, Title: title, Body: strings.TrimRight(b.String(), "\n"),
 			Ref: fmt.Sprintf("digest:%d:%d", k.rule, last.UnixMilli())}
@@ -359,8 +359,9 @@ func (o *Outbox) attemptNotice(ctx context.Context, s *Spec, p PendingNotice) bo
 	if len(msg) > maxErrorLen {
 		msg = msg[:maxErrorLen]
 	}
-	status, next := StatusPending, now.Add(o.backoff.Delay(n))
-	if IsPermanent(err) || n >= o.backoff.MaxAttempts {
+	bo := *o.backoff.Load()
+	status, next := StatusPending, now.Add(bo.Delay(n))
+	if IsPermanent(err) || n >= bo.MaxAttempts {
 		status, next = StatusFailed, time.Time{}
 	}
 	o.log.Warn("notice failed", "channel", s.ID, "notice", p.ID, "kind", p.Kind, "attempt", n, "status", status, "err", msg)

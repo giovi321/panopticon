@@ -54,7 +54,9 @@ type Config struct {
 	History     History     `yaml:"history"`
 	// Integrations are the integration instances and their limits.
 	Integrations Integrations `yaml:"integrations"`
-	Notify       `yaml:",inline"`
+	// Network is the outbound allowlist (network.allow).
+	Network Network `yaml:"network"`
+	Notify  `yaml:",inline"`
 }
 
 // Maintenance configures the maintenance windows.
@@ -243,6 +245,7 @@ func LoadFile(path string) (Config, Sources, error) {
 			return Config{}, Sources{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	src.moveAllowNetworks(&c)
 	c.applyDefaults()
 	return c, src, nil
 }
@@ -296,6 +299,9 @@ func (c *Config) Resolve(getenv func(string) string) error {
 		return err
 	}
 	if err := c.Probes.validate(); err != nil {
+		return err
+	}
+	if err := c.Network.validate(); err != nil {
 		return err
 	}
 	if err := c.Integrations.validate(); err != nil {

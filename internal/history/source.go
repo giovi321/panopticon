@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -75,8 +76,32 @@ type Source interface {
 // Fetcher asks the sources in order; per item the first source that is
 // reachable and covers it wins.
 type Fetcher struct {
+	// Sources is the initial order; SetSources replaces it while requests
+	// run. Do not write the field after the fetcher is shared.
 	Sources []Source
+
+	mu  sync.RWMutex
+	set bool
+	cur []Source
 }
+
+// SetSources replaces the sources, in the order they are asked. Requests that
+// run meanwhile use the old or the new list, never a mix.
+func (f *Fetcher) SetSources(s []Source) {
+	f.mu.Lock()
+	f.cur, f.set = append([]Source(nil), s...), true
+	f.mu.Unlock()
+}
+
+func (f *Fetcher) sources() []Source {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if f.set {
+		return f.cur
+	}
+	return f.Sources
+}
+
 
 // Availabler is a source whose coverage changes at run time (the Home
 // Assistant group, whose integration instances come and go). A source
@@ -92,8 +117,9 @@ func usable(s Source) bool {
 
 // Configured lists the names of the available sources, in order.
 func (f *Fetcher) Configured() []string {
-	out := make([]string, 0, len(f.Sources))
-	for _, s := range f.Sources {
+	all := f.sources()
+	out := make([]string, 0, len(all))
+	for _, s := range all {
 		if usable(s) {
 			out = append(out, s.Name())
 		}
@@ -103,7 +129,7 @@ func (f *Fetcher) Configured() []string {
 
 // Has reports whether a source of that name is configured and available.
 func (f *Fetcher) Has(name string) bool {
-	for _, s := range f.Sources {
+	for _, s := range f.sources() {
 		if s.Name() == name && usable(s) {
 			return true
 		}
@@ -119,7 +145,7 @@ func (f *Fetcher) Fetch(ctx context.Context, items []ItemRef, from, to time.Time
 	out := make([]Series, len(items))
 	done := make([]bool, len(items))
 	why := make([][]string, len(items))
-	for _, src := range f.Sources {
+	for _, src := range f.sources() {
 		if (only != "" && src.Name() != only) || !usable(src) {
 			continue
 		}

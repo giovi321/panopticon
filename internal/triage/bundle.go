@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -198,8 +199,9 @@ type Bundle struct {
 type Builder struct {
 	Src   Sources
 	Vault Vault
-	// MaxBytes caps Text.
+	// MaxBytes caps Text. SetMaxBytes changes it later.
 	MaxBytes int
+	live     atomic.Int64
 	// Link gives the issue's page in the UI.
 	Link func(ref string) string
 	Now  func() time.Time
@@ -213,6 +215,22 @@ const (
 	minDocPart   = 3000
 	fileListCost = 160 // bytes reserved per file for the file list
 )
+
+// SetMaxBytes changes the cap for the bundles that follow; a value of 0 or
+// less keeps the one in force.
+func (b *Builder) SetMaxBytes(n int) {
+	if n > 0 {
+		b.live.Store(int64(n))
+	}
+}
+
+// Limit is the cap in force.
+func (b *Builder) Limit() int {
+	if n := int(b.live.Load()); n > 0 {
+		return n
+	}
+	return b.MaxBytes
+}
 
 // Build assembles the bundle of an issue.
 func (b *Builder) Build(id int64, question string) (*Bundle, error) {
@@ -540,7 +558,8 @@ func (b *Builder) render(bd *Bundle) string {
 	}
 
 	head := h.String()
-	budget := b.MaxBytes - len(head) - fileListCost*len(bd.Files) - 200
+	limit := b.Limit()
+	budget := limit - len(head) - fileListCost*len(bd.Files) - 200
 	var docs strings.Builder
 	for i := range bd.Files {
 		f := &bd.Files[i]
@@ -580,8 +599,8 @@ func (b *Builder) render(bd *Bundle) string {
 		tail.WriteString("\n")
 	}
 	out := head + docs.String() + tail.String()
-	if len(out) > b.MaxBytes {
-		out = clip(out, b.MaxBytes-10)
+	if len(out) > limit {
+		out = clip(out, limit-10)
 	}
 	return out
 }

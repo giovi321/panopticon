@@ -122,7 +122,7 @@ func commonFields(m Manifest) []Field {
 		Field{Key: FieldAttachNode, Label: "Show health on node", Type: FieldNode, Group: "Panopticon", Advanced: true,
 			Placeholder: "home-assistant", Help: "A map node that gets the items integration/<id>/up and last_success_age"},
 		Field{Key: FieldAllowNetworks, Label: "Also allow networks", Type: FieldList, Group: "Panopticon", Advanced: true,
-			Placeholder: "127.0.0.1/32", Help: "CIDRs this instance may reach besides integrations.allow_networks; loopback and link-local only when listed here"},
+			Placeholder: "127.0.0.1/32", Help: "CIDRs this instance may reach besides network.allow; loopback and link-local only when listed here"},
 	)
 }
 

@@ -201,8 +201,7 @@ var keys = []Key{
 
 	// integrations
 	k("integrations.secrets_dir", "integrations", "Secrets folder", "string", Restart),
-	k("integrations.allow_networks", "integrations", "Allowed networks", "strings", Hot),
-	k("integrations.instances", "integrations", "Integration instances", "list", Hot),
+	k("integrations.instances", "integrations", "Integration instances", "list", Restart),
 
 	// ai-targets: the four fixed triage targets, until targets are rows
 	k("triage.claudecode.enabled", "ai-targets", "Claude Code on", "bool", Hot, def(false)),

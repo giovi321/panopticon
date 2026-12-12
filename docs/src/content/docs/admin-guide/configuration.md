@@ -230,6 +230,17 @@ Create a user in Home Assistant for Panopticon that is not an administrator, sig
 
 Rows are about 23 bytes each on disk (measured: 1.41 million rows of 140 items over 7 days in 32.7 MB). With 14 hosts of 100 items reporting every 60 s, the worst case is every item changing on every report: 1 400 items x 10 080 rows a week = 14.1 million rows, about 330 MB. Values that hold still cost one row per `sample_every`, 2 016 rows a week per item at 5 minutes; with about 40 % of items changing on every report the history holds about 7.3 million rows, about 170 MB. Rows older than `retention` are deleted every hour. SQLite reuses the freed pages, so the file stays near its peak instead of growing. Rows are written with the state flush every 5 s, in one transaction, off the ingest path.
 
+## network
+
+| Key | Default | Meaning |
+|---|---|---|
+| `network.allow` | `[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7]` | CIDRs Panopticon may connect to for integrations. Loopback, link-local, this host's addresses and its default gateway need an entry in the instance's own `allow_networks`. A change saved in Settings applies at once to new connections. The old name `integrations.allow_networks` is still read from the file and logs one deprecation line; when the file sets both, `network.allow` wins |
+
+```yaml
+network:
+  allow: [198.51.100.0/24, 203.0.113.0/24]
+```
+
 ## integrations
 
 Connections to other sources ([Integrations API](../../api-reference/integrations/)). Instances are usually added in Settings > Integrations and stored in the database. Instances declared here are applied at every start, shown with a "config file" stamp and read-only in the UI; one removed from the file is deleted at the next start and its nodes are kept as manual nodes. A bad entry stops the start with its index and the reason, as any other config error does.
@@ -237,13 +248,11 @@ Connections to other sources ([Integrations API](../../api-reference/integration
 | Key | Default | Meaning |
 |---|---|---|
 | `integrations.secrets_dir` | none | Folder of one-file-per-secret mounts. `file:<name>` reads `<secrets_dir>/integrations/<name>`. Empty switches `file:` references off. It must be writable for the "Paste key" button, which writes the key files there (folder mode `0700`, files `0600`). Keep it outside the database folder so backups never contain keys |
-| `integrations.allow_networks` | `[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7]` | CIDRs every instance may reach. Loopback, link-local, this host's addresses and its default gateway need an entry in the instance's own `allow_networks` |
 | `integrations.instances[]` | none | `id`, `type`, `name`, `enabled` (default `true`) and `config`, the same fields as the form. Secret fields hold `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
 
 ```yaml
 integrations:
   secrets_dir: /int-secrets
-  allow_networks: [198.51.100.0/24, 203.0.113.0/24]
   instances:
     - id: ha
       type: homeassistant

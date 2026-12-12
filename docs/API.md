@@ -1606,7 +1606,7 @@ Every type also has these common fields, in the group `Panopticon`:
 | `merge` | the type's | `auto`: an object whose name or address matches a node binds to it; `off`: the match waits in the inbox |
 | `forget_after` | `7d` | A gone object's node is forgotten after this; `0s` never. Nodes with edits on the map are kept as manual nodes |
 | `attach_node` | none | A node (type `node`) that gets the items `integration/<id>/up`, `integration/<id>/last_success_age` and `integration/<id>/failing` |
-| `allow_networks` | none | CIDRs this instance may reach besides `integrations.allow_networks`; the only way to reach loopback, link-local or the host's own addresses |
+| `allow_networks` | none | CIDRs this instance may reach besides `network.allow`; the only way to reach loopback, link-local or the host's own addresses |
 
 The instance's own node and the failing flag: an instance writes `integration/<id>/failing` (a bool, `true` while its health status is `error`; `degraded` and `starting` are `false`). It sits on `attach_node` when that node exists, else on a node of kind `service` with the id `integration.<id>` and the name `Integration <name>`, made with the instance and forgotten with it when the instance is deleted. The flag turns `false` when the instance is disabled or deleted, so its issue closes. The flag is not counted in `health.items`.
 
@@ -1947,7 +1947,7 @@ Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later 
 Every connection an instance makes goes through one guarded dialer:
 
 - The resolved address is checked at dial time and the checked address itself is dialled, so a DNS answer that changes between check and connect cannot reach another address; the socket's control hook checks again
-- Allowed: addresses in `integrations.allow_networks` (default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
+- Allowed: addresses in `network.allow` (old name `integrations.allow_networks`, still read from the file with a deprecation log line; default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
 - Refused unless the instance lists them itself: loopback, link-local (including `169.254.169.254`), unspecified and multicast addresses, the host's own interface addresses and its default gateway (the Docker bridge in a container)
 - No proxy from the environment. Redirects only to the same host and port, at most 3
 - Connect timeout 5 s, request timeout 15 s, response bodies capped at 4 MiB; websocket clients cap a message at 16 MiB (`integrations.MaxMessage`)

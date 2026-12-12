@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/state"
@@ -39,10 +40,12 @@ type Recorder struct {
 	w           Writer
 	now         func() time.Time
 	after       func(time.Duration) <-chan time.Time
-	retention   time.Duration
-	sampleEvery time.Duration
 	pruneEvery  time.Duration
 	log         *slog.Logger
+	// retention and sampleEvery change at run time (SetLimits). A retention
+	// of 0 switches recording and pruning off.
+	retention   atomic.Int64
+	sampleEvery atomic.Int64
 
 	mu   sync.Mutex
 	last map[string]written
@@ -87,20 +90,39 @@ func NewRecorder(w Writer, o RecorderOptions) *Recorder {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Recorder{w: w, now: o.Now, after: o.After, retention: o.Retention,
-		sampleEvery: o.SampleEvery, pruneEvery: o.PruneEvery, log: o.Log, last: map[string]written{}}
+	r := &Recorder{w: w, now: o.Now, after: o.After, pruneEvery: o.PruneEvery, log: o.Log, last: map[string]written{}}
+	r.retention.Store(int64(o.Retention))
+	r.sampleEvery.Store(int64(o.SampleEvery))
+	return r
+}
+
+// SetLimits changes the retention and the sample interval for the rows that
+// follow. A retention of 0 switches recording and pruning off (rows already
+// stored stay); a sample interval of 0 or less keeps the one in force.
+func (r *Recorder) SetLimits(retention, sampleEvery time.Duration) {
+	if retention < 0 {
+		retention = 0
+	}
+	r.retention.Store(int64(retention))
+	if sampleEvery > 0 {
+		r.sampleEvery.Store(int64(sampleEvery))
+	}
 }
 
 // SampleEvery is the longest gap between two rows of an item that reports.
-func (r *Recorder) SampleEvery() time.Duration { return r.sampleEvery }
+func (r *Recorder) SampleEvery() time.Duration { return time.Duration(r.sampleEvery.Load()) }
 
-// Retention is how long rows are kept.
-func (r *Recorder) Retention() time.Duration { return r.retention }
+// Retention is how long rows are kept; 0 means recording is off.
+func (r *Recorder) Retention() time.Duration { return time.Duration(r.retention.Load()) }
 
 // Rows picks the rows to write for items: a first value, a changed value,
 // or an unchanged value SampleEvery after the last row. Items without a
 // timed observation since the last call give nothing.
 func (r *Recorder) Rows(items []state.Item) []store.HistoryRow {
+	if r.Retention() <= 0 {
+		return nil
+	}
+	sampleEvery := r.SampleEvery()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []store.HistoryRow
@@ -113,7 +135,7 @@ func (r *Recorder) Rows(items []state.Item) []store.HistoryRow {
 			continue
 		}
 		l.seen = it.Seen
-		if !ok || !sameNum(l.num, it.Num) || it.Seen.Sub(l.at) >= r.sampleEvery {
+		if !ok || !sameNum(l.num, it.Num) || it.Seen.Sub(l.at) >= sampleEvery {
 			var num *float64
 			if it.Num != nil {
 				v := *it.Num
@@ -145,7 +167,11 @@ func sameNum(a, b *float64) bool {
 
 // Prune deletes rows older than the retention.
 func (r *Recorder) Prune() (int64, error) {
-	n, err := r.w.PruneHistory(r.now().Add(-r.retention))
+	ret := r.Retention()
+	if ret <= 0 {
+		return 0, nil
+	}
+	n, err := r.w.PruneHistory(r.now().Add(-ret))
 	if err != nil {
 		r.log.Error("prune history", "err", err)
 	} else if n > 0 {

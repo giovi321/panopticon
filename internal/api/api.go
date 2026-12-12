@@ -95,6 +95,10 @@ type Server struct {
 	// the error of the last attempt, if any. nil leaves the snapshot fields
 	// out. main.go wires it to the snapshotter.
 	LastSnapshot func() (time.Time, error)
+	// SnapshotsOn reports whether snapshots are on now (storage.snapshot.keep
+	// above 0), so the hooks above can stay wired while the setting changes;
+	// nil means they are on whenever LastSnapshot is set.
+	SnapshotsOn func() bool
 	// RuleTest replays rules over history (POST /api/rules/{id}/test); nil
 	// switches the tests off.
 	RuleTest *ruletest.Tester

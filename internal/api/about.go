@@ -56,7 +56,7 @@ func (s *Server) about(w http.ResponseWriter, r *http.Request) {
 			a.DatabaseBytes, a.WALBytes = &db, &wal
 		}
 	}
-	if s.LastSnapshot != nil {
+	if s.LastSnapshot != nil && (s.SnapshotsOn == nil || s.SnapshotsOn()) {
 		a.Snapshots = true
 		at, errText := s.snapshot()
 		if !at.IsZero() {

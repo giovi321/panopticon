@@ -11,7 +11,9 @@ import (
 )
 
 // notRegistered lists config paths that are not settings, with the reason.
-var notRegistered = map[string]string{}
+var notRegistered = map[string]string{
+	"integrations.allow_networks": "old name of network.allow; the loader moves it (config.LoadFile)",
+}
 
 // registryOnly are keys the registry carries before the config struct has a
 // field for them; the loader gains the field when the key is wired.
@@ -20,7 +22,6 @@ var registryOnly = map[string]bool{
 	"storage.retention.mcp_audit_days":      true,
 	"storage.retention.spend_days":          true,
 	"storage.retention.settings_audit_days": true,
-	"network.allow":                         true,
 }
 
 var durationType = reflect.TypeOf(config.Duration{})
@@ -239,12 +240,6 @@ func TestNewRetentionKeys(t *testing.T) {
 	for p := range registryOnly {
 		k, ok := Lookup(p)
 		if !ok {
-			continue
-		}
-		if p == "network.allow" {
-			if k.Type != "strings" || k.Section != "network" {
-				t.Errorf("network.allow: %+v", k)
-			}
 			continue
 		}
 		if k.Type != "int" || k.Default != 0 || k.Section != "data" || k.Min == nil || *k.Min != 0 {

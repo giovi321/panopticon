@@ -25,7 +25,7 @@ func TestKeyWithoutConfigField(t *testing.T) {
 	if v := e.Values[noFieldKey]; v.Source != "env" || v.Value != 5 {
 		t.Errorf("env: %+v", v)
 	}
-	e, err = Resolve(f, src, envOf(nil), []store.StoredSetting{row(noFieldKey, "7"), row("network.allow", `["api.example.net"]`)}, nil)
+	e, err = Resolve(f, src, envOf(nil), []store.StoredSetting{row(noFieldKey, "7"), row("network.allow", `["198.51.100.0/24"]`)}, nil)
 	if err != nil {
 		t.Fatalf("stored: %v", err)
 	}

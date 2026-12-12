@@ -24,14 +24,14 @@ func TestExportOnlyDB(t *testing.T) {
 			row("storage.snapshot.keep", "30"),
 			row("storage.snapshot.at", `"05:00"`),
 			row("stale_after", `"10m"`),
-			row("network.allow", `["api.example.net","hooks.example.net"]`),
+			row("network.allow", `["198.51.100.0/24","203.0.113.0/24"]`),
 		}, nil)
 	out, err := Export(e, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := string(out)
-	for _, want := range []string{"resolved_days: 100", "stale_after: 10m", "api.example.net", "hooks.example.net"} {
+	for _, want := range []string{"resolved_days: 100", "stale_after: 10m", "198.51.100.0/24", "203.0.113.0/24"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("export lacks %q:\n%s", want, got)
 		}

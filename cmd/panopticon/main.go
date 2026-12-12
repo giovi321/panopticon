@@ -171,6 +171,10 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// stopped closes when run has finished, after the final flush and the
+	// database close, so a restart from Settings waits for a clean stop.
+	stopped := make(chan struct{})
+	defer close(stopped)
 
 	// The database holds the settings saved in the UI, so it opens before
 	// anything reads the config. Its path is a bootstrap key (file or
@@ -190,9 +194,9 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("read stored settings: %w", err)
 	}
 	// Without a usable key, stored secrets read as unreadable.
-	sealer, err := sealing.FromEnv(os.Getenv)
-	if err != nil && !errors.Is(err, sealing.ErrNoKey) {
-		log.Warn("stored secrets cannot be read", "variable", sealing.KeyEnv, "err", err)
+	sealer, sealErr := sealing.FromEnv(os.Getenv)
+	if sealErr != nil && !errors.Is(sealErr, sealing.ErrNoKey) {
+		log.Warn("stored secrets cannot be read", "variable", sealing.KeyEnv, "err", sealErr)
 	}
 	lists, err := settings.StoredLists(db)
 	if err != nil {
@@ -204,6 +208,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	cfg = eff.Config
 	live := settings.NewLive(&eff)
+	logDeprecated(log, src)
 	if keys := eff.DBKeys(); len(keys) > 0 {
 		log.Info("settings from the database", "keys", keys)
 	}
@@ -252,13 +257,13 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	log.Info("state loaded", "nodes", len(nodes), "items", len(items))
 
 	// Own rolling history: written from the flush below, off the ingest path.
-	var rec *history.Recorder
-	if cfg.History.Retention.Duration > 0 {
-		rec = history.NewRecorder(db, history.RecorderOptions{Retention: cfg.History.Retention.Duration,
-			SampleEvery: cfg.History.SampleEvery.Duration, Now: now, Log: log})
-		go rec.Run(ctx)
-	}
-	if demoMode && rec != nil {
+	// The recorder always exists: a retention of 0 switches it off, and a
+	// retention saved in Settings switches it on without a restart.
+	rec := history.NewRecorder(db, history.RecorderOptions{Retention: cfg.History.Retention.Duration,
+		SampleEvery: cfg.History.SampleEvery.Duration, Now: now, Log: log})
+	rec.SetLimits(cfg.History.Retention.Duration, cfg.History.SampleEvery.Duration)
+	go rec.Run(ctx)
+	if demoMode && rec.Retention() > 0 {
 		if err := demo.SeedHistory(st, db, now()); err != nil {
 			return fmt.Errorf("demo history: %w", err)
 		}
@@ -271,10 +276,8 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		if err := db.DeleteItems(st.TakeGone()); err != nil {
 			log.Error("delete items", "err", err)
 		}
-		if rec != nil {
-			if err := rec.Record(i); err != nil {
-				log.Error("save history", "err", err)
-			}
+		if err := rec.Record(i); err != nil {
+			log.Error("save history", "err", err)
 		}
 	}
 	go func() {
@@ -371,7 +374,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	go dk.Run(ctx.Done(), 10*time.Minute)
 	if demoMode {
 		go demo.RunContainers(ctx, st, dk, now)
-		if rec != nil {
+		if rec.Retention() > 0 {
 			// RunMetrics refreshes the items SeedHistory loaded; without
 			// history there are none, and it would create them unnamed.
 			go demo.RunMetrics(ctx, st, now)
@@ -385,23 +388,23 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		// restart. Without checks a tick does nothing.
 		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log})
 		go ps.Run(ctx)
-		probeChanged := live.Subscribe("probes")
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-probeChanged:
-					ps.SetConfig(live.Get().Config.Probes)
-				}
-			}
-		}()
+		onChange(ctx, live, func(c config.Config) { ps.SetConfig(c.Probes) }, probeSections...)
 	}
 
 	ver, rev, built := buildInfo()
 	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
 		Demo: demoMode, Auth: authn, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, Dashboards: db, Prefs: db,
-		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl}
+		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl,
+		Config: live, ConfigStore: db, Getenv: os.Getenv,
+		Sealer: func() (*sealing.Sealer, error) { return sealer, sealErr },
+		Stop: func() {
+			stop()
+			select {
+			case <-stopped:
+			case <-time.After(10 * time.Second):
+			}
+		},
+		Exit: os.Exit}
 	srv.NoteLinkTemplate = cfg.Vault.NoteLink
 	if demoMode {
 		if srv.NoteLinkTemplate == "" {
@@ -423,6 +426,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("integrations: %w", err)
 	}
 	srv.Integrations = im
+	followNetwork(ctx, live, im.Guard(), log)
 
 	bsvc, err := startBindings(db, st, im, demoMode, now, log)
 	if err != nil {
@@ -431,14 +435,24 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	srv.Bindings = bsvc
 
 	disc := &history.Discovery{}
-	fetch, err := historySources(cfg.History, rec != nil, db, now, disc, im)
+	// The fetcher is always served: the history setting can add a source
+	// later, and until then the endpoints answer that none is configured.
+	buildSources := func(h config.History) ([]history.Source, error) {
+		f, err := historySources(h, h.Retention.Duration > 0, db, now, disc, im)
+		if err != nil {
+			return nil, err
+		}
+		return f.Sources, nil
+	}
+	first, err := buildSources(cfg.History)
 	if err != nil {
 		return err
 	}
-	if len(fetch.Sources) > 0 {
-		srv.History = fetch
-		srv.RuleTest = &ruletest.Tester{State: st, Fetch: fetch, StaleAfter: cfg.StaleAfter.Duration, Now: now}
-	}
+	fetch := &history.Fetcher{}
+	fetch.SetSources(first)
+	srv.History = fetch
+	srv.RuleTest = &ruletest.Tester{State: st, Fetch: fetch, StaleAfter: cfg.StaleAfter.Duration, Now: now}
+	followHistory(ctx, live, rec, fetch, buildSources, log)
 	log.Info("rule test history", "sources", fetch.Configured(), "retention", cfg.History.Retention.Duration.String())
 
 	var mq *ingest.MQTT
@@ -486,17 +500,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		wh.SetTokens(senderTokens(cfg))
 		srv.Ingest = wh
 		srv.SwitchSender = wh.Sender
-		sendersChanged := live.Subscribe("general")
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-sendersChanged:
-					wh.SetTokens(senderTokens(live.Get().Config))
-				}
-			}
-		}()
+		onChange(ctx, live, func(c config.Config) { wh.SetTokens(senderTokens(c)) }, senderSections...)
 	}
 
 	zone, err := time.LoadLocation(cfg.Digest.Timezone)
@@ -521,28 +525,27 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err := startStackLight(ctx, cfg, db, eng, mq, mm, st, demoMode, now, log, srv); err != nil {
 		return err
 	}
-	if err := startTriage(ctx, cfg, db, eng, mp, mq, now, log, srv); err != nil {
+	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, now, log, srv); err != nil {
 		return err
 	}
 	go mm.Run(ctx)
 
-	keeper, err := storage.New(db, storage.Options{
-		Dir:          snapshotDir(cfg),
-		Keep:         *cfg.Storage.Snapshot.Keep,
-		At:           cfg.Storage.Snapshot.At,
-		Zone:         zone,
-		ResolvedDays: *cfg.Storage.Retention.ResolvedDays,
-		Log:          log,
-	})
+	opts, err := storageOptions(cfg)
+	if err != nil {
+		return err
+	}
+	opts.Log = log
+	keeper, err := storage.New(db, opts)
 	if err != nil {
 		return fmt.Errorf("storage: %w", err)
 	}
 	go keeper.Run(ctx)
-	if *cfg.Storage.Snapshot.Keep > 0 {
-		// With snapshots off the hook stays nil and the snapshot fields are left out.
-		srv.LastSnapshot = keeper.Last
-		srv.NextSnapshot = keeper.Next
-	}
+	followStorage(ctx, live, keeper, log)
+	// Always wired: with snapshots off the snapshot fields are left out of
+	// the answer, and they appear when the setting turns snapshots on.
+	srv.LastSnapshot = keeper.Last
+	srv.NextSnapshot = keeper.Next
+	srv.SnapshotsOn = func() bool { return *live.Get().Config.Storage.Snapshot.Keep > 0 }
 
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)

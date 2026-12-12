@@ -179,9 +179,14 @@ type Outbox struct {
 	// NoteLinkTemplate is vault.note_link; set before Run.
 	NoteLinkTemplate string
 	// Grace is vault.grace: how long an issue must be active before it gets
-	// a note; 0 means DefaultGrace. Set before Run.
-	Grace   time.Duration
-	backoff Backoff
+	// a note; 0 means DefaultGrace. Set it before Run; SetGrace changes it
+	// later.
+	Grace time.Duration
+	// liveGrace, backoff and zone change at run time (SetGrace, SetBackoff,
+	// SetZone); the queue, the workers and the connections are not touched.
+	liveGrace atomic.Int64
+	backoff   atomic.Pointer[Backoff]
+	zone      atomic.Pointer[time.Location]
 	// cur is the set of channels. Reload replaces it as a whole; the outbox
 	// in the database, the workers and the connections the channels share
 	// are not touched.
@@ -195,7 +200,6 @@ type Outbox struct {
 
 	maint Muter
 	holds Muter
-	zone  *time.Location
 }
 
 // specSet is the channels at one moment. It is never changed once stored.
@@ -279,7 +283,9 @@ func New(store Store, specs []Spec, publicURL string, b Backoff, now func() time
 	if b.Base <= 0 || b.Max <= 0 || b.MaxAttempts <= 0 {
 		return nil, fmt.Errorf("outbox: backoff base, max and max attempts must be positive")
 	}
-	o := &Outbox{store: store, now: now, log: log, publicURL: publicURL, backoff: b, reload: make(chan struct{}, 1), zone: time.UTC}
+	o := &Outbox{store: store, now: now, log: log, publicURL: publicURL, reload: make(chan struct{}, 1)}
+	o.backoff.Store(&b)
+	o.zone.Store(time.UTC)
 	ss, err := newSpecSet(specs, nil)
 	if err != nil {
 		return nil, err
@@ -291,6 +297,25 @@ func New(store Store, specs []Spec, publicURL string, b Backoff, now func() time
 		return nil, fmt.Errorf("outbox cursor: %w", err)
 	}
 	return o, nil
+}
+
+// SetBackoff replaces the retry backoff and the attempt limit. Deliveries
+// that wait keep their place and their due time; the next failure uses the new
+// values. The queue, the workers and the channels' connections stay.
+func (o *Outbox) SetBackoff(b Backoff) error {
+	if b.Base <= 0 || b.Max <= 0 || b.MaxAttempts <= 0 {
+		return fmt.Errorf("outbox: backoff base, max and max attempts must be positive")
+	}
+	o.backoff.Store(&b)
+	return nil
+}
+
+// SetGrace sets how long an issue must be active before it gets a note; a
+// value of 0 or less keeps the one in force.
+func (o *Outbox) SetGrace(d time.Duration) {
+	if d > 0 {
+		o.liveGrace.Store(int64(d))
+	}
 }
 
 // Known reports whether a channel id is configured, enabled or not.
@@ -551,7 +576,7 @@ func (o *Outbox) Dispatch() error {
 				if hasRule && rule.Digest != "" {
 					if h, m, err := engine.ParseDigest(rule.Digest); err == nil {
 						dg = append(dg, DigestEvent{RuleID: rule.ID, Channel: s.ID, EventID: ev.ID,
-							Due: engine.NextDigest(ev.At, h, m, o.zone)})
+							Due: engine.NextDigest(ev.At, h, m, o.Zone())})
 						continue
 					}
 				}
@@ -591,6 +616,9 @@ func (o *Outbox) Dispatch() error {
 
 // grace is how long an issue must be active before it gets a note.
 func (o *Outbox) grace() time.Duration {
+	if g := time.Duration(o.liveGrace.Load()); g > 0 {
+		return g
+	}
 	if o.Grace > 0 {
 		return o.Grace
 	}
@@ -715,8 +743,9 @@ func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending) bool {
 	if len(msg) > maxErrorLen {
 		msg = msg[:maxErrorLen]
 	}
-	status, next := StatusPending, now.Add(o.backoff.Delay(n))
-	if IsPermanent(err) || n >= o.backoff.MaxAttempts {
+	bo := *o.backoff.Load()
+	status, next := StatusPending, now.Add(bo.Delay(n))
+	if IsPermanent(err) || n >= bo.MaxAttempts {
 		status, next = StatusFailed, time.Time{}
 	}
 	o.log.Warn("delivery failed", "channel", s.ID, "delivery", p.ID, "issue", p.IssueID, "kind", p.Kind,

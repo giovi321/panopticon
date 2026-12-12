@@ -49,6 +49,12 @@ type Tester struct {
 	Now        func() time.Time
 }
 
+// Available reports whether a history source is configured now. The sources
+// can change at run time, so callers ask each time.
+func (t *Tester) Available() bool {
+	return t != nil && t.Fetch != nil && len(t.Fetch.Configured()) > 0
+}
+
 // Bucket is the lowest and highest value of an item in a slice of the span,
 // for the chart. Buckets without a value are left out.
 type Bucket struct {

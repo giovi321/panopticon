@@ -9,7 +9,30 @@ import (
 // Sources records which keys the config file sets, so a value that equals its
 // default can still be told apart from a key that is absent.
 type Sources struct {
-	paths map[string]bool
+	paths      map[string]bool
+	deprecated []string
+}
+
+// Deprecated lists, one text per old name the file uses, what to use
+// instead. The caller logs each once.
+func (s Sources) Deprecated() []string { return s.deprecated }
+
+// moveAllowNetworks takes the old integrations.allow_networks into
+// network.allow. When the file sets network.allow too, that wins and the old
+// value is ignored. Either way the old name is reported once.
+func (s *Sources) moveAllowNetworks(c *Config) {
+	if !s.paths["integrations.allow_networks"] {
+		return
+	}
+	old := c.Integrations.AllowNetworks
+	c.Integrations.AllowNetworks = nil
+	if s.paths["network.allow"] {
+		s.deprecated = append(s.deprecated, "integrations.allow_networks is the old name of network.allow and is ignored: the file sets network.allow")
+		return
+	}
+	c.Network.Allow = old
+	s.paths["network.allow"] = true
+	s.deprecated = append(s.deprecated, "integrations.allow_networks is the old name of network.allow; rename it in the file")
 }
 
 // InFile reports whether the file sets the key at path. Path elements are

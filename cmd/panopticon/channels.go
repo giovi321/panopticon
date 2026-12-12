@@ -126,11 +126,18 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 	}
 	// Channels saved in Settings join the running outbox: the connections
 	// and the waiting deliveries stay.
-	channels.Follow(ctx, live.Subscribe("channels"), ob, func() ([]channels.Spec, []string) {
+	// The paging channels are a maintenance setting, so both sections reload.
+	channels.Follow(ctx, subscribeAll(ctx, live, channelSections), ob, func() ([]channels.Spec, []string) {
 		c := live.Get().Config
 		specs, _ := build(c, false)
 		return specs, c.Maintenance.PagingChannels
 	}, log)
+	var poll pollSetter
+	if vault != nil {
+		poll = vault
+	}
+	followOutbox(ctx, live, ob, poll, log)
+	followMaintenance(ctx, live, mm, ob, log)
 	startVaultThenOutbox(ctx, run, func() { go ob.Run(ctx, changed) }, log)
 	return nil
 }
