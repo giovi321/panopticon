@@ -50,6 +50,9 @@ type Request struct {
 	// Fields are the kind's own fields; triage has issue, question, bundle
 	// and files.
 	Fields map[string]any
+	// Data is in-process context for targets that post structured data (a
+	// webhook, an MQTT topic). It is never sent to a runner or a model.
+	Data any
 }
 
 // Answer is what a target answered. CostUSD is nil when the runner did not
