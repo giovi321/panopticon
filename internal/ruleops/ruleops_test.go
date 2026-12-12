@@ -40,7 +40,7 @@ func TestPatchAnnounces(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
-		st.Observe(state.Observation{Node: "orion", Key: "memory_used", Source: "test", Raw: "93", At: now})
+		st.Observe(state.Observation{Node: "orion", Key: "memory_used", Source: "test", Raw: "97", At: now})
 		eng.Evaluate()
 		now = now.Add(time.Minute)
 	}

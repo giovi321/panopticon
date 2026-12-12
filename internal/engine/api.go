@@ -104,6 +104,7 @@ func (e *Engine) PatchRule(id int64, change func(*Rule) error) (Rule, error) {
 	n.Overrides = slices.Clone(cur.Rule.Overrides)
 	c, _ := compile(n)
 	e.rules[id] = c
+	e.markRecheckLocked(cur)
 	for _, p := range e.active {
 		if p.RuleID == id {
 			p.Informational = n.Informational
@@ -609,6 +610,7 @@ func (e *Engine) SetOverride(ruleID int64, o Override) (Rule, error) {
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	e.rules[ruleID] = nc
+	e.markRecheckLocked(c)
 	after := nc.forItem(o.Node, o.Key).Rule
 	if !sameLimits(before, after) { // an identical re-save only refreshes who and when
 		text := fmt.Sprintf("Limit for %s changed: %s", scopeName(o.Node, o.Key), describeChange(before, after))
@@ -649,6 +651,7 @@ func (e *Engine) RemoveOverride(ruleID int64, node, key, actor string) (Rule, er
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	e.rules[ruleID] = nc
+	e.markRecheckLocked(c)
 	now := e.now()
 	text := fmt.Sprintf("Own limit for %s removed: back to %s", scopeName(node, key), describeLimits(nc.forItem(node, key).Rule))
 	for _, p := range e.coveredLocked(nc, node, key) {

@@ -25,7 +25,7 @@ An issue that gets a vault note ([Issue notes](../issue-notes/)) is referred to 
 | `agent_note` | The agent's answer, by the target that answered (`claudecode`, `claudeapi`, ...) |
 | `triage_failed` | Every triage target failed; the text gives each reason. The issue itself does not change |
 | `recovered` | The clear condition held for `clearFor` |
-| `closed` | The issue ended for another reason, for example its node was forgotten |
+| `closed` | The issue ended for another reason, for example its node was forgotten, or a change of the raise limit means the raise condition no longer holds on the current value ("rule changed") |
 | `noted` | The issue's note got a number (on create or reopen) or a new one (a renumber). It is recorded by `vault`, never pages Telegram or the webhook, and goes to MQTT |
 
 The event kinds `better` and `comment` exist for routing but nothing produces them yet.

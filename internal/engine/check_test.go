@@ -47,7 +47,7 @@ func TestCheckVerdicts(t *testing.T) {
 	}
 	by := checkByNode(t, items)
 	want := map[string][2]string{
-		"orion":   {"stays_open", "stays open: 91 is between the limits"},
+		"orion":   {"would_resolve", "would resolve at once: above 95 no longer holds"},
 		"nimbus":  {"would_open", "would open after 10m above 95"},
 		"kestrel": {"stays_clear", "stays clear"},
 		"wren":    {"no_value", "no current value"},
@@ -82,7 +82,7 @@ func TestCheckOtherVerdicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	by := checkByNode(t, items)
-	if g := by["orion"]; g.Verdict != "would_resolve" || g.Text != "would resolve after 10m below 92" {
+	if g := by["orion"]; g.Verdict != "would_resolve" || g.Text != "would resolve at once: above 95 no longer holds" {
 		t.Errorf("orion = %s %q", g.Verdict, g.Text)
 	}
 	if g := by["nimbus"]; g.Verdict != "would_open" || g.Text != "would open now above 95" {
@@ -107,6 +107,13 @@ func TestCheckOtherVerdicts(t *testing.T) {
 func TestCheckOwnOverride(t *testing.T) {
 	e, r := checkEnv(t)
 	e.override(r.ID, engine.Override{Node: "orion", Raise: "[VALUE] > 95"})
+	// The own limit closed orion's issue at 91; let it raise at 96 under the
+	// limit, then fall back to 91.
+	e.runAll("memory_used", 11*time.Minute, map[string]string{"orion": "96"})
+	if _, ok := e.issueOn("orion"); !ok {
+		t.Fatal("no issue at 96 under the own limit")
+	}
+	e.feedAll("memory_used", map[string]string{"orion": "91", "nimbus": "96", "kestrel": "70"})
 	draft := r
 	draft.Raise = "[VALUE] > 85"
 	draft.Overrides = []engine.Override{{Node: "orion", Raise: "[VALUE] > 95"}}
@@ -221,5 +228,26 @@ func TestItemFresh(t *testing.T) {
 	}
 	if e.eng.ItemFresh(r, state.Item{Node: "nowhere", Key: "memory_used"}) {
 		t.Error("unknown node: want not fresh")
+	}
+}
+
+func TestCheckClearOnlyDraftStaysOpen(t *testing.T) {
+	e, r := memEnv(t, "memory_used")
+	e.runAll("memory_used", 11*time.Minute, map[string]string{"orion": "91"})
+	e.runAll("memory_used", time.Minute, map[string]string{"orion": "88"})
+	draft := r
+	draft.Clear = "[VALUE] < 70"
+	items, err := e.eng.CheckRule(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := checkByNode(t, items)["orion"]; g.Verdict != "stays_open" || g.Text != "stays open: 88 is between the limits" {
+		t.Errorf("orion = %s %q", g.Verdict, g.Text)
+	}
+	draft = r
+	draft.Raise = "[VALUE]>90.0" // the same condition written differently
+	items, _ = e.eng.CheckRule(draft)
+	if g := checkByNode(t, items)["orion"]; g.Verdict != "stays_open" {
+		t.Errorf("cosmetic draft = %s %q", g.Verdict, g.Text)
 	}
 }
