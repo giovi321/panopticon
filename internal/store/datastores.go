@@ -427,13 +427,13 @@ var builtinStores = []StoreDef{
 	},
 	{
 		ID: "spend", Label: "Triage spend",
-		Tables:       []string{"triage_spend"},
+		Tables:       []string{"ai_spend"},
 		RetentionKey: "storage.retention.spend_days",
 		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.SpendDays) },
-		Oldest:       minText(`SELECT coalesce(min(day), '') FROM triage_spend`),
+		Oldest:       minText(`SELECT coalesce(min(day), '') FROM ai_spend`),
 		Prune: func(s *Store, cutoff time.Time) (int64, error) {
-			return pruneBatched(s.deleteLimited(`DELETE FROM triage_spend WHERE rowid IN
-				(SELECT rowid FROM triage_spend WHERE day < ? LIMIT ?)`, cutoff.UTC().Format("2006-01-02")))
+			return pruneBatched(s.deleteLimited(`DELETE FROM ai_spend WHERE rowid IN
+				(SELECT rowid FROM ai_spend WHERE day < ? LIMIT ?)`, cutoff.UTC().Format("2006-01-02")))
 		},
 	},
 	{

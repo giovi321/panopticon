@@ -28,8 +28,8 @@ type Store interface {
 	TriageCursor() (int64, error)
 	SetTriageCursor(id int64) error
 	EventsAfter(after int64, limit int) ([]channels.Event, error)
-	AddSpend(day, target string, usd float64) error
-	Spend(day, target string) (float64, error)
+	AddSpend(day, targetID, task string, usd float64, tokensIn, tokensOut int64) error
+	SpendDay(day, targetID string) (total float64, byTask map[string]float64, err error)
 	ThinkingIssues() ([]int64, error)
 }
 
@@ -421,7 +421,7 @@ func (s *Service) run(ctx context.Context, id int64, question string) {
 		name := ts.Target.Name()
 		day := s.Now().UTC().Format("2006-01-02")
 		if ts.DailyCapUSD > 0 {
-			spent, err := s.Store.Spend(day, name)
+			spent, _, err := s.Store.SpendDay(day, name)
 			if err == nil && spent >= ts.DailyCapUSD {
 				why = append(why, fmt.Sprintf("%s: daily cap of USD %.2f reached", name, ts.DailyCapUSD))
 				continue
@@ -431,7 +431,7 @@ func (s *Service) run(ctx context.Context, id int64, question string) {
 		ans, err := ts.Target.Run(tctx, req)
 		timedOut := errors.Is(context.Cause(tctx), context.DeadlineExceeded)
 		cancel()
-		if serr := s.Store.AddSpend(day, name, ans.CostUSD); serr != nil {
+		if serr := s.Store.AddSpend(day, name, "triage", ans.CostUSD, 0, 0); serr != nil {
 			s.Log.Error("triage spend", "target", name, "err", serr)
 		}
 		if errors.Is(err, ErrDeferred) {

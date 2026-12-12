@@ -126,7 +126,7 @@ func TestPruneMCPAuditWindowEdge(t *testing.T) {
 func TestPruneSpendAndSettingsAudit(t *testing.T) {
 	s := openTemp(t)
 	for _, d := range []string{"2026-01-01", "2026-12-11"} {
-		if _, err := s.db.Exec(`INSERT INTO triage_spend (day, target, usd, runs) VALUES (?, 't', 1, 1)`, d); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO ai_spend (day, target_id, task, usd, runs) VALUES (?, 't', 'triage', 1, 1)`, d); err != nil {
 			t.Fatal(err)
 		}
 	}

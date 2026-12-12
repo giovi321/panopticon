@@ -125,16 +125,16 @@ func (f *fakeEngine) EventsAfter(after int64, limit int) ([]channels.Event, erro
 	}
 	return out, nil
 }
-func (f *fakeEngine) AddSpend(day, target string, usd float64) error {
+func (f *fakeEngine) AddSpend(day, target, task string, usd float64, tokensIn, tokensOut int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.spend[day+"|"+target] += usd
 	return nil
 }
-func (f *fakeEngine) Spend(day, target string) (float64, error) {
+func (f *fakeEngine) SpendDay(day, target string) (float64, map[string]float64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.spend[day+"|"+target], nil
+	return f.spend[day+"|"+target], nil, nil
 }
 func (f *fakeEngine) ThinkingIssues() ([]int64, error) {
 	p, _ := f.Issue(7)
@@ -232,7 +232,7 @@ func TestFallbackOrder(t *testing.T) {
 	if !strings.Contains(fe.events[1].Text, "Sent to triage: claudecode, then claudeapi. Question: is this #212?") {
 		t.Errorf("start text %q", fe.events[1].Text)
 	}
-	if spent, _ := fe.Spend("2026-12-07", "claudeapi"); spent != 0.4 {
+	if spent, _, _ := fe.SpendDay("2026-12-07", "claudeapi"); spent != 0.4 {
 		t.Errorf("spend %f", spent)
 	}
 	p, _ := fe.Issue(7)
@@ -378,7 +378,7 @@ func TestDailyCapSkipsTarget(t *testing.T) {
 	b := &fakeTarget{name: "claudeapi", text: "b"}
 	s, fe, _ := newService(t, a, b)
 	s.Targets[0].DailyCapUSD = 1
-	fe.AddSpend("2026-12-07", "claudecode", 1.2)
+	fe.AddSpend("2026-12-07", "claudecode", "triage", 1.2, 0, 0)
 	ask(t, s, "")
 	s.Wait()
 	if a.calls() != 0 || b.calls() != 1 || fe.last().Who != "claudeapi" {
