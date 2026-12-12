@@ -9,6 +9,21 @@ import (
 // managed by the file: a target saved in the UI with the same id is hidden.
 type AI struct {
 	Targets []AITarget `yaml:"targets"`
+	Tasks   AITasks    `yaml:"tasks"`
+}
+
+// AITasks holds the limits of each task. The old names triage.min_interval
+// and triage.max_bundle_bytes are aliases of the triage ones.
+type AITasks struct {
+	Triage AITriageTask `yaml:"triage"`
+}
+
+// AITriageTask is what a triage run sees and how often it runs.
+type AITriageTask struct {
+	// MinInterval is the shortest time between two runs for one issue.
+	MinInterval Duration `yaml:"min_interval"`
+	// MaxBundleBytes caps the context bundle.
+	MaxBundleBytes int `yaml:"max_bundle_bytes"`
 }
 
 // AITargetTypes are the kinds of target, in the order the UI offers them.
@@ -41,7 +56,7 @@ type AISSH struct {
 	ModelHint     string `yaml:"model_hint,omitempty"`
 	KeyEnv        string `yaml:"key_env,omitempty"`
 	KnownHostsEnv string `yaml:"known_hosts_env,omitempty"`
-	PinnedHostKey string `yaml:"pinned_host_key,omitempty"`
+	PinnedHost    string `yaml:"pinned_host,omitempty"`
 }
 
 // AIAPI is the section of the API target types.

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
@@ -153,5 +154,68 @@ func TestFileRoundTrip(t *testing.T) {
 		if !reflect.DeepEqual(back, x) {
 			t.Errorf("%s: %+v != %+v", x.ID, back, x)
 		}
+	}
+}
+
+// Every field of the file form has a counterpart in the typed form and the
+// other way round, so a field added to one side only fails here.
+func TestFieldsMirror(t *testing.T) {
+	pairs := []struct {
+		file, typed reflect.Type
+		rename      map[string]string // file field name -> typed field name
+	}{
+		{reflect.TypeOf(config.AITarget{}), reflect.TypeOf(ai.TargetConfig{}), map[string]string{}},
+		{reflect.TypeOf(config.AISSH{}), reflect.TypeOf(ai.SSHConfig{}), map[string]string{"KeyEnv": "KeyRef", "KnownHostsEnv": "KnownHostsRef", "PinnedHost": "PinnedHostKey"}},
+		{reflect.TypeOf(config.AIAPI{}), reflect.TypeOf(ai.APIConfig{}), map[string]string{"KeyEnv": "KeyRef"}},
+		{reflect.TypeOf(config.AIWebhook{}), reflect.TypeOf(ai.WebhookConfig{}), map[string]string{"SecretEnv": "SecretRef"}},
+		{reflect.TypeOf(config.AIMQTT{}), reflect.TypeOf(ai.MQTTConfig{}), map[string]string{}},
+	}
+	for _, p := range pairs {
+		typed := map[string]bool{}
+		for i := 0; i < p.typed.NumField(); i++ {
+			typed[p.typed.Field(i).Name] = true
+		}
+		for i := 0; i < p.file.NumField(); i++ {
+			name := p.file.Field(i).Name
+			if r, ok := p.rename[name]; ok {
+				name = r
+			}
+			if !typed[name] {
+				t.Errorf("%s.%s has no field %s in %s", p.file, p.file.Field(i).Name, name, p.typed)
+			}
+			delete(typed, name)
+		}
+		delete(typed, "ManagedBy") // set by the source, not written
+		for name := range typed {
+			t.Errorf("%s.%s has no counterpart in %s", p.typed, name, p.file)
+		}
+	}
+}
+
+// A target with every field set survives the conversion both ways.
+func TestFileRoundTripEveryField(t *testing.T) {
+	x := ai.TargetConfig{ID: "i", Name: "n", Type: ai.TypeSSHAgent, Enabled: true, Timeout: 3 * time.Second, DailyCapUSD: 1.5, Notes: "o", ManagedBy: "ui",
+		SSH:     &ai.SSHConfig{Host: "h", Port: 2, User: "u", Command: "c", AgentLabel: "l", ModelHint: "m", KeyRef: "k", KnownHostsRef: "kh", PinnedHostKey: "p"},
+		API:     &ai.APIConfig{Endpoint: "e", Model: "m", KeyRef: "k", Effort: "f", TokensPerRun: 7, InUSDPerMTok: 1, OutUSDPerMTok: 2, Tools: "read"},
+		Webhook: &ai.WebhookConfig{URL: "u", SecretRef: "s"},
+		MQTT:    &ai.MQTTConfig{Prefix: "p"},
+	}
+	if back := ai.FromFile(x.ToFile(), "ui"); !reflect.DeepEqual(back, x) {
+		t.Errorf("%+v != %+v", back, x)
+	}
+}
+
+func TestLegacyFallbacksNamedInDeprecation(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "p.yaml")
+	if err := os.WriteFile(p, []byte("auth:\n  mode: none\ntriage:\n  claudeapi:\n    enabled: false\n    fallbacks: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, src, err := config.LoadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := strings.Join(src.Deprecated(), "\n")
+	if len(src.Deprecated()) != 2 || !strings.Contains(d, "triage.claudeapi.fallbacks") {
+		t.Fatalf("deprecated = %v", src.Deprecated())
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/integrations"
@@ -76,6 +77,10 @@ type listKind struct {
 	decode func(m map[string]any) (any, error)
 	// typedID is the id of a decoded item.
 	typedID func(any) string
+	// check is an extra check of a decoded item, for a rule that spans its
+	// fields; nil when the list has none. A saved item it refuses is not
+	// saved and, at the start, not used.
+	check func(any) error
 	// fileItems are the config file's items.
 	fileItems func(c config.Config) []any
 	// merge adds the decoded database items to c's list and reports the ids
@@ -149,10 +154,16 @@ var listKinds = []listKind{
 		func(m map[string]any) string { return strField(m, "name") },
 		func(s config.Sender) string { return s.Name },
 		func(c *config.Config) *[]config.Sender { return &c.Ingest.Senders }),
-	kindOf("ai.targets", "ai-targets",
+	withCheck(kindOf("ai.targets", "ai-targets",
 		func(m map[string]any) string { return strField(m, "id") },
 		func(t config.AITarget) string { return t.ID },
 		func(c *config.Config) *[]config.AITarget { return &c.AI.Targets }),
+		func(a any) error { return ai.Validate(ai.FromFile(a.(config.AITarget), "ui")) }),
+}
+
+func withCheck(k listKind, check func(any) error) listKind {
+	k.check = check
+	return k
 }
 
 func listKindOf(path string) (listKind, bool) {
@@ -557,6 +568,11 @@ func decodeRow(k listKind, row store.ListRow, env *rowEnv) (any, error) {
 	}
 	if k.typedID(item) != row.ID {
 		return nil, errors.New("the stored item does not match its id")
+	}
+	if k.check != nil {
+		if err := k.check(item); err != nil {
+			return nil, err
+		}
 	}
 	return item, nil
 }

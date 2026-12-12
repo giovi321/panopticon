@@ -112,3 +112,49 @@ func TestValidateShape(t *testing.T) {
 		t.Errorf("tools read-write: %v", err)
 	}
 }
+
+func TestTasksAcceptRefusesUnknown(t *testing.T) {
+	if TasksAccept(TaskSmartReview, "pigeon") || TasksAccept(TaskTriage, "pigeon") {
+		t.Error("an unknown type is accepted")
+	}
+	if TasksAccept("nope", TypeOllama) {
+		t.Error("an unknown task is accepted")
+	}
+	if !TasksAccept(TaskSmartReview, TypeSSHAgent) || !TasksAccept(TaskTriage, TypeWebhook) {
+		t.Error("a known pair is refused")
+	}
+}
+
+func TestEndpointMustBeHTTPURL(t *testing.T) {
+	for _, ep := range []string{"ftp://example.net", "example.net:11434", "http://", "not a url"} {
+		o := TargetConfig{ID: "local", Type: TypeOllama, Enabled: true, API: &APIConfig{Endpoint: ep, Model: "m1"}}
+		if err := Validate(o); err == nil || !strings.Contains(err.Error(), "endpoint") {
+			t.Errorf("%q: %v", ep, err)
+		}
+	}
+	o := TargetConfig{ID: "local", Type: TypeOllama, Enabled: true, API: &APIConfig{Endpoint: "http://192.0.2.7:11434", Model: "m1"}}
+	if err := Validate(o); err != nil {
+		t.Error(err)
+	}
+}
+
+// Unmetered targets are allowed without a cap; the cap cannot be enforced on
+// them, and the page says so.
+func TestCapEnforceable(t *testing.T) {
+	for typ, want := range map[string]bool{
+		TypeAnthropic: true, TypeOpenAI: true, TypeOpenRouter: true,
+		TypeOllama: false, TypeSSHAgent: false, TypeWebhook: false, TypeMQTT: false,
+	} {
+		if got := CapEnforceable(TargetConfig{Type: typ}); got != want {
+			t.Errorf("%s = %v", typ, got)
+		}
+	}
+	c := TargetConfig{Type: TypeOpenAICompatible, API: &APIConfig{}}
+	if CapEnforceable(c) {
+		t.Error("openai-compatible without prices is unmetered")
+	}
+	c.API.InUSDPerMTok = 1
+	if !CapEnforceable(c) {
+		t.Error("openai-compatible with prices is metered")
+	}
+}

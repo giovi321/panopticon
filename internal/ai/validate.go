@@ -43,7 +43,12 @@ func Validate(t TargetConfig) error {
 		}
 	}
 	if s := t.SSH; s != nil && (s.Port < 0 || s.Port > 65535) {
-		return fmt.Errorf("%s: port must be between 1 and 65535", l)
+		return fmt.Errorf("%s: port must be 0 (the default, 22) or 1 to 65535", l)
+	}
+	if a := t.API; a != nil && a.Endpoint != "" {
+		if u, err := url.Parse(a.Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("%s: endpoint must be an http or https URL with a host", l)
+		}
 	}
 	if !t.Enabled {
 		return nil
@@ -103,6 +108,21 @@ func validateWebhook(t TargetConfig, l string) error {
 		return fmt.Errorf("%s: a signing secret is required for the HMAC signature", l)
 	}
 	return nil
+}
+
+// CapEnforceable says whether the cost of a run is known, so the daily cap
+// can stop it. An ssh-agent target whose runner reports no cost, an ollama or
+// unpriced openai-compatible endpoint, a webhook and an MQTT target are
+// unmetered: they are allowed without a cap, count runs only, and the page
+// says the cap cannot be enforced.
+func CapEnforceable(t TargetConfig) bool {
+	switch t.Type {
+	case TypeAnthropic, TypeOpenAI, TypeOpenRouter:
+		return true
+	case TypeOpenAICompatible:
+		return paid(t)
+	}
+	return false
 }
 
 // reportsCost says whether the provider returns the cost of a call.

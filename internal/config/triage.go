@@ -108,9 +108,10 @@ type MQTTTarget struct {
 }
 
 // markLegacy records which old blocks the file declares, before the defaults
-// fill them in, and returns one deprecation line naming the new form; it
-// returns "" when the file declares none.
-func (t *Triage) markLegacy(inFile func(string) bool) string {
+// fill them in, and returns the deprecation lines: one naming the new form,
+// and one for the options that have no equivalent in it. It returns nil when
+// the file declares none.
+func (t *Triage) markLegacy(inFile func(string) bool) []string {
 	var present []string
 	for _, n := range []string{"order", "claudecode", "claudeapi", "webhook", "mqtt"} {
 		if inFile("triage." + n) {
@@ -119,13 +120,17 @@ func (t *Triage) markLegacy(inFile func(string) bool) string {
 	}
 	t.Present = present
 	if len(present) == 0 {
-		return ""
+		return nil
 	}
 	names := make([]string, len(present))
 	for i, n := range present {
 		names[i] = "triage." + n
 	}
-	return strings.Join(names, ", ") + " is the old form of the AI targets: declare them under ai.targets (one entry per target, with the same id) and the order of the triage task under ai.tasks.triage; the old keys still work"
+	notes := []string{strings.Join(names, ", ") + " is the old form of the AI targets: declare them under ai.targets (one entry per target, with the same id) and the order of the triage task under ai.tasks.triage; the old keys still work"}
+	if inFile("triage.claudeapi.fallbacks") {
+		notes = append(notes, "triage.claudeapi.fallbacks has no equivalent in ai.targets and is ignored there")
+	}
+	return notes
 }
 
 // Has reports whether the old block name is declared in the file or switched

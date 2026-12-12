@@ -96,14 +96,20 @@ type MQTTConfig struct {
 	Prefix string
 }
 
-// TasksAccept reports whether a task can use a target of targetType.
-// smart-review needs an answer in the call, so a webhook or an MQTT target
-// cannot be added to it.
+// TasksAccept reports whether a task can use a target of targetType. An
+// unknown task or type is refused. smart-review needs an answer in the call,
+// so a webhook or an MQTT target cannot be added to it.
 func TasksAccept(task, targetType string) bool {
-	if task == TaskSmartReview {
+	if !slices.Contains(Types, targetType) {
+		return false
+	}
+	switch task {
+	case TaskTriage:
+		return true
+	case TaskSmartReview:
 		return targetType != TypeWebhook && targetType != TypeMQTT
 	}
-	return slices.Contains(Types, targetType)
+	return false
 }
 
 // FromFile turns a target of the config file or a saved item into the typed
@@ -115,7 +121,7 @@ func FromFile(t config.AITarget, managedBy string) TargetConfig {
 	}
 	if s := t.SSH; s != nil {
 		out.SSH = &SSHConfig{Host: s.Host, Port: s.Port, User: s.User, Command: s.Command, AgentLabel: s.AgentLabel,
-			ModelHint: s.ModelHint, KeyRef: s.KeyEnv, KnownHostsRef: s.KnownHostsEnv, PinnedHostKey: s.PinnedHostKey}
+			ModelHint: s.ModelHint, KeyRef: s.KeyEnv, KnownHostsRef: s.KnownHostsEnv, PinnedHostKey: s.PinnedHost}
 	}
 	if a := t.API; a != nil {
 		out.API = &APIConfig{Endpoint: a.Endpoint, Model: a.Model, KeyRef: a.KeyEnv, Effort: a.Effort, TokensPerRun: a.TokensPerRun,
@@ -138,7 +144,7 @@ func (t TargetConfig) ToFile() config.AITarget {
 	}
 	if s := t.SSH; s != nil {
 		out.SSH = &config.AISSH{Host: s.Host, Port: s.Port, User: s.User, Command: s.Command, AgentLabel: s.AgentLabel,
-			ModelHint: s.ModelHint, KeyEnv: s.KeyRef, KnownHostsEnv: s.KnownHostsRef, PinnedHostKey: s.PinnedHostKey}
+			ModelHint: s.ModelHint, KeyEnv: s.KeyRef, KnownHostsEnv: s.KnownHostsRef, PinnedHost: s.PinnedHostKey}
 	}
 	if a := t.API; a != nil {
 		out.API = &config.AIAPI{Endpoint: a.Endpoint, Model: a.Model, KeyEnv: a.KeyRef, Effort: a.Effort, TokensPerRun: a.TokensPerRun,
