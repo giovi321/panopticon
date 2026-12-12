@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -15,9 +16,11 @@ import (
 
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/history"
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/settings"
+	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/storage"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/triage"
@@ -330,30 +333,85 @@ type nopWriter struct{}
 func (nopWriter) AppendHistory([]store.HistoryRow) error { return nil }
 func (nopWriter) PruneHistory(time.Time) (int64, error)  { return 0, nil }
 
-// Every section that holds a hot key has a service listening to it. A key whose change nothing
-// would apply must be restart-class, never hot.
-func TestEveryHotKeyHasAListener(t *testing.T) {
-	heard := map[string]bool{}
-	for _, secs := range listenedSections {
-		for _, s := range secs {
-			heard[s] = true
+// hotAppliers names, for every hot key (an exact path, or a prefix ending in
+// a dot), the sections whose listener applies it and the code that does.
+// A hot key with no row here fails the test below: it would show as applied
+// while nothing applies it, so it must get an applier or become restart-class.
+var hotAppliers = []struct {
+	key      string
+	sections []string
+	applier  string
+}{
+	{"ingest.senders", senderSections, "SetTokens on the ingest webhook (main)"},
+	{"maintenance.paging_channels", channelSections, "outbox.Reload paging list (followChannels)"},
+	{"maintenance.switch_for", maintSections, "followMaintenance: SetSwitchFor"},
+	{"digest.timezone", append(maintSections, storageSections...), "followMaintenance and followStorage: SetZone, SetOptions"},
+	{"storage.retention.resolved_days", storageSections, "followStorage: SetOptions"},
+	{"storage.retention.notices_days", storageSections, "followRetention: storage.PolicyFrom"},
+	{"storage.retention.mcp_audit_days", storageSections, "followRetention: storage.PolicyFrom"},
+	{"storage.retention.spend_days", storageSections, "followRetention: storage.PolicyFrom"},
+	{"storage.retention.settings_audit_days", storageSections, "followRetention: storage.PolicyFrom"},
+	{"storage.snapshot.", storageSections, "followStorage: SetOptions"},
+	{"channels", channelSections, "outbox.Reload (followChannels)"},
+	{"vault.", outboxSections, "followOutbox: SetGrace, SetPollEvery"},
+	{"outbox.", outboxSections, "followOutbox: SetBackoff"},
+	{"probes.", probeSections, "probe Service SetConfig (main)"},
+	{"history.", historySections, "followHistory: SetLimits, SetSources"},
+	{"triage.", triageSections, "followTriage: SetTargets, SetMaxBytes"},
+	{"network.allow", networkSections, "followNetwork: SetAllow"},
+}
+
+func applierFor(path string) int {
+	for i, a := range hotAppliers {
+		if path == a.key || (strings.HasSuffix(a.key, ".") && strings.HasPrefix(path, a.key)) {
+			return i
 		}
 	}
+	return -1
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Every hot key has an applier that listens to its section. A key whose
+// change nothing would apply must be restart-class, never hot.
+func TestEveryHotKeyHasAnApplier(t *testing.T) {
+	used := map[int]bool{}
 	for _, k := range settings.Registry() {
 		if k.Class != settings.Hot {
 			continue
 		}
-		if !heard[k.Section] {
-			t.Errorf("%s is hot but no service listens to section %q", k.Path, k.Section)
+		i := applierFor(k.Path)
+		if i < 0 {
+			t.Errorf("%s is hot but no applier is listed for it", k.Path)
+			continue
+		}
+		used[i] = true
+		if !contains(hotAppliers[i].sections, k.Section) {
+			t.Errorf("%s is in section %q, which %s does not listen to", k.Path, k.Section, hotAppliers[i].applier)
 		}
 	}
-	for s := range heard {
-		known := false
-		for _, name := range settings.Sections {
-			known = known || name == s
+	for i, a := range hotAppliers {
+		if !used[i] {
+			t.Errorf("applier row %q matches no hot key", a.key)
 		}
-		if !known {
-			t.Errorf("listener for unknown section %q", s)
+		for _, s := range a.sections {
+			if !contains(settings.Sections, s) {
+				t.Errorf("row %q lists unknown section %q", a.key, s)
+			}
+			listened := false
+			for _, secs := range listenedSections {
+				listened = listened || contains(secs, s)
+			}
+			if !listened {
+				t.Errorf("row %q: no service listens to section %q", a.key, s)
+			}
 		}
 	}
 	// What cannot reload safely says so.
@@ -362,6 +420,136 @@ func TestEveryHotKeyHasAListener(t *testing.T) {
 			t.Errorf("%s must be restart-class", p)
 		}
 	}
+}
+
+// The four retention keys reach the keeper's policy.
+func TestRetentionKeysReachThePolicy(t *testing.T) {
+	live, _ := liveFrom(t, "")
+	save(t, live, "data", map[string]string{"storage.retention.notices_days": "1", "storage.retention.mcp_audit_days": "2",
+		"storage.retention.spend_days": "3", "storage.retention.settings_audit_days": "4"})
+	p := storage.PolicyFrom(live.Get().Config)
+	day := 24 * time.Hour
+	for k, want := range map[string]time.Duration{"notices": day, "mcp_audit": 2 * day, "spend": 3 * day, "settings_audit": 4 * day} {
+		if p[k] != want {
+			t.Errorf("policy %s = %v, want %v", k, p[k], want)
+		}
+	}
+}
+
+// A reload of the vault, maintenance and channel sections keeps the outbox,
+// its channel and the delivery that waits for its retry.
+func TestOutboxReloadKeepsQueueAndChannel(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := state.New(clock, time.Hour)
+	eng := engine.New(db, st, clock, time.Hour, nil)
+	if err := eng.Load(); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := eng.Rules()
+	for _, r := range rs {
+		if err := eng.DeleteRule(r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := eng.CreateRule(engine.Rule{Name: "disk", Type: engine.TypeThreshold, Selector: engine.Selector{Node: "*", Key: "disk"},
+		Raise: "[VALUE] > 90", RaiseFor: "0s", Clear: "[VALUE] < 80", ClearFor: "0s", Severity: engine.SevWarning, Track: engine.TrackNever, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	pub := &flakyChannel{fail: 1}
+	ob, err := channels.New(db, []channels.Spec{{ID: "all", Type: "fake", Enabled: true, Events: []string{"all"}, Channel: pub}},
+		"https://panopticon.example", channels.DefaultBackoff(), clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.EnsureNode("a", "host", "t")
+	st.SetItemMeta("a", "disk", "t", state.Meta{Name: "disk", Unit: "%", Kind: state.KindNumber})
+	st.Observe(state.Observation{Node: "a", Key: "disk", Source: "t", Raw: "95", At: now})
+	eng.Evaluate()
+	if err := ob.Dispatch(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ob.DeliverDue(context.Background(), "all"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := ob.Deliveries(1)
+	if err != nil || len(before) != 1 || before[0].Status != channels.StatusPending {
+		t.Fatalf("setup: %+v %v", before, err)
+	}
+
+	live, _ := liveFrom(t, "")
+	spy := &backoffSpy{Outbox: ob, applied: make(chan struct{}, 4)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	followOutbox(ctx, live, spy, nil, quietLog)
+	followMaintenance(ctx, live, &tuner{}, ob, quietLog)
+	save(t, live, "vault", map[string]string{"outbox.backoff_base": `"5s"`, "outbox.max_attempts": "3"})
+	select {
+	case <-spy.applied:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the outbox settings were not applied")
+	}
+	save(t, live, "maintenance", map[string]string{"digest.timezone": `"Europe/Zurich"`})
+	save(t, live, "channels", map[string]string{})
+
+	if spy.Outbox != ob {
+		t.Fatal("the outbox was replaced")
+	}
+	if infos := ob.Channels(); len(infos) != 1 || infos[0].ID != "all" {
+		t.Errorf("channels after the reload: %+v", infos)
+	}
+	after, err := ob.Deliveries(1)
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].Status != channels.StatusPending ||
+		!after[0].NextAt.Equal(before[0].NextAt) {
+		t.Fatalf("pending delivery changed: before %+v after %+v (%v)", before, after, err)
+	}
+	// The same channel object delivers it when it is due.
+	now = now.Add(30 * time.Second)
+	if _, err := ob.DeliverDue(context.Background(), "all"); err != nil {
+		t.Fatal(err)
+	}
+	if pub.sent() != 1 || pub.tries != 2 {
+		t.Errorf("the original channel sent %d after %d tries, want 1 after 2", pub.sent(), pub.tries)
+	}
+}
+
+// flakyChannel fails its first fail sends, then delivers.
+type flakyChannel struct {
+	mu    sync.Mutex
+	fail  int
+	tries int
+	ok    int
+}
+
+func (f *flakyChannel) Send(_ context.Context, _ channels.Delivery) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tries++
+	if f.fail > 0 {
+		f.fail--
+		return errors.New("channel down")
+	}
+	f.ok++
+	return nil
+}
+
+func (f *flakyChannel) sent() int { f.mu.Lock(); defer f.mu.Unlock(); return f.ok }
+
+// backoffSpy is the real outbox that reports when its backoff was set.
+type backoffSpy struct {
+	*channels.Outbox
+	applied chan struct{}
+}
+
+func (s *backoffSpy) SetBackoff(b channels.Backoff) error {
+	err := s.Outbox.SetBackoff(b)
+	s.applied <- struct{}{}
+	return err
 }
 
 // The retention of notices, MCP activity, triage spend and the settings audit

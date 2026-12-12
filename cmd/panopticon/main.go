@@ -107,10 +107,13 @@ func main() {
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(*cfgPath, *addr, *demoMode, *importMap, log); err != nil {
+	err := run(*cfgPath, *addr, *demoMode, *importMap, log)
+	if errors.Is(err, errRestart) {
+		log.Info("restarting")
+	} else if err != nil {
 		log.Error("stopped", "err", err)
-		os.Exit(1)
 	}
+	os.Exit(exitCode(err))
 }
 
 // databaseSize is the size of the database file and of its write-ahead
@@ -152,6 +155,7 @@ func hashPassword() error {
 }
 
 func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger) error {
+	var rs restarter
 	cfg := config.Default()
 	var src config.Sources
 	if cfgPath != "" {
@@ -397,13 +401,9 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl,
 		Config: live, ConfigStore: db, Getenv: os.Getenv,
 		Sealer: func() (*sealing.Sealer, error) { return sealer, sealErr },
-		Stop: func() {
-			stop()
-			select {
-			case <-stopped:
-			case <-time.After(10 * time.Second):
-			}
-		},
+		Stop:   rs.stopFunc(stop, stopped, 10*time.Second, log),
+		// Exit is the fallback when the stop does not finish in time; a stop
+		// that finishes makes run return errRestart and main exit with 75.
 		Exit: os.Exit}
 	srv.NoteLinkTemplate = cfg.Vault.NoteLink
 	if demoMode {
@@ -570,7 +570,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	im.Wait()
 	flush()
 	log.Info("stopped cleanly")
-	return nil
+	return rs.result(nil)
 }
 
 // historySources builds the history sources of the rule tests in the

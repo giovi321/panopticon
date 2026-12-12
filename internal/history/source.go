@@ -102,7 +102,6 @@ func (f *Fetcher) sources() []Source {
 	return f.Sources
 }
 
-
 // Availabler is a source whose coverage changes at run time (the Home
 // Assistant group, whose integration instances come and go). A source
 // that is not available is neither listed nor asked.

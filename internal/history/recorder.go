@@ -37,11 +37,11 @@ type Writer interface {
 // goroutine that already saves them every few seconds, so ingest never
 // waits for it.
 type Recorder struct {
-	w           Writer
-	now         func() time.Time
-	after       func(time.Duration) <-chan time.Time
-	pruneEvery  time.Duration
-	log         *slog.Logger
+	w          Writer
+	now        func() time.Time
+	after      func(time.Duration) <-chan time.Time
+	pruneEvery time.Duration
+	log        *slog.Logger
 	// retention and sampleEvery change at run time (SetLimits). A retention
 	// of 0 switches recording and pruning off.
 	retention   atomic.Int64

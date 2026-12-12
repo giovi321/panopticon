@@ -105,11 +105,11 @@ type Notifier interface {
 
 // Manager owns the windows.
 type Manager struct {
-	repo      Repo
-	st        *state.State
-	now       func() time.Time
-	log       *slog.Logger
-	notify    Notifier
+	repo   Repo
+	st     *state.State
+	now    func() time.Time
+	log    *slog.Logger
+	notify Notifier
 	// zone and switchFor change at run time (SetZone, SetSwitchFor).
 	zone      atomic.Pointer[time.Location]
 	switchFor atomic.Int64

@@ -1226,7 +1226,7 @@ An item no source covers is listed with `source: "none"` and a note. Answer, `20
 - `notes`: a source that could not be read (its error, never a credential), or more matched items than one test replays (60; narrow the selector)
 - Evaluation follows the live engine's 15 s tick, so times are exact to 15 s. Root-cause folding, the settle window and the boot grace are not replayed: each item is judged on its own values. Item freshness uses the global `stale_after` unless the rule sets its own
 
-Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is configured; `504` after 2 minutes.
+Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is available (none configured, or the Home Assistant source has no running instance); `504` after 2 minutes.
 
 ### GET /api/history/sources
 
