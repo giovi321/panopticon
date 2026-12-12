@@ -374,3 +374,15 @@ export function sectionTitles(keys: SchemaKey[]): Record<string, string> {
 export function titleOf(map: Record<string, string> | undefined, path: string): string | undefined {
   return map?.[path.replace(/\[.*$/, "")]
 }
+
+// restartCount words how many keys wait for a restart.
+export function restartCount(n: number): string {
+  return `${n} ${n === 1 ? "key needs" : "keys need"} a restart`
+}
+
+// footerText is the line next to Save: the unsaved scalar changes of the page,
+// and, when only a list has unsaved rows, a pointer to the list's own Save.
+export function footerText(dirty: number, dirtyLists: number): string {
+  if (dirty > 0) return `${dirty} unsaved ${dirty === 1 ? "change" : "changes"}`
+  return dirtyLists > 0 ? "No changes on this page; lists save separately" : "No changes"
+}

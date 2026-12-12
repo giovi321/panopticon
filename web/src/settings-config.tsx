@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react"
+import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import { SettingRow, SecretRow } from "@/components/setting-row"
 import { CopyButton } from "@/components/copy-button"
 import { Badge } from "@/components/ui/badge"
@@ -11,8 +12,10 @@ import {
   afterEdit,
   changedKeys,
   fieldErrors,
+  footerText,
   groupLabel,
   groupOf,
+  restartCount,
   saveSection,
   type ConfigDoc,
   type Draft,
@@ -51,36 +54,30 @@ function postJSON(url: string, f: typeof fetch = fetch) {
 // comes back only when the container runs with a restart policy.
 function RestartNow() {
   const [step, setStep] = useState<"idle" | "confirm" | "sent" | "failed">("idle")
+  const trigger = useFocusBack<HTMLButtonElement>(step === "confirm")
   if (step === "sent") return <p role="status" className="text-[0.8125rem] text-ink-2">Restart requested. This page reconnects when Panopticon is back.</p>
   if (step === "confirm")
     return (
-      <div className="max-w-[26rem] border border-rule-strong bg-surface p-3 text-[0.8125rem]">
+      <ConfirmPanel
+        label="Confirm restart"
+        confirm="Restart now"
+        className="max-w-[26rem] border border-rule-strong bg-surface p-3 text-[0.8125rem]"
+        onConfirm={async () => {
+          try {
+            const r = await postJSON("/api/config/restart")
+            setStep(r.ok ? "sent" : "failed")
+          } catch {
+            setStep("failed")
+          }
+        }}
+        onCancel={() => setStep("idle")}
+      >
         <p>Panopticon stops and starts again. This needs a restart policy on the container (restart: unless-stopped or on-failure); without one it stays stopped.</p>
-        {step === "confirm" && (
-          <div className="mt-2 flex gap-2">
-            <Button
-              size="sm"
-              onClick={async () => {
-                try {
-                  const r = await postJSON("/api/config/restart")
-                  setStep(r.ok ? "sent" : "failed")
-                } catch {
-                  setStep("failed")
-                }
-              }}
-            >
-              Restart now
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setStep("idle")}>
-              Cancel
-            </Button>
-          </div>
-        )}
-      </div>
+      </ConfirmPanel>
     )
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setStep("confirm")}>
+      <Button ref={trigger} size="sm" variant="outline" onClick={() => setStep("confirm")}>
         Restart now
       </Button>
       {step === "failed" && <p role="alert" className="mt-1 text-[0.8125rem] font-semibold text-blaze">Restart is not available</p>}
@@ -118,6 +115,7 @@ function YamlButton({ section }: { section: string }) {
 function ClearStored({ keys, onDone }: { keys: string[]; onDone: () => void }) {
   const [confirm, setConfirm] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const trigger = useFocusBack<HTMLButtonElement>(confirm)
   if (keys.length === 0)
     return (
       <Button size="sm" variant="outline" disabled>
@@ -126,47 +124,50 @@ function ClearStored({ keys, onDone }: { keys: string[]; onDone: () => void }) {
     )
   if (!confirm)
     return (
-      <Button size="sm" variant="outline" onClick={() => setConfirm(true)}>
+      <Button ref={trigger} size="sm" variant="outline" onClick={() => setConfirm(true)}>
         Clear stored values
       </Button>
     )
   return (
-    <div className="max-w-[26rem] border border-rule-strong bg-surface p-3 text-[0.8125rem]">
-      <p>
-        Clear {keys.length} stored {keys.length === 1 ? "value" : "values"} or lists on this page, including values the file now overrides. Each key returns to the file, the environment or its default; stored rows of a list are removed. Stored secrets are kept.
-      </p>
+    <ConfirmPanel
+      label="Confirm clearing stored values"
+      confirm="Clear stored values"
+      className="max-w-[26rem] border border-rule-strong bg-surface p-3 text-[0.8125rem]"
+      onConfirm={async () => {
+        for (const k of keys) {
+          const r = await fetch(`/api/config/${encodeURIComponent(k)}`, { method: "DELETE" }).catch(() => null)
+          if (!r || !r.ok) {
+            setErr(`${k} could not be cleared`)
+            return
+          }
+        }
+        setConfirm(false)
+        onDone()
+      }}
+      onCancel={() => setConfirm(false)}
+    >
+      <p>Clear these stored values and lists, including values the file now overrides. Each key returns to the file, the environment or its default; stored rows of a list are removed. Stored secrets are kept. This cannot be undone.</p>
+      <ul className="mt-1 break-all font-mono text-[0.75rem]">
+        {keys.map((k) => (
+          <li key={k}>{k}</li>
+        ))}
+      </ul>
       {err && <p role="alert" className="mt-1 font-semibold text-blaze">{err}</p>}
-      <div className="mt-2 flex gap-2">
-        <Button
-          size="sm"
-          onClick={async () => {
-            for (const k of keys) {
-              const r = await fetch(`/api/config/${encodeURIComponent(k)}`, { method: "DELETE" }).catch(() => null)
-              if (!r || !r.ok) {
-                setErr(`${k} could not be cleared`)
-                return
-              }
-            }
-            setConfirm(false)
-            onDone()
-          }}
-        >
-          Clear stored values
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-          Cancel
-        </Button>
-      </div>
-    </div>
+    </ConfirmPanel>
   )
 }
 
-function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: ConfigDoc; section: string; onSaved: () => void }) {
+function Lists({ keys, doc, section, onSaved, onDirty }: { keys: SchemaKey[]; doc: ConfigDoc; section: string; onSaved: () => void; onDirty: (list: string, dirty: boolean) => void }) {
   const [savedLists, setSavedLists] = useState<string[]>([])
   if (keys.length === 0) return null
   return (
-    <div className="border-t border-rule-strong">
-      <h3 className="bg-sunk px-4 py-2 text-[0.8125rem] font-bold">Lists</h3>
+    <section aria-labelledby={`${section}-lists-h`} className="mt-6 border border-rule-strong bg-surface">
+      <div className="bg-sunk px-4 py-2">
+        <h3 id={`${section}-lists-h`} className="text-[0.8125rem] font-bold">
+          Lists
+        </h3>
+        <p className="text-[0.75rem] text-ink-2">Each list saves on its own.</p>
+      </div>
       {keys.map((k) => {
         const spec = LIST_SPECS[k.path]
         const items = doc.lists[k.path] ?? []
@@ -182,6 +183,7 @@ function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: Config
               secretsReason={doc.secretsReason}
               onSaved={onSaved}
               savedNotice={savedLists.includes(k.path)}
+              onDirty={onDirty}
               onSavedNotice={(shown) => setSavedLists((l) => withSaved(l, k.path, shown))}
             />
           )
@@ -205,7 +207,7 @@ function Lists({ keys, doc, section, onSaved }: { keys: SchemaKey[]; doc: Config
           </div>
         )
       })}
-    </div>
+    </section>
   )
 }
 
@@ -233,6 +235,8 @@ export type FormProps = {
 
 // ConfigForm is the page itself, with everything it shows passed in.
 export function ConfigForm(p: FormProps) {
+  const [dirtyLists, setDirtyLists] = useState<string[]>([])
+  const onListDirty = useCallback((list: string, d: boolean) => setDirtyLists((l) => (d ? (l.includes(list) ? l : [...l, list]) : l.filter((x) => x !== list))), [])
   const keys = p.schema.keys.filter((k) => k.section === p.section && !p.hide?.includes(k.path))
   const scalars = keys.filter((k) => k.type !== "list" && k.type !== "map")
   const lists = keys.filter((k) => k.type === "list")
@@ -260,14 +264,16 @@ export function ConfigForm(p: FormProps) {
           {p.intro && <p className="mt-0.5 text-sm text-ink-2">{p.intro}</p>}
           {pending > 0 && (
             <p className="mt-1.5">
-              <Badge variant="warning">{pending} Restart needed</Badge>
+              <Badge variant="warning">{restartCount(pending)}</Badge>
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-start gap-2">
-          {pending > 0 && <RestartNow />}
           <YamlButton section={p.section} />
-          <ClearStored keys={stored} onDone={p.onReload ?? (() => {})} />
+          {pending > 0 && <RestartNow />}
+          <div className="sm:ml-2 sm:border-l sm:border-rule sm:pl-2">
+            <ClearStored keys={stored} onDone={p.onReload ?? (() => {})} />
+          </div>
         </div>
       </div>
       {p.problem && !(p.problem.kind === "invalid" && p.problem.field && p.errors[p.problem.field]) && (
@@ -289,7 +295,7 @@ export function ConfigForm(p: FormProps) {
         <div className="border border-rule-strong bg-surface">
           {groups.map((g) => (
             <div key={g.id} className="border-b border-rule-strong last:border-b-0">
-              {groups.length > 1 && <h3 className="bg-sunk px-4 py-2 text-[0.8125rem] font-bold">{groupLabel(g.id)}</h3>}
+              {groups.length > 1 && groupLabel(g.id) !== p.title && <h3 className="bg-sunk px-4 py-2 text-[0.8125rem] font-bold">{groupLabel(g.id)}</h3>}
               {g.keys.map((k) =>
                 k.secret ? (
                   <SecretRow
@@ -308,9 +314,14 @@ export function ConfigForm(p: FormProps) {
               )}
             </div>
           ))}
-          <Lists keys={lists} doc={p.doc} section={p.section} onSaved={p.onReload ?? (() => {})} />
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div
+          className={
+            dirty > 0
+              ? "mt-4 flex flex-wrap items-center gap-3 max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:border-t max-sm:border-rule-strong max-sm:bg-ground max-sm:px-4 max-sm:py-3"
+              : "mt-4 flex flex-wrap items-center gap-3"
+          }
+        >
           <Button type="submit" disabled={dirty === 0 || p.saving}>
             {p.saving ? "Saving" : "Save"}
           </Button>
@@ -319,9 +330,10 @@ export function ConfigForm(p: FormProps) {
               Discard
             </Button>
           )}
-          <span className="font-mono text-[0.75rem] text-ink-3 tabular">{dirty === 0 ? "No changes" : `${dirty} unsaved ${dirty === 1 ? "change" : "changes"}`}</span>
+          <span className="font-mono text-[0.75rem] text-ink-3 tabular">{footerText(dirty, dirtyLists.length)}</span>
         </div>
       </form>
+      <Lists keys={lists} doc={p.doc} section={p.section} onSaved={p.onReload ?? (() => {})} onDirty={onListDirty} />
     </section>
   )
 }

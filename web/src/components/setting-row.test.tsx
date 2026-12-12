@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { SecretRow, SettingRow } from "@/components/setting-row"
+import { enterSaves, SecretRow, SettingRow } from "@/components/setting-row"
 import type { ConfigSecret, ConfigValue, SchemaKey } from "@/lib/config"
 
 const retention: SchemaKey = {
@@ -141,5 +141,45 @@ describe("SecretRow", () => {
     const html = renderToStaticMarkup(<SecretRow k={key} s={{ set: false, source: "default", unreadable: false, restartPending: false }} available reason="" onSave={noop} onClear={noop} />)
     expect(html).toContain("Set in the config file or the environment only")
     expect(html).not.toContain('type="password"')
+  })
+})
+
+describe("SecretRow structure", () => {
+  const key: SchemaKey = { path: "mqtt.password", section: "general", label: "Broker password", type: "string", class: "hot", secret: true }
+  const stored: ConfigSecret = { set: true, source: "db", updatedAt: "2026-12-11T14:02:00Z", updatedBy: "admin", unreadable: false, restartPending: false }
+  const row = (over: Record<string, unknown> = {}) => renderToStaticMarkup(<SecretRow k={key} s={stored} available reason="" onSave={noop} onClear={noop} {...over} />)
+
+  it("is a group, not a form, and its buttons do not submit", () => {
+    const html = row()
+    expect(html).not.toContain("<form")
+    expect(html).toContain('role="group" aria-label="Broker password"')
+    expect(html).not.toContain('type="submit"')
+    expect(html).toContain('type="button"')
+  })
+  it("saves on Enter and stops the key there", () => {
+    expect(enterSaves("Enter")).toBe(true)
+    expect(enterSaves("a")).toBe(false)
+  })
+  it("keeps the visible label as the input name, with no aria-label over it", () => {
+    const html = row()
+    expect(html).toMatch(/<label for="([^"]+)"[^>]*>Broker password/)
+    expect(html).not.toContain("new value\"")
+  })
+  it("ties an error to the input", () => {
+    const html = row({ error: "too short" })
+    const id = /<input[^>]* id="([^"]+)"/.exec(html)?.[1]
+    expect(html).toContain(`aria-describedby="${id}-err"`)
+    expect(html).toContain(`id="${id}-err"`)
+  })
+  it("asks before clearing, with Cancel focused, and does not offer Save while asking", () => {
+    const html = row({ confirming: true })
+    expect(html).toContain('aria-label="Confirm clearing Broker password"')
+    expect(html).toContain("Clear the stored Broker password? Panopticon uses the environment or nothing after a restart.")
+    expect(html).toMatch(/<button[^>]*autofocus[^>]*>Cancel/)
+    expect(html).not.toContain("<input")
+    expect(row()).not.toContain("Clear the stored")
+  })
+  it("sets the placeholder in sans", () => {
+    expect(row()).toContain("placeholder:font-sans")
   })
 })

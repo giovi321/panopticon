@@ -1,9 +1,10 @@
-import { useId, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { NO_SECRETS_KEY, BAD_SECRETS_KEY, durationText, stamp, type ListItem, type Raw, type SchemaKey } from "@/lib/config"
+import { cn } from "@/lib/utils"
 import { checkRow, hiddenLine, rowOf, rowSecretName, saveList, valuesOf, type ListField, type ListSave, type ListSpec } from "@/lib/lists"
 
 // A list setting that keeps rows in the database. File rows are read only,
@@ -21,6 +22,9 @@ export type Row = {
   initial: Values
   item?: ListItem
   open: boolean
+  // A removed stored row stays in view until the list is saved; Undo brings
+  // it back, and it is left out of what the save sends.
+  removed?: boolean
 }
 
 let uid = 0
@@ -38,7 +42,7 @@ function fromItems(spec: ListSpec, items: ListItem[], open = false): Row[] {
 // payloadOf are the rows to send: unchanged rows as stored, edited ones with
 // the form applied.
 export function payloadOf(spec: ListSpec, rows: Row[]): Record<string, unknown>[] {
-  return rows.map((r) => (JSON.stringify(r.values) === JSON.stringify(r.initial) && !r.isNew ? r.base : rowOf(spec, r.base, r.values)))
+  return rows.filter((r) => !r.removed).map((r) => (JSON.stringify(r.values) === JSON.stringify(r.initial) && !r.isNew ? r.base : rowOf(spec, r.base, r.values)))
 }
 
 function summary(spec: ListSpec, cfg: Record<string, unknown>): string {
@@ -109,7 +113,7 @@ function StoreSecret({ name, available, reason, onStored }: { name: string | nul
   return (
     <div className="mt-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Input type="password" autoComplete="new-password" spellCheck={false} aria-label="New secret value" placeholder="New secret value" value={text} onChange={(e) => setText(e.target.value)} className="max-w-[16rem]" disabled={!name} />
+        <Input type="password" autoComplete="new-password" spellCheck={false} aria-label="New secret value" placeholder="New secret value" value={text} onChange={(e) => setText(e.target.value)} className="max-w-[16rem] placeholder:font-sans" disabled={!name} />
         <Button
           type="button"
           size="sm"
@@ -145,6 +149,7 @@ export function ListEditor({
   onSaved,
   savedNotice = false,
   onSavedNotice,
+  onDirty,
   openAll = false,
 }: {
   k: SchemaKey
@@ -158,6 +163,8 @@ export function ListEditor({
   // when the saved rows come back.
   savedNotice?: boolean
   onSavedNotice?: (shown: boolean) => void
+  // Tells the page whether this list has unsaved rows.
+  onDirty?: (list: string, dirty: boolean) => void
   openAll?: boolean
 }) {
   const [rows, setRows] = useState<Row[]>(() => fromItems(spec, items, openAll))
@@ -166,11 +173,15 @@ export function ListEditor({
   const [saving, setSaving] = useState(false)
   const initial = JSON.stringify(fromItems(spec, items).map((r) => r.base))
   const dirty = JSON.stringify(payloadOf(spec, rows)) !== initial
+  useEffect(() => {
+    onDirty?.(k.path, dirty)
+    return () => onDirty?.(k.path, false)
+  }, [dirty, k.path, onDirty])
   const fileRows = items.filter((i) => i.source === "file")
   const patch = (key: string, fn: (r: Row) => Row) => setRows((rs) => rs.map((r) => (r.key === key ? fn(r) : r)))
 
   const save = async () => {
-    for (const r of rows) {
+    for (const r of rows.filter((x) => !x.removed)) {
       const bad = checkRow(spec, r.values)
       if (bad) {
         patch(r.key, (x) => ({ ...x, open: true }))
@@ -199,7 +210,7 @@ export function ListEditor({
           <p className="mt-0.5 break-all font-mono text-[0.6875rem] text-ink-3">{k.path}</p>
         </div>
         <p className="font-mono text-[0.75rem] text-ink-3 tabular">
-          {fileRows.length} in the file, {rows.length} stored
+          {fileRows.length} in the file, {rows.filter((x) => !x.removed).length} stored
         </p>
       </div>
 
@@ -222,12 +233,16 @@ export function ListEditor({
         <ul className="mt-2 border border-rule">
           {rows.map((r) => {
             const hidden = r.item?.hidden === true
+            const quiet = hidden || r.removed
             return (
               <li key={r.key} className="border-b border-rule px-3 py-2 last:border-b-0">
                 <div className="grid gap-x-4 gap-y-1 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,12rem)]">
-                  <span className="break-all font-mono text-[0.8125rem] font-semibold">{r.isNew ? spec.idOf(r.values) || `New ${spec.noun}` : r.id}</span>
+                  <span className={cn("break-all font-mono text-[0.8125rem] font-semibold", quiet && "text-ink-2")}>
+                    {r.isNew ? spec.idOf(r.values) || `New ${spec.noun}` : r.id}
+                    {hidden && <span className="ml-2 border border-rule-strong px-1 align-middle font-normal text-[0.6875rem] text-ink-3">hidden by the file</span>}
+                  </span>
                   <div className="min-w-0">
-                    <p className="break-words font-mono text-[0.75rem] text-ink-2">{summary(spec, r.isNew ? rowOf(spec, {}, r.values) : r.base)}</p>
+                    <p className={cn("break-words font-mono text-[0.75rem]", quiet ? "text-ink-3" : "text-ink-2")}>{summary(spec, r.isNew ? rowOf(spec, {}, r.values) : r.base)}</p>
                     {hidden && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{hiddenLine(r.id)}</p>}
                     {r.item?.error && (
                       <p role="alert" className="mt-0.5 text-[0.8125rem] font-semibold text-blaze">
@@ -235,17 +250,33 @@ export function ListEditor({
                       </p>
                     )}
                     <div className="mt-1.5 flex flex-wrap gap-2">
-                      <Button type="button" size="sm" variant="outline" aria-expanded={r.open} onClick={() => patch(r.key, (x) => ({ ...x, open: !x.open }))}>
-                        {r.open ? "Close" : "Edit"}
-                      </Button>
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>
-                        Remove
-                      </Button>
+                      {r.removed ? (
+                        <>
+                          <span className="self-center border border-rule-strong px-1 font-mono text-[0.6875rem] text-ink-2">removed, saved with the list</span>
+                          <Button type="button" size="sm" variant="outline" onClick={() => patch(r.key, (x) => ({ ...x, removed: false }))}>
+                            Undo
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button type="button" size="sm" variant="outline" aria-expanded={r.open} onClick={() => patch(r.key, (x) => ({ ...x, open: !x.open }))}>
+                            {r.open ? "Close" : "Edit"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => (r.isNew ? setRows((rs) => rs.filter((x) => x.key !== r.key)) : patch(r.key, (x) => ({ ...x, removed: true, open: false })))}
+                          >
+                            Remove
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </div>
                   <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">{r.isNew ? "not saved yet" : `stored, ${stamp(r.item?.updatedAt)}${r.item?.updatedBy ? ` by ${r.item.updatedBy}` : ""}`}</p>
                 </div>
-                {r.open && (
+                {r.open && !r.removed && (
                   <div className="mt-2 grid gap-x-6 gap-y-3 border-t border-rule pt-3 sm:grid-cols-2">
                     {spec.fields.map((f) => {
                       const err = fieldError && fieldError.key === r.key && fieldError.field === f.name ? fieldError.message : undefined

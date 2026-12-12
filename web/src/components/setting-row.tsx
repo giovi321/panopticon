@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import {
   BAD_SECRETS_KEY,
   NO_SECRETS_KEY,
@@ -76,6 +77,12 @@ function Control({ k, id, raw, onChange, error, describedBy }: { k: SchemaKey; i
   )
 }
 
+// enterSaves says whether a key press in a secret field saves it. Enter does,
+// and the event stops there so the page's own save does not run.
+export function enterSaves(key: string): boolean {
+  return key === "Enter"
+}
+
 const HINT: Record<string, string> = { duration: "A duration such as 5m, 90s or 2h15m", strings: "Separate entries with commas" }
 
 // SettingRow is one scalar setting. A value the file or the environment sets
@@ -133,6 +140,7 @@ export function SecretRow({
   onSave,
   onClear,
   error,
+  confirming = false,
 }: {
   k: SchemaKey
   s: ConfigSecret
@@ -141,9 +149,13 @@ export function SecretRow({
   onSave: (value: string) => void
   onClear: () => void
   error?: string
+  // Start with the clear confirmation open (for a static render).
+  confirming?: boolean
 }) {
   const id = useId()
   const [text, setText] = useState("")
+  const [confirm, setConfirm] = useState(confirming)
+  const clearTrigger = useFocusBack<HTMLButtonElement>(confirm)
   const fromEnv = s.source === "env"
   const stored = s.source === "db"
   const source = fromEnv
@@ -151,6 +163,13 @@ export function SecretRow({
     : stored
       ? `stored, ${stamp(s.updatedAt)}${s.updatedBy ? ` by ${s.updatedBy}` : ""}`
       : "not set"
+  // Not a form: the row sits in the page, and a nested form would send Enter
+  // to the page's own save.
+  const save = () => {
+    if (!text) return
+    onSave(text)
+    setText("")
+  }
   return (
     <RowFrame k={k} pending={s.restartPending} source={source} labelFor={!fromEnv && available ? id : undefined}>
       <p className="font-mono text-[0.8125rem] font-medium">{s.set ? "Set" : "Not set"}</p>
@@ -167,39 +186,55 @@ export function SecretRow({
         <p role="status" className="mt-1 text-[0.8125rem] text-ink-2">
           {reason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}
         </p>
-      ) : (
-        <form
-          className="mt-1.5 flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!text) return
-            onSave(text)
-            setText("")
+      ) : confirm ? (
+        <ConfirmPanel
+          label={`Confirm clearing ${k.label}`}
+          confirm="Clear"
+          className="mt-1.5 max-w-[26rem] border border-rule-strong bg-surface p-3 text-[0.8125rem]"
+          onConfirm={() => {
+            setConfirm(false)
+            onClear()
           }}
+          onCancel={() => setConfirm(false)}
         >
+          <p>Clear the stored {k.label}? Panopticon uses the environment or nothing after a restart.</p>
+        </ConfirmPanel>
+      ) : (
+        <div role="group" aria-label={k.label} className="mt-1.5 flex flex-wrap items-center gap-2">
           <Input
             id={id}
             type="password"
             autoComplete="new-password"
             spellCheck={false}
-            aria-label={`${k.label}: new value`}
             aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${id}-err` : undefined}
             placeholder="New value"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            className="max-w-[24rem] flex-1"
+            onKeyDown={(e) => {
+              if (enterSaves(e.key)) {
+                e.preventDefault()
+                e.stopPropagation()
+                save()
+              }
+            }}
+            className="max-w-[24rem] flex-1 placeholder:font-sans"
           />
-          <Button type="submit" size="sm" variant="outline" disabled={!text}>
+          <Button type="button" size="sm" variant="outline" disabled={!text} onClick={save}>
             {s.set ? "Replace" : "Save"}
           </Button>
           {stored && (
-            <Button type="button" size="sm" variant="ghost" onClick={onClear}>
+            <Button ref={clearTrigger} type="button" size="sm" variant="ghost" onClick={() => setConfirm(true)}>
               Clear
             </Button>
           )}
-        </form>
+        </div>
       )}
-      {error && <p className="mt-1 text-[0.8125rem] font-semibold text-blaze">{error}</p>}
+      {error && (
+        <p id={`${id}-err`} className="mt-1 text-[0.8125rem] font-semibold text-blaze">
+          {error}
+        </p>
+      )}
     </RowFrame>
   )
 }

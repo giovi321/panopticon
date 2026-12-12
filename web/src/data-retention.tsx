@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import { SignInAgain } from "@/components/sign-in-again"
 import { ConfigSection } from "@/settings-config"
 import { BackupBanner, SecretsKeyCard, useSecretsKey } from "@/secrets-key-card"
@@ -55,6 +56,15 @@ export function targets(stores: Store[]): Store[] {
 
 export const COMPACT_NOTE = "Locks the database while it runs: pages and writes wait until it ends. Needs free disk space about the size of the database."
 
+// deleteQuestion is the confirmation of one store's retention: what goes, and
+// how old it must be.
+export function deleteQuestion(s: Store): string {
+  const k = s.retentionKey ?? ""
+  const v = s.retention?.value
+  if (k === "storage.snapshot.keep") return `Delete ${s.label.toLowerCase()} beyond the newest ${String(v)}? This cannot be undone.`
+  return `Delete ${s.label.toLowerCase()} older than ${retentionWord(k, v)}? This cannot be undone.`
+}
+
 // keepsAll says whether a store's retention deletes nothing.
 export function keepsAll(s: Store): boolean {
   const v = s.retention?.value
@@ -78,6 +88,7 @@ function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }:
   const k = s.retentionKey
   const r = s.retention
   const apply = Boolean(k)
+  const trigger = useFocusBack<HTMLButtonElement>(confirming)
   return (
     <li className="border-b border-rule px-4 py-3 last:border-b-0">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -88,19 +99,11 @@ function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }:
         {apply && (
           <div className="min-w-0 sm:text-right">
             {confirming ? (
-              <div className="text-[0.8125rem]">
-                <p>Delete what the retention allows, now.</p>
-                <div className="mt-1.5 flex gap-2 sm:justify-end">
-                  <Button size="sm" disabled={busy} onClick={onApply}>
-                    Apply retention
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={onCancel}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
+              <ConfirmPanel label={`Confirm applying retention to ${s.label.toLowerCase()}`} confirm="Apply retention" disabled={busy} onConfirm={onApply} onCancel={onCancel} className="text-[0.8125rem]">
+                <p>{deleteQuestion(s)}</p>
+              </ConfirmPanel>
             ) : (
-              <Button size="sm" variant="outline" disabled={busy || keepsAll(s)} title={keepsAll(s) ? "Retention 0 keeps everything" : undefined} onClick={onConfirm}>
+              <Button ref={trigger} size="sm" variant="outline" disabled={busy || keepsAll(s)} title={keepsAll(s) ? "Retention 0 keeps everything" : undefined} onClick={onConfirm}>
                 Apply retention now
               </Button>
             )}
@@ -123,7 +126,7 @@ function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }:
         </div>
         <div>
           <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Oldest</dt>
-          <dd>{when(s.oldest, true) ?? "none"}</dd>
+          <dd>{when(s.oldest, true) ?? <span className="text-ink-3">–</span>}</dd>
         </div>
         <div className="col-span-2 min-w-0 sm:col-span-1">
           <dt className="font-sans text-[0.75rem] font-semibold text-ink-2">Retention</dt>
@@ -153,6 +156,8 @@ export function DataRetentionSection({ tick }: { tick: number }) {
   const [confirmCompact, setConfirmCompact] = useState(false)
   const [confirmAll, setConfirmAll] = useState(false)
   const [results, setResults] = useState<Record<string, Outcome>>({})
+  const allTrigger = useFocusBack<HTMLButtonElement>(confirmAll)
+  const compactTrigger = useFocusBack<HTMLButtonElement>(confirmCompact)
   const set = (id: string, o: Outcome) => setResults((r) => ({ ...r, [id]: o }))
 
   const apply = async (id: string) => {
@@ -223,17 +228,16 @@ export function DataRetentionSection({ tick }: { tick: number }) {
           <>
             <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
               {confirmAll ? (
-                <>
-                  <p className="text-[0.8125rem]">Delete what the retention of each store allows, now ({targets(stores.data).length} {targets(stores.data).length === 1 ? "store" : "stores"}).</p>
-                  <Button size="sm" disabled={busy !== null} onClick={applyAll}>
-                    Apply retention
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmAll(false)}>
-                    Cancel
-                  </Button>
-                </>
+                <ConfirmPanel label="Confirm applying retention to all stores" confirm="Apply retention" disabled={busy !== null} onConfirm={applyAll} onCancel={() => setConfirmAll(false)} className="text-[0.8125rem]">
+                  <p>Delete what the retention of each store allows? This cannot be undone.</p>
+                  <ul className="mt-1 font-mono text-[0.75rem]">
+                    {targets(stores.data).map((t) => (
+                      <li key={t.id}>{deleteQuestion(t).replace(/\? This cannot be undone\.$/, "")}</li>
+                    ))}
+                  </ul>
+                </ConfirmPanel>
               ) : (
-                <Button size="sm" variant="outline" disabled={busy !== null || targets(stores.data).length === 0} title={targets(stores.data).length === 0 ? "Every retention is 0: nothing to delete" : undefined} onClick={() => setConfirmAll(true)}>
+                <Button ref={allTrigger} size="sm" variant="outline" disabled={busy !== null || targets(stores.data).length === 0} title={targets(stores.data).length === 0 ? "Every retention is 0: nothing to delete" : undefined} onClick={() => setConfirmAll(true)}>
                   Apply retention to all stores
                 </Button>
               )}
@@ -262,16 +266,11 @@ export function DataRetentionSection({ tick }: { tick: number }) {
                 <h3 className="text-base font-bold">Compact the database</h3>
                 <p className="mt-0.5 text-[0.8125rem] text-ink-2">{COMPACT_NOTE}</p>
                 {confirmCompact ? (
-                  <div className="mt-2 flex gap-2">
-                    <Button size="sm" disabled={busy !== null} onClick={compact}>
-                      Compact now
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setConfirmCompact(false)}>
-                      Cancel
-                    </Button>
-                  </div>
+                  <ConfirmPanel label="Confirm compacting the database" confirm="Compact now" disabled={busy !== null} onConfirm={compact} onCancel={() => setConfirmCompact(false)}>
+                    <p className="text-[0.8125rem]">Compact the database now? Pages and writes wait until it ends.</p>
+                  </ConfirmPanel>
                 ) : (
-                  <Button className="mt-2" size="sm" variant="outline" disabled={busy !== null} onClick={() => setConfirmCompact(true)}>
+                  <Button ref={compactTrigger} className="mt-2" size="sm" variant="outline" disabled={busy !== null} onClick={() => setConfirmCompact(true)}>
                     Compact database
                   </Button>
                 )}

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ConfigForm } from "@/settings-config"
-import { afterEdit, fieldErrors, fromWire, saveSection, toWire, type ConfigDoc, type Schema } from "@/lib/config"
+import { afterEdit, fieldErrors, footerText, fromWire, restartCount, saveSection, toWire, type ConfigDoc, type Schema } from "@/lib/config"
 
 const schema: Schema = {
   sections: ["general", "data"],
@@ -120,7 +120,7 @@ describe("ConfigForm", () => {
   it("counts the Restart needed lozenges in the header", () => {
     const d: ConfigDoc = { ...doc, values: { ...doc.values, stale_after: { value: "10m", source: "db", updatedAt: "2026-12-11T14:02:00Z", updatedBy: "u", restartPending: true, overridden: false } } }
     const html = renderToStaticMarkup(<ConfigForm {...base} doc={d} />)
-    expect(html).toContain("1 Restart needed")
+    expect(html).toContain("1 key needs a restart")
     expect(html).toContain("Restart now")
   })
 
@@ -212,5 +212,51 @@ describe("list rows on a page", () => {
   })
   it("counts a stored list as stored for Clear stored values", () => {
     expect(renderToStaticMarkup(<ConfigForm {...base} />)).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Clear stored values/)
+  })
+})
+
+describe("form structure", () => {
+  const secretKey = { path: "mqtt.password", section: "general", label: "Broker password", type: "string", class: "hot" as const, secret: true }
+  const listKey = { path: "ingest.senders", section: "general", label: "Ingest senders", type: "list", class: "hot" as const, secret: false }
+  const sc: Schema = { sections: ["general"], keys: [...schema.keys, secretKey, listKey] }
+  const d: ConfigDoc = {
+    ...doc,
+    secrets: { "mqtt.password": { set: true, source: "db", updatedAt: "2026-12-11T14:02:00Z", updatedBy: "admin", unreadable: false, restartPending: false } },
+    lists: { "ingest.senders": [{ id: "host2", source: "db", hidden: false, config: { name: "host2" } }] },
+  }
+  const base = { schema: sc, doc: d, section: "general", title: "General", draft: {}, errors: {}, problem: null, saving: false, onChange: () => {}, onSave: () => {}, onClear: () => {} }
+  const html = renderToStaticMarkup(<ConfigForm {...base} />)
+
+  it("has no form inside a form: the secret row is a group and the page form is the only one before the lists", () => {
+    expect(html.match(/<form/g)?.length).toBe(1)
+    const form = html.slice(html.indexOf("<form"), html.indexOf("</form>"))
+    expect(form).toContain('role="group" aria-label="Broker password"')
+    expect(form.match(/<form/g)?.length).toBe(1)
+    expect(form).not.toContain("Ingest senders")
+  })
+  it("renders the lists after the page form as their own panel that saves on its own", () => {
+    const after = html.slice(html.indexOf("</form>"))
+    expect(after).toContain("Ingest senders")
+    expect(after).toContain("Each list saves on its own.")
+  })
+  it("words the footer: the page, and a pointer to the lists when only a list is unsaved", () => {
+    expect(footerText(0, 0)).toBe("No changes")
+    expect(footerText(2, 1)).toBe("2 unsaved changes")
+    expect(footerText(0, 1)).toBe("No changes on this page; lists save separately")
+  })
+  it("words the restart count", () => {
+    expect(restartCount(1)).toBe("1 key needs a restart")
+    expect(restartCount(3)).toBe("3 keys need a restart")
+  })
+  it("skips a group heading that repeats the page title", () => {
+    const one: Schema = { sections: ["general"], keys: [{ path: "general.a", section: "general", label: "A", type: "string", class: "hot", secret: false }, { path: "other.b", section: "general", label: "B", type: "string", class: "hot", secret: false }] }
+    const dd: ConfigDoc = { ...doc, values: { "general.a": { value: "", source: "default", restartPending: false, overridden: false }, "other.b": { value: "", source: "default", restartPending: false, overridden: false } } }
+    const out = renderToStaticMarkup(<ConfigForm {...base} schema={one} doc={dd} />)
+    expect(out).not.toContain(">General</h3>")
+    expect(out).toContain(">Other</h3>")
+  })
+  it("puts Clear stored values after Copy as YAML, behind a divider", () => {
+    expect(html.indexOf("Copy as YAML")).toBeLessThan(html.indexOf("Clear stored values"))
+    expect(html).toContain("sm:border-l sm:border-rule")
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { ListEditor, payloadOf } from "@/components/list-editor"
+import { ListEditor, payloadOf, type Row } from "@/components/list-editor"
 import { LIST_SPECS, valuesOf } from "@/lib/lists"
 import type { ListItem, SchemaKey } from "@/lib/config"
 
@@ -53,5 +53,29 @@ describe("ListEditor", () => {
       .filter((i) => i.source === "db")
       .map((i, n) => ({ key: `r${n}`, isNew: false, id: i.id, base: i.config ?? {}, values: valuesOf(spec, i.config ?? {}), initial: valuesOf(spec, i.config ?? {}), item: i, open: false }))
     expect(payloadOf(spec, rows)).toEqual([items[1].config, items[2].config])
+  })
+})
+
+describe("ListEditor removal and hidden rows", () => {
+  const row = (item: ListItem, over: Partial<Row> = {}): Row => {
+    const base = item.config ?? {}
+    const v = valuesOf(spec, base)
+    return { key: item.id, isNew: false, id: item.id, base, values: v, initial: v, item, open: false, ...over }
+  }
+  it("leaves a removed row out of what the save sends, and keeps it until then", () => {
+    const rows = [row(items[1]), row(items[2], { removed: true })]
+    expect(payloadOf(spec, rows)).toEqual([items[1].config])
+    expect(payloadOf(spec, [row(items[1], { removed: false }), row(items[2])])).toEqual([items[1].config, items[2].config])
+  })
+  it("marks a hidden stored row as hidden by the file, in ink 2", () => {
+    const hid: ListItem[] = [{ id: "host1", source: "db", hidden: true, config: { name: "host1" } }]
+    const html = renderToStaticMarkup(<ListEditor {...props} items={hid} />)
+    expect(html).toContain("hidden by the file")
+    expect(html).toContain("text-ink-2")
+  })
+  it("starts with Remove and no removed stamp", () => {
+    const html = renderToStaticMarkup(<ListEditor {...props} />)
+    expect(html).toContain(">Remove<")
+    expect(html).not.toContain("removed, saved with the list")
   })
 })

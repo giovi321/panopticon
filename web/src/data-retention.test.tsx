@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { COMPACT_NOTE, deletedText, keepsAll, retentionWord, rowsLabel, targets, type Store } from "@/data-retention"
+import { COMPACT_NOTE, deleteQuestion, deletedText, keepsAll, retentionWord, rowsLabel, targets, type Store } from "@/data-retention"
 
 const cv = (value: unknown) => ({ value, source: "default" as const, restartPending: false, overridden: false })
 const store = (id: string, key: string | undefined, value: unknown): Store => ({ id, label: id, tables: [], rows: 0, bytes: 0, retentionKey: key, retention: key ? cv(value) : undefined })
@@ -31,5 +31,15 @@ describe("data and retention helpers", () => {
   })
   it("says that reads wait during a compact", () => {
     expect(COMPACT_NOTE).toContain("pages and writes wait")
+  })
+})
+
+describe("confirmation wording", () => {
+  const s = (id: string, label: string, key: string, value: unknown): Store => ({ ...store(id, key, value), label })
+  it("names the store and the age", () => {
+    expect(deleteQuestion(s("issues", "Issues and events", "storage.retention.resolved_days", 400))).toBe("Delete issues and events older than 400 days? This cannot be undone.")
+  })
+  it("names the newest files kept for snapshots", () => {
+    expect(deleteQuestion(s("snapshots", "Snapshots", "storage.snapshot.keep", 7))).toBe("Delete snapshots beyond the newest 7? This cannot be undone.")
   })
 })

@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useJSON } from "@/lib/data"
-import { sectionTitles, skipReason, titleOf, type ImportPlan, type Schema } from "@/lib/config"
+import { restartCount, sectionTitles, skipReason, titleOf, type ImportPlan, type Schema } from "@/lib/config"
 
 // Import YAML: paste a block in the shape of panopticon.yaml, check what it
 // would do, then apply it as one change. A secret value in it is refused.
@@ -60,7 +60,7 @@ export function ImportResult({ plan, sections }: { plan: ImportPlan; sections?: 
           </ul>
         </div>
       )}
-      {plan.restartPending.length > 0 && <p className="text-ink-2">{plan.restartPending.length} Restart needed</p>}
+      {plan.restartPending.length > 0 && <p className="text-ink-2">{restartCount(plan.restartPending.length)}</p>}
     </div>
   )
 }

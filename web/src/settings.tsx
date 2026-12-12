@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { AboutSection } from "@/about"
 import { ChannelsSection } from "@/channels"
 import { DashboardSection } from "@/dashboard-settings"
@@ -16,6 +16,13 @@ import { cn } from "@/lib/utils"
 // Settings sections, in menu order. A new section is one entry here: its
 // slug opens at #/settings/<slug>.
 type Section = { slug: string; label: string; render: (tick: number) => ReactNode }
+
+// Sections that hold configuration, the only ones Import YAML applies to.
+const CONFIG_SLUGS = ["general", "maintenance", "data", "vault", "probes", "history", "integrations"]
+
+export function holdsConfig(slug: string): boolean {
+  return CONFIG_SLUGS.includes(slug)
+}
 
 const SECTIONS: Section[] = [
   {
@@ -49,7 +56,7 @@ const SECTIONS: Section[] = [
     slug: "integrations",
     label: "Integrations",
     render: (tick) => (
-      <div className="space-y-8">
+      <div className="max-w-[60rem] space-y-8">
         <IntegrationsSection tick={tick} />
         <ConfigSection section="integrations" title="Integration settings" tick={tick} embedded hide={["integrations.instances"]} />
         <ConfigSection section="network" title="Outbound allowlist" intro="Hosts Panopticon may call out to." tick={tick} embedded />
@@ -89,17 +96,23 @@ export function SettingsScreen({ tick }: { tick: number }) {
   const current = sectionFromHash(location.hash)
   // An import changes any page, so the open one loads again afterwards.
   const [version, setVersion] = useState(0)
+  const here = useRef<HTMLAnchorElement>(null)
+  // On a phone the menu is one scrolling row: bring the current entry in view.
+  useEffect(() => {
+    here.current?.scrollIntoView({ inline: "center", block: "nearest" })
+  }, [current.slug])
   return (
     <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
       <h1 className="sr-only">Settings</h1>
       <div className="grid gap-x-8 gap-y-4 lg:grid-cols-[11rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="min-w-0">
-          <ul className="flex flex-wrap gap-2 lg:flex-col lg:gap-0.5">
+          <ul className="flex gap-1 overflow-x-auto whitespace-nowrap lg:flex-col lg:gap-0.5 lg:overflow-visible lg:whitespace-normal">
             {SECTIONS.map((s) => {
               const on = s.slug === current.slug
               return (
                 <li key={s.slug}>
                   <a
+                    ref={on ? here : undefined}
                     href={`#/settings/${s.slug}`}
                     aria-current={on ? "page" : undefined}
                     className={cn(
@@ -115,7 +128,7 @@ export function SettingsScreen({ tick }: { tick: number }) {
           </ul>
         </nav>
         <div className="min-w-0">
-          <SettingsImport onApplied={() => setVersion((v) => v + 1)} />
+          {holdsConfig(current.slug) && <SettingsImport onApplied={() => setVersion((v) => v + 1)} />}
           <div key={version}>{current.render(tick)}</div>
         </div>
       </div>
