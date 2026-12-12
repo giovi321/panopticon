@@ -300,3 +300,64 @@ func TestKeyNeverInErrors(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+func TestStatusTextRedacted(t *testing.T) {
+	f, a := agentFixture(t)
+	for _, status := range []string{"auth", "error", "refused", "busy"} {
+		f.Gate.Reply = func(string, []byte) string {
+			return `{"status":"` + status + `","result":"invalid key sk-ant-abcdefghijkl and ghp_abcdefghijklmnopqrstuvwxyz123"}` + "\n"
+		}
+		ans, err := a.Run(context.Background(), triageReq())
+		if err == nil || strings.Contains(err.Error(), "sk-ant-abc") || strings.Contains(err.Error(), "ghp_abc") {
+			t.Errorf("%s: %v", status, err)
+		}
+		_ = ans
+	}
+}
+
+// A runner that prints a private key on stderr: the part kept must start at
+// the BEGIN line, so the block is recognised and withheld.
+func TestStderrLongKeyBlockWithheld(t *testing.T) {
+	f, a := agentFixture(t)
+	f.Gate.Stderr = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + strings.Repeat("KEYBODYKEYBODYKEYBODY\n", 5000) + "-----END OPENSSH PRIVATE KEY-----\n"
+	f.Gate.Reply = func(string, []byte) string { return "no json\n" }
+	_, err := a.Run(context.Background(), triageReq())
+	if err == nil || strings.Contains(err.Error(), "KEYBODY") {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestDeadlineSecondsRoundDown(t *testing.T) {
+	for d, want := range map[time.Duration]float64{300 * time.Millisecond: 1, 9200 * time.Millisecond: 9, 30 * time.Second: 30, 1999 * time.Millisecond: 1} {
+		r := Request{Kind: KindTriage, Session: "s", Deadline: d}
+		b, _ := r.payload("")
+		var p map[string]any
+		json.Unmarshal(b, &p)
+		if p["deadline_s"] != want {
+			t.Errorf("%s: deadline_s %v, want %v", d, p["deadline_s"], want)
+		}
+	}
+}
+
+func TestPinnedMarkersRefused(t *testing.T) {
+	f := aitest.Start(t)
+	for _, marker := range []string{"@revoked", "@cert-authority"} {
+		cfg := TargetConfig{ID: "a", Type: TypeSSHAgent, SSH: &SSHConfig{Host: f.Host, Port: f.Port, User: "triage", Command: "run",
+			PinnedHostKey: marker + " " + f.KnownHostsLine}}
+		if _, err := NewSSHAgent(cfg, plainKey(f.KeyPEM), ""); err == nil {
+			t.Errorf("%s line accepted as a pinned key", marker)
+		}
+	}
+}
+
+func TestTimeoutNamesSessionAndWrapsErrNoAnswer(t *testing.T) {
+	f, a := agentFixture(t)
+	f.Gate.Hang = make(chan struct{})
+	defer close(f.Gate.Hang)
+	req := triageReq()
+	req.Deadline = 200 * time.Millisecond
+	_, err := a.Run(context.Background(), req)
+	if !errors.Is(err, ErrNoAnswer) || !strings.Contains(err.Error(), req.Session) {
+		t.Errorf("err %v", err)
+	}
+}

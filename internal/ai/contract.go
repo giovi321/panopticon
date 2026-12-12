@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -69,6 +70,10 @@ type Target interface {
 	AnswersInCall() bool
 	Run(ctx context.Context, req Request) (Answer, error)
 }
+
+// ErrNoAnswer is wrapped by the error of a run that ended at its deadline or
+// its context without an answer.
+var ErrNoAnswer = errors.New("no answer from the runner")
 
 // StatusError is returned with the Answer when the runner did not answer ok.
 type StatusError struct {
@@ -170,7 +175,9 @@ func (r Request) payload(modelHint string) ([]byte, error) {
 		delete(p, "model")
 	}
 	if r.Deadline > 0 {
-		p["deadline_s"] = int64((r.Deadline + time.Second - 1) / time.Second)
+		// Whole seconds, rounded down, so the runner never believes it has
+		// more time than Panopticon waits for.
+		p["deadline_s"] = max(1, int64(r.Deadline/time.Second))
 	} else {
 		delete(p, "deadline_s")
 	}

@@ -2,6 +2,7 @@ package triage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -47,7 +48,10 @@ func (c *ClaudeCode) Name() string { return "claudecode" }
 func (c *ClaudeCode) Run(ctx context.Context, req Request) (Answer, error) {
 	p := NewPayload(req, c.Model, false)
 	r := ai.Request{Kind: ai.KindTriage, Session: req.Session, Model: c.Model,
-		Fields: map[string]any{"issue": p.Issue, "question": p.Question, "bundle": p.Bundle, "files": p.Files}}
+		Fields: map[string]any{"issue": p.Issue, "bundle": p.Bundle, "files": p.Files}}
+	if p.Question != "" {
+		r.Fields["question"] = p.Question
+	}
 	if dl, ok := ctx.Deadline(); ok {
 		r.Deadline = time.Until(dl)
 	}
@@ -56,6 +60,9 @@ func (c *ClaudeCode) Run(ctx context.Context, req Request) (Answer, error) {
 	out := Answer{Text: a.Text, Session: a.Session, Tokens: a.TokensIn + a.TokensOut}
 	if a.CostUSD != nil {
 		out.CostUSD = *a.CostUSD
+	}
+	if errors.Is(err, ai.ErrNoAnswer) {
+		err = fmt.Errorf("%w; on the triage host: claude --resume %s", err, req.Session)
 	}
 	return out, err
 }

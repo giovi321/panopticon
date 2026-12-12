@@ -1,3 +1,7 @@
+// Package triage sends an issue with its context to an agent and records
+// the answer: the context bundle, the targets (an agent on the triage host
+// through the SSH gate, the Claude API, a webhook, MQTT), the fallback order
+// and the read-only tools shared with the MCP server.
 package triage
 
 import (

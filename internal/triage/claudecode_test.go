@@ -127,7 +127,7 @@ func TestClaudeCodeTimeoutClosesConnection(t *testing.T) {
 	cancel(context.DeadlineExceeded)
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "ssh") && !strings.Contains(err.Error(), sid) {
+		if err == nil || !strings.Contains(err.Error(), sid) || !strings.Contains(err.Error(), "claude --resume "+sid) {
 			t.Errorf("err %v", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -139,4 +139,22 @@ type runnerFunc func(ctx context.Context, cmd string, in []byte) ([]byte, []byte
 
 func (f runnerFunc) Run(ctx context.Context, cmd string, in []byte) ([]byte, []byte, error) {
 	return f(ctx, cmd, in)
+}
+
+func TestQuestionSentOnlyWhenSet(t *testing.T) {
+	b, _, _ := fixture(t)
+	bd, _ := b.Build(7, "")
+	var got []byte
+	cc := &ClaudeCode{Runner: runnerFunc(func(ctx context.Context, cmd string, in []byte) ([]byte, []byte, error) {
+		got = in
+		return []byte(`{"status":"ok","result":"x"}`), nil, nil
+	}), Command: "x"}
+	cc.Run(context.Background(), Request{Session: NewSession(), Bundle: bd})
+	if strings.Contains(string(got), `"question"`) {
+		t.Errorf("empty question sent: %s", got)
+	}
+	cc.Run(context.Background(), Request{Session: NewSession(), Bundle: bd, Question: "why?"})
+	if !strings.Contains(string(got), `"question":"why?"`) {
+		t.Errorf("question missing: %s", got)
+	}
 }

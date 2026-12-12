@@ -137,7 +137,11 @@ func hostKeyCheck(hk HostKeys) (ssh.HostKeyCallback, []string, error) {
 }
 
 func parsePinned(line string) (ssh.PublicKey, error) {
-	if _, _, key, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil {
+	if marker, _, key, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil {
+		if marker != "" {
+			// @revoked must never be trusted and @cert-authority is not a host key.
+			return nil, errors.New("pinned host key must be a plain known_hosts line or a public key")
+		}
 		return key, nil
 	}
 	if key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line)); err == nil {
@@ -189,6 +193,21 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// headBuffer keeps the first max bytes written to it and drops the rest. Only
+// the start of stderr is shown, and cutting at the front could split a secret
+// (or a key block's BEGIN line) before it is stripped.
+type headBuffer struct {
+	buf []byte
+	max int
+}
+
+func (h *headBuffer) Write(p []byte) (int, error) {
+	if room := h.max - len(h.buf); room > 0 {
+		h.buf = append(h.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
 // Run implements Runner. The connection closes when ctx ends.
 func (r *SSHRunner) Run(ctx context.Context, command string, stdin []byte) ([]byte, []byte, error) {
 	var d net.Dialer
@@ -214,7 +233,7 @@ func (r *SSHRunner) Run(ctx context.Context, command string, stdin []byte) ([]by
 	}
 	defer sess.Close()
 	out := &tailBuffer{max: MaxRunnerOutput}
-	errb := &tailBuffer{max: 64 << 10}
+	errb := &headBuffer{max: 64 << 10}
 	sess.Stdin = bytes.NewReader(stdin)
 	sess.Stdout = out
 	sess.Stderr = errb
@@ -284,7 +303,7 @@ func (a *SSHAgent) Run(ctx context.Context, req Request) (Answer, error) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 			why = "timeout"
 		}
-		return Answer{Session: req.Session, Status: StatusFailed}, fmt.Errorf("ssh: %s: no answer from the runner; session %s", why, req.Session)
+		return Answer{Session: req.Session, Status: StatusFailed}, fmt.Errorf("%w (%s); resume session %s on the host", ErrNoAnswer, why, req.Session)
 	}
 	if err != nil {
 		return Answer{}, fmt.Errorf("ssh: %w%s", err, stderrSuffix(stderr))
@@ -297,7 +316,7 @@ func (a *SSHAgent) Run(ctx context.Context, req Request) (Answer, error) {
 		ans.Session = req.Session
 	}
 	if ans.Status != StatusOK {
-		return ans, &StatusError{Status: ans.Status, Text: clipText(ans.Text, 300)}
+		return ans, &StatusError{Status: ans.Status, Text: clipText(redact.StripSecrets(ans.Text), 300)}
 	}
 	if ans.Text == "" && req.Kind != KindProbe {
 		return ans, fmt.Errorf("runner answered ok with an empty result")
