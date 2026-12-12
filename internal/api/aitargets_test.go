@@ -38,13 +38,13 @@ type aiRig struct {
 	failDelete bool
 }
 
-// flakyStore fails DeleteSecret while the rig's failDelete is set.
-type flakyStore struct {
+// deleteFailStore fails DeleteSecret while the rig's failDelete is set.
+type deleteFailStore struct {
 	*store.Store
 	rig *aiRig
 }
 
-func (f *flakyStore) DeleteSecret(name, actor, via string) error {
+func (f *deleteFailStore) DeleteSecret(name, actor, via string) error {
 	if f.rig.failDelete {
 		return errors.New("disk full")
 	}
@@ -91,7 +91,7 @@ func newAIRigRows(t *testing.T, yaml string, saved map[string][]store.ListRow) *
 	r.live = settings.NewLive(&eff)
 	now := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 	srv := &api.Server{
-		State: state.New(now, 5*time.Minute), Now: now, Config: r.live, ConfigStore: &flakyStore{Store: db, rig: r}, Getenv: getenv,
+		State: state.New(now, 5*time.Minute), Now: now, Config: r.live, ConfigStore: &deleteFailStore{Store: db, rig: r}, Getenv: getenv,
 		Sealer:  func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		AITasks: db,
 		AIBuild: func(tc ai.TargetConfig) (ai.Target, error) {

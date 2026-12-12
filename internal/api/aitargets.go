@@ -698,7 +698,7 @@ func (s *Server) aiTargetPin(w http.ResponseWriter, r *http.Request) {
 	if !s.configReady(w) {
 		return
 	}
-	if !sameOrigin(r) {
+	if !s.sameOrigin(r) {
 		configError(w, http.StatusForbidden, "the request must come from this Panopticon's own page", nil)
 		return
 	}
@@ -766,7 +766,7 @@ func (s *Server) aiTargetGenerateKey(w http.ResponseWriter, r *http.Request) {
 	if !s.configReady(w) {
 		return
 	}
-	if !sameOrigin(r) {
+	if !s.sameOrigin(r) {
 		configError(w, http.StatusForbidden, "the request must come from this Panopticon's own page", nil)
 		return
 	}
@@ -828,7 +828,7 @@ func (s *Server) aiTargetMoveToDB(w http.ResponseWriter, r *http.Request) {
 	if !s.configReady(w) {
 		return
 	}
-	if !sameOrigin(r) {
+	if !s.sameOrigin(r) {
 		configError(w, http.StatusForbidden, "the request must come from this Panopticon's own page", nil)
 		return
 	}

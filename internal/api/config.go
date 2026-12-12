@@ -27,6 +27,7 @@ type ConfigStore interface {
 	ListRows(list string) ([]store.ListRow, error)
 	PutConfig(rows []store.SettingRow, lists []store.ListPut, actor, via string) error
 	SettingsAudit(limit int, before int64) ([]store.AuditRow, error)
+	AddSettingsAudit(key, actor, via, note string) error
 	Secret(name string) (store.SealedSecret, bool, error)
 	SecretsMeta() ([]store.SecretMeta, error)
 	PutSecret(name string, sealed store.SealedSecret, actor, via string) error
