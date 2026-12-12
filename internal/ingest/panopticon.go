@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 // The server-status agent contract (docs/PLAN.md A3, "server-status
@@ -18,6 +19,7 @@ import (
 //	<base>/<node>/panopticon/maintenance  retained  planned-maintenance request
 //	<base>/<node>/panopticon/containers   retained  container inventory (docker.Tracker)
 //	<base>/<node>/panopticon/storage      retained  disk and pool layout (disklayout.Tracker)
+//	<base>/<node>/panopticon/config       retained  effective config, secrets removed
 //	<base>/<node>/cmd/refresh             to agent  collect and publish now
 //
 // Every payload carries "v"; unknown fields are ignored and a payload with a
@@ -50,6 +52,36 @@ type wireManifest struct {
 	Commands []string `json:"commands"`
 	Features []string `json:"features"`
 	At       string   `json:"at"`
+}
+
+// wireConfig reads the part of the config topic Panopticon needs to store
+// it; the rest of the payload is kept as received.
+type wireConfig struct {
+	V       int    `json:"v"`
+	Version string `json:"version"`
+}
+
+// ConfigStore keeps the configuration an agent published.
+type ConfigStore interface {
+	PutAgentConfig(node, version string, payload []byte) error
+}
+
+// ConfigSource lists the stored configurations.
+type ConfigSource interface {
+	AgentConfigs() ([]store.AgentConfigRow, error)
+}
+
+// LoadAgentConfigs fills the state with the stored agent configurations, so
+// the Agents page has them before the agents publish again.
+func LoadAgentConfigs(st *state.State, src ConfigSource) error {
+	rows, err := src.AgentConfigs()
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		st.SetAgentConfig(r.Node, r.Payload, r.ReceivedAt)
+	}
+	return nil
 }
 
 type wireEvent struct {
@@ -134,6 +166,20 @@ func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained 
 		case "shutdown":
 			s.State.EnsureNode(node, "host", SourceServerStatus)
 			s.State.AgentShutdown(node, at, e.System != nil && *e.System)
+		}
+	case "config":
+		// The agent's effective config, secrets removed by the agent. Kept
+		// as received; an empty payload clears nothing.
+		var c wireConfig
+		if len(payload) == 0 || !decodeV(payload, &c, func() int { return c.V }) {
+			return
+		}
+		s.State.EnsureNode(node, "host", SourceServerStatus)
+		s.State.SetAgentConfig(node, payload, s.Now())
+		if s.Configs != nil {
+			if err := s.Configs.PutAgentConfig(node, c.Version, payload); err != nil && s.Log != nil {
+				s.Log.Warn("agent config not stored", "node", node, "err", err)
+			}
 		}
 	case "containers":
 		// The container inventory (server-status #14): preferred over the

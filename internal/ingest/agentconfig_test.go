@@ -1,0 +1,95 @@
+package ingest
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/store"
+)
+
+const configHost1 = `{"v":1,"agent":"server-status","version":"v1.6.0","config_path":"/etc/server-status/config.yaml",
+ "loaded_at":"2026-12-07T09:58:31Z","file_sha256":"abc","file_changed":false,
+ "config":{"node":"host1","smart_tests":{"enabled":true,"type":"short"}},"flags":{}}`
+
+func configRig(t *testing.T) (clockSS, *store.Store, string) {
+	t.Helper()
+	c := newClockSS()
+	path := filepath.Join(t.TempDir(), "p.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	c.Configs = db
+	return c, db, path
+}
+
+func TestAgentConfigStored(t *testing.T) {
+	c, db, _ := configRig(t)
+	c.Handle("server-status/host1/panopticon/config", []byte(configHost1), true)
+
+	got, ok := c.st.AgentConfigOf("host1")
+	if !ok {
+		t.Fatal("config not in memory")
+	}
+	var m map[string]any
+	if err := json.Unmarshal(got.Payload, &m); err != nil || m["config_path"] != "/etc/server-status/config.yaml" {
+		t.Fatalf("payload %s (%v)", got.Payload, err)
+	}
+	row, ok, err := db.AgentConfig("host1")
+	if err != nil || !ok || row.Version != "v1.6.0" {
+		t.Fatalf("table row %+v ok=%v err=%v", row, ok, err)
+	}
+	// A later publish replaces the earlier one.
+	c.Handle("server-status/host1/panopticon/config", []byte(`{"v":1,"version":"v1.6.1","file_changed":true,"config":{}}`), false)
+	row, _, _ = db.AgentConfig("host1")
+	if row.Version != "v1.6.1" {
+		t.Fatalf("not replaced: %+v", row)
+	}
+}
+
+func TestAgentConfigV2Ignored(t *testing.T) {
+	c, db, _ := configRig(t)
+	c.Handle("server-status/host1/panopticon/config", []byte(`{"v":2,"version":"v9","config":{}}`), true)
+	c.Handle("server-status/host1/panopticon/config", []byte(`not json`), true)
+	c.Handle("server-status/host1/panopticon/config", nil, true)
+	if _, ok := c.st.AgentConfigOf("host1"); ok {
+		t.Fatal("kept in memory")
+	}
+	if _, ok, _ := db.AgentConfig("host1"); ok {
+		t.Fatal("kept in the table")
+	}
+}
+
+func TestAgentConfigSurvivesRestart(t *testing.T) {
+	c, db, path := configRig(t)
+	c.Handle("server-status/host1/panopticon/config", []byte(configHost1), true)
+	db.Close()
+
+	db2, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	st := state.New(func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) }, 5*time.Minute)
+	if err := LoadAgentConfigs(st, db2); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := st.AgentConfigOf("host1")
+	if !ok || got.ReceivedAt.IsZero() {
+		t.Fatalf("not loaded: %+v ok=%v", got, ok)
+	}
+}
+
+func TestManifestFeatureConfig(t *testing.T) {
+	c := newClockSS()
+	c.Handle("server-status/host1/panopticon/manifest",
+		[]byte(`{"v":1,"agent":"server-status","version":"v1.6.0","kind":"host","features":["containers","config"]}`), true)
+	a, _ := c.st.Agent("host1")
+	if !a.PublishesConfig() {
+		t.Fatalf("features %v", a.Features)
+	}
+}

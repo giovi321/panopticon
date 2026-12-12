@@ -161,7 +161,9 @@ type State struct {
 	subs         map[chan struct{}]struct{}
 	// agents holds what server-status agents report through the opt-in
 	// Panopticon contract (agent.go); shutdownGrace nil means the default.
-	agents        map[string]*Agent
+	agents map[string]*Agent
+	// agentConfigs holds the configuration each agent published.
+	agentConfigs  map[string]AgentConfig
 	shutdownGrace *time.Duration
 	// rankSeen is when the agent and the probes last reported per node, for
 	// the availability precedence (precedence.go). In memory only.

@@ -168,6 +168,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hosts", s.hosts)
 	mux.HandleFunc("GET /api/containers", s.containers)
 	mux.HandleFunc("GET /api/disks", s.disks)
+	mux.HandleFunc("GET /api/agents/configs", s.agentConfigs)
+	mux.HandleFunc("GET /api/agents/{node}/config", s.agentConfig)
 	mux.HandleFunc("GET /api/storage", s.storageList)
 	mux.HandleFunc("GET /api/storage/{node}", s.storageHost)
 	mux.HandleFunc("GET /api/nodes", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.State.Nodes()) })

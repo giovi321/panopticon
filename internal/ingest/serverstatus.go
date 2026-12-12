@@ -45,6 +45,9 @@ type ServerStatus struct {
 	// Storage, when set, receives each host's panopticon/storage payload;
 	// nil ignores the topic. disklayout.Tracker implements it.
 	Storage StorageLayouts
+	// Configs, when set, keeps each agent's published config across
+	// restarts; nil keeps it in memory only.
+	Configs ConfigStore
 }
 
 // StorageLayouts takes the storage layout payload of a host.
