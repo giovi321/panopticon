@@ -236,3 +236,17 @@ func TestMigration0032KeepsStacklight(t *testing.T) {
 		t.Errorf("rows = %+v err %v", rows, err)
 	}
 }
+
+func TestSecretsMetaHasNoContents(t *testing.T) {
+	s := openTemp(t)
+	if m, err := s.SecretsMeta(); err != nil || len(m) != 0 {
+		t.Fatalf("empty: %v %v", m, err)
+	}
+	if err := s.PutSecret("api.key", SealedSecret{Ciphertext: []byte("c"), Nonce: []byte("n"), KeyID: []byte("k")}, "ann", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.SecretsMeta()
+	if err != nil || len(m) != 1 || m[0].Name != "api.key" || m[0].UpdatedBy != "ann" || m[0].UpdatedAt.IsZero() {
+		t.Fatalf("meta: %+v %v", m, err)
+	}
+}

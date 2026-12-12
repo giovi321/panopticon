@@ -1,0 +1,456 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"reflect"
+	"regexp"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/sealing"
+	"github.com/giovi321/panopticon/internal/settings"
+	"github.com/giovi321/panopticon/internal/store"
+)
+
+// ConfigStore is the part of the store the config endpoints use.
+type ConfigStore interface {
+	SettingRows(prefix string) ([]store.StoredSetting, error)
+	PutSettings(rows []store.SettingRow, actor, via string) error
+	SettingsAudit(limit int, before int64) ([]store.AuditRow, error)
+	Secret(name string) (store.SealedSecret, bool, error)
+	SecretsMeta() ([]store.SecretMeta, error)
+	PutSecret(name string, sealed store.SealedSecret, actor, via string) error
+	DeleteSecret(name, actor, via string) error
+}
+
+const (
+	// restartExitCode is the exit status of POST /api/config/restart: nonzero,
+	// so both restart: unless-stopped and restart: on-failure start Panopticon
+	// again.
+	restartExitCode = 75
+	// restartDelay lets the response reach the client before the process
+	// stops.
+	restartDelay = 250 * time.Millisecond
+	// configVia is the change source recorded in the settings audit.
+	configVia = "ui"
+
+	noSecretsKey = "Secrets cannot be stored: " + sealing.KeyEnv + " is not set. Set it in the environment, or name a variable here"
+)
+
+var secretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+func (s *Server) configRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/config/schema", s.configSchema)
+	mux.HandleFunc("GET /api/config/audit", s.configAudit)
+	mux.HandleFunc("GET /api/config", s.configGet)
+	mux.HandleFunc("PUT /api/config/secrets/{name}", s.secretPut)
+	mux.HandleFunc("DELETE /api/config/secrets/{name}", s.secretDelete)
+	mux.HandleFunc("POST /api/config/restart", s.configRestart)
+	mux.HandleFunc("PUT /api/config/{section}", s.configPut)
+	mux.HandleFunc("DELETE /api/config/{key}", s.configDelete)
+}
+
+func configError(w http.ResponseWriter, code int, msg string, keys []string) {
+	body := map[string]any{"error": msg}
+	if keys != nil {
+		body["keys"] = keys
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(body)
+}
+
+func (s *Server) configReady(w http.ResponseWriter) bool {
+	if s.Config == nil || s.ConfigStore == nil {
+		configError(w, http.StatusServiceUnavailable, "settings are off", nil)
+		return false
+	}
+	return true
+}
+
+func configActor(r *http.Request) string {
+	if u := auth.UserFrom(r.Context()); u != nil {
+		return u.Name
+	}
+	return ""
+}
+
+func (s *Server) getenv(name string) string {
+	if s.Getenv != nil {
+		return s.Getenv(name)
+	}
+	return os.Getenv(name)
+}
+
+func (s *Server) sealer() (*sealing.Sealer, error) {
+	if s.Sealer == nil {
+		return nil, sealing.ErrNoKey
+	}
+	return s.Sealer()
+}
+
+var classNames = map[settings.Class]string{settings.Bootstrap: "bootstrap", settings.Restart: "restart", settings.Hot: "hot"}
+
+type schemaKey struct {
+	Path    string   `json:"path"`
+	Section string   `json:"section"`
+	Label   string   `json:"label"`
+	Type    string   `json:"type"`
+	Class   string   `json:"class"`
+	Secret  bool     `json:"secret"`
+	EnvName string   `json:"envName,omitempty"`
+	Min     *float64 `json:"min,omitempty"`
+	Max     *float64 `json:"max,omitempty"`
+	Pattern string   `json:"pattern,omitempty"`
+	Default any      `json:"default,omitempty"`
+	Enum    []string `json:"enum,omitempty"`
+}
+
+// GET /api/config/schema answers the registry.
+func (s *Server) configSchema(w http.ResponseWriter, r *http.Request) {
+	reg := settings.Registry()
+	keys := make([]schemaKey, 0, len(reg))
+	for _, k := range reg {
+		keys = append(keys, schemaKey{Path: k.Path, Section: k.Section, Label: k.Label, Type: k.Type,
+			Class: classNames[k.Class], Secret: k.Secret, EnvName: settings.EnvName(k), Min: k.Min, Max: k.Max,
+			Pattern: k.Pattern, Default: k.Default, Enum: k.Enum})
+	}
+	writeJSON(w, map[string]any{"sections": settings.Sections, "keys": keys})
+}
+
+type configValue struct {
+	Value          any    `json:"value"`
+	Source         string `json:"source"`
+	EnvName        string `json:"envName,omitempty"`
+	FilePath       string `json:"filePath,omitempty"`
+	UpdatedAt      string `json:"updatedAt,omitempty"`
+	UpdatedBy      string `json:"updatedBy,omitempty"`
+	RestartPending bool   `json:"restartPending"`
+	Overridden     bool   `json:"overridden"`
+}
+
+type configSecret struct {
+	Set        bool   `json:"set"`
+	Source     string `json:"source"`
+	EnvName    string `json:"envName,omitempty"`
+	UpdatedAt  string `json:"updatedAt,omitempty"`
+	UpdatedBy  string `json:"updatedBy,omitempty"`
+	Unreadable bool   `json:"unreadable"`
+}
+
+// GET /api/config answers the effective value and source of every setting,
+// and whether each secret is set. A secret value is never part of it.
+func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	eff := s.Config.Get()
+	values := map[string]configValue{}
+	secrets := map[string]configSecret{}
+	metas, err := s.ConfigStore.SecretsMeta()
+	if err != nil {
+		configError(w, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	stored := map[string]store.SecretMeta{}
+	for _, m := range metas {
+		stored[m.Name] = m
+	}
+	sealer, _ := s.sealer()
+	secretState := func(name, envName, fileVar string) configSecret {
+		out := configSecret{Source: "default", EnvName: envName}
+		switch {
+		case fileVar != "" && s.getenv(fileVar) != "":
+			out.Set, out.Source = true, "env"
+			return out
+		case envName != "" && s.getenv(envName) != "":
+			out.Set, out.Source = true, "env"
+			return out
+		}
+		m, ok := stored[name]
+		if !ok {
+			return out
+		}
+		out.Source = "db"
+		if !m.UpdatedAt.IsZero() {
+			out.UpdatedAt = m.UpdatedAt.UTC().Format(time.RFC3339)
+		}
+		out.UpdatedBy = m.UpdatedBy
+		// A secret that cannot be opened (another key, no key, damaged)
+		// reads as unset and unreadable, never as an error.
+		out.Unreadable = true
+		if sealer != nil {
+			if sealed, found, err := s.ConfigStore.Secret(name); err == nil && found {
+				if _, err := sealer.Open(name, sealed); err == nil {
+					out.Set, out.Unreadable = true, false
+				}
+			}
+		}
+		return out
+	}
+	for _, k := range settings.Registry() {
+		v := eff.Values[k.Path]
+		if k.Secret {
+			fileVar := ""
+			if v.Source == "file" {
+				fileVar, _ = v.Value.(string)
+			}
+			secrets[k.Path] = secretState(k.Path, v.EnvName, fileVar)
+			continue
+		}
+		values[k.Path] = configValue{Value: v.Value, Source: v.Source, EnvName: v.EnvName, FilePath: v.FilePath,
+			UpdatedAt: v.UpdatedAt, UpdatedBy: v.UpdatedBy, RestartPending: v.RestartPending, Overridden: v.Overridden}
+	}
+	for name := range stored {
+		if _, ok := secrets[name]; !ok {
+			secrets[name] = secretState(name, "", "")
+		}
+	}
+	_, keyErr := s.sealer()
+	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "secretsAvailable": keyErr == nil})
+}
+
+// PUT /api/config/{section} saves the keys of one page, all or none.
+// ?dry_run=1 validates and writes nothing.
+func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	section := r.PathValue("section")
+	known := false
+	for _, n := range settings.Sections {
+		known = known || n == section
+	}
+	if !known {
+		configError(w, http.StatusNotFound, "unknown section", nil)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	if err != nil {
+		configError(w, http.StatusRequestEntityTooLarge, "body larger than 256 KiB or unreadable", nil)
+		return
+	}
+	var draft map[string]json.RawMessage
+	if err := json.Unmarshal(body, &draft); err != nil || draft == nil {
+		configError(w, http.StatusBadRequest, "body must be a JSON object of setting values", nil)
+		return
+	}
+	dry := r.URL.Query().Get("dry_run") != "" && r.URL.Query().Get("dry_run") != "0"
+
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	cur := s.Config.Get()
+	next, err := settings.Candidate(*cur, section, draft)
+	var blocked settings.ErrNotEditable
+	switch {
+	case errors.As(err, &blocked):
+		configError(w, http.StatusConflict, err.Error(), blocked.Keys)
+		return
+	case err != nil:
+		configError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	names := make([]string, 0, len(draft))
+	for name := range draft {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var changed, pending []string
+	for _, name := range names {
+		if a, b := cur.Values[name], next.Values[name]; a.Source != b.Source || !reflect.DeepEqual(a.Value, b.Value) {
+			changed = append(changed, name)
+		}
+	}
+	for path, v := range next.Values {
+		if v.RestartPending {
+			pending = append(pending, path)
+		}
+	}
+	sort.Strings(pending)
+	if !dry {
+		rows := make([]store.SettingRow, 0, len(names))
+		for _, name := range names {
+			rows = append(rows, store.SettingRow{Key: name, Value: draft[name]})
+		}
+		actor := configActor(r)
+		if err := s.ConfigStore.PutSettings(rows, actor, configVia); err != nil {
+			configError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		for _, name := range names {
+			v := next.Values[name]
+			v.UpdatedBy = actor
+			if v.Source == "db" {
+				v.UpdatedAt = now
+			}
+			next.Values[name] = v
+		}
+		s.Config.Swap(&next, []string{section})
+	}
+	writeJSON(w, map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)})
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+// DELETE /api/config/{key} clears a stored value, back to the file, the
+// environment or the default.
+func (s *Server) configDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	key := r.PathValue("key")
+	k, ok := settings.Lookup(key)
+	if !ok {
+		configError(w, http.StatusNotFound, "unknown setting", nil)
+		return
+	}
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	next, err := settings.Clear(*s.Config.Get(), key)
+	if err != nil {
+		configError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	if err := s.ConfigStore.PutSettings([]store.SettingRow{{Key: key, Delete: true}}, configActor(r), configVia); err != nil {
+		configError(w, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	s.Config.Swap(&next, []string{k.Section})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// PUT /api/config/secrets/{name} stores a secret, sealed. The value is
+// never part of any response.
+func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	name := r.PathValue("name")
+	if !secretName.MatchString(name) {
+		configError(w, http.StatusBadRequest, "invalid secret name", nil)
+		return
+	}
+	sealer, err := s.sealer()
+	switch {
+	case errors.Is(err, sealing.ErrNoKey):
+		configError(w, http.StatusPreconditionFailed, noSecretsKey, nil)
+		return
+	case err != nil:
+		configError(w, http.StatusPreconditionFailed, err.Error(), nil)
+		return
+	}
+	var in struct {
+		Value string `json:"value"`
+	}
+	if !decodeConfigBody(w, r, &in) {
+		return
+	}
+	if in.Value == "" {
+		configError(w, http.StatusBadRequest, "value is empty", nil)
+		return
+	}
+	sealed, err := sealer.Seal(name, []byte(in.Value))
+	if err != nil {
+		configError(w, http.StatusInternalServerError, "could not seal the secret", nil)
+		return
+	}
+	if err := s.ConfigStore.PutSecret(name, sealed, configActor(r), configVia); err != nil {
+		configError(w, http.StatusInternalServerError, "could not store the secret", nil)
+		return
+	}
+	s.secretChanged(name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// DELETE /api/config/secrets/{name} clears a stored secret.
+func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	name := r.PathValue("name")
+	if !secretName.MatchString(name) {
+		configError(w, http.StatusBadRequest, "invalid secret name", nil)
+		return
+	}
+	if err := s.ConfigStore.DeleteSecret(name, configActor(r), configVia); err != nil {
+		configError(w, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	s.secretChanged(name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// secretChanged tells the subscribers of the section a registry secret
+// belongs to that it changed.
+func (s *Server) secretChanged(name string) {
+	if k, ok := settings.Lookup(name); ok && k.Secret {
+		s.Config.Swap(s.Config.Get(), []string{k.Section})
+	}
+}
+
+func decodeConfigBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		configError(w, http.StatusBadRequest, "body: "+err.Error(), nil)
+		return false
+	}
+	return true
+}
+
+// GET /api/config/audit lists the settings changes, newest first. Query:
+// limit (default 100, at most 500) and before (an id; older rows only).
+func (s *Server) configAudit(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 500)
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	rows, err := s.ConfigStore.SettingsAudit(limit, before)
+	if err != nil {
+		configError(w, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	if rows == nil {
+		rows = []store.AuditRow{}
+	}
+	writeJSON(w, rows)
+}
+
+// POST /api/config/restart answers 200, then stops the services and exits
+// with code 75 so the container's restart policy starts Panopticon again.
+func (s *Server) configRestart(w http.ResponseWriter, r *http.Request) {
+	if s.Exit == nil {
+		configError(w, http.StatusServiceUnavailable, "restart is not available", nil)
+		return
+	}
+	slog.Info("restart requested", "by", configActor(r))
+	writeJSON(w, map[string]bool{"restarting": true})
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
+	}
+	go func() {
+		time.Sleep(restartDelay)
+		if s.Stop != nil {
+			s.Stop()
+		}
+		s.Exit(restartExitCode)
+	}()
+}

@@ -90,3 +90,30 @@ func (s *Store) DeleteSecret(name, actor, via string) error {
 	}
 	return tx.Commit()
 }
+
+// SecretMeta is what is known about a stored secret without opening it.
+type SecretMeta struct {
+	Name      string
+	UpdatedAt time.Time
+	UpdatedBy string
+}
+
+// SecretsMeta lists the stored secrets by name, without their contents.
+func (s *Store) SecretsMeta() ([]SecretMeta, error) {
+	rows, err := s.db.Query(`SELECT name, updated_at, updated_by FROM secrets ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SecretMeta
+	for rows.Next() {
+		var m SecretMeta
+		var at string
+		if err := rows.Scan(&m.Name, &at, &m.UpdatedBy); err != nil {
+			return nil, err
+		}
+		m.UpdatedAt = parseTS(at)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

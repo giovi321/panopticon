@@ -134,6 +134,12 @@ func Candidate(cur Effective, section string, draft map[string]json.RawMessage) 
 		rows = append(rows, store.StoredSetting{Key: name, Value: draft[name], UpdatedAt: now})
 	}
 
+	return rebuild(cur, rows)
+}
+
+// rebuild resolves cur's inputs again with rows as the stored values, keeping
+// the values of restart keys the running config was built from.
+func rebuild(cur Effective, rows []store.StoredSetting) (Effective, error) {
 	next := Effective{file: cur.file, src: cur.src, getenv: cur.getenv, rows: rows, runRows: cur.runRows, running: cur.running}
 	// Values and validation use the new rows. The config the services read
 	// keeps the running value of every restart-class key.

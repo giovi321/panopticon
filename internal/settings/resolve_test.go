@@ -283,3 +283,28 @@ func TestSubscribeNotified(t *testing.T) {
 	default:
 	}
 }
+
+func TestClearFallsBack(t *testing.T) {
+	f, src := loadFile(t, "storage: {retention: {resolved_days: 200}}\n", nil)
+	rows := []store.StoredSetting{row("storage.snapshot.keep", "3"), row(retentionKey, "100")}
+	e, err := Resolve(f, src, envOf(nil), rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Values["storage.snapshot.keep"].Source != "db" || !e.Values[retentionKey].Overridden {
+		t.Fatalf("setup: %+v %+v", e.Values["storage.snapshot.keep"], e.Values[retentionKey])
+	}
+	n, err := Clear(e, "storage.snapshot.keep", retentionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := n.Values["storage.snapshot.keep"]; v.Source != "default" || v.Value != 7 {
+		t.Errorf("cleared db key: %+v", v)
+	}
+	if v := n.Values[retentionKey]; v.Source != "file" || v.Overridden {
+		t.Errorf("cleared overridden key: %+v", v)
+	}
+	if len(n.DBKeys()) != 0 {
+		t.Errorf("db keys: %v", n.DBKeys())
+	}
+}
