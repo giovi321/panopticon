@@ -1,0 +1,171 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/ingest"
+	"github.com/giovi321/panopticon/internal/integrations"
+	"github.com/giovi321/panopticon/internal/settings"
+	"github.com/giovi321/panopticon/internal/triage"
+)
+
+// taskLists reads the saved target list of each AI task.
+type taskLists interface {
+	TaskTargets() (map[string][]string, error)
+}
+
+// aiDeps is what the targets are built from.
+type aiDeps struct {
+	Guard *integrations.Guard
+	Tools ai.ToolSet
+	MQ    *ingest.MQTT
+	Open  settings.Opener
+	Log   *slog.Logger
+}
+
+func (d aiDeps) resolver(secretsDir string) ai.KeyResolver {
+	return ai.KeyResolver{
+		Stored: func(name string) (ai.Secret, error) {
+			if d.Open == nil {
+				return nil, fmt.Errorf("secret:%s: stored secrets are not available", name)
+			}
+			v, found, err := d.Open(name)
+			if err != nil {
+				return nil, fmt.Errorf("secret:%s cannot be read: %w", name, err)
+			}
+			if !found {
+				return nil, fmt.Errorf("secret:%s is not stored", name)
+			}
+			return ai.Text(v), nil
+		},
+		ReadFile: func(p string) ([]byte, error) {
+			if !filepath.IsAbs(p) && secretsDir != "" {
+				p = filepath.Join(secretsDir, p)
+			}
+			return os.ReadFile(p)
+		},
+	}
+}
+
+// buildRouting builds the targets of cfg.AI.Targets that are enabled and the
+// task lists. A target that cannot be built (a key that cannot be read, a
+// missing broker) is logged and left out, so the others still run. The task
+// list is the saved one; without it the order of the old triage block, then
+// the other enabled targets in list order.
+func buildRouting(cfg config.Config, lists taskLists, d aiDeps) (ai.Routing, error) {
+	var rt ai.Routing
+	keys := d.resolver(cfg.Integrations.SecretsDir)
+	var enabled []string
+	for _, t := range cfg.AI.Targets {
+		if !t.Enabled {
+			continue
+		}
+		tc := ai.FromFile(t, "")
+		tgt, err := buildTarget(tc, keys, d, cfg.Integrations.SecretsDir)
+		if err != nil {
+			d.Log.Error("AI target left out", "target", t.ID, "err", err)
+			continue
+		}
+		rt.Targets = append(rt.Targets, ai.Entry{Target: tgt, Cfg: tc})
+		enabled = append(enabled, t.ID)
+	}
+	saved, err := lists.TaskTargets()
+	if err != nil {
+		return ai.Routing{}, fmt.Errorf("read the task lists: %w", err)
+	}
+	rt.Tasks = map[string][]string{}
+	for task, ids := range saved {
+		rt.Tasks[task] = ids
+	}
+	if len(rt.Tasks[ai.TaskTriage]) == 0 {
+		_, legacy := ai.FromLegacy(cfg.Triage)
+		var order []string
+		seen := map[string]bool{}
+		for _, id := range append(legacy[ai.TaskTriage], enabled...) {
+			if !seen[id] {
+				seen[id] = true
+				order = append(order, id)
+			}
+		}
+		rt.Tasks[ai.TaskTriage] = order
+	}
+	return rt, nil
+}
+
+func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir string) (ai.Target, error) {
+	resolve := func(ref string) (ai.Secret, error) { return keys.Resolve(settings.ReadableRef(ref)) }
+	switch tc.Type {
+	case ai.TypeSSHAgent:
+		s := tc.SSH
+		if s == nil {
+			return nil, errors.New("no ssh section")
+		}
+		key, err := resolve(s.KeyRef)
+		if err != nil || key == nil {
+			return nil, fmt.Errorf("key: %v", errOr(err, "no key is set"))
+		}
+		known := ""
+		if ref := settings.ReadableRef(s.KnownHostsRef); ref != "" && s.PinnedHostKey == "" {
+			if p, ok := strings.CutPrefix(ref, "file:"); ok {
+				if !filepath.IsAbs(p) {
+					p = filepath.Join(secretsDir, p)
+				}
+				known = p
+			} else {
+				kh, err := resolve(s.KnownHostsRef)
+				if err != nil {
+					return nil, fmt.Errorf("known hosts: %w", err)
+				}
+				tc.SSH = &ai.SSHConfig{}
+				*tc.SSH = *s
+				tc.SSH.PinnedHostKey = kh.Reveal()
+			}
+		}
+		return ai.NewSSHAgent(tc, key, known)
+	case ai.TypeAnthropic, ai.TypeOpenAI, ai.TypeOpenRouter, ai.TypeOllama, ai.TypeOpenAICompatible:
+		if tc.API == nil {
+			return nil, errors.New("no api section")
+		}
+		key, err := resolve(tc.API.KeyRef)
+		if err != nil {
+			return nil, fmt.Errorf("key: %w", err)
+		}
+		return ai.NewAPITarget(tc, key, d.Guard, ai.WithTools(d.Tools))
+	case ai.TypeWebhook:
+		if tc.Webhook == nil {
+			return nil, errors.New("no webhook section")
+		}
+		secret := ""
+		if tc.Webhook.SecretRef != "" {
+			k, err := resolve(tc.Webhook.SecretRef)
+			if err != nil {
+				return nil, fmt.Errorf("secret: %w", err)
+			}
+			secret = k.Reveal()
+		}
+		return triage.AsAITarget(tc.ID, tc.Type, &triage.Webhook{URL: tc.Webhook.URL, Secret: secret}), nil
+	case ai.TypeMQTT:
+		if tc.MQTT == nil {
+			return nil, errors.New("no mqtt section")
+		}
+		if d.MQ == nil {
+			return nil, errors.New("mqtt needs mqtt.broker")
+		}
+		return triage.AsAITarget(tc.ID, tc.Type, &triage.MQTT{Prefix: tc.MQTT.Prefix, Conn: d.MQ}), nil
+	}
+	return nil, fmt.Errorf("unknown type %q", tc.Type)
+}
+
+func errOr(err error, msg string) error {
+	if err != nil {
+		return err
+	}
+	return errors.New(msg)
+}

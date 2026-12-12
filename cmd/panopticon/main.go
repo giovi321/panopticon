@@ -525,7 +525,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err := startStackLight(ctx, cfg, db, eng, mq, mm, st, demoMode, now, log, srv); err != nil {
 		return err
 	}
-	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, now, log, srv); err != nil {
+	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, settings.StoreOpener(sealer, db), now, log, srv); err != nil {
 		return err
 	}
 	go mm.Run(ctx)

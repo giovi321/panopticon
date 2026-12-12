@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/history"
 	"github.com/giovi321/panopticon/internal/integrations"
@@ -220,19 +221,20 @@ func followNetwork(ctx context.Context, live *settings.Live, g allowSetter, log 
 	}, networkSections...)
 }
 
-// followTriage applies the targets and their limits, the shortest time
-// between runs and the bundle size. A set of targets that cannot be built
-// (the MQTT target without a broker) is logged and the running one stays.
-func followTriage(ctx context.Context, live *settings.Live, svc *triage.Service, b *triage.Builder,
-	build func(config.Triage) ([]triage.TargetSpec, error), log *slog.Logger) {
+// followTriage applies the AI targets and task lists, the shortest time
+// between runs and the bundle size. A set of targets that cannot be built is
+// logged and the running one stays.
+func followTriage(ctx context.Context, live *settings.Live, svc *triage.Service, b *triage.Builder, router *ai.Router,
+	build func(config.Config) (ai.Routing, error), log *slog.Logger) {
 	onChange(ctx, live, func(cfg config.Config) {
-		specs, err := build(cfg.Triage)
+		rt, err := build(cfg)
 		if err != nil {
 			log.Error("triage settings not applied; the running ones stay", "err", err)
 			return
 		}
-		svc.SetTargets(specs, cfg.Triage.MinInterval.Duration)
-		b.SetMaxBytes(cfg.Triage.MaxBundleBytes)
+		router.Set(rt)
+		svc.SetMinInterval(cfg.AI.Tasks.Triage.MinInterval.Duration)
+		b.SetMaxBytes(cfg.AI.Tasks.Triage.MaxBundleBytes)
 	}, triageSections...)
 }
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/history"
@@ -263,31 +264,35 @@ func TestAllowNetworksAlias(t *testing.T) {
 
 type namedTarget struct{ name string }
 
-func (n namedTarget) Name() string { return n.name }
-func (n namedTarget) Run(context.Context, triage.Request) (triage.Answer, error) {
-	return triage.Answer{}, nil
+func (n namedTarget) ID() string          { return n.name }
+func (n namedTarget) Type() string        { return ai.TypeWebhook }
+func (n namedTarget) AnswersInCall() bool { return true }
+func (n namedTarget) Run(context.Context, ai.Request) (ai.Answer, error) {
+	return ai.Answer{Status: ai.StatusOK, Text: "x"}, nil
 }
 
 // Targets, the interval and the bundle size follow Settings; a set that
 // cannot be built leaves the running one.
 func TestTriageHotReload(t *testing.T) {
 	live, _ := liveFrom(t, "")
-	svc := &triage.Service{}
+	router := ai.NewRouter(nil)
+	svc := &triage.Service{Router: router}
 	b := &triage.Builder{MaxBytes: 120000}
 	var fail bool
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	followTriage(ctx, live, svc, b, func(tc config.Triage) ([]triage.TargetSpec, error) {
+	followTriage(ctx, live, svc, b, router, func(cfg config.Config) (ai.Routing, error) {
 		if fail {
-			return nil, context.Canceled
+			return ai.Routing{}, context.Canceled
 		}
-		var out []triage.TargetSpec
-		for _, n := range tc.Order {
-			if tc.Enabled(n) {
-				out = append(out, triage.TargetSpec{Target: namedTarget{n}})
+		rt := ai.Routing{Tasks: map[string][]string{}}
+		for _, tc := range cfg.AI.Targets {
+			if tc.Enabled {
+				rt.Targets = append(rt.Targets, ai.Entry{Target: namedTarget{tc.ID}, Cfg: ai.FromFile(tc, "")})
+				rt.Tasks[ai.TaskTriage] = append(rt.Tasks[ai.TaskTriage], tc.ID)
 			}
 		}
-		return out, nil
+		return rt, nil
 	}, quietLog)
 	save(t, live, "ai-targets", map[string]string{"triage.webhook.enabled": "false", "triage.mqtt.enabled": "true"})
 	waitUntil(t, "targets", func() bool { return strings.Join(svc.TargetNames(), ",") == "mqtt" })
@@ -361,7 +366,9 @@ var hotAppliers = []struct {
 	{"outbox.", outboxSections, "followOutbox: SetBackoff"},
 	{"probes.", probeSections, "probe Service SetConfig (main)"},
 	{"history.", historySections, "followHistory: SetLimits, SetSources"},
-	{"triage.", triageSections, "followTriage: SetTargets, SetMaxBytes"},
+	{"triage.", triageSections, "followTriage: router.Set, SetMinInterval, SetMaxBytes"},
+	{"ai.targets", triageSections, "followTriage: router.Set (targets rebuilt)"},
+	{"ai.tasks.", triageSections, "followTriage: router.Set, SetMinInterval, SetMaxBytes"},
 	{"network.allow", networkSections, "followNetwork: SetAllow"},
 }
 

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
@@ -69,4 +70,17 @@ func mergeLegacyTargets(cfg *config.Config, nFile int, view map[string][]ListIte
 	if len(shown) > 0 {
 		view[path] = shown
 	}
+}
+
+// ReadableRef turns the name the loader holds for the secret reference of a
+// saved item back into the reference (secret:NAME or file:NAME). A name that
+// is a plain variable name is returned as it is.
+func ReadableRef(name string) string {
+	switch {
+	case strings.HasPrefix(name, rowSecretPrefix):
+		return "secret:" + strings.TrimPrefix(name, rowSecretPrefix)
+	case strings.HasPrefix(name, rowFilePrefix):
+		return "file:" + strings.TrimPrefix(name, rowFilePrefix)
+	}
+	return name
 }
