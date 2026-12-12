@@ -117,6 +117,7 @@ func TestNewRetentionDefaultKeeps(t *testing.T) {
 // tests, whose policy has no entry for it.
 func TestRegisteredStoreIsPrunedByRunOnce(t *testing.T) {
 	var cutoff time.Time
+	t.Cleanup(func() { store.UnregisterStoreForTest("later") })
 	store.RegisterStore(store.StoreDef{ID: "later", Label: "Later", RetentionKey: "later.days",
 		Retention: func(config.Config) time.Duration { return 10 * day },
 		Prune:     func(_ *store.Store, c time.Time) (int64, error) { cutoff = c; return 2, nil }})

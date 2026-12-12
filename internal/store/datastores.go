@@ -101,6 +101,20 @@ func RegisterStore(d StoreDef) {
 	defs = append(defs, d)
 }
 
+// UnregisterStoreForTest removes a store registered by RegisterStore, so a
+// test that registers one can clean up and run again. Production code never
+// calls it; the built-in stores cannot be removed.
+func UnregisterStoreForTest(id string) {
+	defsMu.Lock()
+	defer defsMu.Unlock()
+	for i := len(builtinStores); i < len(defs); i++ {
+		if defs[i].ID == id {
+			defs = append(defs[:i], defs[i+1:]...)
+			return
+		}
+	}
+}
+
 // unregisterStore removes a store; for tests.
 func unregisterStore(id string) {
 	defsMu.Lock()

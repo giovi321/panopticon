@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -18,7 +17,10 @@ func (s *Store) Snapshot(dest string) error {
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	db, err := sql.Open("sqlite", s.path+"?_pragma=busy_timeout(5000)&"+tempPragma(filepath.Join(filepath.Dir(s.path), "tmp")))
+	// No temp_store_directory here: it sets a process-wide value that Open
+	// already set to the same folder, and changing it while another
+	// connection is in use is unsafe.
+	db, err := sql.Open("sqlite", s.path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return err
 	}

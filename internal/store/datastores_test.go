@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -296,7 +297,26 @@ func TestCompactTempFilesUnderDatabaseFolder(t *testing.T) {
 		}
 	}
 	s.SetFreeDisk(func(string) (uint64, error) { return 1 << 40, nil })
-	// Put a file where the folder was: a VACUUM that spills there fails.
+	// SQLite reads the folder from this process-wide pragma; the fallbacks
+	// (TMPDIR and kin) must not be needed.
+	var got string
+	if err := s.db.QueryRow(`PRAGMA temp_store_directory`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != tmp {
+		t.Fatalf("temp_store_directory %q, want %q", got, tmp)
+	}
+	t.Setenv("TMPDIR", filepath.Join(filepath.Dir(tmp), "missing"))
+	t.Setenv("SQLITE_TMPDIR", filepath.Join(filepath.Dir(tmp), "missing"))
+	if _, err := s.Compact(); err != nil {
+		t.Fatalf("compact with TMPDIR missing: %v", err)
+	}
+	// Negative half, Windows only: there SQLite uses the set folder unchecked,
+	// so a file in its place makes VACUUM fail. On Unix SQLite skips an
+	// unusable temp folder and falls back to /tmp, so the call succeeds.
+	if runtime.GOOS != "windows" {
+		return
+	}
 	if err := os.Remove(tmp); err != nil {
 		t.Fatal(err)
 	}
