@@ -19,7 +19,6 @@ const str = (v: unknown): string => (v === undefined || v === null ? "" : String
 export function capLine(v: TargetView): string {
   const cfg = v.config
   const cap = Number(cfg.daily_cap_usd)
-  const type = str(cfg.type)
   const parts: string[] = []
   if (cap > 0) parts.push(`cap USD ${cap.toFixed(2)} per day`)
   else parts.push("no cap")
