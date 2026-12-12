@@ -412,6 +412,7 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		return config.Config{}, nil, nil, err
 	}
 	aliasTriageLimits(&cfg, vals)
+	nFileTargets := len(file.AI.Targets)
 	read := func(name string) string {
 		if v, ok := storedSecret[name]; ok {
 			return v
@@ -421,6 +422,7 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 	if err := cfg.Resolve(read); err != nil {
 		return config.Config{}, nil, nil, env.rewrite(hideStandIns(err, standIn))
 	}
+	mergeLegacyTargets(&cfg, nFileTargets, view)
 	if err := checkSavedChannels(cfg, view); err != nil {
 		return config.Config{}, nil, nil, err
 	}

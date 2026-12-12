@@ -1,0 +1,72 @@
+package settings
+
+import (
+	"slices"
+
+	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/config"
+)
+
+// mergeLegacyTargets puts the targets of the old triage block on the file's
+// side of the ai.targets list and checks every file-side target.
+//
+// cfg.AI.Targets holds the file's nFile targets followed by the saved ones
+// the loader merged. A target made from the old block keeps its old id
+// (claudecode, claudeapi, webhook, mqtt) and counts as declared by the file,
+// so a saved target with the same id is hidden; a target the file declares
+// under ai.targets with the same id wins over the old block. A file-side
+// target that fails ai.Validate is left out and its page item carries the
+// error, so the start goes on without it.
+func mergeLegacyTargets(cfg *config.Config, nFile int, view map[string][]ListItem) {
+	const path = "ai.targets"
+	if nFile > len(cfg.AI.Targets) {
+		nFile = len(cfg.AI.Targets)
+	}
+	items := view[path]
+	if nFile > len(items) {
+		nFile = len(items)
+	}
+	fileRows, dbRows := slices.Clone(cfg.AI.Targets[:nFile]), cfg.AI.Targets[nFile:]
+	fileItems, dbItems := slices.Clone(items[:nFile]), items[nFile:]
+
+	declared := map[string]bool{}
+	for _, t := range fileRows {
+		declared[t.ID] = true
+	}
+	legacy, _ := ai.FromLegacy(cfg.Triage)
+	legacyIDs := map[string]bool{}
+	for _, l := range legacy {
+		if declared[l.ID] {
+			continue
+		}
+		t := l.ToFile()
+		legacyIDs[t.ID] = true
+		fileRows = append(fileRows, t)
+		fileItems = append(fileItems, ListItem{ID: t.ID, Source: "file", Config: fileItemJSON(t)})
+	}
+
+	var keep []config.AITarget
+	var shown []ListItem
+	for i, t := range fileRows {
+		it := fileItems[i]
+		if err := ai.Validate(ai.FromFile(t, "file")); err != nil {
+			it.Error = err.Error()
+		} else {
+			keep = append(keep, t)
+		}
+		shown = append(shown, it)
+	}
+	for i, t := range dbRows {
+		it := dbItems[i]
+		if legacyIDs[t.ID] {
+			it.Hidden = true
+		} else {
+			keep = append(keep, t)
+		}
+		shown = append(shown, it)
+	}
+	cfg.AI.Targets = keep
+	if len(shown) > 0 {
+		view[path] = shown
+	}
+}
