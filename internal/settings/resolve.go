@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/store"
 )
 
@@ -53,18 +55,23 @@ type Effective struct {
 	rows    []store.StoredSetting // stored values now
 	runRows []store.StoredSetting // stored values the running config was built from
 	running map[string]any        // restart-class values at the start
-	// opened records what open returned at the start for each restart-class
-	// secret key it was asked for; the plain value itself stays in Config.
+	// opened records what open returned at the start for each secret key it
+	// was asked for (found and error only); a restart-class secret's plain
+	// value stays in Config.
 	opened map[string]openState
-	// dropped holds the stored rows the start left out because the loader
-	// refused them, with the loader's message, until the key is saved or
-	// cleared.
-	dropped map[string]string
+	// dropped holds the stored rows the loader refused, with its message,
+	// until the key is saved or cleared or a Refresh admits the row again.
+	dropped map[string]droppedRow
 }
 
 type openState struct {
 	found bool
 	err   error
+}
+
+type droppedRow struct {
+	row store.StoredSetting
+	msg string
 }
 
 // ErrNotEditable is returned for a draft that names keys the page cannot
@@ -96,7 +103,7 @@ var derived = []string{"digest.timezone", "triage.issues_dir", "triage.docs_dir"
 func Resolve(file config.Config, src config.Sources, getenv func(string) string, rows []store.StoredSetting, open Opener) (Effective, error) {
 	opened := map[string]openState{}
 	rec := recordOpen(open, opened)
-	cfg, vals, kept, dropped, err := applyDropping(file, src, getenv, rec, rows)
+	cfg, vals, kept, dropped, err := applyDropping(file, src, getenv, rec, rows, opened)
 	if err != nil {
 		return Effective{}, err
 	}
@@ -507,54 +514,124 @@ func hideStandIns(err error, standIn map[string]bool) error {
 }
 
 // applyDropping is apply that leaves out stored rows the loader refuses. When
-// the loader fails with the rows, it tries again without each used row in
-// turn, in key order, and drops the first one whose absence lets the config
-// resolve. If no single row does, it drops every used row. A config that fails
-// without any used row is the file's or the environment's fault: that error
-// is returned. dropped maps each left-out key to the loader's message.
-func applyDropping(file config.Config, src config.Sources, getenv func(string) string, open Opener, rows []store.StoredSetting) (cfg config.Config, vals map[string]Resolved, kept []store.StoredSetting, dropped map[string]string, err error) {
+// the loader fails with every row, the rows are admitted one at a time: first
+// the rows that take no part in the config (they cannot fail it; if the
+// config fails with them alone, the file or the environment is at fault and
+// that error is returned), then each used row in key order, kept when the
+// config still resolves and dropped with that run's message otherwise. A
+// second pass tries the dropped rows again, so a row that needs a later one
+// comes back. A message caused by a stored secret that cannot be opened says
+// so.
+func applyDropping(file config.Config, src config.Sources, getenv func(string) string, open Opener, rows []store.StoredSetting, opened map[string]openState) (cfg config.Config, vals map[string]Resolved, kept []store.StoredSetting, dropped map[string]droppedRow, err error) {
 	cfg, vals, err = apply(file, src, getenv, open, rows)
 	if err == nil {
 		return cfg, vals, rows, nil, nil
 	}
-	var used []int
-	for i, r := range rows {
+	var used []store.StoredSetting
+	for _, r := range rows {
 		if usedRow(r, src, getenv) {
-			used = append(used, i)
+			used = append(used, r)
+		} else {
+			kept = append(kept, r)
 		}
+	}
+	try := func(rs []store.StoredSetting) error {
+		c, v, e := apply(file, src, getenv, open, rs)
+		if e != nil {
+			return withSecretNote(e, opened, func(o Opener) error {
+				_, _, e := apply(file, src, getenv, o, rs)
+				return e
+			}, open)
+		}
+		cfg, vals = c, v
+		return nil
 	}
 	if len(used) == 0 {
+		return config.Config{}, nil, nil, nil, try(rows)
+	}
+	if err := try(kept); err != nil {
 		return config.Config{}, nil, nil, nil, err
 	}
-	sort.SliceStable(used, func(a, b int) bool { return rows[used[a]].Key < rows[used[b]].Key })
-	msg := err.Error()
-	without := func(skip map[int]bool) []store.StoredSetting {
-		out := make([]store.StoredSetting, 0, len(rows))
-		for i, r := range rows {
-			if !skip[i] {
-				out = append(out, r)
+	sort.SliceStable(used, func(a, b int) bool { return used[a].Key < used[b].Key })
+	dropped = map[string]droppedRow{}
+	var waiting []store.StoredSetting
+	for _, r := range used {
+		if e := try(append(slices.Clone(kept), r)); e != nil {
+			dropped[r.Key] = droppedRow{row: r, msg: e.Error()}
+			waiting = append(waiting, r)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	for _, r := range waiting {
+		if e := try(append(slices.Clone(kept), r)); e != nil {
+			dropped[r.Key] = droppedRow{row: r, msg: e.Error()}
+			continue
+		}
+		kept = append(kept, r)
+		delete(dropped, r.Key)
+	}
+	// The last run may have failed: build the result from what was kept.
+	if err := try(kept); err != nil {
+		return config.Config{}, nil, nil, nil, err
+	}
+	return cfg, vals, kept, dropped, nil
+}
+
+// withSecretNote adds to a loader error the stored secrets that could not be
+// opened and caused it: a secret is named when the error changes once it reads
+// as present. run applies the same inputs with another opener.
+func withSecretNote(err error, opened map[string]openState, run func(Opener) error, open Opener) error {
+	if open == nil {
+		return err
+	}
+	names := make([]string, 0, len(opened))
+	for name, st := range opened {
+		if st.err != nil {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	var notes []string
+	for _, name := range names {
+		k, ok := Lookup(name)
+		if !ok {
+			continue
+		}
+		present := func(n string) (string, bool, error) {
+			if n == name {
+				return placeholderSecret, true, nil
 			}
+			return open(n)
 		}
-		return out
-	}
-	for _, i := range used {
-		rest := without(map[int]bool{i: true})
-		if c, v, e := apply(file, src, getenv, open, rest); e == nil {
-			return c, v, rest, map[string]string{rows[i].Key: msg}, nil
+		if e := run(present); e != nil && e.Error() == err.Error() {
+			continue
 		}
+		notes = append(notes, unreadableNote(k, opened[name].err))
 	}
-	skip := map[int]bool{}
-	dropped = map[string]string{}
-	for _, i := range used {
-		skip[i] = true
-		dropped[rows[i].Key] = msg
+	if len(notes) == 0 {
+		return err
 	}
-	rest := without(skip)
-	cfg, vals, err = apply(file, src, getenv, open, rest)
-	if err != nil {
-		return config.Config{}, nil, nil, nil, err
+	return fmt.Errorf("%w; %s", err, strings.Join(notes, "; "))
+}
+
+// placeholderSecret stands for a secret that cannot be opened when checking
+// whether it is what fails the loader; it passes every length and form check.
+var placeholderSecret = "$2" + strings.Repeat("x", 62)
+
+// unreadableNote says why the stored secret of k cannot be read and how to
+// start, without the underlying error.
+func unreadableNote(k Key, err error) string {
+	way := fmt.Sprintf("set %s or the variable the file names", EnvName(k))
+	switch {
+	case errors.Is(err, sealing.ErrWrongKey):
+		return fmt.Sprintf("stored secret %s cannot be read: it was stored with another %s. Start with the old key, or %s", k.Path, sealing.KeyEnv, way)
+	case errors.Is(err, sealing.ErrNoKey):
+		return fmt.Sprintf("stored secret %s cannot be read: %s is not set or not usable. Set it, or %s", k.Path, sealing.KeyEnv, way)
+	case errors.Is(err, sealing.ErrCorrupt):
+		return fmt.Sprintf("stored secret %s cannot be read: it is damaged. Set %s or the variable the file names, then enter it again", k.Path, EnvName(k))
 	}
-	return cfg, vals, rest, dropped, nil
+	return fmt.Sprintf("stored secret %s cannot be read. Set %s or the variable the file names", k.Path, EnvName(k))
 }
 
 // usedRow reports whether a stored row takes part in the config: a known key
@@ -568,10 +645,10 @@ func usedRow(r store.StoredSetting, src config.Sources, getenv func(string) stri
 }
 
 // markDropped records on each dropped key why its stored value is not used.
-func markDropped(vals map[string]Resolved, dropped map[string]string) {
-	for path, msg := range dropped {
+func markDropped(vals map[string]Resolved, dropped map[string]droppedRow) {
+	for path, d := range dropped {
 		r := vals[path]
-		r.Error = msg
+		r.Error = d.msg
 		r.Overridden = false
 		vals[path] = r
 	}
@@ -590,17 +667,15 @@ var restartSecrets = map[string]func(config.Config) string{
 	},
 }
 
-// recordOpen wraps open so that what it returns for restart-class secret keys
-// is noted in opened (found and error only).
+// recordOpen wraps open so that what it returns for each secret key is noted
+// in opened (found and error only).
 func recordOpen(open Opener, opened map[string]openState) Opener {
 	if open == nil {
 		return nil
 	}
 	return func(name string) (string, bool, error) {
 		plain, found, err := open(name)
-		if _, ok := restartSecrets[name]; ok {
-			opened[name] = openState{found: found, err: err}
-		}
+		opened[name] = openState{found: found, err: err}
 		return plain, found, err
 	}
 }

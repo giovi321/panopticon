@@ -440,3 +440,64 @@ func TestCandidateRefusesValueNotUsed(t *testing.T) {
 		t.Errorf("save over an environment key: %v", err)
 	}
 }
+
+// Two stored rows failing for different reasons: only those two are left out,
+// each with its own message; the good rows stay.
+func TestTwoFailingStoredRowsDroppedOnTheirOwn(t *testing.T) {
+	rows := []store.StoredSetting{
+		row("maintenance.paging_channels", `["tg"]`),
+		row("triage.webhook.enabled", "true"),
+		row("maintenance.switch_for", `"3h"`),
+		row("triage.webhook.url", `"https://host1.example.net/hook"`),
+		row("storage.snapshot.keep", "3"),
+	}
+	e, err := startFrom(t, "channels:\n  - {id: bus, type: mqtt}\n", nil, rows, fakeSecrets{secretKey: "!wrong-key"}.open)
+	if err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	if got := e.BadRows(); len(got) != 2 || got[0] != "maintenance.paging_channels" || got[1] != "triage.webhook.enabled" {
+		t.Fatalf("BadRows = %v", got)
+	}
+	if v := e.Values["maintenance.paging_channels"]; !strings.Contains(v.Error, `no channel "tg"`) || strings.Contains(v.Error, "webhook") {
+		t.Errorf("paging_channels: %+v", v)
+	}
+	v := e.Values["triage.webhook.enabled"]
+	if !strings.Contains(v.Error, "triage.webhook.secret_env is required") || !strings.Contains(v.Error, "stored secret triage.webhook.secret_env cannot be read") {
+		t.Errorf("webhook.enabled: %+v", v)
+	}
+	for _, k := range []string{"maintenance.switch_for", "triage.webhook.url", "storage.snapshot.keep"} {
+		if v := e.Values[k]; v.Source != "db" || v.Error != "" {
+			t.Errorf("%s: %+v", k, v)
+		}
+	}
+}
+
+// After the secret is entered again, a row left out for want of it comes back.
+func TestRefreshBringsBackDroppedRow(t *testing.T) {
+	rows := []store.StoredSetting{
+		row("triage.webhook.enabled", "true"),
+		row("triage.webhook.url", `"https://host1.example.net/hook"`),
+	}
+	table := fakeSecrets{secretKey: "!wrong-key"}
+	e, err := startFrom(t, "", nil, rows, table.open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Values["triage.webhook.enabled"].Error == "" {
+		t.Fatal("row not dropped")
+	}
+	table[secretKey] = "entered-again"
+	next, err := Refresh(e, secretKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := next.Values["triage.webhook.enabled"]; v.Source != "db" || v.Error != "" || v.Value != true {
+		t.Errorf("after refresh: %+v", v)
+	}
+	if !next.Config.Triage.Webhook.Enabled || next.Config.Triage.Webhook.Secret != "entered-again" {
+		t.Errorf("config: %+v", next.Config.Triage.Webhook.Enabled)
+	}
+	if len(next.BadRows()) != 0 {
+		t.Errorf("BadRows = %v", next.BadRows())
+	}
+}

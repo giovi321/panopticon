@@ -212,8 +212,13 @@ func (f fakeSecrets) open(name string) (string, bool, error) {
 	if !ok {
 		return "", false, nil
 	}
-	if v == "!wrong-key" {
+	switch v {
+	case "!wrong-key":
 		return "", true, sealing.ErrWrongKey
+	case "!no-key":
+		return "", true, sealing.ErrNoKey
+	case "!damaged":
+		return "", true, sealing.ErrCorrupt
 	}
 	return v, true, nil
 }
@@ -424,5 +429,42 @@ func TestRestartSecretIsFrozen(t *testing.T) {
 	}
 	if r.Config.MQTT.Password != "one" || !r.Values["mqtt.password_env"].RestartPending {
 		t.Errorf("after refresh: %q %+v", r.Config.MQTT.Password, r.Values["mqtt.password_env"])
+	}
+}
+
+// A feature the file switches on whose only secret is a stored secret that
+// cannot be opened fails the start, and the error names the stored secret, the
+// cause and the way out.
+func TestUnreadableStoredSecretIsNamedAtStart(t *testing.T) {
+	hook := "url: 'https://host1.example.net/hook'"
+	cases := []struct {
+		name, file, key, secret, want string
+	}{
+		{"webhook without a variable", "triage: {webhook: {enabled: true, " + hook + "}}\n", secretKey, "!wrong-key",
+			"stored secret triage.webhook.secret_env cannot be read: it was stored with another PANOPTICON_SECRETS_KEY. Start with the old key, or set PANOPTICON_TRIAGE_WEBHOOK_SECRET or the variable the file names"},
+		{"mqtt user", "mqtt: {broker: 'tcp://host1:1883', username: u}\n", "mqtt.password_env", "!wrong-key",
+			"stored secret mqtt.password_env cannot be read: it was stored with another PANOPTICON_SECRETS_KEY"},
+		{"named variable unset", "triage: {webhook: {enabled: true, " + hook + ", secret_env: WH}}\n", secretKey, "!wrong-key",
+			"stored secret triage.webhook.secret_env cannot be read"},
+		{"no key", "mqtt: {broker: 'tcp://host1:1883', username: u}\n", "mqtt.password_env", "!no-key",
+			"stored secret mqtt.password_env cannot be read: PANOPTICON_SECRETS_KEY is not set or not usable"},
+		{"damaged", "mqtt: {broker: 'tcp://host1:1883', username: u}\n", "mqtt.password_env", "!damaged",
+			"stored secret mqtt.password_env cannot be read: it is damaged"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := startFrom(t, c.file, nil, nil, fakeSecrets{c.key: c.secret}.open)
+			if err == nil {
+				t.Fatal("start succeeded")
+			}
+			if !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "sealing:") {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+	// An error that has nothing to do with the secret does not mention it.
+	_, err := startFrom(t, "digest: {timezone: Nowhere/Never}\n", nil, nil, fakeSecrets{secretKey: "!wrong-key"}.open)
+	if err == nil || strings.Contains(err.Error(), "stored secret") {
+		t.Errorf("unrelated error: %v", err)
 	}
 }

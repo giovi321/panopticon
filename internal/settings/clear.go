@@ -2,6 +2,7 @@ package settings
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/giovi321/panopticon/internal/store"
 )
@@ -28,12 +29,24 @@ func withoutRows(rows []store.StoredSetting, keys []string) []store.StoredSettin
 	return out
 }
 
-// Refresh resolves cur's inputs again after the stored secret called name was
-// written or cleared, so a hot key takes the new value. A restart-class
-// secret keeps the value the process runs on and reads RestartPending while
-// the stored secret a restart would use differs from it.
-func Refresh(cur Effective, name string) (Effective, error) {
-	return rebuild(cur, cur.rows)
+// Refresh resolves cur's inputs again after a stored secret was written or
+// cleared, so a hot key takes the new value. A restart-class secret keeps the
+// value the process runs on and reads RestartPending while the stored secret a
+// restart would use differs from it. Stored rows the loader refused before are
+// tried again, one at a time in key order, and each that now resolves is
+// taken back. The secret's name is not needed: every secret is read again.
+func Refresh(cur Effective, _ string) (Effective, error) {
+	next, err := rebuild(cur, cur.rows)
+	if err != nil {
+		return Effective{}, err
+	}
+	for _, key := range slices.Sorted(maps.Keys(cur.dropped)) {
+		rows := append(slices.Clone(next.rows), cur.dropped[key].row)
+		if again, err := rebuild(next.forget([]string{key}), rows); err == nil {
+			next = again
+		}
+	}
+	return next, nil
 }
 
 // WithActor returns e with who saved the given keys recorded on their stored
