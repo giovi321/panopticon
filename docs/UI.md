@@ -176,7 +176,7 @@ List settings (probe checks, groups, ingest senders, integration settings lists)
 
 Every configuration page has an "Import YAML" control under it: paste or choose a document, "Check" shows the plan (added, changed, unchanged, skipped with the reason), "Apply" writes it. A document with a secret value is refused with the key named. The same pages offer Export YAML (`GET /api/config/export`).
 
-Data and retention (`#/settings/data`) has one row per store (issues and events, history samples, notices, MCP activity, triage spend, settings activity, snapshots) with rows or files, size, oldest entry, the retention key (editable like any setting, `0` keeps everything), the last run and its result, and "Apply now". Compact the database asks first, states that reads and writes wait while it runs and that it needs twice the database plus its write-ahead log free, and then shows the size before and after. "Take snapshot now" is off when snapshots are `0`.
+Data and retention (`#/settings/data`) has one row per store (issues and events, history samples, notices, MCP activity, AI spend, settings activity, snapshots) with rows or files, size, oldest entry, the retention key (editable like any setting, `0` keeps everything), the last run and its result, and "Apply now". Compact the database asks first, states that reads and writes wait while it runs and that it needs twice the database plus its write-ahead log free, and then shows the size before and after. "Take snapshot now" is off when snapshots are `0`.
 
 Settings activity (`#/settings/settings-activity`) lists changes newest first, 100 at a time with "Show older": time, who and how (`ui`, `api`, `import`, `cli`), the key, and old to new. A secret shows as set, replaced or cleared, never as a value.
 

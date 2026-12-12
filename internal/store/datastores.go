@@ -426,7 +426,7 @@ var builtinStores = []StoreDef{
 		},
 	},
 	{
-		ID: "spend", Label: "Triage spend",
+		ID: "spend", Label: "AI spend",
 		Tables:       []string{"ai_spend"},
 		RetentionKey: "storage.retention.spend_days",
 		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.SpendDays) },
