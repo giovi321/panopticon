@@ -40,6 +40,8 @@ const (
 	restartDelay = 250 * time.Millisecond
 	// configVia is the change source recorded in the settings audit.
 	configVia = "ui"
+	// importVia is the change source of a YAML import.
+	importVia = "import"
 
 	noSecretsKey      = "Secrets cannot be stored: " + sealing.KeyEnv + " is not set. Set it in the environment, or name a variable here"
 	badSecretsKey     = "Secrets cannot be stored: " + sealing.KeyEnv + " is too short. Use 32 bytes or more"
@@ -53,6 +55,8 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config/schema", s.configSchema)
 	mux.HandleFunc("GET /api/config/audit", s.configAudit)
 	mux.HandleFunc("GET /api/config", s.configGet)
+	mux.HandleFunc("GET /api/config/export", s.configExport)
+	mux.HandleFunc("POST /api/config/import", s.configImport)
 	mux.HandleFunc("PUT /api/config/secrets/{name}", s.secretPut)
 	mux.HandleFunc("DELETE /api/config/secrets/{name}", s.secretDelete)
 	mux.HandleFunc("POST /api/config/restart", s.configRestart)
@@ -261,13 +265,8 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, "body must be a JSON object of setting values", nil)
 		return
 	}
-	var dry bool
-	switch r.URL.Query().Get("dry_run") {
-	case "", "0", "false":
-	case "1", "true":
-		dry = true
-	default:
-		configError(w, http.StatusBadRequest, "dry_run must be 1, true, 0 or false", nil)
+	dry, ok := dryRun(w, r)
+	if !ok {
 		return
 	}
 
@@ -317,6 +316,98 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		s.Config.Swap(&next, []string{section})
 	}
 	writeJSON(w, map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)})
+}
+
+// dryRun reads ?dry_run: 1 or true is a dry run, 0, false or absent is a real
+// save. It answers false after writing an error.
+func dryRun(w http.ResponseWriter, r *http.Request) (dry, ok bool) {
+	switch r.URL.Query().Get("dry_run") {
+	case "", "0", "false":
+		return false, true
+	case "1", "true":
+		return true, true
+	}
+	configError(w, http.StatusBadRequest, "dry_run must be 1, true, 0 or false", nil)
+	return false, false
+}
+
+// GET /api/config/export answers the values stored in the database as YAML.
+// ?section= limits it to one page. A secret is never part of it.
+func (s *Server) configExport(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	section := r.URL.Query().Get("section")
+	for _, n := range append([]string{""}, settings.Sections...) {
+		if n == section {
+			out, err := settings.Export(*s.Config.Get(), section)
+			if err != nil {
+				configError(w, http.StatusInternalServerError, err.Error(), nil)
+				return
+			}
+			w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+			w.Write(out)
+			return
+		}
+	}
+	configError(w, http.StatusNotFound, "unknown section", nil)
+}
+
+// POST /api/config/import takes YAML in the shape of the export and saves its
+// values as one audited change. ?dry_run=1 answers what would change and
+// writes nothing. A document that holds a secret value, or any value that
+// fails its checks, is refused whole.
+func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	if err != nil {
+		if tooLarge(err) {
+			configError(w, http.StatusRequestEntityTooLarge, "body larger than 256 KiB", nil)
+		} else {
+			configError(w, http.StatusBadRequest, "body could not be read", nil)
+		}
+		return
+	}
+	dry, ok := dryRun(w, r)
+	if !ok {
+		return
+	}
+	s.Config.Lock()
+	defer s.Config.Unlock()
+	plan, err := settings.PlanImport(*s.Config.Get(), body)
+	if err != nil {
+		configError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	var pending []string
+	who := actor.From(r.Context())
+	if next, ok := plan.After(who); ok {
+		for path, v := range next.Values {
+			if v.RestartPending {
+				pending = append(pending, path)
+			}
+		}
+		sort.Strings(pending)
+		if !dry {
+			if err := s.ConfigStore.PutSettings(plan.Rows, who, importVia); err != nil {
+				configError(w, http.StatusInternalServerError, err.Error(), nil)
+				return
+			}
+			var sections []string
+			seen := map[string]bool{}
+			for _, row := range plan.Rows {
+				if k, ok := settings.Lookup(row.Key); ok && !seen[k.Section] {
+					seen[k.Section] = true
+					sections = append(sections, k.Section)
+				}
+			}
+			s.Config.Swap(&next, sections)
+		}
+	}
+	writeJSON(w, map[string]any{"dryRun": dry, "added": nonNil(plan.Added), "changed": nonNil(plan.Changed),
+		"unchanged": nonNil(plan.Unchanged), "skipped": nonNil(plan.Skipped), "restartPending": nonNil(pending)})
 }
 
 func nonNil(v []string) []string {

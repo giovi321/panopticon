@@ -703,3 +703,158 @@ func TestEnvAndFileSecretsNeverInResponsesOrLogs(t *testing.T) {
 		t.Errorf("file-named secret: %+v", s)
 	}
 }
+
+const importYAML = "storage:\n  retention:\n    resolved_days: 200\n  snapshot:\n    keep: 30\nstale_after: 10m\n"
+
+func TestExportOnlyStoredValues(t *testing.T) {
+	r := newCfgRig(t, "storage: {snapshot: {at: \"04:00\"}}\n", map[string]string{sealing.KeyEnv: secretKeyVal})
+	r.do("PUT", "/api/config/data", `{"`+keepKey+`": 30}`)
+	r.do("PUT", "/api/config/secrets/triage.claudeapi.api_key_env", `{"value":"`+secretVal+`"}`)
+	w := r.do("GET", "/api/config/export", "")
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/yaml") {
+		t.Fatalf("export = %d %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "keep: 30") || strings.Contains(body, "04:00") || strings.Contains(body, secretVal) ||
+		!strings.Contains(body, "# triage.claudeapi.api_key_env: set ANTHROPIC_API_KEY") {
+		t.Errorf("export:\n%s", body)
+	}
+	if w := r.do("GET", "/api/config/export?section=general", ""); w.Code != 200 || strings.Contains(w.Body.String(), "keep:") {
+		t.Errorf("section export = %d\n%s", w.Code, w.Body)
+	}
+	if w := r.do("GET", "/api/config/export?section=nosuch", ""); w.Code != 404 {
+		t.Errorf("unknown section = %d", w.Code)
+	}
+}
+
+func TestImportDryRunWritesNothing(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	r.do("PUT", "/api/config/data", `{"`+resolvedKey+`": 100}`)
+	w := r.do("POST", "/api/config/import?dry_run=1", importYAML)
+	if w.Code != 200 {
+		t.Fatalf("dry run = %d %s", w.Code, w.Body)
+	}
+	var out struct {
+		DryRun                             bool
+		Added, Changed, Unchanged, Skipped []string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.DryRun || len(out.Changed) != 1 || out.Changed[0] != resolvedKey || len(out.Added) != 2 {
+		t.Errorf("plan: %s", w.Body)
+	}
+	if rows, _ := r.db.SettingRows(""); len(rows) != 1 {
+		t.Errorf("rows after dry run: %v", rows)
+	}
+	if v := r.get().Values[keepKey]; v.Source != "default" {
+		t.Errorf("live config changed: %+v", v)
+	}
+	if w := r.do("POST", "/api/config/import?dry_run=maybe", importYAML); w.Code != 400 {
+		t.Errorf("bad dry_run = %d", w.Code)
+	}
+	if w := r.do("POST", "/api/config/import?dry_run=true", importYAML); w.Code != 200 {
+		t.Errorf("dry_run=true = %d", w.Code)
+	}
+}
+
+func TestImportAuditedOnce(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	r.setUser("sam")
+	sub := r.live.Subscribe("data")
+	w := r.do("POST", "/api/config/import", importYAML)
+	if w.Code != 200 {
+		t.Fatalf("import = %d %s", w.Code, w.Body)
+	}
+	audit, _ := r.db.SettingsAudit(20, 0)
+	keys := map[string]bool{}
+	for _, a := range audit {
+		if a.Via != "import" || a.Actor != "sam" {
+			t.Errorf("audit row %+v", a)
+		}
+		keys[a.Key] = true
+	}
+	if len(audit) != 3 || !keys[resolvedKey] || !keys[keepKey] || !keys["stale_after"] {
+		t.Errorf("audit: %+v", audit)
+	}
+	doc := r.get()
+	if v := doc.Values[keepKey]; v.Source != "db" || v.Value != float64(30) || v.UpdatedBy != "sam" {
+		t.Errorf("after import: %+v", v)
+	}
+	if v := doc.Values["stale_after"]; !v.RestartPending {
+		t.Errorf("restart key not pending: %+v", v)
+	}
+	select {
+	case <-sub:
+	default:
+		t.Error("section subscribers were not told")
+	}
+	// A second import of the same document changes nothing and audits nothing.
+	if w := r.do("POST", "/api/config/import", importYAML); w.Code != 200 {
+		t.Fatalf("again = %d %s", w.Code, w.Body)
+	}
+	if again, _ := r.db.SettingsAudit(20, 0); len(again) != 3 {
+		t.Errorf("audit after repeat: %d rows", len(again))
+	}
+}
+
+func TestImportRefusesSecretWritesNothing(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	for _, in := range []string{
+		"storage: {snapshot: {keep: 30}}\ntriage:\n  claudeapi:\n    api_key: " + secretVal + "\n",
+		"storage: {snapshot: {keep: 30}}\ntriage:\n  claudeapi:\n    api_key_env: " + secretVal + "\n",
+	} {
+		for _, q := range []string{"", "?dry_run=1"} {
+			w := r.do("POST", "/api/config/import"+q, in)
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "api_key") || strings.Contains(w.Body.String(), secretVal) {
+				t.Errorf("import with a secret%s = %d %s", q, w.Code, w.Body)
+			}
+		}
+	}
+	if rows, _ := r.db.SettingRows(""); len(rows) != 0 {
+		t.Errorf("rows stored: %v", rows)
+	}
+	if a, _ := r.db.SettingsAudit(10, 0); len(a) != 0 {
+		t.Errorf("audit written: %v", a)
+	}
+	if strings.Contains(logged.String(), secretVal) {
+		t.Error("secret value in a log line")
+	}
+}
+
+func TestImportInvalidRefusedWhole(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	w := r.do("POST", "/api/config/import", "storage:\n  snapshot:\n    keep: 30\n    at: \"9pm\"\n")
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "storage.snapshot.at") {
+		t.Errorf("invalid import = %d %s", w.Code, w.Body)
+	}
+	if rows, _ := r.db.SettingRows(""); len(rows) != 0 {
+		t.Errorf("rows stored: %v", rows)
+	}
+	if w := r.do("POST", "/api/config/import", "a: [1, 2\n"); w.Code != 400 {
+		t.Errorf("not yaml = %d", w.Code)
+	}
+}
+
+func TestImportSkipsFileKeys(t *testing.T) {
+	r := newCfgRig(t, "storage: {snapshot: {at: \"04:00\"}}\n", nil)
+	w := r.do("POST", "/api/config/import", "storage:\n  snapshot:\n    at: \"05:00\"\n    keep: 30\n")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"skipped":["storage.snapshot.at"]`) {
+		t.Fatalf("import = %d %s", w.Code, w.Body)
+	}
+	if v := r.get().Values["storage.snapshot.at"]; v.Source != "file" {
+		t.Errorf("file key: %+v", v)
+	}
+}
+
+func TestImportBodyCap413(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	big := "network:\n  allow: [\"" + strings.Repeat("a", 300<<10) + "\"]\n"
+	if w := r.do("POST", "/api/config/import", big); w.Code != 413 {
+		t.Errorf("import body = %d", w.Code)
+	}
+}
