@@ -316,7 +316,7 @@ A source is an integration instance that serves history, or the own history. Add
 
 | Key | Default | Meaning |
 |---|---|---|
-| `history.sources` | `[home_assistant, own]` | Order the sources are asked in. Each entry is an integration instance id, or `own`. A listed instance that does not exist, is switched off or does not serve history is skipped, and Settings lists it as missing. The type names `home_assistant` and `openobserve` are still accepted in a file: each means every enabled instance of that type, by id |
+| `history.sources` | `[home_assistant, own]` | Order the sources are asked in. Each entry is an integration instance id, or `own`. An entry must match `^[a-z0-9][a-z0-9_-]{0,31}$`; duplicates are refused. A listed instance that does not exist, is switched off or does not serve history is skipped, and Settings lists it as missing with the reason. The type names `home_assistant` and `openobserve` are still accepted in a file: each means every enabled instance of that type, by id |
 | `history.retention` | `168h` | How long the own history keeps item values; at least `1h`, or `0s` to switch it off |
 | `history.sample_every` | `5m` | The own history stores every value change and an unchanged value at most once per this interval; at least `10s` |
 
@@ -328,15 +328,16 @@ The `history.home_assistant.*` and `history.openobserve.*` keys (url, token and 
 
 At the first start of this version, when `history.home_assistant.url` or `history.openobserve.url` is set, Panopticon:
 
-- binds an existing instance of that type with the same address (and, for OpenObserve, the same organization), or creates one: `home-assistant` or `openobserve`, `-2` and so on when the id is taken
-- seals the token or password from the variable the old key named, as `secret:int.<id>.token` or `secret:int.<id>.password`. This needs `PANOPTICON_SECRETS_KEY`
-- copies the OpenObserve organization, stream, user, step, timeout and key map
+- binds an existing instance of that type with the same address (and, for OpenObserve, the same organization). This works without `PANOPTICON_SECRETS_KEY`
+- or creates one: `home-assistant` (`home-assistant-2` and so on when the id is taken) or `openobserve-1` (`openobserve-2`, ...). The id is never plain `openobserve`, because the type names in `history.sources` always mean every instance of that type. Creating needs `PANOPTICON_SECRETS_KEY`
+- seals the token or password from the variable the old key named, as `secret:int.<id>.token` or `secret:int.<id>.password`. When the variable is empty, the instance is created with the reference and nothing stored, the log names the variable, and the instance shows an error until you enter the secret in Settings
+- copies the OpenObserve organization, stream, user, step, timeout and key map. A moved Home Assistant instance gets only the address and the token: the old timeout and registry refresh are dropped
 - adds the loopback or refused host to the instance's `allow_networks`, as the MQTT move does
 - replaces `home_assistant` and `openobserve` in `history.sources` by the instance ids, when the list comes from the default or the database. When the file sets `history.sources`, it is left alone, the type names keep working, and Settings lists the key as one to update
 
 The new Home Assistant instance has no entities selected, so nothing comes in as items until you choose entities in the picker. It serves history for the entities it imports and for the agent's items.
 
-Without `PANOPTICON_SECRETS_KEY` and with a token or password to move, nothing is created and the old keys keep working as before. Settings shows "History sources still come from the history settings of the config file. Set PANOPTICON_SECRETS_KEY and restart to move them into Settings > Integrations, or add them there by hand." The move runs once; after it the old keys are ignored, logged once at start and listed in Settings until you delete them from the file.
+Without `PANOPTICON_SECRETS_KEY`, nothing is created. The old keys keep working as before: the old sources are served under the type names, after the instances of that type, until a restart. Settings shows "History sources still come from the history settings of the config file. Set PANOPTICON_SECRETS_KEY and restart to move them into Settings > Integrations, or add them there by hand." The move runs once; after it the old keys are ignored, logged once at start and listed in Settings until you delete them from the file. `history.sources` is listed there too when the file sets a type name and an instance of that type exists.
 
 An OpenObserve key map, with the queries, is described on the [OpenObserve](../../integrations/openobserve/#the-key-map) page. The old file form, for reference:
 

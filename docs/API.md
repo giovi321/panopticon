@@ -1410,7 +1410,7 @@ The rule is tested as if it were switched on. Each item's history comes from the
 - An `openobserve` instance: the PromQL `query_range` endpoint, with the query from the instance's key map. An item whose key matches no entry is not covered. A value counts as reporting for two steps. The source is named by the instance id
 - `own`: Panopticon's own rolling history. A value counts as reporting for `history.sample_every` after its row, so an item that stopped reporting goes stale as it would have live
 
-An item no source covers is listed with `source: "none"` and a note. Answer, `200`:
+An item no source covers is listed with `source: "none"` and a note. The answer also carries `labels`, a map from each source name in it to its label. Answer, `200`:
 
 ```json
 {
@@ -1463,9 +1463,9 @@ The configured sources, for the source pickers and Settings > History sources. V
 - `enabled` is false when there is no source
 - `order`: the available sources in the order they are asked. An entry is an instance id or `own`
 - `labels`: the words for each source name in `order` and in answers, so a client never has to guess
-- `configured`: the effective `history.sources`. `missing`: entries of it that were skipped, with the reason (no such instance, switched off, does not serve history)
+- `configured`: the effective `history.sources`. `missing`: entries of it that were skipped, with `why` in words, for example "is not an integration", "is switched off", "does not serve history", "is not running; see Settings > Integrations", "is switched off (retention 0s)" for `own`, or "has no enabled integration that serves history" for a type name. Labels read `<name> (<id>)`. The arrays are always present
 - `candidates`: every integration instance whose type serves history, enabled or not. The own history is not listed; clients add it
-- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`file`, `env` or `db`), as for `GET /api/brokers`. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
+- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`file`, `env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys set in the file, the environment or the database in every mode, plus `history.sources` (source `file`) when the file sets a type name and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
 
 ### GET /api/history/series
 
@@ -1495,7 +1495,7 @@ Each series is cut into `points` equal buckets. A bucket holds the mean of the v
 }
 ```
 
-`source` is the source each series came from (an instance id or `own`; labels are in `GET /api/history/sources`), or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
+`labels` maps every source name in the answer to its label. `source` is the source each series came from (an instance id or `own`), or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
 
 Errors: `400` for a missing node or key, more than 32 items, a bad time, range or point count, a span over 14 days, or an unknown or unconfigured source; `503` when no history source is configured. Behind sign-in like every `/api` path.
 
