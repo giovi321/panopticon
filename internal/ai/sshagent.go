@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -85,19 +86,25 @@ func NewSSHRunner(host string, port int, user string, key Secret, hk HostKeys) (
 var errHostKeyChanged = errors.New("Host key changed: the host presented another key than the pinned one")
 
 func hostKeyCheck(hk HostKeys) (ssh.HostKeyCallback, []string, error) {
-	if line := strings.TrimSpace(hk.Pinned); line != "" {
-		key, err := parsePinned(line)
+	if text := strings.TrimSpace(hk.Pinned); text != "" {
+		keys, err := parsePinnedSet(text)
 		if err != nil {
 			return nil, nil, err
 		}
-		fixed := ssh.FixedHostKey(key)
-		cb := func(h string, r net.Addr, k ssh.PublicKey) error {
-			if fixed(h, r, k) != nil {
-				return errHostKeyChanged
-			}
-			return nil
+		var algos []string
+		for _, key := range keys {
+			algos = appendUnique(algos, algosOf(key)...)
 		}
-		return cb, algosOf(key), nil
+		cb := func(_ string, _ net.Addr, k ssh.PublicKey) error {
+			got := k.Marshal()
+			for _, key := range keys {
+				if bytes.Equal(got, key.Marshal()) {
+					return nil
+				}
+			}
+			return errHostKeyChanged
+		}
+		return cb, algos, nil
 	}
 	if hk.KnownHostsFile == "" {
 		return nil, nil, errors.New("ssh target needs a pinned host key or a known_hosts file")
@@ -134,6 +141,43 @@ func hostKeyCheck(hk HostKeys) (ssh.HostKeyCallback, []string, error) {
 		return err
 	}
 	return cb, algos, nil
+}
+
+// PinnedIsPath reports whether a pinned host key value names a file instead
+// of holding the key: a file: reference or an absolute path, as the
+// known_hosts key of the old triage block always was.
+func PinnedIsPath(v string) bool {
+	v = strings.TrimSpace(v)
+	return strings.HasPrefix(v, "file:") || filepath.IsAbs(v)
+}
+
+// CheckPinned reports whether text is a usable pinned host key: one or more
+// known_hosts lines or public keys. The error never repeats the text.
+func CheckPinned(text string) error {
+	_, err := parsePinnedSet(strings.TrimSpace(text))
+	return err
+}
+
+// parsePinnedSet reads every key of a pinned value: one known_hosts line or
+// public key per line, blank lines and # comments skipped. A file of the
+// target's own holds the keys of one host, so every key in it is trusted.
+func parsePinnedSet(text string) ([]ssh.PublicKey, error) {
+	var keys []ssh.PublicKey
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, err := parsePinned(line)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("pinned host key is neither a known_hosts line nor a public key")
+	}
+	return keys, nil
 }
 
 func parsePinned(line string) (ssh.PublicKey, error) {

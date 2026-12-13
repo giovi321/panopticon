@@ -65,7 +65,8 @@ type SSHConfig struct {
 	// KeyRef refers to the private key.
 	KeyRef string
 	// KnownHostsRef refers to a known_hosts file; PinnedHostKey is the host
-	// key line pinned in the UI. One of them is needed.
+	// key line pinned in the UI, or a file holding the keys (file:PATH or an
+	// absolute path, read at build time). One of them is needed.
 	KnownHostsRef, PinnedHostKey string
 }
 

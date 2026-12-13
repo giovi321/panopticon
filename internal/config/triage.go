@@ -50,7 +50,9 @@ type ClaudeCodeTarget struct {
 	User    string `yaml:"user"`
 	// KeyFile is the private key, mounted into the container.
 	KeyFile string `yaml:"key_file"`
-	// KnownHosts pins the host key of the triage host (one known_hosts line).
+	// KnownHosts pins the host key of the triage host: the path of a
+	// known_hosts file (an absolute path or file:PATH), or a known_hosts
+	// line or public key.
 	KnownHosts string `yaml:"known_hosts"`
 	// Command is sent as the SSH command with the session id appended.
 	// Default /home/ops/bin/triage-run.sh --panopticon.

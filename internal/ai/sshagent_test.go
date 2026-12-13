@@ -361,3 +361,46 @@ func TestTimeoutNamesSessionAndWrapsErrNoAnswer(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// A pinned value read from a known_hosts file may hold several lines: every
+// key in it is trusted and offered, comments and blank lines are skipped, and
+// a host key outside it is refused.
+func TestPinnedSeveralLines(t *testing.T) {
+	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	other, _ := ssh.NewSignerFromKey(ec)
+	f := aitest.Start(t)
+	pinned := "# host1\n\n" + string(ssh.MarshalAuthorizedKey(other.PublicKey())) + f.KnownHostsLine + "\n"
+	r, err := NewSSHRunner(f.Host, f.Port, "triage", plainKey(f.KeyPEM), HostKeys{Pinned: pinned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.Config.HostKeyAlgorithms, ","); got != ssh.KeyAlgoECDSA256+","+ssh.KeyAlgoED25519 {
+		t.Errorf("algorithms %s", got)
+	}
+	f.Gate.Reply = func(string, []byte) string { return `{"v":1,"status":"ok","result":"x"}` + "\n" }
+	if _, _, err := r.Run(context.Background(), "/usr/local/bin/runner", nil); err != nil {
+		t.Errorf("run with the gate's key among several: %v", err)
+	}
+	r, err = NewSSHRunner(f.Host, f.Port, "triage", plainKey(f.KeyPEM), HostKeys{Pinned: "# only a comment\n" + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(other.PublicKey())))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.Run(context.Background(), "/usr/local/bin/runner", nil); err == nil {
+		t.Error("connected to a host whose key is not pinned")
+	}
+	for _, bad := range []string{"# only a comment\n", f.KnownHostsLine + "\nnot a key"} {
+		if err := CheckPinned(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestPinnedIsPath(t *testing.T) {
+	abs, _ := filepath.Abs("known_hosts")
+	for v, want := range map[string]bool{"file:known_hosts": true, abs: true, " file:/x ": true,
+		"ssh-ed25519 AAAA": false, "host1 ssh-ed25519 AAAA": false, "known_hosts": false, "": false} {
+		if got := PinnedIsPath(v); got != want {
+			t.Errorf("PinnedIsPath(%q) = %v", v, got)
+		}
+	}
+}
