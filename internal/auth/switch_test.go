@@ -366,7 +366,7 @@ func TestTestFlowCreatesNoSession(t *testing.T) {
 		t.Fatalf("result: %+v %v", res, ok)
 	}
 	// No session, no cookie that signs in, no user row.
-	if ss, _ := st.UserSessions("alex"); len(ss) != 0 {
+	if ss, _ := st.UserSessions("alex", "oidc"); len(ss) != 0 {
 		t.Fatalf("test flow created sessions: %+v", ss)
 	}
 	if us, _ := st.Users(); len(us) != 0 {

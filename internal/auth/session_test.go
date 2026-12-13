@@ -75,7 +75,7 @@ func TestNewSessionIDEachSignIn(t *testing.T) {
 		}
 		seen[c.Value] = true
 	}
-	list, _ := st.UserSessions("alex")
+	list, _ := st.UserSessions("alex", "local")
 	if len(list) != 5 {
 		t.Fatalf("%d sessions stored", len(list))
 	}
@@ -122,7 +122,7 @@ func TestLastSeenWrittenOncePerMinute(t *testing.T) {
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	a.Now = func() time.Time { return now }
 	c := startSession(t, a, "alex", nil)
-	seen := func() time.Time { l, _ := st.UserSessions("alex"); return l[0].LastSeenAt }
+	seen := func() time.Time { l, _ := st.UserSessions("alex", "local"); return l[0].LastSeenAt }
 	start := seen()
 	now = now.Add(30 * time.Second)
 	a.Principal(withCookie(c))
@@ -144,7 +144,9 @@ func TestSecureCookieHostPrefix(t *testing.T) {
 	}{
 		{"trusted proxy says https", "192.0.2.10:5000", "https", hostCookie, true},
 		{"trusted proxy says http", "192.0.2.10:5000", "http", sessionCookie, false},
-		{"untrusted peer says https", "198.51.100.7:5000", "https", sessionCookie, false},
+		// A header from any peer can only add Secure, never remove it.
+		{"untrusted peer says https", "198.51.100.7:5000", "https", hostCookie, true},
+		{"untrusted peer says http", "198.51.100.7:5000", "http", sessionCookie, false},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest("POST", "/", nil)
@@ -225,7 +227,7 @@ func TestGetLogoutDoesNotSignOut(t *testing.T) {
 	if _, body = get(t, c, app.URL+"/api/hosts"); body != "oidc:alex" {
 		t.Fatalf("GET signed the user out: %q", body)
 	}
-	list, _ := a.store.UserSessions("alex")
+	list, _ := a.store.UserSessions("alex", "oidc")
 	if len(list) != 1 || list[0].Revoked() {
 		t.Fatalf("session after GET: %+v", list)
 	}
@@ -234,7 +236,7 @@ func TestGetLogoutDoesNotSignOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if list, _ = a.store.UserSessions("alex"); !list[0].Revoked() {
+	if list, _ = a.store.UserSessions("alex", "oidc"); !list[0].Revoked() {
 		t.Fatal("POST did not revoke the session on the server")
 	}
 }
@@ -278,7 +280,7 @@ func TestOIDCNeverTakesOverLocalOrDisabledAccount(t *testing.T) {
 	if code, _ := get(t, browser(), app.URL+"/"); code != 403 {
 		t.Fatalf("disabled account: %d", code)
 	}
-	if l, _ := a.store.UserSessions("alex"); len(l) != 0 {
+	if l, _ := a.store.UserSessions("alex", "oidc"); len(l) != 0 {
 		t.Fatalf("sessions: %+v", l)
 	}
 }
@@ -299,7 +301,7 @@ func TestBasicCreatesNoSession(t *testing.T) {
 	if p, ok := a.Principal(r); !ok || p.Method != "env" || p.Role != "admin" || p.SessionHash != "" {
 		t.Fatalf("%+v", p)
 	}
-	if l, _ := st.UserSessions("alex"); len(l) != 0 {
+	if l, _ := st.UserSessions("alex", "env"); len(l) != 0 {
 		t.Fatalf("sessions: %+v", l)
 	}
 }
@@ -318,7 +320,7 @@ func TestSessionEndsWithDisabledUser(t *testing.T) {
 func TestLongUserAgentIsShortened(t *testing.T) {
 	a, st := localSessionAuth(t, nil)
 	startSession(t, a, "alex", func(r *http.Request) { r.Header.Set("User-Agent", strings.Repeat("a", 1000)) })
-	l, _ := st.UserSessions("alex")
+	l, _ := st.UserSessions("alex", "local")
 	if len(l[0].UserAgent) != 256 {
 		t.Fatalf("%d", len(l[0].UserAgent))
 	}

@@ -11,6 +11,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,6 +93,11 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 	if !found || s.Revoked() || !now.Before(s.ExpiresAt) || now.Sub(s.LastSeenAt) > a.sessionTTL() {
 		return Principal{}, false
 	}
+	// A session the current mode refuses is dead at lookup, whatever ended or
+	// did not end it when the mode changed.
+	if slices.Contains(RefusedMethods(a.effMode()), s.Method) {
+		return Principal{}, false
+	}
 	p := Principal{Name: s.User, Method: s.Method, SessionHash: h}
 	if s.Method == "env" {
 		if _, ok := a.basic[s.User]; !ok {
@@ -100,7 +106,9 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 		p.Role = "admin"
 	} else {
 		u, ok, err := a.store.UserByName(s.User)
-		if err != nil || !ok || u.Disabled {
+		// The row must be of the same kind as the session: a provider user
+		// named like a local one never inherits the other's sessions.
+		if err != nil || !ok || u.Disabled || u.Source != s.Method {
 			return Principal{}, false
 		}
 		p.Name, p.Role, p.MustChangePassword = u.Username, u.Role, u.MustChangePassword
@@ -113,11 +121,15 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 	return p, true
 }
 
-// secure reports whether cookies get the Secure attribute: the request came
-// over HTTPS, here or at a trusted proxy, or the OIDC redirect URL is HTTPS.
+// secure reports whether cookies get the Secure attribute: the request shows
+// TLS, either here or through an X-Forwarded-Proto of https from any peer. An
+// untrusted peer can only add Secure by sending the header, never remove it,
+// and a plain http request gets a plain cookie whatever the redirect URL is.
 func (a *Authenticator) secure(r *http.Request) bool {
-	s := a.snap()
-	return isHTTPS(r, s.trusted) || s.https
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https")
 }
 
 func (a *Authenticator) setSessionCookie(w http.ResponseWriter, r *http.Request, id string, maxAge int) {

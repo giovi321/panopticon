@@ -59,11 +59,14 @@ func (s *Store) TouchSession(h string, now time.Time) error {
 	return err
 }
 
-// RevokeSessions ends every session of a user that is not revoked yet, except
-// the one with hash exceptHash (empty: none), and returns how many it ended.
-func (s *Store) RevokeSessions(user string, exceptHash string) (int, error) {
-	res, err := s.db.Exec(`UPDATE sessions SET revoked_at = ? WHERE user = ? AND revoked_at = '' AND id_hash <> ?`,
-		acctTime(time.Now()), user, exceptHash)
+// RevokeSessions ends every session of a user that is not revoked yet and was
+// signed in with method, except the one with hash exceptHash (empty: none),
+// and returns how many it ended. The name matches without regard to case. A
+// user is the pair of a name and a sign-in method: an environment user and a
+// database user of the same name share nothing.
+func (s *Store) RevokeSessions(user, method, exceptHash string) (int, error) {
+	res, err := s.db.Exec(`UPDATE sessions SET revoked_at = ? WHERE user = ? COLLATE NOCASE AND method = ? AND revoked_at = '' AND id_hash <> ?`,
+		acctTime(time.Now()), user, method, exceptHash)
 	if err != nil {
 		return 0, err
 	}
@@ -71,9 +74,10 @@ func (s *Store) RevokeSessions(user string, exceptHash string) (int, error) {
 	return int(n), err
 }
 
-// UserSessions lists the sessions of a user, newest first.
-func (s *Store) UserSessions(user string) ([]Session, error) {
-	rows, err := s.db.Query(`SELECT `+sessionColumns+` FROM sessions WHERE user = ? ORDER BY created_at DESC, id_hash`, user)
+// UserSessions lists the sessions of a user signed in with method, newest
+// first. The name matches without regard to case.
+func (s *Store) UserSessions(user, method string) ([]Session, error) {
+	rows, err := s.db.Query(`SELECT `+sessionColumns+` FROM sessions WHERE user = ? COLLATE NOCASE AND method = ? ORDER BY created_at DESC, id_hash`, user, method)
 	if err != nil {
 		return nil, err
 	}

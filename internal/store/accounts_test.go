@@ -114,7 +114,7 @@ func TestRevokeSessionsExcept(t *testing.T) {
 	if err := s.CreateSession(newSession("z", "bob", now)); err != nil {
 		t.Fatal(err)
 	}
-	n, err := s.RevokeSessions("ann", "b")
+	n, err := s.RevokeSessions("ann", "local", "b")
 	if err != nil || n != 2 {
 		t.Fatalf("revoked %d, %v; want 2", n, err)
 	}
@@ -125,14 +125,14 @@ func TestRevokeSessionsExcept(t *testing.T) {
 		}
 	}
 	// Already revoked sessions are not counted again.
-	if n, _ := s.RevokeSessions("ann", "b"); n != 0 {
+	if n, _ := s.RevokeSessions("ann", "local", "b"); n != 0 {
 		t.Errorf("second revoke counted %d", n)
 	}
 	// An empty exception revokes all of the user's sessions.
-	if n, _ := s.RevokeSessions("ann", ""); n != 1 {
+	if n, _ := s.RevokeSessions("ann", "local", ""); n != 1 {
 		t.Errorf("revoke all counted %d, want 1", n)
 	}
-	list, err := s.UserSessions("ann")
+	list, err := s.UserSessions("ann", "local")
 	if err != nil || len(list) != 3 {
 		t.Fatalf("user sessions: %d %v", len(list), err)
 	}
@@ -232,11 +232,11 @@ func TestSessionUserCaseInsensitive(t *testing.T) {
 	if err := s.CreateSession(newSession("u1", "ALICE", now)); err != nil {
 		t.Fatal(err)
 	}
-	list, err := s.UserSessions("Alice")
+	list, err := s.UserSessions("Alice", "local")
 	if err != nil || len(list) != 1 {
 		t.Fatalf("UserSessions(Alice): %d %v, want 1", len(list), err)
 	}
-	n, err := s.RevokeSessions("Alice", "")
+	n, err := s.RevokeSessions("Alice", "local", "")
 	if err != nil || n != 1 {
 		t.Fatalf("RevokeSessions(Alice) = %d, %v; want 1", n, err)
 	}

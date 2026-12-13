@@ -288,7 +288,7 @@ func (a *accounts) passwd(name string, stdin io.Reader, out io.Writer) error {
 		FailedCount: &zero, LockedUntil: &none}); err != nil {
 		return err
 	}
-	n, err := a.db.RevokeSessions(u.Username, "")
+	n, err := a.db.RevokeSessions(u.Username, u.Source, "")
 	if err != nil {
 		return err
 	}
@@ -336,7 +336,7 @@ func (a *accounts) setDisabled(name string, disable bool, out io.Writer) error {
 		return err
 	}
 	if disable {
-		if _, err := a.db.RevokeSessions(u.Username, ""); err != nil {
+		if _, err := a.db.RevokeSessions(u.Username, u.Source, ""); err != nil {
 			return err
 		}
 		a.audit(auth.EventUserDisabled, u.Username, "")

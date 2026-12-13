@@ -103,7 +103,7 @@ func (s *Server) mePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// This session stays: the change does not raise anyone's access. Every
 	// other session of the user ends.
-	n, err := s.Accounts.RevokeSessions(u.Username, p.SessionHash)
+	n, err := s.Accounts.RevokeSessions(u.Username, "local", p.SessionHash)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -126,7 +126,7 @@ type sessionOut struct {
 
 // ownSessions lists the live sessions of the signed-in user.
 func (s *Server) ownSessions(p auth.Principal) ([]store.Session, error) {
-	all, err := s.Accounts.UserSessions(p.Name)
+	all, err := s.Accounts.UserSessions(p.Name, p.Method)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +206,7 @@ func (s *Server) meSessionsRevokeAll(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, http.StatusForbidden, "no signed-in user")
 		return
 	}
-	n, err := s.Accounts.RevokeSessions(p.Name, "")
+	n, err := s.Accounts.RevokeSessions(p.Name, p.Method, "")
 	if err != nil {
 		writeErr(w, err)
 		return

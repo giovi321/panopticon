@@ -252,7 +252,7 @@ func (a *Authenticator) changeSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Every session of the user ends, this one included; a new id replaces it.
-	if _, err := a.store.RevokeSessions(u.Username, ""); err != nil {
+	if _, err := a.store.RevokeSessions(u.Username, "local", ""); err != nil {
 		a.log.Error("revoke sessions", "err", err)
 	}
 	if err := a.StartSession(w, r, u.Username, "local"); err != nil {

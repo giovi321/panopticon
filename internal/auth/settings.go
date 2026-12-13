@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/config"
@@ -18,9 +17,6 @@ type signIn struct {
 	ttl     time.Duration
 	max     time.Duration
 	trusted []netip.Prefix
-	// https is set when the OIDC redirect URL is https, in any mode: a
-	// service behind a TLS proxy keeps Secure cookies after a switch to local.
-	https bool
 }
 
 // newSignIn reads the sign-in part of c. An auth.oidc block is used only where
@@ -34,7 +30,6 @@ func newSignIn(c config.Auth) (*signIn, error) {
 		return nil, err
 	}
 	s := &signIn{mode: c.Mode, ttl: c.SessionTTL.Duration, max: c.SessionMax.Duration, trusted: trusted}
-	s.https = c.OIDC != nil && strings.HasPrefix(c.OIDC.RedirectURL, "https://")
 	if o := c.OIDC; o != nil && o.Issuer != "" && o.ClientID != "" && c.Mode != "local" && c.Mode != "none" {
 		s.oidc = o
 	}
@@ -45,6 +40,52 @@ func newSignIn(c config.Auth) (*signIn, error) {
 		s.max = 30 * 24 * time.Hour
 	}
 	return s, nil
+}
+
+// oidcAccessMeta is the meta key that remembers which provider values the
+// stored provider sessions were issued under.
+const oidcAccessMeta = "auth.oidc_access"
+
+// oidcAccess identifies what decides who may use a provider session: the
+// issuer, the client id and both group lists. It is empty when no provider is
+// in use. Changing any of these ends the provider sessions; the secret, the
+// redirect URL, the scopes and the label do not.
+func oidcAccess(s *signIn) string {
+	if s == nil || s.oidc == nil {
+		return ""
+	}
+	return fingerprint(&config.OIDC{Issuer: s.oidc.Issuer, ClientID: s.oidc.ClientID,
+		AllowedGroups: s.oidc.AllowedGroups, AdminGroups: s.oidc.AdminGroups})
+}
+
+// endStaleOIDCSessions ends the provider sessions when the values they were
+// issued under are not the ones now in use. The comparison is against the
+// value kept in the database, so it also covers a change made in the file or
+// the environment while the process was stopped.
+func (a *Authenticator) endStaleOIDCSessions() {
+	if a.store == nil {
+		return
+	}
+	now := oidcAccess(a.snap())
+	was, _, err := a.store.Meta(oidcAccessMeta)
+	if err != nil {
+		a.log.Error("provider sessions check", "err", err)
+		return
+	}
+	if was == now {
+		return
+	}
+	n, err := a.store.RevokeSessionsByMethod([]string{"oidc"})
+	if err != nil {
+		a.log.Error("provider sessions not ended", "err", err)
+		return
+	}
+	if err := a.store.SetMeta(oidcAccessMeta, now); err != nil {
+		a.log.Error("provider sessions check not recorded", "err", err)
+	}
+	if n > 0 {
+		a.log.Info("provider sessions ended: issuer, client id or groups changed", "sessions", n)
+	}
 }
 
 func (a *Authenticator) snap() *signIn               { return a.cur.Load() }
@@ -70,6 +111,9 @@ func (a *Authenticator) Reload(ctx context.Context, c config.Auth) error {
 		return err
 	}
 	prev := a.cur.Swap(next)
+	if oidcAccess(prev) != oidcAccess(next) {
+		a.endStaleOIDCSessions()
+	}
 	if next.oidc != nil && (prev.oidc == nil || prev.oidc.Issuer != next.oidc.Issuer) {
 		a.mu.Lock()
 		a.provider, a.provFor, a.endURL = nil, "", ""

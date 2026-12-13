@@ -277,7 +277,7 @@ func (s *Server) usersPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if roleChange || disable {
-		if _, err := s.Accounts.RevokeSessions(t.Username, ""); err != nil {
+		if _, err := s.Accounts.RevokeSessions(t.Username, t.Source, ""); err != nil {
 			writeErr(w, err)
 			return
 		}
@@ -373,7 +373,7 @@ func (s *Server) usersResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if _, err := s.Accounts.RevokeSessions(t.Username, ""); err != nil {
+	if _, err := s.Accounts.RevokeSessions(t.Username, t.Source, ""); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -394,7 +394,7 @@ func (s *Server) usersRevokeSessions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	n, err := s.Accounts.RevokeSessions(t.Username, "")
+	n, err := s.Accounts.RevokeSessions(t.Username, t.Source, "")
 	if err != nil {
 		writeErr(w, err)
 		return

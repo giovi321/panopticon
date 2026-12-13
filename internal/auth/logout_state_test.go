@@ -141,7 +141,7 @@ func TestCallbackIsSingleUse(t *testing.T) {
 	if code != 400 || !strings.Contains(body, "Sign-in expired, start again") {
 		t.Fatalf("replayed callback: %d %q", code, body)
 	}
-	if l, _ := a.store.UserSessions("alex"); len(l) != 1 {
+	if l, _ := a.store.UserSessions("alex", "oidc"); len(l) != 1 {
 		t.Fatalf("%d sessions after a replay", len(l))
 	}
 }
@@ -160,7 +160,7 @@ func TestCallbackBoundToBrowser(t *testing.T) {
 			t.Errorf("%s: %d %q", name, code, body)
 		}
 	}
-	if l, _ := a.store.UserSessions("alex"); len(l) != 0 {
+	if l, _ := a.store.UserSessions("alex", "oidc"); len(l) != 0 {
 		t.Fatalf("a session was created: %+v", l)
 	}
 }

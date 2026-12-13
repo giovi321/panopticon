@@ -273,7 +273,7 @@ func TestDisableEndsSessions(t *testing.T) {
 	if r.alive("sam") {
 		t.Error("a disabled user keeps a working session")
 	}
-	s, _ := r.db.UserSessions("sam")
+	s, _ := r.db.UserSessions("sam", "local")
 	for _, x := range s {
 		if !x.Revoked() {
 			t.Error("a session of the disabled user is not revoked")

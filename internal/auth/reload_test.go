@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/giovi321/panopticon/internal/config"
 )
@@ -54,22 +56,24 @@ func TestReloadTakesNewValues(t *testing.T) {
 	}
 }
 
-// Behind a TLS proxy a switch to local keeps Secure cookies: the https hint
-// does not depend on the mode.
-func TestSecureHintSurvivesSwitchToLocal(t *testing.T) {
-	https := &config.OIDC{Issuer: "https://idp.example.net", ClientID: "x", RedirectURL: "https://panopticon.example.net/auth/callback"}
-	a, err := New(context.Background(), config.Auth{Mode: "oidc", OIDC: https}, testStore(t), quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest("GET", "/", nil)
-	if !a.secure(r) {
-		t.Fatal("not secure in oidc mode")
-	}
-	if err := a.Reload(context.Background(), config.Auth{Mode: "local", OIDC: https}); err != nil {
-		t.Fatal(err)
-	}
-	if a.oidcCfg() != nil || !a.secure(r) {
-		t.Errorf("after the switch: oidc %v secure %v", a.oidcCfg(), a.secure(r))
+// The OIDC redirect URL never decides the cookie: the break-glass sign-in over
+// plain http on a LAN address must get a plain cookie even when the redirect
+// URL is https, in every mode.
+func TestPlainHTTPSignInGetsPlainCookieWithHTTPSRedirect(t *testing.T) {
+	envHash, _ := bcrypt.GenerateFromPassword([]byte(goodPW), bcrypt.MinCost)
+	for _, mode := range []string{"oidc", "both", "local"} {
+		_, _, h := formApp(t, func(c *config.Auth) {
+			c.Mode = mode
+			c.OIDC = &config.OIDC{Issuer: "http://127.0.0.1:1", ClientID: "x", RedirectURL: "https://panopticon.example.net/auth/callback"}
+			c.Basic.Users = []config.BasicUser{{Name: "admin1", PasswordHash: string(envHash)}}
+		})
+		w := signInForm(h, "192.0.2.50", "admin1", goodPW)
+		if w.Code != http.StatusSeeOther && w.Code != http.StatusFound {
+			t.Fatalf("%s: status %d", mode, w.Code)
+		}
+		ck := cookieNamed(w, sessionCookie)
+		if ck == nil || ck.Secure || cookieNamed(w, hostCookie) != nil {
+			t.Errorf("%s: cookies %+v", mode, w.Result().Cookies())
+		}
 	}
 }

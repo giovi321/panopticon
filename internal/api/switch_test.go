@@ -222,7 +222,9 @@ func TestSaveModeAfterATestOfTheSameDraft(t *testing.T) {
 		t.Fatalf("status = %d %s", w.Code, w.Body)
 	}
 	// The test created neither a session for alex through the provider nor a user row.
-	if ss, _ := e.db.UserSessions("alex"); len(ss) != 2 {
+	oidcSS, _ := e.db.UserSessions("alex", "oidc")
+	envSS, _ := e.db.UserSessions("alex", "env")
+	if ss := append(oidcSS, envSS...); len(ss) != 2 {
 		t.Fatalf("sessions of alex: %+v (only the two set up above)", ss)
 	}
 	if us, _ := e.db.Users(); len(us) != 1 {

@@ -197,14 +197,14 @@ func (s *Store) DeleteUser(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	var name string
-	if err := tx.QueryRow(`SELECT username FROM users WHERE id = ?`, id).Scan(&name); err != nil {
+	var name, source string
+	if err := tx.QueryRow(`SELECT username, source FROM users WHERE id = ?`, id).Scan(&name, &source); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNoUser
 		}
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE sessions SET revoked_at = ? WHERE user = ? COLLATE NOCASE AND revoked_at = ''`, acctTime(time.Now()), name); err != nil {
+	if _, err := tx.Exec(`UPDATE sessions SET revoked_at = ? WHERE user = ? COLLATE NOCASE AND method = ? AND revoked_at = ''`, acctTime(time.Now()), name, source); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM users WHERE id = ?`, id); err != nil {

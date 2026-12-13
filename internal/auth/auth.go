@@ -140,6 +140,7 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 			log.Warn("oidc provider not reachable yet; sign-in retries on first use", "issuer", o.Issuer, "err", err)
 		}
 	}
+	a.endStaleOIDCSessions()
 	a.IssueSetupToken()
 	return a, nil
 }
@@ -237,13 +238,12 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		if name, pw, ok := r.BasicAuth(); ok && len(a.basic) > 0 {
-			if a.checkBasic(name, pw) {
+			if a.basicAttempt(r, name, pw) {
 				ctx := context.WithValue(r.Context(), ctxKey{}, &User{Name: name, Method: "basic"})
 				ctx = context.WithValue(ctx, principalKey{}, Principal{Name: name, Role: "admin", Method: "env"})
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
-			a.log.Warn("basic auth failed", "user", name, "remote", ClientAddr(r, a.trustedNets()).String())
 			a.deny(w, r)
 			return
 		}
@@ -264,6 +264,37 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// basicAttempt checks HTTP basic credentials. Like the sign-in form, an
+// attempt is counted against the client address before it is checked and given
+// back when it succeeds; a blocked address is refused without a hash check.
+// Only environment users sign in this way and they are never locked, so the
+// address is the only thing a run of failures can block. A failure writes an
+// audit row.
+func (a *Authenticator) basicAttempt(r *http.Request, name, pw string) bool {
+	addr := ClientAddr(r, a.trustedNets())
+	ok, started := a.addrs.reserve(addr, a.Now())
+	if started {
+		a.audit(store.AuthEvent{Event: EventAddressBlocked, Subject: addr.String(), Method: "env", Remote: addr.String(), Outcome: "ok", Detail: "20 failures in 15 minutes"})
+	}
+	if !ok {
+		a.audit(store.AuthEvent{Event: EventSignIn, Actor: auditName(name), Subject: auditName(name), Method: "env", Remote: addr.String(), Outcome: "failed", Detail: "http basic: address_blocked"})
+		return false
+	}
+	if a.checkBasic(name, pw) {
+		a.addrs.refund(addr)
+		return true
+	}
+	a.log.Warn("basic auth failed", "user", auditName(name), "remote", addr.String())
+	a.audit(store.AuthEvent{Event: EventSignIn, Actor: auditName(name), Subject: auditName(name), Method: "env", Remote: addr.String(), Outcome: "failed", Detail: "http basic: wrong_password"})
+	return false
+}
+
+// fromBrowser reports whether the request carries the headers a browser adds
+// to its own fetches and navigations. Scripts do not send them.
+func fromBrowser(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != ""
+}
+
 func (a *Authenticator) deny(w http.ResponseWriter, r *http.Request) {
 	browser := r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") &&
 		strings.Contains(r.Header.Get("Accept"), "text/html")
@@ -281,7 +312,10 @@ func (a *Authenticator) deny(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if a.oidcCfg() == nil {
+	// A browser gets no challenge: its own password prompt would open over the
+	// console when a session ends, and database users cannot use it. Scripts
+	// send basic credentials up front and keep the challenge.
+	if a.oidcCfg() == nil && !fromBrowser(r) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Panopticon", charset="UTF-8"`)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
