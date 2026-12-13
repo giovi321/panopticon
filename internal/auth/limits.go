@@ -33,18 +33,12 @@ type addrState struct {
 
 func (l *addrLimiter) init() { l.m = map[netip.Addr]*addrState{} }
 
-// blockedUntil returns the end of the block, or the zero time.
-func (l *addrLimiter) blockedUntil(a netip.Addr, now time.Time) time.Time {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if s := l.m[a]; s != nil && now.Before(s.blocked) {
-		return s.blocked
-	}
-	return time.Time{}
-}
-
-// fail records one failure and reports whether it started a block.
-func (l *addrLimiter) fail(a netip.Addr, now time.Time) (started bool) {
+// reserve counts one attempt against the address before it is checked, so
+// attempts running at the same time cannot all slip under the limit. ok is
+// false when the address is blocked or the window already holds the maximum;
+// the latter starts the block (started). A good sign-in gives the attempt back
+// with refund.
+func (l *addrLimiter) reserve(a netip.Addr, now time.Time) (ok, started bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.m) >= limiterMaxKeys {
@@ -65,19 +59,32 @@ func (l *addrLimiter) fail(a netip.Addr, now time.Time) (started bool) {
 		s = &addrState{}
 		l.m[a] = s
 	}
+	if now.Before(s.blocked) {
+		return false, false
+	}
 	keep := s.fails[:0]
 	for _, t := range s.fails {
 		if now.Sub(t) <= failWindowLen {
 			keep = append(keep, t)
 		}
 	}
-	s.fails = append(keep, now)
-	if len(s.fails) >= addrMaxFails && !now.Before(s.blocked) {
+	s.fails = keep
+	if len(s.fails) >= addrMaxFails {
 		s.blocked = now.Add(addrBlockFor)
 		s.fails = nil
-		return true
+		return false, true
 	}
-	return false
+	s.fails = append(s.fails, now)
+	return true, false
+}
+
+// refund takes back the newest counted attempt of the address.
+func (l *addrLimiter) refund(a netip.Addr) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s := l.m[a]; s != nil && len(s.fails) > 0 {
+		s.fails = s.fails[:len(s.fails)-1]
+	}
 }
 
 // failWindow remembers when each account last failed, so a count in the
@@ -90,8 +97,8 @@ type failWindow struct {
 
 func (f *failWindow) init() { f.last = map[string]time.Time{} }
 
-// stale reports whether the last failure of name is older than the window,
-// and records now as the last failure.
+// touch records now as the last attempt of name and reports whether the one
+// before it is older than the window.
 func (f *failWindow) touch(name string, now time.Time) (stale bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -120,11 +127,20 @@ func (f *failWindow) clear(name string) {
 // locked reports whether the account is locked at now.
 func locked(u store.User, now time.Time) bool { return now.Before(u.LockedUntil) }
 
-// recordAccountFailure adds a failure to the account and sets the lock:
-// five failures in the window lock it for 15 minutes; each further failure
-// adds 15 minutes, up to one hour from now. It returns true when the account
-// is locked afterwards.
-func (a *Authenticator) recordAccountFailure(u store.User, now time.Time) (bool, error) {
+// reserveAccount counts one attempt against the account before the password
+// is checked, from a fresh read of the row under a lock, so attempts running
+// at the same time cannot share one stale count. The fifth attempt in the
+// window proceeds but sets the lock at once, so every attempt after it is
+// refused even if it carries the right password; each attempt while locked
+// adds 15 minutes, up to one hour from now. It returns the row, whether the
+// attempt is refused (locked), and whether this attempt set the lock.
+func (a *Authenticator) reserveAccount(id int64, name string, now time.Time) (u store.User, refused, justLocked bool, err error) {
+	a.acctMu.Lock()
+	defer a.acctMu.Unlock()
+	u, found, err := a.store.UserByName(name)
+	if err != nil || !found {
+		return u, true, false, err
+	}
 	count := u.FailedCount
 	if a.fails.touch(u.Username, now) {
 		count = 0
@@ -132,7 +148,8 @@ func (a *Authenticator) recordAccountFailure(u store.User, now time.Time) (bool,
 	count++
 	patch := store.UserPatch{FailedCount: &count}
 	until := u.LockedUntil
-	if count >= accountMaxFails {
+	refused = now.Before(until)
+	if refused || count >= accountMaxFails {
 		base := now
 		if until.After(now) {
 			base = until
@@ -142,19 +159,19 @@ func (a *Authenticator) recordAccountFailure(u store.User, now time.Time) (bool,
 			until = lim
 		}
 		patch.LockedUntil = &until
+		justLocked = !refused && count == accountMaxFails
 	}
 	if err := a.store.UpdateUser(u.ID, patch); err != nil {
-		return false, err
+		return u, true, false, err
 	}
-	return now.Before(until), nil
+	return u, refused, justLocked, nil
 }
 
 // clearAccountFailures resets the count and the lock after a good sign-in.
 func (a *Authenticator) clearAccountFailures(u store.User) error {
+	a.acctMu.Lock()
+	defer a.acctMu.Unlock()
 	a.fails.clear(u.Username)
-	if u.FailedCount == 0 && u.LockedUntil.IsZero() {
-		return nil
-	}
 	zero, none := 0, time.Time{}
 	return a.store.UpdateUser(u.ID, store.UserPatch{FailedCount: &zero, LockedUntil: &none})
 }

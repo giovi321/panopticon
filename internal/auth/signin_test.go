@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,7 +94,10 @@ func median(d []time.Duration) time.Duration {
 }
 
 func TestSameMessageAllFailures(t *testing.T) {
-	a, st, h := formApp(t, nil)
+	envHash, _ := bcrypt.GenerateFromPassword([]byte(goodPW), bcrypt.MinCost)
+	a, st, h := formApp(t, func(c *config.Auth) {
+		c.Basic.Users = []config.BasicUser{{Name: "admin1", PasswordHash: string(envHash)}}
+	})
 	addUser(t, st, "wrong1", nil)
 	addUser(t, st, "off1", func(u *store.User) { u.Disabled = true })
 	addUser(t, st, "lock1", func(u *store.User) { u.LockedUntil = time.Now().Add(time.Hour) })
@@ -103,6 +107,7 @@ func TestSameMessageAllFailures(t *testing.T) {
 		{"disabled", "off1", goodPW},
 		{"locked", "lock1", goodPW}, // the right password while locked
 		{"wrong", "wrong1", "not the password at all"},
+		{"env", "admin1", "not the password at all"},
 	}
 	signInForm(h, "192.0.2.200", "nobody", "warm up") // builds the dummy hash once
 	const runs = 5
@@ -403,6 +408,14 @@ func TestMustChangePassword(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("change: %d %s", rec.Code, rec.Body.String())
 	}
+	if rec := with("GET", "/api/hosts", nil); rec.Code == 200 {
+		t.Fatal("the old session id survived the password change")
+	}
+	nc := cookieNamed(rec, sessionCookie)
+	if nc == nil || nc.Value == c.Value {
+		t.Fatal("no new session id after the password change")
+	}
+	c = nc
 	if rec := with("GET", "/api/hosts", nil); rec.Code != 200 || rec.Body.String() != "local:alex" {
 		t.Fatalf("api after change: %d", rec.Code)
 	}
@@ -552,8 +565,12 @@ func TestSetupTokenExpires(t *testing.T) {
 func TestSetupClosedWhenAdminExists(t *testing.T) {
 	cases := map[string]func(*testing.T, *store.Store, *config.Auth){
 		"local admin": func(t *testing.T, st *store.Store, _ *config.Auth) { addUser(t, st, "admin1", nil) },
-		"env user":    func(t *testing.T, _ *store.Store, c *config.Auth) { c.Basic.Users = []config.BasicUser{{Name: "admin1", PasswordHash: "x"}} },
-		"oidc":        func(t *testing.T, _ *store.Store, c *config.Auth) { c.OIDC = &config.OIDC{Issuer: "https://idp.example.net", ClientID: "x"} },
+		"env user": func(t *testing.T, _ *store.Store, c *config.Auth) {
+			c.Basic.Users = []config.BasicUser{{Name: "admin1", PasswordHash: "x"}}
+		},
+		"oidc": func(t *testing.T, _ *store.Store, c *config.Auth) {
+			c.OIDC = &config.OIDC{Issuer: "https://idp.example.net", ClientID: "x"}
+		},
 	}
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -588,5 +605,159 @@ func TestSetupIgnoresDisabledAdmin(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "setup token") {
 		t.Fatal("a disabled admin must not close setup")
+	}
+}
+
+func TestSafeNextTable(t *testing.T) {
+	for in, want := range map[string]string{
+		"/\t/evil.example.net":     "/",
+		"/%09/evil.example.net":    "/",
+		"/\n/evil.example.net":     "/",
+		"//evil":                   "/",
+		"/\\evil":                  "/",
+		"/%5Cevil":                 "/",
+		"/%2F/evil":                "/",
+		"https://evil.example.net": "/",
+		"javascript:alert(1)":      "/",
+		"/auth/setup":              "/",
+		"/issues?x=1":              "/issues?x=1",
+		"/hosts/host1":             "/hosts/host1",
+		"":                         "/",
+	} {
+		if got := safeNext(in); got != want {
+			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestConcurrentGuessesAtOneAccount(t *testing.T) {
+	_, st, h := formApp(t, nil)
+	addUser(t, st, "alex", func(u *store.User) { u.FailedCount = 4 }) // the next attempt is the fifth
+	signInForm(h, "192.0.2.200", "nobody", "warm up")
+	var verifies, argons atomic.Int32
+	realVerifyHook = func() { verifies.Add(1) }
+	argonHook = func() { argons.Add(1) }
+	t.Cleanup(func() { realVerifyHook, argonHook = nil, nil })
+	const n = 12
+	var wg sync.WaitGroup
+	var ok atomic.Int32
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			pw := "wrong password here"
+			if i == n-1 {
+				pw = goodPW
+			}
+			// Distinct addresses: only the account limit is under test.
+			if signInForm(h, "192.0.2."+string(rune('1'+i)), "alex", pw).Code == http.StatusSeeOther {
+				ok.Add(1)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if v := verifies.Load(); v != 1 {
+		t.Fatalf("%d guesses reached a real check, want 1 (the fifth)", v)
+	}
+	if ok.Load() > 1 {
+		t.Fatalf("%d sign-ins", ok.Load())
+	}
+	if ok.Load() == 0 {
+		u, _, _ := st.UserByName("alex")
+		if !u.LockedUntil.After(time.Now()) || u.FailedCount < 5 {
+			t.Fatalf("account not locked after the burst: %+v", u)
+		}
+	}
+}
+
+func TestConcurrentGuessesFromOneAddress(t *testing.T) {
+	_, st, h := formApp(t, nil)
+	addUser(t, st, "alex", nil)
+	signInForm(h, "192.0.2.200", "nobody", "warm up")
+	var argons atomic.Int32
+	argonHook = func() { argons.Add(1) }
+	t.Cleanup(func() { argonHook = nil })
+	const n = 40
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			user, pw := "user"+string(rune('a'+i%26))+string(rune('a'+i/26)), "wrong password here"
+			if i == n-1 {
+				user, pw = "alex", goodPW
+			}
+			signInForm(h, "192.0.2.7", user, pw)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if got := argons.Load(); got > addrMaxFails {
+		t.Fatalf("%d hash runs from one address in one burst, limit %d", got, addrMaxFails)
+	}
+	// Whatever the order, the address is blocked now, the right password included.
+	if w := signInForm(h, "192.0.2.7", "alex", goodPW); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("after the burst: %d", w.Code)
+	}
+}
+
+func TestBlockedAddressRunsNoHash(t *testing.T) {
+	_, st, h := formApp(t, nil)
+	addUser(t, st, "alex", nil)
+	for i := 0; i < addrMaxFails; i++ {
+		signInForm(h, "192.0.2.7", "user"+string(rune('a'+i)), "wrong password here")
+	}
+	var argons atomic.Int32
+	argonHook = func() { argons.Add(1) }
+	t.Cleanup(func() { argonHook = nil })
+	for i := 0; i < 5; i++ {
+		w := signInForm(h, "192.0.2.7", "alex", goodPW)
+		if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "Wrong username or password") {
+			t.Fatalf("blocked: %d", w.Code)
+		}
+	}
+	if argons.Load() != 0 {
+		t.Fatalf("%d hash runs for a blocked address", argons.Load())
+	}
+}
+
+func TestCrossSiteSetupAndChangeRefused(t *testing.T) {
+	_, st, h, buf := logApp(t, nil)
+	tok := logToken(t, buf)
+	cross := func(path string, v url.Values, c *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, strings.NewReader(v.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", "https://evil.example.net")
+		if c != nil {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := cross("/auth/setup", url.Values{"token": {tok}, "username": {"admin1"}, "password": {goodPW}, "password2": {goodPW}}, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("setup: %d", w.Code)
+	}
+	if _, found, _ := st.UserByName("admin1"); found {
+		t.Fatal("cross-site setup created the admin")
+	}
+	// The token is still good for a same-site post.
+	if w := setupPost(h, tok, "admin1", goodPW); w.Code != http.StatusSeeOther {
+		t.Fatalf("same-site setup: %d", w.Code)
+	}
+	login := signInForm(h, "", "admin1", goodPW)
+	sc := cookieNamed(login, sessionCookie)
+	w = cross("/auth/change-password", url.Values{"current": {goodPW}, "password": {"a brand new long one"}, "password2": {"a brand new long one"}}, sc)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("change: %d", w.Code)
+	}
+	if w := signInForm(h, "", "admin1", goodPW); w.Code != http.StatusSeeOther {
+		t.Fatalf("old password no longer works: %d", w.Code)
 	}
 }

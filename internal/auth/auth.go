@@ -84,10 +84,11 @@ type Authenticator struct {
 	dummy    []byte
 	flows    map[string]flowData // OIDC sign-ins in progress, by state; lost on restart
 
-	mode     string // auth.mode as configured: local, oidc, both or empty
-	addrs    addrLimiter
-	fails    failWindow
-	setup    setupState
+	mode   string // auth.mode as configured: local, oidc, both or empty
+	addrs  addrLimiter
+	fails  failWindow
+	acctMu sync.Mutex // serialises account count updates
+	setup  setupState
 }
 
 // New builds the authenticator. st holds the sessions and users; it may be
@@ -129,7 +130,13 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 		a.basic[u.Name] = []byte(u.PasswordHash)
 	}
 	if len(a.basic) > 0 {
-		d, err := bcrypt.GenerateFromPassword([]byte(random()[:32]), 12)
+		// The dummy costs what the configured hashes cost, so a failure for an
+		// environment user and one for any other name take the same time.
+		cost := 12
+		if c, err := bcrypt.Cost([]byte(c.Basic.Users[0].PasswordHash)); err == nil {
+			cost = c
+		}
+		d, err := bcrypt.GenerateFromPassword([]byte(random()[:32]), cost)
 		if err != nil {
 			return nil, err
 		}
@@ -320,9 +327,25 @@ func random() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// safeNext keeps redirects on this site.
+// safeNext keeps redirects on this site: one path starting with a single
+// "/", no control characters (browsers drop tabs and newlines inside a
+// Location, which turns "/\t/host" into "//host") and no backslash anywhere.
 func safeNext(n string) string {
-	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/\\") || strings.HasPrefix(n, "/auth/") {
+	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/auth/") || strings.ContainsAny(n, "\\") {
+		return "/"
+	}
+	for _, r := range n {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return "/"
+		}
+	}
+	u, err := url.Parse(n)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return "/"
+	}
+	// A decoded path that starts "//" or "/\" or holds a control character is
+	// as risky as the raw one.
+	if p := u.Path; strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || strings.ContainsAny(p, "\\\t\r\n") {
 		return "/"
 	}
 	return n

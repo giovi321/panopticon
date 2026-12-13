@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/giovi321/panopticon/internal/store"
 )
 
@@ -185,6 +187,18 @@ func (a *Authenticator) parseForm(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// realVerifyHook, when set, runs before each check of a stored password.
+// Tests use it to count how many guesses reach a real check.
+var realVerifyHook func()
+
+// fillCost spends the bcrypt time an environment user's failure takes, on the
+// paths that do not check an environment hash, so all failures cost alike.
+func (a *Authenticator) fillCost() {
+	if a.dummy != nil {
+		bcrypt.CompareHashAndPassword(a.dummy, []byte("not the password"))
+	}
+}
+
 func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request) {
 	if !a.enabled || a.store == nil {
 		http.NotFound(w, r)
@@ -199,70 +213,92 @@ func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request) {
 	d := a.signInData(r, next, local)
 	addr := ClientAddr(r, a.trusted)
 	now := a.Now()
-	if !a.addrs.blockedUntil(addr, now).IsZero() {
-		DummyVerify()
+	// The attempt is counted against the address before anything is checked.
+	// A blocked address gets the answer at once: no hash work, so a blocked
+	// client cannot keep the hashing slots busy.
+	ok, started := a.addrs.reserve(addr, now)
+	if started {
+		a.audit(store.AuthEvent{Event: EventAddressBlocked, Subject: addr.String(), Method: "local", Remote: addr.String(), Outcome: "ok", Detail: "20 failures in 15 minutes"})
+	}
+	if !ok {
 		a.signInFail(w, r, addr.String(), "", "address_blocked", http.StatusTooManyRequests, d)
 		return
 	}
-	fail := func(reason string, u *store.User) {
-		if a.addrs.fail(addr, now) {
-			a.audit(store.AuthEvent{Event: EventAddressBlocked, Subject: addr.String(), Method: "local", Remote: addr.String(), Outcome: "ok", Detail: "20 failures in 15 minutes"})
-		}
-		if u != nil {
-			if lockedNow, err := a.recordAccountFailure(*u, now); err != nil {
-				a.log.Error("record failure", "err", err)
-			} else if lockedNow && !locked(*u, now) {
-				a.audit(store.AuthEvent{Event: EventAccountLocked, Subject: u.Username, Method: "local", Remote: addr.String(), Outcome: "ok"})
-			}
-		}
+	fail := func(reason string) {
 		a.signInFail(w, r, addr.String(), name, reason, http.StatusUnauthorized, d)
+	}
+	succeed := func(method string, u *store.User, newHash string) {
+		a.addrs.refund(addr)
+		a.finishSignIn(w, r, name, method, u, newHash, next, addr.String())
 	}
 
 	// Environment users come first: never locked, always admin.
 	if hash, ok := a.basic[name]; ok {
 		if good, _, err := Verify(string(hash), pw); err == nil && good {
-			a.finishSignIn(w, r, name, "env", nil, "", next, addr.String())
+			succeed("env", nil, "")
 			return
 		}
-		fail("wrong_password", nil)
+		DummyVerify() // the other failures run an argon2id check; this one ran bcrypt
+		fail("wrong_password")
 		return
 	}
 	u, found, err := a.store.UserByName(name)
 	if err != nil {
 		a.log.Error("user lookup", "err", err)
 		DummyVerify()
-		fail("lookup_error", nil)
+		a.fillCost()
+		fail("lookup_error")
 		return
 	}
 	switch {
 	case !found:
 		DummyVerify()
-		fail("unknown_user", nil)
+		a.fillCost()
+		fail("unknown_user")
 	case u.Source != "local" || u.PasswordHash == "":
 		DummyVerify()
-		fail("not_a_local_account", nil)
+		a.fillCost()
+		fail("not_a_local_account")
 	case u.Disabled:
 		DummyVerify()
-		fail("disabled", nil)
+		a.fillCost()
+		fail("disabled")
 	case a.effMode() == "oidc":
 		DummyVerify() // in mode oidc the form is for environment users only
-		fail("mode", nil)
-	case locked(u, now):
-		DummyVerify()
-		fail("locked", &u)
+		a.fillCost()
+		fail("mode")
 	default:
-		good, rehash, err := Verify(u.PasswordHash, pw)
-		if err != nil || !good {
-			fail("wrong_password", &u)
+		fresh, refused, justLocked, err := a.reserveAccount(u.ID, u.Username, now)
+		if err != nil {
+			a.log.Error("reserve attempt", "err", err)
+		}
+		if refused {
+			DummyVerify()
+			a.fillCost()
+			fail("locked")
+			return
+		}
+		if realVerifyHook != nil {
+			realVerifyHook()
+		}
+		good, rehash, verr := Verify(fresh.PasswordHash, pw)
+		a.fillCost()
+		if verr != nil || !good {
+			if justLocked {
+				a.audit(store.AuthEvent{Event: EventAccountLocked, Subject: fresh.Username, Method: "local", Remote: addr.String(), Outcome: "ok"})
+			}
+			fail("wrong_password")
 			return
 		}
 		newHash := ""
 		if rehash {
 			if h, err := Hash(pw); err == nil {
 				newHash = h
+			} else {
+				a.log.Warn("rehash after sign-in", "user", fresh.Username, "err", err)
 			}
 		}
-		a.finishSignIn(w, r, name, "local", &u, newHash, next, addr.String())
+		succeed("local", &fresh, newHash)
 	}
 }
 

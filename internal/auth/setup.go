@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -103,7 +104,11 @@ func (a *Authenticator) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		d.Error = msg
 		a.render(w, r, code, d)
 	}
-	if !a.addrs.blockedUntil(addr, now).IsZero() {
+	ok, started := a.addrs.reserve(addr, now)
+	if started {
+		a.audit(store.AuthEvent{Event: EventAddressBlocked, Subject: addr.String(), Remote: addr.String(), Outcome: "ok", Detail: "20 failures in 15 minutes"})
+	}
+	if !ok {
 		refuse(http.StatusTooManyRequests, "Too many attempts. Try again later")
 		return
 	}
@@ -111,9 +116,6 @@ func (a *Authenticator) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	defer a.setup.mu.Unlock()
 	tok := strings.TrimSpace(r.PostForm.Get("token"))
 	if a.setup.token == "" || !now.Before(a.setup.expires) || !tokenEqual(tok, a.setup.token) {
-		if a.addrs.fail(addr, now) {
-			a.audit(store.AuthEvent{Event: EventAddressBlocked, Subject: addr.String(), Remote: addr.String(), Outcome: "ok", Detail: "20 failures in 15 minutes"})
-		}
 		a.audit(store.AuthEvent{Event: EventSetupTokenUsed, Remote: addr.String(), Outcome: "failed", Detail: "wrong or expired token"})
 		msg := "The setup token is wrong"
 		if a.setup.token != "" && !now.Before(a.setup.expires) {
@@ -122,6 +124,7 @@ func (a *Authenticator) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, msg)
 		return
 	}
+	a.addrs.refund(addr) // a right token is not a failure
 	pw, pw2 := r.PostForm.Get("password"), r.PostForm.Get("password2")
 	switch {
 	case !usernameRe.MatchString(d.Username):
@@ -144,7 +147,7 @@ func (a *Authenticator) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	if _, err := a.store.CreateUser(store.User{Username: d.Username, Source: "local", PasswordHash: hash, Role: "admin",
 		CreatedAt: now, CreatedBy: "setup", PasswordChangedAt: now, LastSignInAt: now, LastSignInMethod: "local"}); err != nil {
 		msg := "The account could not be created"
-		if err == store.ErrUserExists {
+		if errors.Is(err, store.ErrUserExists) {
 			msg = "That username is taken"
 		}
 		a.log.Warn("setup create user", "err", err)
@@ -194,7 +197,7 @@ func (a *Authenticator) changePage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Authenticator) changeSubmit(w http.ResponseWriter, r *http.Request) {
-	p, u, ok := a.changePrincipal(w, r)
+	_, u, ok := a.changePrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -209,17 +212,21 @@ func (a *Authenticator) changeSubmit(w http.ResponseWriter, r *http.Request) {
 		d.Error = msg
 		a.render(w, r, code, d)
 	}
-	if !a.addrs.blockedUntil(addr, now).IsZero() {
+	ok, started := a.addrs.reserve(addr, now)
+	if started {
+		a.audit(store.AuthEvent{Event: EventAddressBlocked, Subject: addr.String(), Remote: addr.String(), Outcome: "ok", Detail: "20 failures in 15 minutes"})
+	}
+	if !ok {
 		refuse(http.StatusTooManyRequests, "Too many attempts. Try again later")
 		return
 	}
 	cur, pw, pw2 := r.PostForm.Get("current"), r.PostForm.Get("password"), r.PostForm.Get("password2")
 	if good, _, err := Verify(u.PasswordHash, cur); err != nil || !good {
-		a.addrs.fail(addr, now)
 		a.audit(store.AuthEvent{Event: EventPasswordFailed, Actor: u.Username, Subject: u.Username, Method: "local", Remote: addr.String(), Outcome: "failed", Detail: "wrong current password"})
 		refuse(http.StatusForbidden, "The current password is wrong")
 		return
 	}
+	a.addrs.refund(addr)
 	switch {
 	case pw != pw2:
 		refuse(http.StatusBadRequest, "The two passwords differ")
@@ -244,8 +251,14 @@ func (a *Authenticator) changeSubmit(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusInternalServerError, "The password could not be changed")
 		return
 	}
-	if _, err := a.store.RevokeSessions(u.Username, p.SessionHash); err != nil {
+	// Every session of the user ends, this one included; a new id replaces it.
+	if _, err := a.store.RevokeSessions(u.Username, ""); err != nil {
 		a.log.Error("revoke sessions", "err", err)
+	}
+	if err := a.StartSession(w, r, u.Username, "local"); err != nil {
+		a.log.Error("start session", "err", err)
+		http.Redirect(w, r, "/auth/sign-in", http.StatusSeeOther)
+		return
 	}
 	a.audit(store.AuthEvent{Event: EventPasswordChange, Actor: u.Username, Subject: u.Username, Method: "local", Remote: addr.String(), Outcome: "ok"})
 	http.Redirect(w, r, next, http.StatusSeeOther)
