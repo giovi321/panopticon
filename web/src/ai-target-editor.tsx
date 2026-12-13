@@ -25,6 +25,7 @@ import {
   targetUrl,
   hostOf,
   type Form,
+  type Problem,
   type TargetType,
   type TargetView,
 } from "@/lib/ai"
@@ -94,10 +95,10 @@ const priceHint = (type: TargetType): string | undefined =>
 type Test = { status: string; runner?: string; kinds: string[]; hostKeyFingerprint?: string; message?: string }
 
 // SshActions are the key, test and pin steps of a saved ssh-agent target.
-function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged }: { view: TargetView | null; problem: string | undefined; secretsAvailable: boolean; secretsReason: string; onChanged: () => void }) {
+function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged }: { view: TargetView | null; problem: Problem | undefined; secretsAvailable: boolean; secretsReason: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<"" | "key" | "test" | "pin">("")
   const [dialog, setDialog] = useState<"" | "replace" | "key" | "pin">("")
-  const [msg, setMsg] = useState<string | null>(null)
+  const [msg, setMsg] = useState<ReactNode>(null)
   const [gen, setGen] = useState<{ line: string; fingerprint: string } | null>(null)
   const [test, setTest] = useState<Test | null>(null)
   const [changed, setChanged] = useState<string | null>(null)
@@ -141,7 +142,12 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
       }
       return setMsg(r.message)
     }
-    setMsg(r.data.repinned ? `Host key pinned again: ${r.data.fingerprint}` : `Host key pinned: ${r.data.fingerprint}`)
+    setMsg(
+      <>
+        {r.data.repinned ? "Host key pinned again: " : "Host key pinned: "}
+        <span className="break-all font-mono text-[0.75rem]">{r.data.fingerprint}</span>
+      </>,
+    )
     setTest(null)
     onChanged()
   }
@@ -157,8 +163,9 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
           <Button type="button" size="sm" variant="outline" disabled={!secretsAvailable || busy !== ""} onClick={() => (view.sshKeySet ? setDialog("replace") : generate())}>
             {busy === "key" ? "Generating" : view.sshKeySet ? "Generate a new key" : "Generate key"}
           </Button>
-          <span className="text-[0.75rem] text-ink-3">Needs a command, saved first: the key is restricted to it</span>
+          <span className="text-[0.75rem] text-ink-3">Save a command first: the key only runs that command</span>
         </div>
+        {problem?.field === "key" && <Note tone="ochre">{problem.message}</Note>}
       </div>
       <div>
         <p className="text-[0.75rem] font-semibold text-ink-2">Host key</p>
@@ -179,7 +186,7 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
             <p className={test.status === "ok" ? "font-semibold" : hostKeyChanged(test.message) ? "font-semibold text-blaze" : "font-semibold text-ochre"}>
               {test.status === "ok" ? `Connected${test.runner ? `: ${test.runner}` : ""}` : test.status === "unpinned" ? "Host key not pinned yet" : "Test failed"}
             </p>
-            {test.message && <p className="mt-0.5 text-ink-2">{test.message}</p>}
+            {(test.status === "unpinned" || test.message) && <p className="mt-0.5 text-ink-2">{test.status === "unpinned" ? "Compare it with the runner host, then pin it" : test.message}</p>}
             {seen && <p className="mt-1 break-all font-mono text-[0.75rem]">host presents {seen}</p>}
             {test.kinds.length > 0 && <p className="mt-1 font-mono text-[0.75rem] text-ink-2">kinds: {test.kinds.join(", ")}</p>}
           </div>
@@ -187,10 +194,10 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
         {changed && (
           <div role="alert" className="mt-2 border border-blaze bg-blaze-wash p-2.5 text-[0.8125rem]">
             <p className="font-semibold text-blaze">{changed}</p>
-            <p className="mt-0.5 text-ink-2">Nothing was pinned. Compare the new fingerprint with the runner host before you pin it.</p>
+            <p className="mt-0.5 text-ink-2">Nothing was pinned. Test the connection again to see the key the host presents now, and compare it with the runner host before you pin it.</p>
           </div>
         )}
-        {problem && <Note tone="ochre">{problem}</Note>}
+        {problem?.field === "pin" && <Note tone="ochre">{problem.message}</Note>}
       </div>
       {msg && (
         <p role="status" className="text-[0.8125rem] text-ink-2">
@@ -251,7 +258,9 @@ function SshActions({ view, problem, secretsAvailable, secretsReason, onChanged 
         <div className="space-y-2 p-4 text-sm text-ink-2">
           <p>On the runner host, in the authorized_keys of the target's user. The line restricts the key to the target's command.</p>
           <pre className="max-h-48 overflow-auto border border-rule-strong bg-sunk p-2.5 font-mono text-[0.75rem] break-all whitespace-pre-wrap text-ink">{gen?.line}</pre>
-          <p className="font-mono text-[0.75rem] text-ink-3">{gen?.fingerprint}</p>
+          <p className="text-[0.75rem] text-ink-3">
+            Key fingerprint <span className="break-all font-mono">{gen?.fingerprint}</span>
+          </p>
           <p>It is shown now only. The private half stays sealed in Panopticon.</p>
         </div>
       </Dialog>
@@ -285,6 +294,7 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
     typedKey: apiKey !== "",
     pinned: !!view?.pinnedFingerprint || !!sshCfg.known_hosts_env,
     hasRef: !!webhookCfg.secret_env,
+    saved: view?.config.enabled === true,
   }
   const problem = checkTarget(type, form, ctx)
   const idProblem = !view && id !== "" ? (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) ? "Use letters, digits, dot, dash and underscore" : takenIds.includes(id) ? "A target with this id exists" : undefined) : undefined
@@ -359,7 +369,7 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
           <Field id={fid("hint")} label="Model hint" hint="Passed to the runner in the payload">
             {(a) => <Input {...a} value={String(form.ssh_model_hint)} autoComplete="off" spellCheck={false} onChange={(e) => set("ssh_model_hint", e.target.value)} className="max-w-[16rem]" />}
           </Field>
-          <SshActions view={view} problem={problem && (problem.field === "key" || problem.field === "pin") ? problem.message : undefined} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChanged={onChanged} />
+          <SshActions view={view} problem={problem && (problem.field === "key" || problem.field === "pin") ? problem : undefined} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChanged={onChanged} />
         </Section>
       )}
 
@@ -394,15 +404,17 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
               </Select>
             )}
           </Field>
-          <Field id={fid("tokens")} label="Tokens per run" hint="Empty is the provider default" error={err("api_tokens_per_run")}>
+          <Field id={fid("tokens")} label="Tokens per run" hint={paid ? "Needed for a paid target: it bounds one run" : "Empty is the provider default"} error={err("api_tokens_per_run")}>
             {(a) => <Input {...a} inputMode="numeric" value={String(form.api_tokens_per_run)} autoComplete="off" onChange={(e) => set("api_tokens_per_run", e.target.value)} className="max-w-[10rem]" />}
           </Field>
-          <Field id={fid("in")} label="Input price (USD per million tokens)" hint={priceHint(type)} error={err("api_in_usd_per_mtok")}>
-            {(a) => <Input {...a} inputMode="decimal" value={String(form.api_in_usd_per_mtok)} autoComplete="off" onChange={(e) => set("api_in_usd_per_mtok", e.target.value)} className="max-w-[10rem]" />}
-          </Field>
-          <Field id={fid("out")} label="Output price (USD per million tokens)" hint={type === "anthropic" || type === "openai" ? "Both prices are needed unless the model has known prices" : undefined} error={err("api_out_usd_per_mtok")}>
-            {(a) => <Input {...a} inputMode="decimal" value={String(form.api_out_usd_per_mtok)} autoComplete="off" onChange={(e) => set("api_out_usd_per_mtok", e.target.value)} className="max-w-[10rem]" />}
-          </Field>
+          <div className="grid min-w-0 items-start gap-x-6 gap-y-3 sm:col-span-2 sm:grid-cols-2">
+            <Field id={fid("in")} label="Input price (USD per million tokens)" hint={priceHint(type)} error={err("api_in_usd_per_mtok")}>
+              {(a) => <Input {...a} inputMode="decimal" value={String(form.api_in_usd_per_mtok)} autoComplete="off" onChange={(e) => set("api_in_usd_per_mtok", e.target.value)} className="max-w-[10rem]" />}
+            </Field>
+            <Field id={fid("out")} label="Output price (USD per million tokens)" hint={type === "anthropic" || type === "openai" ? "Both prices are needed unless the model has known prices" : undefined} error={err("api_out_usd_per_mtok")}>
+              {(a) => <Input {...a} inputMode="decimal" value={String(form.api_out_usd_per_mtok)} autoComplete="off" onChange={(e) => set("api_out_usd_per_mtok", e.target.value)} className="max-w-[10rem]" />}
+            </Field>
+          </div>
           <div className="min-w-0 sm:col-span-2">
             <Field id={fid("tools")} label="Tools" hint="off: none. read: tools that only read (the default). read-write: the write tools too">
               {(a) => (
@@ -467,7 +479,7 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
           {view ? "Close" : "Cancel"}
         </Button>
-        {problem && form.enabled === true && <span className="text-[0.8125rem] text-ink-2">{problem.message}</span>}
+        {problem && form.enabled === true && problem.field !== "key" && problem.field !== "pin" && <span className="text-[0.8125rem] text-ink-2">{problem.message}</span>}
       </div>
       <ToolsConfirm
         open={confirmTools}

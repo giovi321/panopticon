@@ -24,11 +24,20 @@ export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const flag = (v: unknown): boolean => v === true
 
 export const OLD_AGENT_LINE = "Agent 1.6.0 or later publishes its config"
-export const FILE_CHANGED_LINE = "config file changed since the agent started; restart the agent to apply"
+export const FILE_CHANGED_LINE = "Config file changed since the agent started; restart the agent to apply"
 
 // ownerLine says where the published config is changed.
 export function ownerLine(configPath: string | undefined): string {
   return `Set in the agent's config file on this host (${configPath ?? "path not reported"}). Change it there and restart the agent`
+}
+
+// OwnerLine is ownerLine with the path in Mono, since it is something to copy.
+function OwnerLine({ configPath }: { configPath: string | undefined }) {
+  return (
+    <>
+      Set in the agent&apos;s config file on this host ({configPath ? <span className="font-mono text-[0.75rem]">{configPath}</span> : "path not reported"}). Change it there and restart the agent
+    </>
+  )
 }
 
 // sinkText is one sink in a line: its type and where it goes.
@@ -89,7 +98,7 @@ export function AgentRowView({ row }: { row: AgentRow }) {
         <p className="mt-1.5 text-[0.8125rem] text-ink-2">{row.publishesConfig ? WAITING_LINE : OLD_AGENT_LINE}</p>
       ) : (
         <>
-          <p className="mt-1.5 text-[0.8125rem] text-ink-2">{ownerLine(str(cfg.config_path))}</p>
+          <p className="mt-1.5 text-[0.8125rem] text-ink-2"><OwnerLine configPath={str(cfg.config_path)} /></p>
           {flag(cfg.file_changed) && (
             <p role="status" className="mt-1 text-[0.8125rem] font-semibold text-ochre">
               {FILE_CHANGED_LINE}
@@ -128,12 +137,15 @@ export function AgentsSection({ tick }: { tick: number }) {
       ) : rows.error ? (
         <div role="alert" className="border border-blaze bg-blaze-wash p-4 text-sm">
           <p className="font-semibold text-blaze">Could not load the agents</p>
-          <p className="mt-1 text-ink-2">{rows.error}.</p>
+          <p className="mt-1 text-ink-2">{rows.error}. This page retries every 30 s.</p>
         </div>
       ) : !rows.data ? (
         <span aria-hidden className="skeleton h-40!" />
       ) : rows.data.length === 0 ? (
-        <p className="border border-rule-strong bg-surface p-4 text-sm text-ink-2">No agent has reported yet.</p>
+        <div className="border border-rule-strong bg-surface p-4">
+          <p className="text-[0.9375rem] font-semibold">No agent has reported</p>
+          <p className="mt-0.5 text-sm text-ink-2">An agent of version 1.6.0 or later lists itself here once it publishes its config.</p>
+        </div>
       ) : (
         <ul className="border border-rule-strong bg-surface">
           {rows.data.map((r) => (

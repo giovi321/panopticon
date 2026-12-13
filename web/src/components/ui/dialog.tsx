@@ -8,10 +8,6 @@ export function focusBack(el: { isConnected?: boolean; focus?: () => void } | nu
   if (el && el.isConnected && typeof el.focus === "function") el.focus()
 }
 
-// Dialog on the native <dialog> element opened with showModal(): the
-// browser traps focus, makes the page behind inert and closes on Escape.
-// side "center" is a dialog, "right" a sheet from the right edge; on a
-// phone both become a sheet from the bottom.
 type ModalLike = { open: boolean; showModal: () => void; close: () => void; querySelector: (selector: string) => { focus: () => void } | null }
 
 // syncModal opens or closes the native dialog to match open. showModal focuses
@@ -25,6 +21,10 @@ export function syncModal(d: ModalLike, open: boolean) {
   if (!open && d.open) d.close()
 }
 
+// Dialog on the native <dialog> element opened with showModal(): the
+// browser traps focus, makes the page behind inert and closes on Escape.
+// side "center" is a dialog, "right" a sheet from the right edge; on a
+// phone both become a sheet from the bottom.
 export function Dialog({
   open,
   onClose,

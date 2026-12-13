@@ -12,7 +12,7 @@ describe("TaskPanel", () => {
   it("offers smart-review no webhook target", () => {
     const html = renderToStaticMarkup(<TaskPanel task={review} view={reviewView} targets={targets} onSaved={() => {}} />)
     expect(html).not.toContain("hook1")
-    expect(html).toContain("cloud1 (anthropic)")
+    expect(html).toContain("cloud1 (Anthropic API)")
     expect(html).toContain("cannot be added")
   })
   it("lists the order with move and remove buttons", () => {
@@ -27,6 +27,6 @@ describe("TaskPanel", () => {
     const v: TaskView = { task: "triage", targets: [], saved: false, accepts: ["webhook"] }
     const html = renderToStaticMarkup(<TaskPanel task={TASKS[0]} view={v} targets={targets} onSaved={() => {}} />)
     expect(html).toContain("No list is saved")
-    expect(html).toContain("hook1 (webhook)")
+    expect(html).toContain("hook1 (Webhook)")
   })
 })

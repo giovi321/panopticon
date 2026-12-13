@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { AllowDialogView, TargetRow, TargetsPage, capLine, storedLine } from "@/ai-targets"
 import { TargetEditor, ToolsConfirm } from "@/ai-target-editor"
+import { LoadFailure } from "@/components/load-failure"
+import { BAD_SECRETS_KEY, NO_SECRETS_KEY } from "@/lib/config"
 import type { TargetView } from "@/lib/ai"
 
 const file: TargetView = { id: "host1", source: "file", hidden: false, config: { type: "ssh-agent", enabled: true, ssh: { host: "host1.example.net", user: "triage", command: "/home/triage/run.sh" } }, apiKeySet: false, sshKeySet: false, pinnedFingerprint: "SHA256:abc" }
@@ -12,7 +14,7 @@ const page = { secretsAvailable: true, secretsReason: "", allow: { list: ["api.a
 describe("TargetsPage", () => {
   it("shows a file target read only with its source and no inputs", () => {
     const html = renderToStaticMarkup(<TargetsPage {...page} targets={[file]} />)
-    expect(html).toContain("Set in the config file (ai.targets). Change it there")
+    expect(html).toContain('Set in the config file (<span class="font-mono">ai.targets</span>). Change it there')
     expect(html).toContain("file: ai.targets")
     expect(html).toContain("Move to database")
     expect(html).not.toContain("<input")
@@ -20,7 +22,7 @@ describe("TargetsPage", () => {
   })
   it("says on the row that an unmetered target counts runs only, once", () => {
     const html = renderToStaticMarkup(<TargetsPage {...page} targets={[file]} />)
-    expect(html).toContain("no cap, counts runs only")
+    expect(html).toContain("no cap (runs counted, cost unknown)")
     expect(html).not.toContain("The cap cannot be enforced")
   })
   it("words the cap of an unmetered target that has one", () => {
@@ -33,9 +35,25 @@ describe("TargetsPage", () => {
     expect(storedLine({ updatedAt: "2026-12-12T10:00:00Z", updatedBy: "admin" })).toMatch(/^stored, .+ by admin$/)
     expect(renderToStaticMarkup(<TargetsPage {...page} targets={[{ ...stored, updatedAt: undefined, updatedBy: undefined }]} />)).not.toContain("stored,<")
   })
+  it("says why Move to database is disabled", () => {
+    const row = (reason: string) => renderToStaticMarkup(<TargetRow v={file} shadowed={false} open={false} proposal={null} secretsAvailable={false} secretsReason={reason} onEdit={() => {}} onRemove={() => {}} onMove={() => {}} onAllow={() => {}} />)
+    expect(row("missing")).toContain(NO_SECRETS_KEY)
+    expect(row("invalid")).toContain(BAD_SECRETS_KEY)
+    expect(row("missing")).toMatch(/<button[^>]*disabled[^>]*>Move to database/)
+  })
+  it("sets a pinned fingerprint in Mono", () => {
+    expect(renderToStaticMarkup(<TargetsPage {...page} targets={[file]} />)).toContain('<span class="break-all font-mono">SHA256:abc</span>')
+  })
+  it("keeps the heading when the targets do not load", () => {
+    const html = renderToStaticMarkup(<LoadFailure id="ai-targets-h" title="AI targets" intro="Where the tasks run." what="the AI targets" message="database is locked" />)
+    expect(html).toContain("<h2")
+    expect(html).toContain("AI targets")
+    expect(html).toContain("Could not load the AI targets")
+    expect(html).toContain("database is locked. This page retries every 30 s.")
+  })
   it("offers no Edit for a saved target hidden behind a file target, only Remove", () => {
     const hidden = { ...stored, id: "host1", hidden: true }
-    const html = renderToStaticMarkup(<TargetRow v={hidden} shadowed={false} open={false} proposal={null} secretsAvailable onEdit={() => {}} onRemove={() => {}} onMove={() => {}} onAllow={() => {}} />)
+    const html = renderToStaticMarkup(<TargetRow v={hidden} shadowed={false} open={false} proposal={null} secretsAvailable secretsReason="" onEdit={() => {}} onRemove={() => {}} onMove={() => {}} onAllow={() => {}} />)
     expect(html).not.toContain(">Edit<")
     expect(html).toContain(">Remove<")
   })
@@ -144,7 +162,7 @@ describe("TargetEditor", () => {
 
 describe("on and off marks", () => {
   it("marks off with the same badge shape as on", () => {
-    const row = (enabled: boolean) => renderToStaticMarkup(<TargetRow v={{ ...stored, config: { ...stored.config, enabled } }} shadowed={false} open={false} proposal={null} secretsAvailable onEdit={() => {}} onRemove={() => {}} onMove={() => {}} onAllow={() => {}} />)
+    const row = (enabled: boolean) => renderToStaticMarkup(<TargetRow v={{ ...stored, config: { ...stored.config, enabled } }} shadowed={false} open={false} proposal={null} secretsAvailable secretsReason="" onEdit={() => {}} onRemove={() => {}} onMove={() => {}} onAllow={() => {}} />)
     const shape = (html: string, word: string) => new RegExp(`<span class="[^"]*rounded-sm[^"]*">${word}</span>`).test(html)
     expect(shape(row(true), "on")).toBe(true)
     expect(shape(row(false), "off")).toBe(true)

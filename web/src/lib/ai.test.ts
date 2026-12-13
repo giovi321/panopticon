@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { PAID_CAP_MESSAGE, aliasNotes, allowProposal, allowQuestion, applyToolsChoice, candidates, capNote, checkTarget, endpointKey, formOf, hostKeyChanged, hostOf, keyHint, keyWillClear, move, movedText, needsWriteConfirm, pinHostKey, reorderFocus, rowOf, saveTarget, type TargetView } from "@/lib/ai"
+import { PAID_CAP_MESSAGE, TOKENS_MESSAGE, aliasNotes, allowProposal, allowQuestion, applyToolsChoice, candidates, capNote, checkTarget, endpointKey, formOf, hostKeyChanged, hostOf, keyHint, keyWillClear, move, movedText, needsWriteConfirm, pinHostKey, reorderFocus, rowOf, saveTarget, type TargetView } from "@/lib/ai"
 
 const ctx = { hasKey: true, typedKey: false, pinned: true }
 const view = (id: string, type: string, extra: Partial<TargetView> = {}): TargetView => ({ id, source: "db", hidden: false, config: { type }, apiKeySet: false, sshKeySet: false, ...extra })
@@ -9,7 +9,12 @@ describe("checkTarget", () => {
     const f = { ...formOf({ type: "anthropic", enabled: true, api: { model: "model-a" } }) }
     expect(checkTarget("anthropic", f, ctx)).toEqual({ field: "daily_cap_usd", message: PAID_CAP_MESSAGE })
     f.daily_cap_usd = "5"
+    expect(checkTarget("anthropic", f, ctx)).toEqual({ field: "api_tokens_per_run", message: TOKENS_MESSAGE })
+    f.api_tokens_per_run = "50000"
     expect(checkTarget("anthropic", f, ctx)).toBeNull()
+  })
+  it("does not ask a disabled paid target for tokens per run", () => {
+    expect(checkTarget("anthropic", formOf({ type: "anthropic", enabled: false, daily_cap_usd: 5, api: { model: "m" } }), ctx)).toBeNull()
   })
   it("does not ask a disabled target for a cap, and never asks ollama", () => {
     expect(checkTarget("anthropic", formOf({ type: "anthropic", api: { model: "m" } }), ctx)).toBeNull()
@@ -26,6 +31,11 @@ describe("checkTarget", () => {
     expect(checkTarget("ssh-agent", f, { ...ctx, hasKey: false })?.field).toBe("key")
     expect(checkTarget("ssh-agent", f, { ...ctx, pinned: false })?.field).toBe("pin")
     expect(checkTarget("ssh-agent", f, ctx)).toBeNull()
+  })
+  it("words a missing key differently for a target that is already saved and on", () => {
+    const f = formOf({ type: "ssh-agent", enabled: true, ssh: { host: "host1.example.net", command: "/bin/run" } })
+    expect(checkTarget("ssh-agent", f, { ...ctx, hasKey: false })?.message).toBe("Generate a key before enabling")
+    expect(checkTarget("ssh-agent", f, { ...ctx, hasKey: false, saved: true })?.message).toBe("No key: this target cannot connect. Generate a key")
   })
   it("rejects a bad number, duration and endpoint", () => {
     expect(checkTarget("anthropic", { ...formOf({}), daily_cap_usd: "-1" }, ctx)?.field).toBe("daily_cap_usd")
@@ -253,7 +263,7 @@ describe("saveTarget", () => {
     vi.fn(async (url: string, init: RequestInit) => (fail(url, String(init.method)) ? new Response(JSON.stringify({ error: "no" }), { status: 400 }) : new Response(JSON.stringify({ changed: [], keyCleared: false }), { status: 200 })))
   const steps = (f: ReturnType<typeof fake>) => (f.mock.calls as unknown as Call[]).map(([u, i]) => `${i.method} ${u}`)
   const row = { type: "webhook", enabled: true, webhook: { url: "https://hook.example.net/x" } }
-  const secret = "/api/config/secrets/" + encodeURIComponent("list:ai.targets/hook1/secret_env")
+  const secret = "/api/config/secrets/" + encodeURIComponent("list:ai.targets/hook1/webhook.secret_env")
   it("stores a new secret before the row and deletes it when the row fails", async () => {
     const f = fake((u) => u.startsWith("/api/ai/"))
     const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "" })
@@ -267,17 +277,17 @@ describe("saveTarget", () => {
   })
   it("leaves a stored secret alone when the row fails", async () => {
     const f = fake((u) => u.startsWith("/api/ai/"))
-    const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "secret:list:ai.targets/hook1/secret_env" })
+    const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "secret:list:ai.targets/hook1/webhook.secret_env" })
     expect(r.ok).toBe(false)
     expect(steps(f)).toEqual(["PUT /api/ai/targets/hook1"])
   })
   it("replaces a stored secret after the row is saved, and says so when that fails", async () => {
     const f = fake((u) => u.startsWith("/api/config/"))
-    const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "secret:list:ai.targets/hook1/secret_env" })
+    const r = await saveTarget(f as unknown as typeof fetch, { type: "webhook", id: "hook1", row, typed: "s3cret", oldRef: "secret:list:ai.targets/hook1/webhook.secret_env" })
     expect(steps(f)).toEqual(["PUT /api/ai/targets/hook1", `PUT ${secret}`])
     expect(r).toMatchObject({ ok: true, secretError: "no" })
     const body = JSON.parse(String((f.mock.calls[0] as unknown as Call)[1].body))
-    expect(body.webhook.secret_env).toBe("secret:list:ai.targets/hook1/secret_env")
+    expect(body.webhook.secret_env).toBe("secret:list:ai.targets/hook1/webhook.secret_env")
   })
   it("sends an API key with the row", async () => {
     const f = fake(() => false)

@@ -164,6 +164,8 @@ export function capNote(type: string, f: Form): string | null {
   }
 }
 
+export const TOKENS_MESSAGE = "A paid target needs tokens per run above 0, so every run has a bound"
+
 export const PAID_CAP_MESSAGE = "A paid target needs a daily cap above 0 USD before it can be enabled"
 
 export type Problem = { field: string; message: string }
@@ -180,7 +182,7 @@ const NUMBER_FIELDS: [string, string, boolean][] = [
 // Shape errors always count, the requirements of a running target only when
 // it is enabled. hasKey and pinned say whether the saved target holds its key
 // and a pinned host key.
-export function checkTarget(type: TargetType, f: Form, ctx: { hasKey: boolean; typedKey: boolean; pinned: boolean; hasRef?: boolean }): Problem | null {
+export function checkTarget(type: TargetType, f: Form, ctx: { hasKey: boolean; typedKey: boolean; pinned: boolean; hasRef?: boolean; saved?: boolean }): Problem | null {
   for (const [name, label, whole] of NUMBER_FIELDS) {
     const v = t(f, name)
     if (v === "") continue
@@ -196,7 +198,7 @@ export function checkTarget(type: TargetType, f: Form, ctx: { hasKey: boolean; t
     case "ssh-agent":
       if (t(f, "ssh_host") === "") return { field: "ssh_host", message: "A host is required" }
       if (t(f, "ssh_command") === "") return { field: "ssh_command", message: "A command is required" }
-      if (!ctx.hasKey) return { field: "key", message: "Generate a key before enabling" }
+      if (!ctx.hasKey) return { field: "key", message: ctx.saved ? "No key: this target cannot connect. Generate a key" : "Generate a key before enabling" }
       if (!ctx.pinned) return { field: "pin", message: "Test the connection and pin the host key before enabling" }
       return null
     case "webhook":
@@ -210,6 +212,7 @@ export function checkTarget(type: TargetType, f: Form, ctx: { hasKey: boolean; t
   if ((type === "ollama" || type === "openai-compatible") && t(f, "api_endpoint") === "") return { field: "api_endpoint", message: `An endpoint is required for ${type}` }
   if (keyedApiType(type) && !ctx.hasKey && !ctx.typedKey) return { field: "api_key", message: "An API key is required" }
   if (isPaid(type, f) && !(num(f, "daily_cap_usd") > 0)) return { field: "daily_cap_usd", message: PAID_CAP_MESSAGE }
+  if (isPaid(type, f) && !(num(f, "api_tokens_per_run") > 0)) return { field: "api_tokens_per_run", message: TOKENS_MESSAGE }
   return null
 }
 
@@ -503,7 +506,7 @@ export async function saveTarget(f: typeof fetch, s: { type: string; id: string;
     const r = await put(s.typed !== "" ? { ...s.row, apiKey: s.typed } : s.row)
     return r.ok ? { ok: true, keyCleared: r.data.keyCleared === true } : { ok: false, message: r.message }
   }
-  const name = rowSecretName("ai.targets", s.id, "secret_env")
+  const name = rowSecretName("ai.targets", s.id, "webhook.secret_env")
   const ref = `secret:${name}`
   const secretUrl = `/api/config/secrets/${encodeURIComponent(name)}`
   const replacing = s.oldRef.trim() === ref

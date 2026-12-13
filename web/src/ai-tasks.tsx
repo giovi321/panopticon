@@ -3,12 +3,15 @@ import { ArrowDown, ArrowUp, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/input"
 import { SignInAgain } from "@/components/sign-in-again"
+import { LoadFailure } from "@/components/load-failure"
 import { ConfigSection } from "@/settings-config"
 import { useJSON } from "@/lib/data"
 import type { ConfigDoc } from "@/lib/config"
-import { LIMIT_ALIASES, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetView, type TaskView } from "@/lib/ai"
+import { LIMIT_ALIASES, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetType, type TargetView, type TaskView } from "@/lib/ai"
 
 // Settings > AI tasks: for each task, the ordered list of targets it tries.
+
+const TASKS_INTRO = "Each task tries its targets in order. Targets are set up under AI targets."
 
 const NO_LIST = {
   triage: "No list is saved. Panopticon tries the targets of the old triage block, then the other enabled targets in the order of ai.targets.",
@@ -83,13 +86,13 @@ export function TaskPanel({ task, view, targets, onSaved }: PanelProps) {
                     <span className="break-all font-mono text-[0.8125rem] font-semibold">{id}</span>
                     <span className="ml-2 text-[0.75rem] text-ink-2">{isType(type) ? TYPE_LABEL[type] : "not in use"}</span>
                   </span>
-                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${id} up`} data-move="up" data-id={id} disabled={i === 0} onClick={() => reorder(id, i, -1)}>
+                  <Button type="button" variant="ghost" size="icon" className="size-10 sm:size-8" aria-label={`Move ${id} up`} data-move="up" data-id={id} disabled={i === 0} onClick={() => reorder(id, i, -1)}>
                     <ArrowUp aria-hidden />
                   </Button>
-                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${id} down`} data-move="down" data-id={id} disabled={i === list.length - 1} onClick={() => reorder(id, i, 1)}>
+                  <Button type="button" variant="ghost" size="icon" className="size-10 sm:size-8" aria-label={`Move ${id} down`} data-move="down" data-id={id} disabled={i === list.length - 1} onClick={() => reorder(id, i, 1)}>
                     <ArrowDown aria-hidden />
                   </Button>
-                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Remove ${id} from ${task.label}`} onClick={() => change(list.filter((x) => x !== id))}>
+                  <Button type="button" variant="ghost" size="icon" className="size-10 sm:size-8" aria-label={`Remove ${id} from ${task.label}`} onClick={() => change(list.filter((x) => x !== id))}>
                     <X aria-hidden />
                   </Button>
                 </li>
@@ -105,7 +108,7 @@ export function TaskPanel({ task, view, targets, onSaved }: PanelProps) {
             <option value="">{options.length === 0 ? "none left to add" : "choose"}</option>
             {options.map((o) => (
               <option key={o.id} value={o.id}>
-                {o.id} ({String(o.config.type)})
+                {o.id} ({isType(String(o.config.type)) ? TYPE_LABEL[String(o.config.type) as TargetType] : String(o.config.type)})
               </option>
             ))}
           </Select>
@@ -175,7 +178,7 @@ export function TasksPage({ targets, tasks, tick, onSaved }: { targets: TargetVi
         <h2 id="ai-tasks-h" className="text-xl font-bold tracking-[-0.01em]">
           AI tasks
         </h2>
-        <p className="mt-0.5 text-sm text-ink-2">Each task tries its targets in order. Targets are set up under AI targets.</p>
+        <p className="mt-0.5 text-sm text-ink-2">{TASKS_INTRO}</p>
       </div>
       {TASKS.map((t) => {
         const v = tasks.find((x) => x.task === t.id)
@@ -204,13 +207,7 @@ export function AiTasksSection({ tick }: { tick: number }) {
   const review = useJSON<TaskView>("/api/ai/tasks/smart-review", n)
   if (targets.signedOut || triage.signedOut || review.signedOut) return <SignInAgain />
   const failure = targets.error ?? triage.error ?? review.error
-  if (failure)
-    return (
-      <div role="alert" className="max-w-[60rem] border border-blaze bg-blaze-wash p-4 text-sm">
-        <p className="font-semibold text-blaze">Could not load the AI tasks</p>
-        <p className="mt-1 text-ink-2">{failure}.</p>
-      </div>
-    )
+  if (failure) return <LoadFailure id="ai-tasks-h" title="AI tasks" intro={TASKS_INTRO} what="the AI tasks" message={failure} />
   if (!targets.data || !triage.data || !review.data) return <span aria-hidden className="skeleton h-40!" />
   return <TasksPage targets={targets.data.targets} tasks={[triage.data, review.data]} tick={tick} onSaved={() => setVersion((v) => v + 1)} />
 }

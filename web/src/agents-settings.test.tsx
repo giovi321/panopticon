@@ -13,7 +13,9 @@ const published: AgentRow = {
 
 describe("agent config rows", () => {
   it("says where a published config is changed", () => {
-    expect(text(published)).toContain("Set in the agent's config file on this host (/etc/server-status/config.yaml). Change it there and restart the agent")
+    const html = text(published).replace(/<[^>]+>/g, "")
+    expect(html).toContain("Set in the agent's config file on this host (/etc/server-status/config.yaml). Change it there and restart the agent")
+    expect(text(published)).toContain('<span class="font-mono text-[0.75rem]">/etc/server-status/config.yaml</span>')
     expect(text(published)).not.toContain(FILE_CHANGED_LINE)
     expect(text(published)).toContain("mqtt 192.0.2.5:1883")
   })
@@ -25,7 +27,7 @@ describe("agent config rows", () => {
   })
   it("warns when the file changed since the agent started", () => {
     const html = text({ ...published, config: { ...(published.config as object), file_changed: true } })
-    expect(html).toContain("config file changed since the agent started; restart the agent to apply")
+    expect(html).toContain("Config file changed since the agent started; restart the agent to apply")
     expect(html).toContain('role="status"')
   })
   it("words the helpers", () => {

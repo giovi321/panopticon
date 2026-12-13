@@ -5,13 +5,16 @@ import { Dialog } from "@/components/ui/dialog"
 import { Select } from "@/components/ui/input"
 import { CopyButton } from "@/components/copy-button"
 import { SignInAgain } from "@/components/sign-in-again"
+import { LoadFailure } from "@/components/load-failure"
 import { TargetEditor } from "@/ai-target-editor"
 import { useJSON } from "@/lib/data"
-import { stamp, type ConfigDoc } from "@/lib/config"
+import { BAD_SECRETS_KEY, NO_SECRETS_KEY, stamp, type ConfigDoc } from "@/lib/config"
 import { TARGET_TYPES, TYPE_LABEL, allowProposal, allowQuestion, call, capNote, formOf, isType, targetHost, targetUrl, type Proposal, type TargetType, type TargetView } from "@/lib/ai"
 
 // Settings > AI targets: where the model-backed tasks run. A target from the
 // config file is read only here; a saved one is edited in place.
+
+const TARGETS_INTRO = "Where the AI tasks run: a coding agent reached over SSH, a model API, a webhook or an MQTT topic. Tasks pick from these in their own order."
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v))
@@ -25,8 +28,8 @@ export function capLine(v: TargetView): string {
   const unmetered = isType(type) && capNote(type, formOf(cfg)) !== null
   const parts: string[] = []
   if (cap > 0) parts.push(`cap USD ${cap.toFixed(2)} per day${unmetered ? ", not enforced" : ""}`)
-  else parts.push("no cap")
-  if (unmetered) parts.push("counts runs only")
+  else parts.push(unmetered ? "no cap (runs counted, cost unknown)" : "no cap")
+  if (unmetered && cap > 0) parts.push("counts runs only")
   if (typeof v.spendTodayUsd === "number") parts.push(`USD ${v.spendTodayUsd.toFixed(2)} today`)
   return parts.join(", ")
 }
@@ -61,6 +64,7 @@ type RowProps = {
   open: boolean
   proposal: Proposal | null
   secretsAvailable: boolean
+  secretsReason: string
   onEdit: () => void
   onRemove: () => void
   onMove: () => void
@@ -70,7 +74,7 @@ type RowProps = {
 
 // TargetRow is one target. A file target has no input: it shows its source and
 // the way to change it.
-export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, onEdit, onRemove, onMove, onAllow, children }: RowProps) {
+export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, secretsReason, onEdit, onRemove, onMove, onAllow, children }: RowProps) {
   const cfg = v.config
   const type = str(cfg.type)
   const file = v.source === "file"
@@ -90,9 +94,15 @@ export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, onEdi
           {str(cfg.name) && <p className="text-[0.875rem] font-semibold">{str(cfg.name)}</p>}
           <p className="break-words font-mono text-[0.75rem] text-ink-2">{whatLine(cfg)}</p>
           <p className="mt-0.5 font-mono text-[0.75rem] text-ink-2 tabular">{capLine(v)}</p>
-          {type === "ssh-agent" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.pinnedFingerprint ? `host key pinned ${v.pinnedFingerprint}` : "host key not pinned"}</p>}
+          {type === "ssh-agent" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.pinnedFingerprint ? (
+            <>
+              host key pinned <span className="break-all font-mono">{v.pinnedFingerprint}</span>
+            </>
+          ) : (
+            "host key not pinned"
+          )}</p>}
           {isType(type) && type !== "ssh-agent" && type !== "mqtt" && type !== "webhook" && type !== "ollama" && type !== "openai-compatible" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.apiKeySet ? "key stored" : "no stored key"}</p>}
-          {file && <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the config file (ai.targets). Change it there</p>}
+          {file && <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the config file (<span className="font-mono">ai.targets</span>). Change it there</p>}
           {file && shadowed && <p className="mt-0.5 text-[0.8125rem] text-ink-2">A saved target with this id is hidden behind this one. Its spend history stays on the id</p>}
           {hidden && <p className="mt-0.5 text-[0.8125rem] text-ink-2">Hidden: the config file declares a target with this id. Delete that entry to use this one</p>}
           {v.error && (
@@ -117,7 +127,7 @@ export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, onEdi
               </Button>
             )}
             {!file && (
-              <Button type="button" size="sm" variant="ghost" onClick={onRemove}>
+              <Button type="button" size="sm" variant={hidden ? "outline" : "ghost"} onClick={onRemove}>
                 Remove
               </Button>
             )}
@@ -127,6 +137,7 @@ export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, onEdi
               </Button>
             )}
           </div>
+          {file && type === "ssh-agent" && !secretsAvailable && <p className="mt-1 text-[0.8125rem] text-ink-2">{secretsReason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}</p>}
         </div>
         <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">{file ? "file: ai.targets" : storedLine(v)}</p>
       </div>
@@ -184,7 +195,7 @@ export function AllowDialogView({ proposal, allow, busy, error, onClose, onAdd }
           Panopticon calls out only to hosts in <span className="font-mono">network.allow</span>. This target talks to <span className="font-mono text-ink">{proposal?.host}</span>.
         </p>
         {proposal && proposal.entry !== proposal.host && <p>{proposal.reason}.</p>}
-        {allow.editable ? <p>Nothing is added unless you confirm. The target does not work until the host is listed.</p> : <p>network.allow is set in the {allow.source === "env" ? "environment" : "config file"}. Add the host there.</p>}
+        {allow.editable ? <p>Nothing is added unless you confirm. Calls to the target may be refused until the host is listed.</p> : <p>network.allow is set in the {allow.source === "env" ? "environment" : "config file"}. Add the host there.</p>}
         {error && (
           <p role="alert" className="font-semibold text-blaze">
             {error}
@@ -344,7 +355,7 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
         <h2 id="ai-targets-h" className="text-xl font-bold tracking-[-0.01em]">
           AI targets
         </h2>
-        <p className="mt-0.5 text-sm text-ink-2">Where the AI tasks run: a coding agent reached over SSH, a model API, a webhook or an MQTT topic. Tasks pick from these in their own order.</p>
+        <p className="mt-0.5 text-sm text-ink-2">{TARGETS_INTRO}</p>
       </div>
       {notice && (
         <p role="status" className="mb-4 border border-rule-strong bg-surface p-3 text-sm text-ink-2">
@@ -353,7 +364,10 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
       )}
       <div className="border border-rule-strong bg-surface">
         {targets.length === 0 ? (
-          <p className="px-4 py-3 text-sm text-ink-2">No targets yet. Add one below.</p>
+          <div className="px-4 py-3">
+            <p className="text-[0.9375rem] font-semibold">No AI targets</p>
+            <p className="mt-0.5 text-sm text-ink-2">Add one below: tasks run only on targets listed here.</p>
+          </div>
         ) : (
           <ul>
             {targets.map((v) => (
@@ -364,6 +378,7 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
                 open={editing === v.id && editable(v)}
                 proposal={used(v) ? missing(v) : null}
                 secretsAvailable={secretsAvailable}
+                secretsReason={secretsReason}
                 onEdit={() => setEditing(editing === v.id ? null : v.id)}
                 onRemove={() => setRemoving(v)}
                 onMove={() => setMoving(v)}
@@ -463,13 +478,7 @@ export function AiTargetsSection({ tick }: { tick: number }) {
   const c = useJSON<ConfigDoc>("/api/config", tick + version * 1000003)
   if (t.signedOut || c.signedOut) return <SignInAgain />
   const failure = t.error ?? c.error
-  if (failure)
-    return (
-      <div role="alert" className="max-w-[60rem] border border-blaze bg-blaze-wash p-4 text-sm">
-        <p className="font-semibold text-blaze">Could not load the AI targets</p>
-        <p className="mt-1 text-ink-2">{failure}.</p>
-      </div>
-    )
+  if (failure) return <LoadFailure id="ai-targets-h" title="AI targets" intro={TARGETS_INTRO} what="the AI targets" message={failure} />
   if (!t.data || !c.data) return <span aria-hidden className="skeleton h-40!" />
   const a = c.data.values["network.allow"]
   const allow: Allow = {
