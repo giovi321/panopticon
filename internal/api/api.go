@@ -113,6 +113,11 @@ type Server struct {
 	// History serves GET /api/history/series from the same sources as the
 	// rule tests, in the same order; nil (or no source) answers 503.
 	History *history.Fetcher
+	// HistoryOverview adds to GET /api/history/sources the configured
+	// list, what of it serves nothing and why, the integration instances
+	// that can serve history and the old history settings still set; nil
+	// leaves those fields empty.
+	HistoryOverview func() history.Overview
 	// Light computes the stack light towers and holds their settings; nil
 	// leaves the towers out and switches /api/stacklight off.
 	Light *stacklight.Service
