@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { createContext, useContext, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useJSON } from "@/lib/data"
@@ -67,9 +67,23 @@ export function ImportResult({ plan, sections }: { plan: ImportPlan; sections?: 
   )
 }
 
-export function SettingsImport({ onApplied }: { onApplied: () => void }) {
+// The Settings screen opens the import panel; a page header shows the button
+// next to its own actions, so every action of the page sits on one row. Pages
+// that do not hold configuration get no context and show no button.
+export const ImportContext = createContext<{ open: () => void; isOpen: boolean } | null>(null)
+
+export function ImportButton() {
+  const c = useContext(ImportContext)
+  if (!c) return null
+  return (
+    <Button variant="outline" size="sm" onClick={c.open} aria-expanded={c.isOpen} aria-controls="settings-import">
+      Import YAML
+    </Button>
+  )
+}
+
+export function SettingsImport({ onApplied, onClose }: { onApplied: () => void; onClose: () => void }) {
   const schema = useJSON<Schema>("/api/config/schema", 0)
-  const [open, setOpen] = useState(false)
   const [text, setText] = useState("")
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -100,14 +114,6 @@ export function SettingsImport({ onApplied }: { onApplied: () => void }) {
     }
     setBusy(false)
   }
-  if (!open)
-    return (
-      <div className="mb-4 flex max-w-[60rem] justify-end">
-        <Button variant="outline" size="sm" onClick={() => setOpen(true)} aria-controls="settings-import">
-          Import YAML
-        </Button>
-      </div>
-    )
   const applied = plan !== null && !plan.dryRun
   return (
     <section id="settings-import" aria-label="Import YAML" className="mb-6 max-w-[60rem] border border-rule-strong bg-surface p-4">
@@ -122,6 +128,7 @@ export function SettingsImport({ onApplied }: { onApplied: () => void }) {
           setPlan(null)
         }}
         rows={8}
+        autoFocus
         className="mt-3 w-full rounded-sm border border-rule-strong bg-surface p-2.5 font-mono text-[0.8125rem] hover:border-ink"
       />
       {error && (
@@ -149,7 +156,7 @@ export function SettingsImport({ onApplied }: { onApplied: () => void }) {
         <Button size="sm" disabled={!plan || !plan.dryRun || busy || plan.added.length + plan.changed.length === 0} onClick={() => run(false)}>
           Apply
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+        <Button size="sm" variant="ghost" onClick={onClose}>
           {applied ? "Close" : "Cancel"}
         </Button>
       </div>
