@@ -343,7 +343,7 @@ export default function App() {
   const about = useJSON<About>("/api/about", 0)
 
   return (
-    <MeContext.Provider value={me.data}>
+    <MeContext.Provider value={me.loaded || me.error !== null || me.signedOut ? me.data : undefined}>
     <div className={route === "map" ? "flex h-dvh flex-col overflow-hidden" : "min-h-dvh"}>
       <Header
         me={me.data}

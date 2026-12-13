@@ -15,15 +15,22 @@ export type Me = {
   groups?: string[]
 } | null
 
-export const MeContext = createContext<Me>(null)
+// undefined is "not loaded yet": a viewer must not see buttons for the moment
+// before /api/me answers. Without a provider the value is null: no sign-in.
+export const MeContext = createContext<Me | undefined>(null)
 
 export function useMe(): Me {
-  return useContext(MeContext)
+  return useContext(MeContext) ?? null
+}
+
+export function useMeLoaded(): boolean {
+  return useContext(MeContext) !== undefined
 }
 
 // canWrite is false for a viewer only. The server decides what a request may
 // do; the screens hide the buttons a viewer cannot use.
-export function canWrite(me: Me): boolean {
+export function canWrite(me: Me | undefined): boolean {
+  if (me === undefined) return false
   return me?.role !== "viewer"
 }
 

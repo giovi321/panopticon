@@ -25,7 +25,8 @@ function noPasswordLine(me: NonNullable<Me>): string {
 
 export type YourAccountProps = {
   me: NonNullable<Me>
-  sessions: MySession[]
+  // null while the list loads
+  sessions: MySession[] | null
   password: ReactNode
   everywhere: "idle" | "confirm" | "busy"
   onEnd: (s: MySession) => void
@@ -40,8 +41,7 @@ export function YourAccountView(p: YourAccountProps) {
   return (
     <div className="max-w-[60rem] space-y-8">
       <div>
-        <h2 className="text-xl font-bold tracking-[-0.01em]">Your account</h2>
-      </div>
+        <h2 className="mb-3 text-xl font-bold tracking-[-0.01em]">Your account</h2>
       <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-6 gap-y-2 border border-rule-strong bg-surface px-4 py-3 text-[0.875rem]">
         <dt className="text-[0.75rem] font-semibold text-ink-2">Name</dt>
         <dd className="break-all font-mono font-medium">{me.name}</dd>
@@ -50,6 +50,7 @@ export function YourAccountView(p: YourAccountProps) {
         <dt className="text-[0.75rem] font-semibold text-ink-2">Signed in with</dt>
         <dd>{METHOD[me.method] ?? me.method}</dd>
       </dl>
+      </div>
 
       <section aria-labelledby="pw-h">
         <h3 id="pw-h" className="mb-3 text-base font-bold">
@@ -63,7 +64,7 @@ export function YourAccountView(p: YourAccountProps) {
           <h3 id="sess-h" className="text-base font-bold">
             Sessions
           </h3>
-          {p.sessions.length > 0 && p.everywhere === "idle" && (
+          {p.sessions && p.sessions.length > 0 && p.everywhere === "idle" && (
             <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={p.onEverywhere}>
               Sign out everywhere
             </Button>
@@ -86,7 +87,9 @@ export function YourAccountView(p: YourAccountProps) {
             {p.error}
           </p>
         )}
-        {p.sessions.length === 0 ? (
+        {p.sessions === null ? (
+          <span aria-hidden className="skeleton h-12!" />
+        ) : p.sessions.length === 0 ? (
           <p className="border border-rule-strong bg-surface px-4 py-3 text-[0.875rem] text-ink-2">This sign-in has no session list: it uses HTTP basic or the environment.</p>
         ) : (
           <ul className="border border-rule-strong bg-surface">
@@ -184,7 +187,7 @@ export function YourAccountSection({ tick }: { tick: number }) {
   const [error, setError] = useState<string | null>(null)
   if (!me) return <p className="text-sm text-ink-2">Sign-in is off, so there is no account here.</p>
   if (sessions.signedOut) return <SignInAgain />
-  const list = Array.isArray(sessions.data) ? sessions.data : []
+  const list = Array.isArray(sessions.data) ? sessions.data : sessions.loaded || sessions.error ? [] : null
   return (
     <YourAccountView
       me={me}

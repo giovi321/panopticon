@@ -16,7 +16,7 @@ import { SettingsImport } from "@/settings-import"
 import { SignInSection, ProxyWarning } from "@/signin-settings"
 import { AccountsSection } from "@/accounts"
 import { YourAccountSection } from "@/your-account"
-import { useMe, canWrite } from "@/lib/role"
+import { useMe, useMeLoaded, canWrite } from "@/lib/role"
 import { cn } from "@/lib/utils"
 
 // Settings sections, in menu order. A new section is one entry here: its
@@ -40,6 +40,7 @@ const SECTIONS: Section[] = [
   },
   { slug: "sign-in", label: "Sign-in", admin: true, render: (tick) => <SignInSection tick={tick} /> },
   { slug: "accounts", label: "Accounts", admin: true, render: (tick) => <AccountsSection tick={tick} /> },
+  { slug: "account", label: "Your account", viewer: true, render: (tick) => <YourAccountSection tick={tick} /> },
   {
     slug: "maintenance",
     label: "Maintenance and digest",
@@ -93,7 +94,6 @@ const SECTIONS: Section[] = [
   { slug: "mcp", label: "MCP", render: (tick) => <McpSection tick={tick} /> },
   { slug: "mcp-activity", label: "MCP activity", render: (tick) => <McpActivitySection tick={tick} /> },
   { slug: "settings-activity", label: "Settings activity", render: (tick) => <SettingsActivitySection tick={tick} /> },
-  { slug: "account", label: "Your account", viewer: true, render: (tick) => <YourAccountSection tick={tick} /> },
   { slug: "about", label: "About", viewer: true, render: (tick) => <AboutSection tick={tick} /> },
 ]
 
@@ -112,6 +112,7 @@ export function sectionFromHash(hash: string, role?: "admin" | "viewer"): Sectio
 
 export function SettingsScreen({ tick }: { tick: number }) {
   const me = useMe()
+  const loaded = useMeLoaded()
   const role = me?.role
   const sections = visibleSections(role)
   const current = sectionFromHash(location.hash, role)
@@ -125,6 +126,14 @@ export function SettingsScreen({ tick }: { tick: number }) {
     // The labels widen when the fonts arrive: centre again.
     void document.fonts?.ready.then(show)
   }, [current.slug])
+  // The menu depends on the role, which /api/me tells.
+  if (!loaded)
+    return (
+      <main aria-busy="true" className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
+        <h1 className="sr-only">Settings</h1>
+        <span aria-hidden className="skeleton w-24" />
+      </main>
+    )
   return (
     <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
       <h1 className="sr-only">Settings</h1>
