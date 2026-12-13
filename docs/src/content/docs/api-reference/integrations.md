@@ -13,10 +13,11 @@ A field of type `secret_ref` holds a reference, never a value:
 
 - `env:PANOPTICON_INT_<NAME>`: an environment variable of the Panopticon process. Only names with the `PANOPTICON_INT_` prefix are accepted, so an instance cannot send the MQTT password or the session key to a URL of its choosing. Read when the instance starts; a new variable needs a restart
 - `file:<name>`: the file `<secrets_dir>/integrations/<name>`, read through a rooted handle so neither `..`, an absolute path nor a symlink leaves that folder. Read on every start of the instance, so a new file works after Reload. A key pasted in the form (below) restarts the instances that use it by itself
+- `secret:<name>`: a key stored sealed in the database (name `^[a-z0-9][a-z0-9._-]{0,127}$`). It needs `PANOPTICON_SECRETS_KEY`; without it the instance reports "stored secrets need PANOPTICON_SECRETS_KEY". The form names these `int.<instance id>.<field>`, and deleting an instance deletes the sealed secrets of its config under the `int.<instance id>.` prefix, and only those
 
 A secret is bound to the host of the instance's URL when it is saved. An edit that moves the URL to another host must send the secret field again (`400` otherwise), and a secret whose bound host differs from the URL's host is not resolved. No answer, error or log line carries a secret value; the answer of a connection test is scrubbed of the resolved values.
 
-A key can also be pasted in the form: every secret field has a "Paste key" button that sends the value once to `PUT /api/integration-secrets/{name}`, which writes `<secrets_dir>/integrations/<name>` and fills the field with `file:<name>`. The value never enters the database, the YAML export or the MCP tools, and nothing returns it afterwards. It needs `integrations.secrets_dir` to point at a writable folder.
+A key can also be pasted in the form: every secret field has a "Paste key" button ("Enter password" for a password) that sends the value once to `PUT /api/integration-secrets/{name}`. With the store `file` it writes `<secrets_dir>/integrations/<name>` and fills the field with `file:<name>`; it needs `integrations.secrets_dir` to point at a writable folder. With the store `sealed` it keeps the value sealed in the database and fills the field with `secret:<name>`; it needs `PANOPTICON_SECRETS_KEY`. The value never enters the YAML export or the MCP tools, and nothing returns it afterwards. The form picks `sealed` when `GET /api/integrations/secret-refs` says `"sealed": true`, and `file` otherwise.
 
 ## GET /api/integrations/types
 
@@ -119,17 +120,17 @@ Restarts the instance and reads its `file:` secrets again.
 
 ## PUT /api/integration-secrets/{name}
 
-Stores a pasted key as the file `<secrets_dir>/integrations/<name>` and answers with its reference. Needs a signed-in user: an MCP bearer token is refused. The name is 1 to 128 letters, digits, `.`, `-` or `_`, starting with a letter or digit, without a path. The file is written to a temporary name, synced and renamed over the target, with mode `0600`; the folder is created with `0700` when missing. The value is never logged, echoed or returned. Instances whose secret field holds `file:<name>` are restarted, so the new key serves their next poll.
+Stores a pasted key, as the file `<secrets_dir>/integrations/<name>` (store `file`, the default) or sealed in the database (store `sealed`), and answers with its reference. Needs a signed-in user: an MCP bearer token is refused (`401`: bearer tokens are accepted on `/mcp` only; `403` if one ever got through). The name is 1 to 128 letters, digits, `.`, `-` or `_`, starting with a letter or digit, without a path. The file is written to a temporary name, synced and renamed over the target, with mode `0600`; the folder is created with `0700` when missing. The value is never logged, echoed or returned. Instances whose secret field holds `file:<name>` are restarted, so the new key serves their next poll.
 
 ```json
-{"value": "the key, at most 64 KiB"}
+{"value": "the key, at most 64 KiB", "store": "sealed"}
 ```
 
-Answer `200`: `{"ref": "file:<name>"}`. `400` for a bad name, an empty or oversize value or an unknown body field, and when `integrations.secrets_dir` is not set. `500` when the folder is not writable.
+`store` is `file` or `sealed`; left out it means `file`. A sealed name is 1 to 128 characters of `a-z`, `0-9`, `.`, `-` or `_`, starting with a letter or digit, lower case only. Answer `200`: `{"ref": "file:<name>"}` or `{"ref": "secret:<name>"}`. `400` for a bad name, an empty or oversize value, an unknown store or body field, when `integrations.secrets_dir` is not set (file) or when `PANOPTICON_SECRETS_KEY` is not set (sealed); the message says which. `500` when the folder is not writable.
 
 ## GET /api/integration-secrets/{name}
 
-Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. Never the key.
+Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`. Never the key.
 
 ## GET /api/integrations/export[?id=]
 
@@ -137,10 +138,10 @@ All instances, or one, as an `integrations.instances` block for the config file 
 
 ## GET /api/integrations/secret-refs
 
-The references the form can offer: every `PANOPTICON_INT_` variable that is set, every file in `secrets_dir/integrations`, and references in use that are missing. Names only.
+The references the form can offer: every `PANOPTICON_INT_` variable that is set, every file in `secrets_dir/integrations`, and references in use that are missing. Names only. `sealed` is true when `PANOPTICON_SECRETS_KEY` is set, so `secret:` references can be stored and read.
 
 ```json
-{"secretsDir": true, "envPrefix": "PANOPTICON_INT_", "refs": [{"ref": "env:PANOPTICON_INT_HA", "set": true}, {"ref": "file:pve_token", "set": false}]}
+{"secretsDir": true, "sealed": true, "envPrefix": "PANOPTICON_INT_", "refs": [{"ref": "env:PANOPTICON_INT_HA", "set": true}, {"ref": "file:pve_token", "set": false}]}
 ```
 
 ## GET /api/integrations/{id}/discovered
@@ -354,15 +355,68 @@ Item keys carry the prefix `rest/` (`rest/<instance id>/` for a second or later 
 
 ## MQTT JSON (`mqtt_json`)
 
-A push type on the broker Panopticon already uses (`mqtt` in the config file). See the [MQTT JSON page](../../integrations/mqtt-json/).
+A push type on an [MQTT broker integration](#mqtt-broker-mqtt). See the [MQTT JSON page](../../integrations/mqtt-json/).
 
 | Key | Type | Meaning |
 |---|---|---|
+| `broker` | string, widget `mqtt-broker` | Id of an MQTT broker instance; empty is the default broker. An id that is not an MQTT broker instance is a `400` at save. A missing or disabled broker shows in the instance's health detail |
 | `topic` | string, required | A topic filter: `+` one level, `#` the rest |
 | `nodes` | object, required | The list of node blocks |
 | `gone_after` | duration | An object with no message for this long is gone; empty never |
 
-Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later instance). Test connection listens for 5 s and maps the first JSON message it sees; a quiet topic passes with a note. Without a broker the instance waits and the test fails with the reason.
+Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later instance). Test connection listens for 5 s and maps the first JSON message it sees; a quiet topic passes with a note. Without a broker the instance waits and the test fails with the reason (no broker is set up, or the named one does not exist or is disabled).
+
+## MQTT broker (`mqtt`)
+
+A push type, shown as "MQTT broker". Several instances are allowed; each owns one connection, opened when the instance is enabled, reconnected when it is saved and closed when it is disabled or deleted. Consumers (the `mqtt` channel, the stack light, `mqtt_json` instances, the MQTT AI target and the server-status agent ingest) name a broker by instance id, empty meaning the default broker. The instance reports no objects, so `auto_add`, `merge` and `forget_after` are not part of its schema. See the [MQTT broker page](../../integrations/mqtt-broker/).
+
+| Key | Type | Meaning |
+|---|---|---|
+| `broker` | url, required | `tcp://host:1883` or `ssl://host:8883`. Other schemes and a missing port are refused. TLS is verified |
+| `username` | string | Broker user. A password needs a user name |
+| `password` | secret_ref | `secret:<name>`, `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
+| `client_id` | string | Empty means `panopticon-<instance id>`. The effective client id must be unique across MQTT instances; the error names the other instance |
+| `agents` | bool, default true | Group "Server-status agents": subscribe to server-status topics on this broker |
+| `base_topic` | string, default `server-status` | Same group; no wildcards |
+| `discovery_prefix` | string, default `homeassistant` | Same group |
+| `shutdown_grace` | duration, default `10m` | Same group; an offline that follows an agent's shutdown event reads unknown, not down, for this long. `0s` switches it off. The default broker's value applies to every node |
+
+Test connection (`POST /api/integrations/test`, unsaved values) connects with the client id plus `-test`, reports whether the broker accepted the login (bad user name or password, not authorised, unreachable, TLS failure, in words) and, with `agents` on, waits up to 5 s for messages on `<base_topic>/#` and says how many arrived. A host the outbound allowlist refuses answers with a summary that names the host and says it is not in `network.allow`. The connection goes through the guarded dialer below.
+
+Health: `connected` comes from the connection, `lastError` is the last connect or subscribe error, and `health.lastMessageAt` (RFC 3339, left out when none) is the time of the last message received. An instance that never connected shows `degraded` for the first 2 minutes, then `error`.
+
+## GET /api/brokers
+
+Open to a viewer. The MQTT broker instances with their connection state, the default and what is left of the old `mqtt:` keys.
+
+```json
+{
+  "default": "mqtt",
+  "brokers": [
+    {"id": "mqtt", "name": "MQTT broker", "enabled": true, "default": true,
+     "broker": "tcp://host1:1883", "agents": true, "baseTopic": "server-status",
+     "connected": true, "lastMessageAt": "2026-12-13T10:00:00Z", "lastError": ""}
+  ],
+  "legacyKeys": [{"key": "mqtt.broker", "source": "file"}],
+  "notice": ""
+}
+```
+
+`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`file`, `env` or `database`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
+
+## PUT /api/brokers/default
+
+Administrators only. Body `{"id": "<instance id>"}` makes that instance the default. `400` when the id is not an MQTT broker instance or the body has an unknown field. An empty id clears the setting, which brings back the earliest-created instance. Answers with the same body as `GET /api/brokers`.
+
+## Migration from the old keys
+
+At start, when the old `mqtt.broker` is set (file, environment or database) and no `mqtt` instance exists, Panopticon creates the instance `mqtt` ("MQTT broker") from `mqtt.broker`, `mqtt.username`, `mqtt.client_id` (kept, so the broker session identity does not change) and `mqtt.server_status.*`.
+
+- With `PANOPTICON_SECRETS_KEY` set, the password (the variable `mqtt.password_env` names) is stored sealed as `int.mqtt.password` and the instance's `password` is `secret:int.mqtt.password`. It is never logged or returned. A broker without a password moves without the key
+- Without the key, no instance is created. The old keys keep driving one connection, served as the default broker under id `mqtt` (with `"legacy": true`), and `notice` says to set `PANOPTICON_SECRETS_KEY`, restart, or add the broker in Settings > Integrations by hand. That legacy connection is not checked against `network.allow`, as before
+- When the old broker host is one the outbound allowlist refuses (loopback, this host, an address outside `network.allow`), its addresses are added to the new instance's `allow_networks` as /32 or /128 so a working setup keeps working
+- When the instance cannot be created (for example the old address has no port), the old keys keep driving the broker and `notice` says why
+- Once an `mqtt` instance exists, the old `mqtt.*` keys are ignored: one log line at start names them, and `legacyKeys` lists them until they are deleted. They are not shown on Settings > General and `GET /api/config/schema` does not serve them. The `record`, `replay` and `compare` commands use the default broker instance from the database and fall back to the old keys
 
 ## Outbound connections
 

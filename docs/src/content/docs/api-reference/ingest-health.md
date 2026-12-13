@@ -41,6 +41,7 @@ Open, no session needed. Meant for an external watchdog and the container health
   "mode": "live",
   "database": "ok",
   "mqtt": "connected",
+  "mqttBrokers": [{"id": "mqtt", "name": "MQTT broker", "default": true, "status": "connected"}],
   "lastIngestAgeSeconds": 4.2,
   "vault": "ok",
   "ingestAgeSeconds": {"mqtt": 4.2, "webhook": 38.0, "probe": 11.5},
@@ -56,7 +57,8 @@ Open, no session needed. Meant for an external watchdog and the container health
 | `version` | Build version |
 | `mode` | `live` or `demo` |
 | `database` | `ok`, or the error |
-| `mqtt` | `connected`, `disconnected` or `off` |
+| `mqtt` | `connected` when every enabled MQTT broker integration is connected, `disconnected` when any is not, `off` when there is none |
+| `mqttBrokers` | One entry per MQTT broker instance: `id`, `name`, `default` and `status` (`connected`, `disconnected` or `disabled`). Left out when there are none. A disabled broker does not count against `mqtt` |
 | `lastIngestAgeSeconds` | Seconds since the last value from any source; `null` before the first |
 | `vault` | `ok` or `unavailable`; left out without a vault channel. An unavailable vault does not make the status degraded |
 | `ingestAgeSeconds` | Seconds since the last value per ingest path: `mqtt`, `webhook`, `probe`. Never per host. `null` for a configured path that has not reported |
@@ -112,6 +114,7 @@ panopticon_last_snapshot_timestamp_seconds 1796608803
 panopticon_open_issues 2
 panopticon_triage_target_up{target="claudecode"} 1
 panopticon_mqtt_connected 1
+panopticon_mqtt_broker_connected{broker="mqtt"} 1
 panopticon_database_up 1
 panopticon_build_info{version="sha-4c0dca9"} 1
 ```

@@ -13,7 +13,7 @@ The configured channels. Settings ending in `_env` are left out. The value of a 
 [
   {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false,
    "settings": {"chat_id": "-1001234567890"}},
-  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "settings": {"prefix": "homelab"}},
+  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "settings": {"prefix": "homelab", "broker": ""}},
   {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "settings": {}, "status": "ok"}
 ]
 ```
