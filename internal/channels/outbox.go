@@ -335,7 +335,10 @@ type Info struct {
 	Events      []string       `json:"events"`
 	TrackedOnly bool           `json:"trackedOnly"`
 	Settings    map[string]any `json:"settings"`
-	Status      string         `json:"status,omitempty"`
+	// Source is "file" for a channel of the config file and "db" for one
+	// saved in Settings.
+	Source string `json:"source"`
+	Status string `json:"status,omitempty"`
 }
 
 func (o *Outbox) Channels() []Info {
@@ -344,7 +347,10 @@ func (o *Outbox) Channels() []Info {
 		return out
 	}
 	for _, s := range o.cur.Load().specs {
-		in := Info{ID: s.ID, Type: s.Type, Enabled: s.Enabled, Events: s.Events, TrackedOnly: s.trackedOnly(), Settings: s.Settings}
+		in := Info{ID: s.ID, Type: s.Type, Enabled: s.Enabled, Events: s.Events, TrackedOnly: s.trackedOnly(), Settings: s.Settings, Source: s.Source}
+		if in.Source == "" {
+			in.Source = "file"
+		}
 		if in.Settings == nil {
 			in.Settings = map[string]any{}
 		}

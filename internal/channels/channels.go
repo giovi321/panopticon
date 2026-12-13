@@ -95,6 +95,9 @@ type Spec struct {
 	// Settings without secrets, for GET /api/channels.
 	Settings map[string]any
 	Channel  Channel
+	// Source is "file" for a channel of the config file, "db" for one saved
+	// in Settings; empty counts as "file".
+	Source string
 	// Pages marks a paging channel (Telegram): it is muted while an issue
 	// is snoozed or ignored, except for decisions and the end of an issue.
 	Pages bool
