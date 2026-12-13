@@ -378,6 +378,13 @@ func (r *runner) status() Health {
 		switch {
 		case h.Status == StatusOK && ih.Degraded:
 			h.Status, h.Detail = StatusDegraded, ih.Detail
+		case !ih.Connected && ih.Degraded && ih.Detail != "" && h.Status != StatusOK:
+			// A listener whose broker is gone says so, whatever state the
+			// connection logic is in.
+			h.Detail = ih.Detail
+			if h.Status == StatusStarting {
+				h.Status = StatusDegraded
+			}
 		case h.Status == StatusStarting && !ih.Connected && ih.LastError != "":
 			// A connection that keeps failing before it was ever up says
 			// why instead of starting forever.

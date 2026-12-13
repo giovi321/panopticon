@@ -180,6 +180,10 @@ type Env struct {
 	// (no broker in the config, or it is not up yet). Callers ask again
 	// later rather than failing.
 	MQTT func() MQTTBus
+	// MQTTBroker is MQTT for the broker with the given integration id; ""
+	// is the default broker. The connection it returns resolves the broker
+	// at every use, so a watch follows a replaced connection.
+	MQTTBroker func(id string) MQTTBus
 	// Dial opens a guarded connection, for clients that are not HTTP (a
 	// websocket library takes it as its dial function).
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)

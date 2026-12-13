@@ -518,8 +518,9 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	// Consumers that have no broker setting of their own use the default
 	// broker, resolved at every use.
-	defBroker := brokers.Ref{M: mgr}
-	im.SetMQTT(defBroker)
+	// mqtt_json instances listen on the broker they name; the connection they
+	// get resolves it at every use.
+	im.SetMQTTBrokers(func(id string) integrations.MQTTBus { return brokers.Ref{M: mgr, ID: id} })
 	// Consumers with a broker setting resolve it at every use. Saving one
 	// that names something that is not an MQTT broker integration is refused.
 	brokerFor := func(id string) brokerConn { return brokers.Ref{M: mgr, ID: id} }
