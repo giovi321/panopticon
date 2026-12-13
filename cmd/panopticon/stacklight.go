@@ -20,7 +20,7 @@ import (
 // API and, when an enabled mqtt channel exists, publishes them retained on
 // <prefix>/stacklight/<node> and <prefix>/stacklight/estate through the
 // broker connection Panopticon already holds.
-func startStackLight(ctx context.Context, cfg config.Config, db *store.Store, eng *engine.Engine, mq brokerConn,
+func startStackLight(ctx context.Context, cfg config.Config, db *store.Store, eng *engine.Engine, mq func(broker string) brokerConn,
 	mm *maint.Manager, st *state.State, demoMode bool, now func() time.Time, log *slog.Logger, srv *api.Server) error {
 	light := &stacklight.Service{Store: db, Issues: eng, Maint: mm, Rules: eng, Now: now, Log: log, Nodes: api.LiveNodes(st)}
 	if demoMode {
@@ -37,9 +37,11 @@ func startStackLight(ctx context.Context, cfg config.Config, db *store.Store, en
 		log.Info("stack light not published: no enabled mqtt channel")
 		return nil
 	}
-	pub := &stacklight.Publisher{Service: light, Pub: mq, Prefix: prefix,
+	pub := &stacklight.Publisher{Service: light, Prefix: prefix,
+		// The broker is the stack light setting, resolved at every tick.
+		PubFor: func(broker string) stacklight.Pub { return mq(broker) },
 		Ready: func(ctx context.Context) {
-			if !mq.WaitReplayed(ctx, 2*time.Second, 60*time.Second) && ctx.Err() == nil {
+			if !mq(light.Settings().Broker).WaitReplayed(ctx, 2*time.Second, 60*time.Second) && ctx.Err() == nil {
 				log.Warn("stack light: retained replay not drained, publishing anyway")
 			}
 		}}
@@ -54,7 +56,7 @@ func startStackLight(ctx context.Context, cfg config.Config, db *store.Store, en
 		defer lcancel()
 		pub.Run(ctx, 15*time.Second, ech, sch, mch, lch)
 	}()
-	log.Info("stack light published", "topics", prefix+"/stacklight/#")
+	log.Info("stack light published", "topics", prefix+"/stacklight/#", "broker", light.Settings().Broker)
 	return nil
 }
 

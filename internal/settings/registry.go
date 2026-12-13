@@ -261,6 +261,7 @@ var keys = []Key{
 
 	k("triage.mqtt.enabled", "ai-targets", "MQTT target on", "bool", Hot, def(false)),
 	k("triage.mqtt.prefix", "ai-targets", "MQTT target topic prefix", "string", Hot, def("homelab/triage")),
+	k("triage.mqtt.broker", "ai-targets", "MQTT target broker", "string", Hot, def("")),
 	k("triage.mqtt.timeout", "ai-targets", "MQTT target timeout", "duration", Hot, def("10m"), atLeast(1)),
 
 	k("ai.targets", "ai-targets", "AI targets", "list", Hot),

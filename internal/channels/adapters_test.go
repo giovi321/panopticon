@@ -192,7 +192,7 @@ func TestMQTTPublishesRetainedStateAndEvents(t *testing.T) {
 		func(string, []byte, bool) {}, log)
 	awaitEvent(t, "publisher connect", pubUp)
 
-	spec, err := channels.Build(config.Channel{ID: "mqtt", Type: "mqtt", Events: []string{"all"}, Settings: map[string]any{"prefix": "homelab"}}, pub, nil)
+	spec, err := channels.Build(config.Channel{ID: "mqtt", Type: "mqtt", Events: []string{"all"}, Settings: map[string]any{"prefix": "homelab"}}, channels.Fixed(pub), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestMQTTStateCarriesNumber(t *testing.T) {
 		func(string, []byte, bool) {}, log)
 	awaitEvent(t, "publisher connect", pubUp)
 
-	spec, err := channels.Build(config.Channel{ID: "mqtt", Type: "mqtt", Events: []string{"all"}, Settings: map[string]any{"prefix": "homelab"}}, pub, nil)
+	spec, err := channels.Build(config.Channel{ID: "mqtt", Type: "mqtt", Events: []string{"all"}, Settings: map[string]any{"prefix": "homelab"}}, channels.Fixed(pub), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

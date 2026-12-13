@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/settings"
@@ -28,9 +29,11 @@ type taskLists interface {
 type aiDeps struct {
 	Guard *integrations.Guard
 	Tools ai.ToolSet
-	MQ    triage.PubSub
-	Open  settings.Opener
-	Log   *slog.Logger
+	// MQ gives the connection of an MQTT broker by integration id (empty is
+	// the default broker), resolved at every use.
+	MQ   func(broker string) triage.PubSub
+	Open settings.Opener
+	Log  *slog.Logger
 }
 
 func (d aiDeps) resolver(secretsDir string) ai.KeyResolver {
@@ -308,9 +311,15 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 			return nil, errors.New("no mqtt section")
 		}
 		if d.MQ == nil {
-			return nil, errors.New("mqtt needs mqtt.broker")
+			return nil, errors.New("mqtt needs an MQTT broker: add one in Settings > Integrations")
 		}
-		return triage.AsAITarget(tc.ID, tc.Type, &triage.MQTT{Prefix: tc.MQTT.Prefix, Conn: d.MQ}), nil
+		// A saved target is checked when it is saved; a broker deleted since,
+		// or named by a file, is reported when the target is built and again
+		// at every call.
+		if err := brokerref.Check(tc.MQTT.Broker); err != nil && d.Log != nil {
+			d.Log.Warn("ai target names a broker that does not exist", "id", tc.ID, "err", err)
+		}
+		return triage.AsAITarget(tc.ID, tc.Type, &triage.MQTT{Prefix: tc.MQTT.Prefix, Conn: d.MQ(tc.MQTT.Broker)}), nil
 	}
 	return nil, fmt.Errorf("unknown type %q", tc.Type)
 }

@@ -57,7 +57,7 @@ func FromLegacy(t config.Triage) ([]TargetConfig, map[string][]string) {
 		c := t.MQTT
 		add(TargetConfig{
 			ID: LegacyMQTT, Name: "MQTT", Type: TypeMQTT, Enabled: c.Enabled, Timeout: c.Timeout.Duration,
-			MQTT: &MQTTConfig{Prefix: c.Prefix},
+			MQTT: &MQTTConfig{Prefix: c.Prefix, Broker: c.Broker},
 		})
 	}
 	names := t.Order

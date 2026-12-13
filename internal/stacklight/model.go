@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/giovi321/panopticon/internal/brokerref"
 )
 
 // Lamp colours, top to bottom on the tower.
@@ -93,6 +95,9 @@ type Settings struct {
 	// GreenOnHealthy lights green on a healthy host. Off by default, so a
 	// calm fleet stays grey (Quiet When Healthy).
 	GreenOnHealthy bool `json:"greenOnHealthy"`
+	// Broker is the MQTT broker integration the towers are published on;
+	// empty is the default broker.
+	Broker string `json:"broker"`
 }
 
 // Default is the owner-confirmed default (2026-12-08).
@@ -137,6 +142,9 @@ func (s Settings) Validate() error {
 	}
 	if s.RateHz != 1 && s.RateHz != 2 {
 		return fmt.Errorf("rateHz: %d must be 1 or 2", s.RateHz)
+	}
+	if err := brokerref.Check(s.Broker); err != nil {
+		return fmt.Errorf("broker: %w", err)
 	}
 	return nil
 }

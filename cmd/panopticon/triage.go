@@ -25,7 +25,7 @@ import (
 // MCP server, and runs the triage service until ctx ends. The MCP server
 // is always on: the read-only toolbox over the vault copy and the state,
 // and the write toolset (dashboards, rules, mutes, map bindings).
-func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mp *topo.Map, mq brokerConn,
+func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mp *topo.Map, mq func(broker string) brokerConn,
 	open settings.Opener, now func() time.Time, log *slog.Logger, srv *api.Server, st *state.State, scores *disks.Service) error {
 	tc := cfg.Triage
 	src := triage.Sources{Issues: eng, State: srv.State, Links: mp.Links}
@@ -47,7 +47,7 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 	srv.Smart = db
 	srv.MCP = &mcp.Server{Tools: tools, Version: version, Write: write, Smart: db}
 
-	deps := aiDeps{Tools: triage.APITools{Box: tools, Extra: write}, MQ: mq, Open: open, Log: log}
+	deps := aiDeps{Tools: triage.APITools{Box: tools, Extra: write}, MQ: triageMQ(mq), Open: open, Log: log}
 	if srv.Integrations != nil {
 		deps.Guard = srv.Integrations.Guard()
 	}
@@ -95,4 +95,12 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 	go svc.Run(ctx)
 	srv.SmartReviewer = startSmartReview(ctx, live, db, router, st, srv.Storage, eng, scores, now, log)
 	return nil
+}
+
+// triageMQ gives the MQTT target the connection of its broker.
+func triageMQ(mq func(broker string) brokerConn) func(broker string) triage.PubSub {
+	if mq == nil {
+		return nil
+	}
+	return func(broker string) triage.PubSub { return mq(broker) }
 }

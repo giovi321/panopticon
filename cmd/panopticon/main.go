@@ -33,6 +33,7 @@ import (
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/brokers"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/demo"
@@ -519,6 +520,10 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	// broker, resolved at every use.
 	defBroker := brokers.Ref{M: mgr}
 	im.SetMQTT(defBroker)
+	// Consumers with a broker setting resolve it at every use. Saving one
+	// that names something that is not an MQTT broker integration is refused.
+	brokerFor := func(id string) brokerConn { return brokers.Ref{M: mgr, ID: id} }
+	brokerref.SetCheck(mgr.IsInstance)
 	followNetwork(ctx, live, im.Guard(), log)
 	followSignIn(ctx, live, authn, log)
 	followStore(ctx, db, live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
@@ -587,15 +592,15 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("maintenance: %w", err)
 	}
 	srv.Maint = mm
-	if err := startChannels(ctx, cfg, live, db, eng, defBroker, mm, now, log, srv); err != nil {
+	if err := startChannels(ctx, cfg, live, db, eng, brokerFor, mm, now, log, srv); err != nil {
 		return err
 	}
 	// Started only now, so the first evaluation already has the hold notifier.
 	go eng.Run(ctx)
-	if err := startStackLight(ctx, cfg, db, eng, defBroker, mm, st, demoMode, now, log, srv); err != nil {
+	if err := startStackLight(ctx, cfg, db, eng, brokerFor, mm, st, demoMode, now, log, srv); err != nil {
 		return err
 	}
-	if err := startTriage(ctx, cfg, live, db, eng, mp, defBroker, settings.StoreOpener(sealer, db), now, log, srv, st, diskScores); err != nil {
+	if err := startTriage(ctx, cfg, live, db, eng, mp, brokerFor, settings.StoreOpener(sealer, db), now, log, srv, st, diskScores); err != nil {
 		return err
 	}
 	go mm.Run(ctx)

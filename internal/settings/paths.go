@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/config"
 )
 
@@ -300,6 +301,11 @@ func check(k Key, v any) error {
 		}
 		if k.Pattern != "" && s != "" && !regexp.MustCompile(k.Pattern).MatchString(s) {
 			return fmt.Errorf("%q does not have the expected form", s)
+		}
+		if k.Path == "triage.mqtt.broker" {
+			if err := brokerref.Check(s); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

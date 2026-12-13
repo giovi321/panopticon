@@ -39,9 +39,22 @@ func num(settings map[string]any, key string) (int64, error) {
 	return n, nil
 }
 
-// Build turns a configured channel into a Spec. pub is the MQTT connection
-// (nil without a broker); vault is the vault issue-note channel.
-func Build(c config.Channel, pub Publisher, vault Channel) (Spec, error) {
+// Publishers gives the publisher of an MQTT broker by integration id; the
+// empty id is the default broker. A nil Publishers means there is no broker.
+type Publishers func(broker string) Publisher
+
+// Fixed is a Publishers that gives pub for every id; nil gives none.
+func Fixed(pub Publisher) Publishers {
+	if pub == nil {
+		return nil
+	}
+	return func(string) Publisher { return pub }
+}
+
+// Build turns a configured channel into a Spec. pubs gives the MQTT
+// connection of a broker (nil without any); vault is the vault issue-note
+// channel.
+func Build(c config.Channel, pubs Publishers, vault Channel) (Spec, error) {
 	s := Spec{ID: c.ID, Type: c.Type, Enabled: c.On(), Events: c.Events, Settings: c.Public()}
 	fail := func(err error) (Spec, error) { return Spec{}, fmt.Errorf("channel %s: %w", c.ID, err) }
 	switch c.Type {
@@ -84,8 +97,16 @@ func Build(c config.Channel, pub Publisher, vault Channel) (Spec, error) {
 			prefix = "homelab"
 			s.Settings["prefix"] = prefix
 		}
-		if s.Enabled && pub == nil {
-			return fail(fmt.Errorf("mqtt needs mqtt.broker"))
+		broker, err := str(c.Settings, "broker")
+		if err != nil {
+			return fail(err)
+		}
+		if s.Enabled && pubs == nil {
+			return fail(fmt.Errorf("mqtt needs an MQTT broker: add one in Settings > Integrations"))
+		}
+		var pub Publisher
+		if pubs != nil {
+			pub = pubs(broker)
 		}
 		s.Channel = &MQTT{Prefix: prefix, Pub: pub}
 	case "vault":
@@ -113,10 +134,10 @@ func (noChannel) Send(context.Context, Delivery) error { return nil }
 // broker is configured. The vault channel is not checked here (it depends on
 // the vault being set up at the start).
 func Check(c config.Channel, broker bool) error {
-	var pub Publisher
+	var pubs Publishers
 	if broker {
-		pub = noPublisher{}
+		pubs = Fixed(noPublisher{})
 	}
-	_, err := Build(c, pub, noChannel{})
+	_, err := Build(c, pubs, noChannel{})
 	return err
 }
