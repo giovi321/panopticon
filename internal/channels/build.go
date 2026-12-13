@@ -2,6 +2,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -24,7 +25,7 @@ func str(settings map[string]any, key string) (string, error) {
 	case float64:
 		return strconv.FormatFloat(x, 'f', -1, 64), nil
 	}
-	return "", fmt.Errorf("settings.%s: not a string", key)
+	return "", &FieldError{Field: "settings." + key, Err: errors.New("is not a string")}
 }
 
 func num(settings map[string]any, key string) (int64, error) {
@@ -34,7 +35,7 @@ func num(settings map[string]any, key string) (int64, error) {
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("settings.%s: not a whole number", key)
+		return 0, &FieldError{Field: "settings." + key, Err: errors.New("is not a whole number")}
 	}
 	return n, nil
 }
@@ -72,7 +73,10 @@ func Build(c config.Channel, pubs Publishers, vault Channel) (Spec, error) {
 			return fail(err)
 		}
 		if s.Enabled && (chat == "" || c.Secrets["token"] == "") {
-			return fail(fmt.Errorf("telegram needs settings.chat_id and settings.token_env"))
+			if chat == "" {
+				return fail(&FieldError{Field: "settings.chat_id", Err: errors.New("is required for a telegram channel")})
+			}
+			return fail(&FieldError{Field: "settings.token_env", Err: errors.New("is required for a telegram channel: name the bot token")})
 		}
 		s.Pages = true
 		s.Channel = &Telegram{APIURL: api, Token: c.Secrets["token"], ChatID: chat, ThreadID: thread}
@@ -82,10 +86,10 @@ func Build(c config.Channel, pubs Publishers, vault Channel) (Spec, error) {
 			return fail(err)
 		}
 		if pu, err := url.Parse(u); s.Enabled && (err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "") {
-			return fail(fmt.Errorf("webhook needs settings.url, an http or https URL"))
+			return fail(&FieldError{Field: "settings.url", Err: errors.New("must be an http or https URL")})
 		}
 		if s.Enabled && c.Secrets["secret"] == "" {
-			return fail(fmt.Errorf("webhook needs settings.secret_env for the HMAC signature"))
+			return fail(&FieldError{Field: "settings.secret_env", Err: errors.New("is required for a webhook channel: the HMAC signature needs a secret")})
 		}
 		s.Channel = &Webhook{URL: u, Secret: c.Secrets["secret"]}
 	case "mqtt":
@@ -102,7 +106,7 @@ func Build(c config.Channel, pubs Publishers, vault Channel) (Spec, error) {
 			return fail(err)
 		}
 		if s.Enabled && pubs == nil {
-			return fail(fmt.Errorf("mqtt needs an MQTT broker: add one in Settings > Integrations"))
+			return fail(&FieldError{Field: "settings.broker", Err: errors.New("an mqtt channel needs an MQTT broker: add one in Settings > Integrations")})
 		}
 		var pub Publisher
 		if pubs != nil {
@@ -111,11 +115,11 @@ func Build(c config.Channel, pubs Publishers, vault Channel) (Spec, error) {
 		s.Channel = &MQTT{Prefix: prefix, Pub: pub}
 	case "vault":
 		if vault == nil {
-			return fail(fmt.Errorf("vault channel is not set up"))
+			return fail(&FieldError{Field: "type", Err: errors.New("the vault channel is not set up")})
 		}
 		s.Channel = vault
 	default:
-		return fail(fmt.Errorf("unknown type %q", c.Type))
+		return fail(&FieldError{Field: "type", Err: fmt.Errorf("unknown type %q", c.Type)})
 	}
 	return s, nil
 }

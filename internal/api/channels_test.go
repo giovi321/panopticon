@@ -175,7 +175,7 @@ func TestChannelEndpointsSitBehindAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, _, hook := withChannels(t, a)
-	for _, c := range [][2]string{{"GET", "/api/channels"}, {"POST", "/api/channels/hook/test"}, {"GET", "/api/issues/1/deliveries"}, {"GET", "/api/channels/hook/deliveries"}} {
+	for _, c := range [][2]string{{"GET", "/api/channels"}, {"GET", "/api/channels/events"}, {"POST", "/api/channels/hook/test"}, {"GET", "/api/issues/1/deliveries"}, {"GET", "/api/channels/hook/deliveries"}} {
 		if w := r.do(c[0], c[1], ""); w.Code != 401 {
 			t.Errorf("%s %s without credentials: %d", c[0], c[1], w.Code)
 		}
@@ -302,5 +302,32 @@ func TestDemoChannels(t *testing.T) {
 	r.want(r.do("GET", "/api/channels/nope/deliveries", ""), 404)
 	if st := decode[map[string]any](t, r.do("GET", "/api/triage", "")); len(st["targets"].([]any)) == 0 {
 		t.Fatalf("demo triage: %v", st)
+	}
+}
+
+func TestChannelEvents(t *testing.T) {
+	r, _, _ := withChannels(t, nil)
+	w := r.do("GET", "/api/channels/events", "")
+	r.want(w, 200)
+	kinds := decode[[]channels.EventKind](t, w)
+	if len(kinds) < 10 || kinds[0].Name != "all" || kinds[1].Name != "raised" || kinds[1].Label != "Raised" {
+		t.Fatalf("%+v", kinds)
+	}
+}
+
+func TestChannelsListSource(t *testing.T) {
+	r, _, _ := withChannels(t, nil)
+	for _, c := range decode[[]channels.Info](t, r.do("GET", "/api/channels", "")) {
+		if c.Source != "file" {
+			t.Errorf("%s source %q", c.ID, c.Source)
+		}
+	}
+	db, err := channels.New(r.db, []channels.Spec{{ID: "saved", Type: "webhook", Enabled: true, Events: []string{"all"}, Source: "db", Channel: &sink{}}},
+		"https://panopticon.example", channels.DefaultBackoff(), func() time.Time { return r.now }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs := db.Channels(); len(cs) != 1 || cs[0].Source != "db" {
+		t.Errorf("%+v", cs)
 	}
 }

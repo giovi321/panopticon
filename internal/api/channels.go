@@ -71,10 +71,18 @@ func maskText(s string) string {
 	return urlInText.ReplaceAllStringFunc(s, maskURL)
 }
 
+// channelEvents lists the event names a channel's events list accepts.
+func (s *Server) channelEvents(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, channels.EventKinds())
+}
+
 func (s *Server) channelInfos() []channels.Info {
 	list := s.Outbox.Channels()
 	if s.Demo && len(list) == 0 {
 		list = demo.Channels()
+		for i := range list {
+			list[i].Source = "file"
+		}
 	}
 	for i := range list {
 		list[i].Settings = publicSettings(list[i].Settings)

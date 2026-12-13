@@ -94,9 +94,22 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 }
 
 func configError(w http.ResponseWriter, code int, msg string, keys []string) {
+	configItemError(w, code, msg, keys, "", "")
+}
+
+// configItemError is configError for an error about one item of a list
+// setting: item is its id and field the dotted path of the field, each left
+// out of the body when empty.
+func configItemError(w http.ResponseWriter, code int, msg string, keys []string, item, field string) {
 	body := map[string]any{"error": msg}
 	if keys != nil {
 		body["keys"] = keys
+	}
+	if item != "" {
+		body["item"] = item
+	}
+	if field != "" {
+		body["field"] = field
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -543,6 +556,11 @@ func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section s
 		configError(w, http.StatusConflict, err.Error(), blocked.Keys)
 		return
 	case err != nil:
+		var ie *settings.ItemError
+		if errors.As(err, &ie) {
+			configItemError(w, http.StatusBadRequest, err.Error(), nil, ie.Item, ie.Field)
+			return
+		}
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
