@@ -32,6 +32,7 @@ import {
 } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 import { StoragePanel } from "@/storage-links"
+import { SmartIssuePanel, diskOfItem } from "@/smart-drive"
 
 // ------------------------------------------------------------------ list
 
@@ -575,6 +576,7 @@ export function IssuePage({ issueRef: ref, tick }: { issueRef: string; tick: num
       {back}
       <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start">
         {/* Below lg the article's header, the Actions and the thread are separate grid items, in this order, so mute and hold come before the thread. */}
+        <div className="contents lg:block lg:min-w-0 lg:space-y-6">
         <article aria-labelledby="issue-h" className="contents lg:block lg:min-w-0 lg:border lg:border-rule-strong lg:bg-surface">
           <header className="order-1 flex min-w-0 items-start gap-3 px-4 py-3 max-lg:border max-lg:border-rule-strong max-lg:bg-surface lg:order-none lg:border-b lg:border-rule">
             <StackLight tower={p.light} size="ml" className="mt-1" />
@@ -691,6 +693,14 @@ export function IssuePage({ issueRef: ref, tick }: { issueRef: string; tick: num
           </div>
         </article>
 
+          {p.node && p.itemKey && diskOfItem(p.itemKey) && (
+            <div className="order-3 min-w-0 space-y-6 lg:order-none">
+              <SmartIssuePanel node={p.node} itemKey={p.itemKey} tick={tick} />
+              <StoragePanel node={p.node} itemKey={p.itemKey} tick={tick} />
+            </div>
+          )}
+        </div>
+
         <div className="contents lg:block lg:min-w-0 lg:space-y-6">
           <div className="order-2 min-w-0 lg:order-none">
             <IssueActions issue={p} tick={tick + local} refresh={refresh} />
@@ -715,7 +725,7 @@ export function IssuePage({ issueRef: ref, tick }: { issueRef: string; tick: num
             )}
           </section>
 
-          {p.node && p.itemKey && <StoragePanel node={p.node} itemKey={p.itemKey} tick={tick} />}
+          {p.node && p.itemKey && !diskOfItem(p.itemKey) && <StoragePanel node={p.node} itemKey={p.itemKey} tick={tick} />}
 
           <Deliveries ds={deliveries} />
 

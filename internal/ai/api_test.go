@@ -498,3 +498,60 @@ func TestRedactBeforeClip(t *testing.T) {
 		}
 	}
 }
+
+// A drive review sent to an API target carries its instructions as system
+// text, the bundle in the user turn, no tools, and the target's own model: the
+// request's hint names a runner model and is not a provider model id.
+func TestSmartReviewOnAPITarget(t *testing.T) {
+	var rec recorder
+	g, ep := provider(t, answerFor(TypeOpenAI, &rec))
+	tg, err := NewAPITarget(apiCfg(TypeOpenAI, ep), keyText("k"), g, WithTools(toolsRW()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Kind: KindSmartReview, Session: "s1", Model: "sonnet",
+		Fields: map[string]any{"instructions": "Judge the drive.", "bundle": "disk report text"}}
+	if _, err := tg.Run(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.bodies) != 1 {
+		t.Fatalf("%d requests", len(rec.bodies))
+	}
+	b := rec.bodies[0]
+	if len(toolNames(b)) != 0 {
+		t.Errorf("tools sent: %v", b["tools"])
+	}
+	if b["model"] != "m1" {
+		t.Errorf("model %v, want the target's own", b["model"])
+	}
+	msgs, _ := b["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("messages: %v", msgs)
+	}
+	sys, _ := msgs[0].(map[string]any)["content"].(string)
+	user, _ := msgs[1].(map[string]any)["content"].(string)
+	if !strings.HasPrefix(sys, "Judge the drive.") {
+		t.Errorf("system: %q", sys)
+	}
+	if !strings.Contains(user, "disk report text") || strings.Contains(sys, "disk report text") {
+		t.Errorf("bundle must be in the user turn only: system %q user %q", sys, user)
+	}
+	if strings.TrimSpace(user) == "" {
+		t.Error("empty user turn")
+	}
+}
+
+// The model hint of a triage request still reaches an API target.
+func TestTriageHintStillUsed(t *testing.T) {
+	var rec recorder
+	g, ep := provider(t, answerFor(TypeOpenAI, &rec))
+	tg, _ := NewAPITarget(apiCfg(TypeOpenAI, ep), keyText("k"), g, WithTools(toolsRW()))
+	req := apiReq()
+	req.Model = "hint-model"
+	if _, err := tg.Run(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if rec.bodies[0]["model"] != "hint-model" {
+		t.Errorf("model %v", rec.bodies[0]["model"])
+	}
+}

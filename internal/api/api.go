@@ -159,6 +159,15 @@ type Server struct {
 	// off.
 	AIBuild func(ai.TargetConfig) (ai.Target, error)
 
+	// Smart reads the stored SMART tests and reviews; nil switches
+	// /api/smart off and leaves the verdict out of /api/disks.
+	Smart SmartData
+	// SmartReviewer queues manual reviews; nil answers 503.
+	SmartReviewer SmartReviewer
+	// SmartRun publishes smart-test-run with a payload to a node's agent and
+	// returns the topic; nil when MQTT is off.
+	SmartRun func(node string, payload []byte) (string, error)
+
 	aiPins      aiPins
 	restartOnce sync.Once
 	keyExports  exportLimiter
@@ -172,6 +181,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hosts", s.hosts)
 	mux.HandleFunc("GET /api/containers", s.containers)
 	mux.HandleFunc("GET /api/disks", s.disks)
+	mux.HandleFunc("GET /api/smart/hosts", s.smartHosts)
+	mux.HandleFunc("GET /api/smart/tests", s.smartTests)
+	mux.HandleFunc("GET /api/smart/reviews", s.smartReviews)
+	mux.HandleFunc("POST /api/smart/reviews", s.smartReviewPost)
+	mux.HandleFunc("POST /api/smart/hosts/{node}/run", s.smartRun)
 	mux.HandleFunc("GET /api/agents/configs", s.agentConfigs)
 	mux.HandleFunc("GET /api/agents/{node}/config", s.agentConfig)
 	mux.HandleFunc("GET /api/storage", s.storageList)

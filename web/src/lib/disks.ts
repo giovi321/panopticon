@@ -56,6 +56,13 @@ export type Disk = {
   selfTest: DiskSelfTest | null
   seen?: string
   scoreItem: string
+  // The latest SMART review's verdict word, from the agent's scheduled tests
+  // (internal/smartreview); absent for a disk never reviewed.
+  verdict?: string
+  verdict_at?: string
+  last_test?: { type?: string; result?: string; at?: string }
+  // The host's agent can run self-tests (agent 1.7.0 with smart_tests on).
+  smartTests?: boolean
 }
 
 // The levels of the "Disk health low" rule: warning below 60, critical
@@ -114,4 +121,15 @@ export function ofHost(disks: Disk[], host: string): Disk[] {
 
 export function reasonText(d: Disk): string {
   return d.reasons.map((r) => (r.points ? `${r.label} (${r.points})` : r.label)).join(", ")
+}
+
+// sortDisks puts the disks with a replace now verdict first, before the
+// score (worst score first among them); every other disk keeps the order the
+// server gave (worst score first).
+export function sortDisks(list: Disk[]): Disk[] {
+  const now = (d: Disk) => (d.verdict === "replace_now" ? 0 : 1)
+  return list
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => now(a.d) - now(b.d) || (now(a.d) === 0 ? a.d.score - b.d.score : 0) || a.i - b.i)
+    .map((x) => x.d)
 }

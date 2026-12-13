@@ -57,3 +57,32 @@ func TestTriageValidation(t *testing.T) {
 		t.Errorf("valid api target: %v", err)
 	}
 }
+
+func TestSmartReviewTaskDefaults(t *testing.T) {
+	c, err := loadTriage(t, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.AI.Tasks.SmartReview; s.CapShare != 0.5 || s.Model == nil || *s.Model != "sonnet" {
+		t.Errorf("defaults %+v", s)
+	}
+	c, err = loadTriage(t, "ai:\n  tasks:\n    smart-review:\n      cap_share: 0.25\n      model: sonnet\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.AI.Tasks.SmartReview; s.CapShare != 0.25 || s.Model == nil || *s.Model != "sonnet" {
+		t.Errorf("set values %+v", s)
+	}
+	c, err = loadTriage(t, "ai:\n  tasks:\n    smart-review:\n      model: \"\"\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.AI.Tasks.SmartReview; s.Model == nil || *s.Model != "" {
+		t.Errorf("explicit empty model %+v", s)
+	}
+	for _, v := range []string{"1.5", "-0.1"} {
+		if _, err := loadTriage(t, "ai:\n  tasks:\n    smart-review:\n      cap_share: "+v+"\n", nil); err == nil || !strings.Contains(err.Error(), "cap_share") {
+			t.Errorf("cap_share %s: err %v", v, err)
+		}
+	}
+}

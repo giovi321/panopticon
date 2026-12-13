@@ -37,6 +37,10 @@ type Retention struct {
 	// many days after they ended; default 7. 0 keeps everything.
 	AuthEventsDays *int `yaml:"auth_events_days"`
 	SessionsDays   *int `yaml:"sessions_days"`
+	// SmartPayloadDays clears the smartctl payload of SMART test results
+	// older than this many days, except on the 3 newest tests per disk; the
+	// rows stay. Default 730; 0 keeps every payload.
+	SmartPayloadDays *int `yaml:"smart_payload_days"`
 }
 
 // newRetention lists the keys of Retention that default to 0, by yaml name.
@@ -76,6 +80,10 @@ func (s *Storage) applyDefaults() {
 		v := 400
 		s.Retention.ResolvedDays = &v
 	}
+	if s.Retention.SmartPayloadDays == nil {
+		v := 730
+		s.Retention.SmartPayloadDays = &v
+	}
 	for _, p := range s.Retention.newRetention() {
 		if *p == nil {
 			v := 0
@@ -99,6 +107,9 @@ func (s *Storage) validate() error {
 	}
 	if *s.Retention.ResolvedDays < 0 {
 		return fmt.Errorf("storage.retention.resolved_days: must not be negative; 0 keeps everything")
+	}
+	if *s.Retention.SmartPayloadDays < 0 {
+		return fmt.Errorf("storage.retention.smart_payload_days: must not be negative; 0 keeps every payload")
 	}
 	for name, p := range s.Retention.newRetention() {
 		if **p < 0 {

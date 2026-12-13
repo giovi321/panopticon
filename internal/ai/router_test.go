@@ -355,3 +355,23 @@ func TestCapConcurrentRunsReserveWithDefaultPrices(t *testing.T) {
 		t.Errorf("a ran %d times, want 1", a.runs)
 	}
 }
+
+// RunError.Capped is true only when every target was passed over for a cap.
+func TestRunErrorCapped(t *testing.T) {
+	sp := newSpend()
+	sp.set("a", TaskSmartReview, 1.0)
+	a := &fakeTarget{id: "a", inCall: true, ans: ok("x", 0)}
+	r, _ := newRouter(sp, 0.5, entry(a, 2.0))
+	_, _, err := r.Run(context.Background(), TaskSmartReview, Request{})
+	var re *RunError
+	if !errors.As(err, &re) || !re.Capped {
+		t.Fatalf("err = %v, want a RunError with Capped set", err)
+	}
+
+	bad := &fakeTarget{id: "b", inCall: true, err: errors.New("boom")}
+	r, _ = newRouter(sp, 0.5, entry(a, 2.0), entry(bad, 0))
+	_, _, err = r.Run(context.Background(), TaskSmartReview, Request{})
+	if !errors.As(err, &re) || re.Capped {
+		t.Fatalf("err = %v, want a RunError with Capped unset: one target failed", err)
+	}
+}

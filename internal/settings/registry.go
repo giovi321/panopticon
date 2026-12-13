@@ -164,6 +164,7 @@ var keys = []Key{
 	k("storage.retention.settings_audit_days", "data", "Keep settings activity for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.retention.auth_events_days", "data", "Keep sign-in events for (days)", "int", Hot, def(365), atLeast(0)),
 	k("storage.retention.sessions_days", "data", "Keep ended sessions for (days)", "int", Hot, def(7), atLeast(0)),
+	k("storage.retention.smart_payload_days", "data", "Keep SMART report payloads for (days)", "int", Hot, def(730), atLeast(0)),
 	k("storage.snapshot.keep", "data", "Snapshots to keep", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.at", "data", "Snapshot and retention time", "string", Hot, def("03:30"), pat(hhmm)),
 	k("storage.snapshot.dir", "data", "Snapshot folder", "string", Hot),
@@ -255,6 +256,9 @@ var keys = []Key{
 	k("triage.max_bundle_bytes", "ai-tasks", "Context bundle limit (bytes)", "int", Hot, def(120000), atLeast(8000)),
 	k("ai.tasks.triage.min_interval", "ai-tasks", "Shortest time between runs of one issue", "duration", Hot, def("5m"), atLeast(0)),
 	k("ai.tasks.triage.max_bundle_bytes", "ai-tasks", "Context bundle limit (bytes)", "int", Hot, def(120000), atLeast(8000)),
+	// Applies to any target with a daily cap; a target without one (for example an ssh-agent target whose runner reports no cost) is not limited by it.
+	k("ai.tasks.smart-review.cap_share", "ai-tasks", "Share of a target's daily cap (targets with a cap)", "float", Hot, def(0.5), rng(0, 1)),
+	k("ai.tasks.smart-review.model", "ai-tasks", "Model hint for coding agents (empty: the target's own)", "string", Hot, def("sonnet")),
 	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),
 	k("triage.docs_dir", "ai-tasks", "Docs folder", "string", Restart),
 	k("triage.issues_dir", "ai-tasks", "Issue notes folder", "string", Restart),

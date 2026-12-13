@@ -231,13 +231,15 @@ export type FormProps = {
   onSecretClear?: (path: string) => void
   onReload?: () => void
   hide?: string[]
+  // Only these keys of the section, when given.
+  only?: string[]
 }
 
 // ConfigForm is the page itself, with everything it shows passed in.
 export function ConfigForm(p: FormProps) {
   const [dirtyLists, setDirtyLists] = useState<string[]>([])
   const onListDirty = useCallback((list: string, d: boolean) => setDirtyLists((l) => (d ? (l.includes(list) ? l : [...l, list]) : l.filter((x) => x !== list))), [])
-  const keys = p.schema.keys.filter((k) => k.section === p.section && !p.hide?.includes(k.path))
+  const keys = p.schema.keys.filter((k) => k.section === p.section && !p.hide?.includes(k.path) && (!p.only || p.only.includes(k.path)))
   const scalars = keys.filter((k) => k.type !== "list" && k.type !== "map")
   const lists = keys.filter((k) => k.type === "list")
   const pending = scalars.filter((k) => (k.secret ? p.doc.secrets[k.path]?.restartPending : p.doc.values[k.path]?.restartPending)).length
@@ -340,7 +342,7 @@ export function ConfigForm(p: FormProps) {
 
 // ConfigSection loads one registry section and keeps its draft. The save is
 // one PUT for the page; a refusal leaves the draft as it is.
-export function ConfigSection({ section, title, intro, tick, embedded = false, hide }: { section: string; title: string; intro?: string; tick: number; embedded?: boolean; hide?: string[] }) {
+export function ConfigSection({ section, title, intro, tick, embedded = false, hide, only }: { section: string; title: string; intro?: string; tick: number; embedded?: boolean; hide?: string[]; only?: string[] }) {
   const [version, setVersion] = useState(0)
   const schema = useJSON<Schema>("/api/config/schema", 0)
   const config = useJSON<ConfigDoc>("/api/config", tick + version * 1000003)
@@ -405,6 +407,7 @@ export function ConfigSection({ section, title, intro, tick, embedded = false, h
         intro={intro}
         embedded={embedded}
         hide={hide}
+        only={only}
         draft={draft}
         errors={errors}
         problem={problem}

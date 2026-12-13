@@ -307,3 +307,33 @@ func TestSignInKeys(t *testing.T) {
 		t.Error("the client secret must be a secret key")
 	}
 }
+
+func TestSmartReviewTaskKeys(t *testing.T) {
+	k, ok := Lookup("ai.tasks.smart-review.cap_share")
+	if !ok {
+		t.Fatal("ai.tasks.smart-review.cap_share is not in the registry")
+	}
+	if k.Type != "float" || k.Class != Hot || k.Section != "ai-tasks" || k.Default != 0.5 ||
+		k.Min == nil || *k.Min != 0 || k.Max == nil || *k.Max != 1 {
+		t.Errorf("cap_share = %+v", k)
+	}
+	m, ok := Lookup("ai.tasks.smart-review.model")
+	if !ok || m.Type != "string" || m.Class != Hot || m.Section != "ai-tasks" || m.Default != "sonnet" {
+		t.Errorf("model = %+v (%v)", m, ok)
+	}
+}
+
+// The loaded config and the registry agree: absent gives "sonnet", saved empty gives "".
+func TestSmartReviewModelDefaultVsEmpty(t *testing.T) {
+	k, _ := Lookup("ai.tasks.smart-review.model")
+	var cfg config.Config
+	if _, ok := readValue(&cfg, k); ok {
+		t.Fatal("an absent model reads as set; the registry default would be hidden")
+	}
+	if err := writeValue(&cfg, k, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := readValue(&cfg, k); !ok || v != "" {
+		t.Fatalf("explicit empty reads %v %v", v, ok)
+	}
+}

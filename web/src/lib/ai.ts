@@ -19,9 +19,16 @@ export const TYPE_LABEL: Record<TargetType, string> = {
   mqtt: "MQTT topic",
 }
 
+// The two settings of the SMART review task. They sit in the ai-tasks section
+// next to the triage limits, so the Triage panel hides them.
+export const SMART_REVIEW_KEYS = ["ai.tasks.smart-review.cap_share", "ai.tasks.smart-review.model"]
+
+export const SMART_LIMITS_INTRO =
+  "How much of a target's daily cap reviews may use, and the model a coding agent is asked for. The share applies only to targets with a daily cap: on an unmetered target, such as the seeded claudecode, Panopticon counts runs only and cannot enforce it. API targets use their own model."
+
 export const TASKS = [
   { id: "triage", label: "Triage", intro: "Runs on an issue when the agent is asked. The first target that answers wins; the next one is tried when a target fails, is busy, refuses or has reached its cap." },
-  { id: "smart-review", label: "Smart review", intro: "Reviews a suggested change and needs the answer in the same call, so it takes targets that answer directly." },
+  { id: "smart-review", label: "SMART review", intro: "Reviews the result of a disk's SMART self-test and needs the answer in the same call, so it takes targets that answer directly." },
 ] as const
 
 export type TargetView = {

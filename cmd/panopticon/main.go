@@ -370,7 +370,8 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("engine: %w", err)
 	}
 	// The derived disk health score item of every disk the agents report.
-	go (&disks.Service{State: st}).Run(ctx)
+	diskScores := &disks.Service{State: st}
+	go diskScores.Run(ctx)
 
 	// The disk and pool layout of every host, restored before ingest starts.
 	dl := &disklayout.Tracker{Repo: db, State: st, Now: now, Log: log, Acked: eng.AcknowledgedAt}
@@ -490,6 +491,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			Docker:    dk,
 			Storage:   dl,
 			Configs:   db,
+			Smart:     db,
 		}
 		if err := ingest.LoadAgentConfigs(st, db); err != nil {
 			log.Warn("stored agent configs not loaded", "err", err)
@@ -506,6 +508,10 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		srv.Refresh = func(node string) (string, error) {
 			topic := ss.CommandTopic(node, "refresh")
 			return topic, m.Publish(topic, []byte("1"), false)
+		}
+		srv.SmartRun = func(node string, payload []byte) (string, error) {
+			topic := ss.CommandTopic(node, "smart-test-run")
+			return topic, m.Publish(topic, payload, false)
 		}
 		mq = m
 		im.SetMQTT(m)
@@ -552,7 +558,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err := startStackLight(ctx, cfg, db, eng, mq, mm, st, demoMode, now, log, srv); err != nil {
 		return err
 	}
-	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, settings.StoreOpener(sealer, db), now, log, srv); err != nil {
+	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, settings.StoreOpener(sealer, db), now, log, srv, st, diskScores); err != nil {
 		return err
 	}
 	go mm.Run(ctx)

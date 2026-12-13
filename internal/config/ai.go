@@ -15,7 +15,20 @@ type AI struct {
 // AITasks holds the limits of each task. The old names triage.min_interval
 // and triage.max_bundle_bytes are aliases of the triage ones.
 type AITasks struct {
-	Triage AITriageTask `yaml:"triage"`
+	Triage      AITriageTask      `yaml:"triage"`
+	SmartReview AISmartReviewTask `yaml:"smart-review"`
+}
+
+// AISmartReviewTask is how the SMART review task spends its targets.
+type AISmartReviewTask struct {
+	// CapShare is the share (above 0, up to 1) of a target's daily
+	// cap the task may spend; 0 in the file means the default, 0.5. A target
+	// without a cap (for example an ssh-agent target whose runner reports no
+	// cost) is not limited by it.
+	CapShare float64 `yaml:"cap_share"`
+	// Model is a model hint sent with each review. Absent in the file it is
+	// "sonnet" after loading; an explicit empty string uses the target's own.
+	Model *string `yaml:"model"`
 }
 
 // AITriageTask is what a triage run sees and how often it runs.

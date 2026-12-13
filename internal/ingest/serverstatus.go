@@ -48,6 +48,9 @@ type ServerStatus struct {
 	// Configs, when set, keeps each agent's published config across
 	// restarts; nil keeps it in memory only.
 	Configs ConfigStore
+	// Smart, when set, stores the SMART self-test results and queues their
+	// reviews; nil drops the results (the run view is kept in memory).
+	Smart SmartStore
 }
 
 // StorageLayouts takes the storage layout payload of a host.

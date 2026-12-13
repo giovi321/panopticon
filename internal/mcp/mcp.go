@@ -32,7 +32,10 @@ type Server struct {
 	Tools *triage.Toolbox
 	// Write holds the tools that change things (internal/mcpwrite); nil
 	// serves the read-only tools alone.
-	Write   Toolset
+	Write Toolset
+	// Smart feeds the read-only SMART tools (list_smart_tests,
+	// get_smart_review); nil leaves them out.
+	Smart   SmartSource
 	Version string
 	// CallTimeout bounds one tool call. Default 30 s.
 	CallTimeout time.Duration
@@ -200,6 +203,9 @@ func (s *Server) all() []triage.Tool {
 	if s.Tools != nil {
 		out = append(out, s.Tools.Tools()...)
 	}
+	if s.Smart != nil {
+		out = append(out, smartTools{s.Smart}.Tools()...)
+	}
 	if s.Write != nil {
 		out = append(out, s.Write.Tools()...)
 	}
@@ -209,6 +215,11 @@ func (s *Server) all() []triage.Tool {
 func (s *Server) find(name string) (triage.Tool, bool) {
 	if s.Tools != nil {
 		if t, ok := s.Tools.Find(name); ok {
+			return t, true
+		}
+	}
+	if s.Smart != nil {
+		if t, ok := (smartTools{s.Smart}).Find(name); ok {
 			return t, true
 		}
 	}
