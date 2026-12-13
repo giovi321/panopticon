@@ -210,9 +210,11 @@ func TestRestPollsMapsAndForgets(t *testing.T) {
 	if it.Value != "71.5" || it.Unit != "%" || it.Name != "Pool used" || !it.Seen.Equal(inttest.T0) {
 		t.Fatalf("item %+v", it)
 	}
-	if n, _ := r.State.Node("pool-scratch"); n.Kind != "device" || n.Availability != "offline" {
-		t.Fatalf("scratch %+v", n)
-	}
+	// The node's availability lands after the first item, so wait for it.
+	r.Eventually("scratch offline", func() bool {
+		n, _ := r.State.Node("pool-scratch")
+		return n.Kind == "device" && n.Availability == "offline"
+	})
 	r.Poll(time.Minute, func() int { return int(r.calls.Load()) })
 	r.Eventually("runs_on", func() bool {
 		for _, l := range r.Map.Links() {
