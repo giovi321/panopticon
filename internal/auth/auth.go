@@ -83,6 +83,11 @@ type Authenticator struct {
 	okCache  map[[32]byte]time.Time // successful basic checks, so bcrypt runs once per 5 min
 	dummy    []byte
 	flows    map[string]flowData // OIDC sign-ins in progress, by state; lost on restart
+
+	mode     string // auth.mode as configured: local, oidc, both or empty
+	addrs    addrLimiter
+	fails    failWindow
+	setup    setupState
 }
 
 // New builds the authenticator. st holds the sessions and users; it may be
@@ -107,7 +112,10 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 		Now:     time.Now,
 		okCache: map[[32]byte]time.Time{},
 		flows:   map[string]flowData{},
+		mode:    c.Mode,
 	}
+	a.addrs.init()
+	a.fails.init()
 	if a.ttl <= 0 {
 		a.ttl = 12 * time.Hour
 	}
@@ -134,6 +142,7 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 			log.Warn("oidc provider not reachable yet; sign-in retries on first use", "issuer", a.oidc.Issuer, "err", err)
 		}
 	}
+	a.IssueSetupToken()
 	return a, nil
 }
 
@@ -194,6 +203,7 @@ func (a *Authenticator) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/callback", a.callback)
 	mux.HandleFunc("GET /auth/logout", a.logoutPage)
 	mux.HandleFunc("POST /auth/logout", a.logout)
+	a.formRoutes(mux)
 }
 
 func public(path string) bool {
@@ -227,6 +237,13 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		if p, ok := a.sessionPrincipal(r); ok {
+			if p.MustChangePassword {
+				// Only sign-out and the change form (both under /auth/) work until the password is changed.
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprintln(w, `{"error":"password change required"}`)
+				return
+			}
 			ctx := context.WithValue(r.Context(), ctxKey{}, &User{Name: p.Name, Method: p.Method})
 			ctx = context.WithValue(ctx, principalKey{}, p)
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -239,9 +256,19 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 func (a *Authenticator) deny(w http.ResponseWriter, r *http.Request) {
 	browser := r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") &&
 		strings.Contains(r.Header.Get("Accept"), "text/html")
-	if a.oidc != nil && browser {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-		return
+	if browser {
+		switch a.effMode() {
+		case "oidc":
+			if a.oidc != nil {
+				http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+				return
+			}
+		case "local", "both":
+			if a.store != nil {
+				http.Redirect(w, r, "/auth/sign-in?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+				return
+			}
+		}
 	}
 	if a.oidc == nil {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Panopticon", charset="UTF-8"`)
