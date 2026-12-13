@@ -25,6 +25,7 @@ import (
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/stacklight"
 	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/topo"
 	"github.com/giovi321/panopticon/internal/tracker"
 	"github.com/giovi321/panopticon/internal/triage"
@@ -54,6 +55,9 @@ type Server struct {
 	// Demo serves fixed sample hosts and issues instead of live state.
 	Demo bool
 	Auth *auth.Authenticator
+	// Accounts holds the users, sessions and sign-in events behind /api/users,
+	// /api/me and /api/auth/events; nil answers 503 there.
+	Accounts *store.Store
 	// Engine owns rules and issues; nil serves empty lists.
 	Engine *engine.Engine
 	// DeleteNode removes a forgotten node from the store.
@@ -235,7 +239,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/maintenance/{id}", s.maintEnd)
 	mux.HandleFunc("GET /api/prefs/{key}", s.prefGet)
 	mux.HandleFunc("PUT /api/prefs/{key}", s.prefPut)
-	mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, auth.UserFrom(r.Context())) })
+	s.accountRoutes(mux)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("POST /api/issues/{ref}/triage", s.askTriage)
 	mux.HandleFunc("POST /api/issues/{ref}/notes", s.addAgentNote)

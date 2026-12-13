@@ -188,15 +188,27 @@ func (s *Store) UpdateUser(id int64, f UserPatch) error {
 	return nil
 }
 
-// DeleteUser removes a user. An unknown id gives ErrNoUser. Its sessions are
-// not touched; the caller revokes them.
+// DeleteUser removes a user and ends its sessions in the same transaction, so
+// a user created later under the same name cannot inherit one. An unknown id
+// gives ErrNoUser.
 func (s *Store) DeleteUser(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, id)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNoUser
+	defer tx.Rollback()
+	var name string
+	if err := tx.QueryRow(`SELECT username FROM users WHERE id = ?`, id).Scan(&name); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNoUser
+		}
+		return err
 	}
-	return nil
+	if _, err := tx.Exec(`UPDATE sessions SET revoked_at = ? WHERE user = ? COLLATE NOCASE AND revoked_at = ''`, acctTime(time.Now()), name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM users WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

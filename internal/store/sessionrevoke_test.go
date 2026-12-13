@@ -55,3 +55,29 @@ func TestRevokeSessionsByMethod(t *testing.T) {
 		t.Errorf("two methods: %d %v", n, err)
 	}
 }
+
+func TestDeleteUserEndsItsSessions(t *testing.T) {
+	s := openTemp(t)
+	now := time.Now()
+	id, err := s.CreateUser(User{Username: "sam", Role: "viewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for h, u := range map[string]string{"s1": "sam", "s2": "sam", "k1": "kim"} {
+		if err := s.CreateSession(Session{IDHash: h, User: u, Method: "local", CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteUser(id); err != nil {
+		t.Fatal(err)
+	}
+	for h, want := range map[string]bool{"s1": true, "s2": true, "k1": false} {
+		x, _, _ := s.SessionByHash(h)
+		if x.Revoked() != want {
+			t.Errorf("session %s revoked = %v, want %v", h, x.Revoked(), want)
+		}
+	}
+	if err := s.DeleteUser(id); err != ErrNoUser {
+		t.Errorf("second delete = %v, want ErrNoUser", err)
+	}
+}

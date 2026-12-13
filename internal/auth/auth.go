@@ -88,6 +88,7 @@ type Authenticator struct {
 	fails  failWindow
 	acctMu sync.Mutex // serialises account count updates
 	setup  setupState
+	fwd    forwardedSeen // peers that sent forwarded headers with no trusted proxy
 }
 
 // New builds the authenticator. st holds the sessions and users; it may be
@@ -230,6 +231,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, &User{Name: name, Method: "none"})))
 			return
 		}
+		a.noteForwarded(r)
 		if public(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
