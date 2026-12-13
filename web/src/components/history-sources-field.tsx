@@ -91,11 +91,11 @@ export function HistorySourcesNotice({ answer }: { answer: HistorySources | null
   if (!notice && legacy.length === 0) return null
   return (
     <div role="status" className="mb-3 grid max-w-[60rem] gap-1 border border-ochre bg-surface px-3 py-2.5 text-sm">
-      <p className="font-semibold text-ochre">{legacy.length > 0 ? "History source settings moved to Integrations" : "History sources setup"}</p>
+      <p className="font-semibold text-ochre">{legacy.length > 0 && !notice ? "History source settings moved to Integrations" : "History sources setup"}</p>
       {notice && <p className="text-ink-2">{notice}</p>}
       {legacy.length > 0 && (
         <>
-          <p className="text-ink-2">The old history source settings are ignored now that the sources are integrations.</p>
+          <p className="text-ink-2">These old history source settings are ignored, because their sources are integrations now.</p>
           <ul className="text-ink-2">
             {legacy.map((l) => (
               <li key={l}>{l}</li>

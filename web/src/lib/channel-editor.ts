@@ -373,3 +373,13 @@ export function othersOf(items: ListItem[] | null | undefined, channels: { id: s
 export function isDirty(base: Record<string, unknown>, f: ChannelForm): boolean {
   return JSON.stringify(formOf(base)) !== JSON.stringify(f)
 }
+
+// secretIdBlock says why a secret may not be stored under the channel id yet,
+// or "". A new channel whose id belongs to another channel would replace that
+// channel's secret at once, so it is refused until the id is changed.
+export function secretIdBlock(isNew: boolean, id: string, others: { id: string }[], idError?: string): string {
+  if (!isNew) return ""
+  const t = id.trim()
+  if (t && others.some((o) => o.id === t)) return `The id ${t} is taken by another channel`
+  return idError ? `The id is not usable yet: ${idError}` : ""
+}

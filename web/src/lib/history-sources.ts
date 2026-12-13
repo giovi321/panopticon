@@ -71,7 +71,8 @@ export function sourceEntry(id: string, h: HistorySources | null | undefined): S
   const legacy = LEGACY_TYPES[id]
   if (legacy) {
     const t = legacy.charAt(0).toUpperCase() + legacy.slice(1)
-    return { id, title: t, meta: id, kind: "legacy", note: "Old name from the config file. Pick the instances by hand to replace it" }
+    const fromFile = !!h?.legacyKeys?.some((k) => k.key === "history.sources" && k.source === "file")
+    return { id, title: t, meta: id, kind: "legacy", note: fromFile ? "Old name from the config file. Pick the instances by hand to replace it" : undefined }
   }
   const c = h?.candidates?.find((x) => x.id === id)
   if (c) {
