@@ -85,4 +85,3 @@ func ChainsText(cs []Chain) string {
 	}
 	return strings.Join(out, ", ")
 }
-

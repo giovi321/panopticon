@@ -118,7 +118,7 @@ func TestMigrationScopesIntegrationKeys(t *testing.T) {
 		"rack/ha/sensor.humid":        "ha/sensor.humid",
 		"ups/ha/ha-b/sensor.already":  "ha/ha-b/sensor.already",
 		"pve1/pve/cpu_pct":            "pve/cpu_pct",
-		"alpha/fs_usage/root":          "fs_usage/root",
+		"alpha/fs_usage/root":         "fs_usage/root",
 		"old/ha/sensor.gone":          "ha/sensor.gone",
 	}
 	if len(items) != len(want) {

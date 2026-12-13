@@ -51,8 +51,8 @@ type Toolset struct {
 	// Reserve reserves a vault issue number for an actor; nil (no vault
 	// channel) leaves reserve_issue_number out.
 	Reserve func(actor string, seen int) (tracker.Reservation, error)
-	Now           func() time.Time
-	Log           *slog.Logger
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 func (t *Toolset) now() time.Time {

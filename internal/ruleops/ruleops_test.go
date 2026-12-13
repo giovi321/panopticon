@@ -158,9 +158,9 @@ func TestCheckDraftOverride(t *testing.T) {
 		t.Errorf("orion not own: %+v", res.Items)
 	}
 	for body, what := range map[string]string{
-		`{"override":{"node":"heron9","raise":"[VALUE] > 95"}}`:                          "node not selected",
+		`{"override":{"node":"heron9","raise":"[VALUE] > 95"}}`:                       "node not selected",
 		`{"override":{"node":"orion","raise":"[VALUE] > 90","clear":"[VALUE] < 95"}}`: "clear above raise",
-		`{"rule":{"raise":"nonsense"}}`:                                                  "bad condition",
+		`{"rule":{"raise":"nonsense"}}`:                                               "bad condition",
 	} {
 		if _, err := ops.Check(rule.ID, decodeCheck(t, body)); !errors.Is(err, engine.ErrInvalid) {
 			t.Errorf("%s: err = %v", what, err)
