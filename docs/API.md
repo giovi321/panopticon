@@ -713,7 +713,92 @@ The physical disks of every host, worst score first, then by host and name; `?ho
 }]
 ```
 
+With SMART diagnostics on, a row also carries `verdict` (the verdict of the newest finished review: `healthy`, `watch`, `replace_soon` or `replace_now`), `verdict_at` (when that review finished) and `last_test` (`{"type", "result", "at"}`, the newest self-test whatever its result). Each is left out when there is none, for example `"verdict": "watch", "verdict_at": "2026-12-12T03:10:00Z", "last_test": {"type": "long", "result": "passed", "at": "2026-12-12T02:58:00Z"}`.
+
 `name` is the agent's name for the disk. `failed`, the temperature, wear, spare and capacity fields are null when the agent does not report them, and `selfTest` is null for an agent without the self-test items. `hostState` is the node state of the host (`up`, `down`, `stale`, `unknown`). `seen` is the newest time an item of the disk arrived.
+
+## SMART diagnostics
+
+Scheduled self-tests run in the server-status agent (1.7.0 or later). Panopticon stores each result, has an AI task review it and shows the verdict per disk. Reads need a sign-in; the two `POST` endpoints are for administrators (see "Who may write" below). The endpoints answer `503` (`{"error": "SMART diagnostics are off"}`) when no SMART store is wired. Field names are camelCase, except the three fields added to `GET /api/disks`.
+
+### GET /api/smart/hosts
+
+One row per host that reports a `disk-*` component, sorted by node id. This is what Settings > SMART diagnostics shows.
+
+```json
+{
+  "hosts": [{
+    "node": "host1", "name": "host1", "agentVersion": "1.7.0", "feature": true,
+    "schedule": {"enabled": true, "type": "long", "every": "monthly", "day": 15, "window": "01:00-05:00", "disks": "arrays", "arrays": ["md0"]},
+    "lastRun": {"runId": "r-2026-12-15", "startedAt": "2026-12-15T01:00:00Z", "endedAt": "2026-12-15T04:12:00Z", "counts": {"passed": 2}},
+    "nextRun": "2027-01-15T01:00:00Z",
+    "run": {"runId": "r-2026-12-15", "runState": "finished", "disks": []},
+    "groups": [{"name": "md0", "firstCycleDone": true}],
+    "setup": {},
+    "diskCount": 2
+  }],
+  "leftOut": 3
+}
+```
+
+- `feature` is true when the agent's manifest names the `smart-tests` feature. `schedule` comes from the agent's published config (`smart_tests`), else from the manifest block, and is left out when neither has one; `day` can be a number or a word
+- `lastRun` summarises the run of the newest stored test: its start and end and the count of each result. `nextRun`, `run` (the agent's retained run state) and `lastError` are left out when the agent reports none
+- `groups` lists the redundancy groups of a host that has the feature: an md array or ZFS pool, or a disk on its own, named by its component. `firstCycleDone` is true when every member has a passed or failed long test with a finished review. The list is empty without the feature
+- `setup` says what a host that does not run tests needs. `reason` is `update` (agent older than 1.7.0; `version` set), `snippet` (1.7.0 or later but the manifest lacks the feature; `snippet` is the `smart_tests` block to add and `configPath` the file to add it to, `/etc/server-status/config.yaml` when the agent published no path) or `panopticon_off` (no manifest, so the agent does not publish for Panopticon). `setup` is an empty object when the host runs tests. The snippet names the arrays and pools of the host's storage layout (`disks: arrays`, `arrays: [...]`), or `disks: all` without a layout
+- `leftOut` counts the host nodes, not gone, that report no disk and are not listed
+
+### GET /api/smart/tests
+
+Stored self-test results, newest first. Query: `node`, `component` (a disk, `disk-<serial slug>`), `limit` (default 50, at most 500), `payload=1`.
+
+```json
+[{
+  "id": 41, "node": "host1", "component": "disk-ser0003", "serial": "SER0003", "device": "sda", "groups": ["md0"],
+  "type": "long", "runId": "r-2026-12-15", "startedAt": "2026-12-15T01:00:00Z", "endedAt": "2026-12-15T03:40:00Z",
+  "result": "passed", "powerOnHours": 31200
+}]
+```
+
+`result` is `passed`, `failed`, `aborted`, `timeout`, `skipped` or `error`. `serial`, `device`, `groups`, `runId`, `detail`, `lbaFirstError`, `retries`, `reportLost` and the times are left out when empty. `reportLost` marks a result whose report the agent could not deliver: it has no payload and no review. The raw `smartctl` payload (`payload`) is left out unless `payload=1`; it is pruned after `storage.retention.smart_payload_days` (default 730 days), except for the 3 newest tests of a disk.
+
+### GET /api/smart/reviews
+
+The reviews of one disk, newest first. Query: `component` (required, else `400`), `limit` (default 20, at most 200).
+
+```json
+[{
+  "id": 17, "testId": 41, "node": "host1", "component": "disk-ser0003", "trigger": "test", "target": "claudecode",
+  "state": "done", "verdict": "watch", "confidence": "medium",
+  "summary": "Disk SER0003 passed its long test. Reallocated sectors rose from 0 to 2.",
+  "reasons": [{"signal": "Reallocated_Sector_Ct", "evidence": "2, was 0 on 2026-11-15", "weight": "minor"}],
+  "arrayRisk": "none", "actions": ["Re-check after the next long test"],
+  "costUsd": 0.04, "tokens": 5200, "attempts": 1,
+  "createdAt": "2026-12-15T03:41:00Z", "finishedAt": "2026-12-15T03:42:10Z"
+}]
+```
+
+`trigger` is `test` (a finished test), `score_drop` (the health score fell 15 points below the last reviewed score, at most once per disk per 7 days) or `manual`. `state` is `pending`, `done` or `failed`; a review waiting for a retry, or for the next UTC midnight when the task's cap share is used up, stays `pending` and carries `attempts`. `verdict` is `healthy`, `watch`, `replace_soon` or `replace_now`, `confidence` is `low`, `medium` or `high`, `arrayRisk` is `none`, `reduced` or `at_risk`. The raw reply text of the target is never served. A failed review has the error in `summary`.
+
+### POST /api/smart/reviews
+
+Body `{"component": "disk-ser0003"}`. Queues a manual review of the disk and answers `202 {"id": 18, "component": "disk-ser0003"}`. `400` for a value that is not a disk component, `404` for a disk no host reports, `503` when reviews are off. Administrators only.
+
+### POST /api/smart/hosts/{node}/run
+
+Body (optional): `{"disks": ["disk-ser0003"], "type": "long"}`. `disks` are components or device names of that node and go to the agent as device names; `type` is `long` or `short`. An empty body leaves the choice to the agent. Publishes the agent command `smart-test-run` (not retained) and answers `202 {"node": "host1", "command": "smart-test-run", "topic": "<base>/host1/cmd/smart-test-run"}`. `400` for an unknown type or disk, `404` for an unknown node, `409` when the agent reports neither the `smart-tests` feature nor the command, `503` when MQTT is off. The agent's own checks (busy, maintenance, a running resync) still apply. Administrators only.
+
+### Who may write
+
+Both `POST` endpoints answer `403` to an MCP bearer token (`an MCP token cannot do this; sign in as an administrator`) and to any caller the server's admin check refuses (`administrators only`). Until local accounts exist the admin check is not wired, so any signed-in user may call them.
+
+### SMART MCP tools
+
+Two read-only tools in their own toolset, listed only when SMART diagnostics are wired. Neither returns a raw payload or a review's raw reply text.
+
+| Tool | Input | Returns |
+|---|---|---|
+| `list_smart_tests` | `node` or `component` (one is required), `limit` (default 20, at most 100) | The tests newest first: `id`, `node`, `component`, `device`, `type`, `result`, `detail`, `startedAt`, `endedAt`, `powerOnHours` |
+| `get_smart_review` | `component` (required) | The latest review of the disk: `id`, `component`, `trigger`, `state`, `verdict`, `confidence`, `summary`, `reasons`, `arrayRisk`, `actions`, `createdAt`, `finishedAt`. The error `no review of "<component>"` when there is none |
 
 ## Storage layout
 
@@ -1514,6 +1599,8 @@ Moves an `ssh-agent` target the config file declares into the database. Panoptic
 ### GET /api/ai/tasks/{task}
 
 `{"task", "targets": [ids], "saved": bool, "accepts": [types]}` for `triage` or `smart-review` (`404` otherwise). `saved: false` means no list is saved: triage then tries the targets of the old `triage.order`, then the other enabled targets in `ai.targets` order; smart-review has none. `accepts` lists the target types the task takes: `smart-review` needs its answer in the same call and refuses `webhook` and `mqtt`. `503` when task lists are off.
+
+The `smart-review` task has two settings (Settings > AI tasks, `ai.tasks.smart-review.*`): `cap_share` (default 0.5, above 0 up to 1) is the share of a target's daily cost cap the reviews may spend, so issue triage keeps the rest; it applies to any target with a daily cap, and a target without one (for example an `ssh-agent` target whose runner reports no cost) is not limited by it. A review that would pass the share waits until the next UTC midnight. `model` is the model hint sent with each review, `sonnet` by default; an explicit empty value uses the target's own model.
 
 ### PUT /api/ai/tasks/{task}
 

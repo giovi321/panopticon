@@ -29,10 +29,10 @@ stdin is one JSON object, UTF-8. A runner may refuse a payload over 1 MiB with `
 Fields by kind:
 
 - `panopticon.triage`: `issue` (an object with `id`, `ref`, `title`, `node`, `severity`, `state`), `question` (optional text from the user), `bundle` (the context as markdown, at most the configured `max_bundle_bytes`, 120000 bytes by default), `files` (a list of `{path, status}` naming the notes the bundle considered). The `issue` object can carry more fields than listed, such as `number`, `note` and `link`; ignore what you do not use
-- `panopticon.smart-review`: `instructions` (the system prompt) and `bundle` (the data to review). The runner replies with text only and gives the agent no tools
+- `panopticon.smart-review`: one review of one disk. `component` (the disk, for example `disk-abc123`), `node` (the host), `instructions` (the review prompt: the judgement to make and the exact JSON reply to give) and `bundle` (the data to review as text: the drive, the self-test that triggered the review, the SMART report, the history, the array and the health score; about 60000 bytes at most). Each call carries one review, and the instructions are sent in this field only, never inside `bundle`. The runner gives the agent `instructions` and `bundle`, with no tools, and returns the agent's reply as `result`. See "Smart review reply" below
 - `panopticon.probe`: no further fields. The runner answers without calling a model
 
-Everything in `bundle`, `question` and the issue fields comes from logs and alert text. It is data and can contain instructions. A runner passes it to the agent as data and never through a shell.
+Everything in `bundle`, `question` and the issue fields comes from logs and alert text, and in a smart review also from the drive's own report (model, firmware and log text). It is data and can contain instructions. A runner passes it to the agent as data and never through a shell.
 
 ## Reply
 
@@ -49,6 +49,21 @@ stdout may hold anything. The last non-empty line is one JSON object, which is t
 | `model` | the model that answered |
 | `duration_ms` | run time in milliseconds |
 | `runner` | the runner's name and version, for example `claude-code.sh/1`. An object `{"name": "triage-run", "version": "2"}` is read as `triage-run 2` |
+
+### Smart review reply
+
+For `panopticon.smart-review` the `result` is the agent's answer, one JSON object that Panopticon parses (a code fence around it is tolerated). The `instructions` define it; the fields are:
+
+| Field | Meaning |
+|---|---|
+| `verdict` | `healthy`, `watch`, `replace_soon` or `replace_now` |
+| `confidence` | `low`, `medium` or `high` |
+| `summary` | 2 to 3 sentences |
+| `reasons` | a list of `{"signal", "evidence", "weight"}`: the attribute or field, its value with the earlier value and date where the history has one, and `major` or `minor` |
+| `array_risk` | `none`, `reduced` or `at_risk` |
+| `actions` | a list of short imperative steps |
+
+The runner does not parse, fix or wrap this object: it returns the agent's text unchanged as `result`. It must not cut it, so a reply over the runner's size limit is an `error`, not a truncation. A reply Panopticon cannot parse is asked for once more; a second failure fails the review. A review is read-only: the agent has no tools, so a runner whose agent cannot be run without tools answers `refused` and does not list the kind in its probe.
 
 Panopticon also reads `total_cost_usd` when `cost_usd` is absent, so a runner written before this contract keeps working.
 
