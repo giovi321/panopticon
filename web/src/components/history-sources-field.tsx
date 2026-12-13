@@ -42,22 +42,24 @@ export function HistorySourcesView({ id, label, raw, onChange, invalid, describe
       {entries.length > 0 && (
         <ol aria-label={`${label}, in the order they are asked`} className="border border-rule-strong bg-surface">
           {entries.map((e, i) => (
-            <li key={e.id} className={cn("flex items-center gap-2 border-b border-rule px-2 py-1.5 last:border-b-0", e.kind === "missing" && "border-l-2 border-l-blaze")}>
+            <li key={e.id} className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-rule px-2 py-1.5 last:border-b-0", e.kind === "missing" && "border-l-2 border-l-blaze")}>
               <span className="tabular w-4 shrink-0 text-right text-[0.8125rem] text-ink-3">{i + 1}</span>
-              <span className="min-w-0 flex-1">
-                <span className={cn("text-[0.875rem] font-medium", e.off && "text-ink-2")}>{e.title}</span>
-                {e.meta && <span className="ml-2 break-all font-mono text-[0.75rem] text-ink-2">{e.meta}</span>}
+              <span className="min-w-[7rem] flex-1">
+                <span className={cn("block text-[0.875rem] font-medium", e.off && "text-ink-2")}>{e.title}</span>
+                {e.meta && <span className="block break-words font-mono text-[0.75rem] text-ink-2">{e.meta}</span>}
                 {e.note && <span className={cn("block text-[0.75rem]", e.kind === "missing" ? "font-semibold text-blaze" : "text-ink-2")}>{e.note}</span>}
               </span>
-              <button type="button" aria-label={`Move ${e.title} earlier`} disabled={i === 0} onClick={() => set(moveItem(value, i, -1))} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-sunk hover:text-ink disabled:opacity-30">
-                <ArrowUp aria-hidden className="size-3.5" />
-              </button>
-              <button type="button" aria-label={`Move ${e.title} later`} disabled={i === entries.length - 1} onClick={() => set(moveItem(value, i, 1))} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-sunk hover:text-ink disabled:opacity-30">
-                <ArrowDown aria-hidden className="size-3.5" />
-              </button>
-              <button type="button" aria-label={`Remove ${e.title}`} onClick={() => set(value.filter((x) => x !== e.id))} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-sunk hover:text-ink">
-                <X aria-hidden className="size-3.5" />
-              </button>
+              <span className="ml-auto flex shrink-0">
+                <button type="button" aria-label={`Move ${e.title} earlier`} disabled={i === 0} onClick={() => set(moveItem(value, i, -1))} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-sunk hover:text-ink disabled:opacity-30">
+                  <ArrowUp aria-hidden className="size-3.5" />
+                </button>
+                <button type="button" aria-label={`Move ${e.title} later`} disabled={i === entries.length - 1} onClick={() => set(moveItem(value, i, 1))} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-sunk hover:text-ink disabled:opacity-30">
+                  <ArrowDown aria-hidden className="size-3.5" />
+                </button>
+                <button type="button" aria-label={`Remove ${e.title}`} onClick={() => set(value.filter((x) => x !== e.id))} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-sunk hover:text-ink">
+                  <X aria-hidden className="size-3.5" />
+                </button>
+              </span>
             </li>
           ))}
         </ol>
