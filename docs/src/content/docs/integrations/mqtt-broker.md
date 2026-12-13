@@ -15,7 +15,7 @@ Settings > Integrations > Add integration > MQTT broker.
 | User name | The broker user. Leave empty for an anonymous broker |
 | Password | A secret field: "Enter password" stores it sealed in the database when `PANOPTICON_SECRETS_KEY` is set. You can also point at an `env:PANOPTICON_INT_<NAME>` variable or a `file:<name>` secret. A password needs a user name |
 | Client id | Empty means `panopticon-<instance id>`. It must be unique across MQTT broker instances; the error names the other instance |
-| Network ranges | `allow_networks` of the instance, as on every integration |
+| Also allow networks | `allow_networks` of the instance (advanced, in the Panopticon group), as on every integration |
 
 The broker user needs read access to `<base_topic>/#` and `<discovery_prefix>/+/+/+/config` for the agents, and write access to what the consumers publish: the MQTT channel's prefix (`homelab/issues/#` by default), the stack light's topics under the same prefix and the AI target's `<prefix>/requests/#`.
 
@@ -45,17 +45,19 @@ Wherever a consumer has a broker setting, empty means the default broker:
 | MQTT JSON | the Broker field |
 | MQTT AI target | `mqtt.broker` in the target editor |
 
-A consumer looks its broker up each time it publishes or subscribes, so a reconnect or a changed default takes effect without restarting the consumer. Subscriptions are set again on the new connection. A setting that names an instance that is not an MQTT broker is refused when you save. A broker that was deleted or disabled later makes its consumers report "MQTT broker "x" does not exist" or "is disabled" in their health or errors; nothing fails silently.
+A consumer looks its broker up each time it publishes or subscribes, so a reconnect or a changed default takes effect without restarting the consumer. Subscriptions are set again on the new connection. A setting that names an instance that is not an MQTT broker is refused when you save it: the stack light, MQTT JSON (also on import and Test), and channels and AI targets saved in Settings. A channel or AI target in the config file with such a setting only logs a warning at start and reports the broker error when it publishes. A broker that was deleted or disabled later makes its consumers report "MQTT broker "x" does not exist" or "is disabled" in their health or errors; nothing fails silently.
 
 ## Saving, reconnecting and Test connection
 
-Saving a broker reconnects that broker only, without a restart. Switching it off or deleting it closes its connection; deleting it also deletes the sealed secrets whose names start with `int.<instance id>.`.
+Saving a broker reconnects that broker only, without a restart. Switching it off or deleting it closes its connection; deleting it also deletes the sealed secrets whose names start with `int.<instance id>.`. A password entered in the Add form is stored under a temporary name until the broker is saved, then moved to `int.<instance id>.password`; one left behind by a cancelled form is deleted at a start a day later. Replacing a stored password with another reference deletes the old one.
+
+A subscription the broker refuses or does not acknowledge in time (an MQTT JSON topic filter, for example) stays registered: it is tried again on the broker's next connect and every 30 seconds, and the error shows as the broker's last error. A slow broker holds up only its own subscriptions.
 
 Test connection works on the values in the editor, before you save. It connects with the client id plus `-test`, says whether the broker accepted the login (bad user name or password, not authorised, unreachable, TLS failure) and, with agents on, listens up to 5 seconds on `<base_topic>/#` and says how many agent messages arrived. A quiet broker passes the login check and says no message arrived.
 
 ## network.allow
 
-The connection to the broker goes through the outbound allowlist like every integration. The private ranges are allowed by default; a host outside them must be in `network.allow`, and loopback, link-local and this host's own addresses need an entry in the instance's own network ranges. When the host is refused, Test connection says the host is not in `network.allow`, and the editor offers "Add <host> to network.allow", the same confirmation dialog the AI targets use. Nothing is added until you confirm.
+The connection to the broker goes through the outbound allowlist like every integration. The private ranges are allowed by default; a host outside them must be in `network.allow`, and loopback, link-local and this host's own addresses need an entry in the instance's "Also allow networks" field (`allow_networks`). When the host is refused, Test connection says the host is not in `network.allow`, and the editor offers "Add <host> to network.allow", the same confirmation dialog the AI targets use. Nothing is added until you confirm.
 
 ## Health
 

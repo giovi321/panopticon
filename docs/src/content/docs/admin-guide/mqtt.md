@@ -20,16 +20,16 @@ Older versions read one broker from the `mqtt:` block of `panopticon.yaml` (`mqt
 With `PANOPTICON_SECRETS_KEY` set:
 
 1. Panopticon reads the variable that `mqtt.password_env` names, stores the password sealed in the database and puts `secret:int.mqtt.password` in the instance's password field. The password is never logged
-2. The instance appears in Settings > Integrations as "MQTT broker" and connects. If the old address is loopback or outside `network.allow`, its address is added to the instance's network ranges so the setup keeps working
+2. The instance appears in Settings > Integrations as "MQTT broker" and connects. If the old address is loopback or outside `network.allow`, its address is added to the instance's "Also allow networks" field (`allow_networks`) so the setup keeps working
 3. Check that the instance is connected, then delete the whole `mqtt:` block from `panopticon.yaml` (and `PANOPTICON_MQTT_PASSWORD` from `.env`) and restart. Until you do, Settings shows a notice on the Integrations page and on Settings > General, and the start log says once which old keys are ignored
 
 Without `PANOPTICON_SECRETS_KEY`:
 
 1. No instance is created. The old keys keep driving one connection exactly as before, shown as the default broker with id `mqtt`, and Settings shows a notice. That connection is not checked against `network.allow`, as before. A broker without a password is the exception: it moves even without the key, since nothing has to be sealed
-2. To move it, either set `PANOPTICON_SECRETS_KEY` (generate it with `openssl rand -hex 32`, keep a copy) and restart, or add the broker by hand in Settings > Integrations, with the password as an `env:PANOPTICON_INT_<NAME>` variable or a `file:<name>` secret
+2. To move it, either set `PANOPTICON_SECRETS_KEY` (generate it with `openssl rand -hex 32`, keep a copy) and restart, or add the broker by hand in Settings > Integrations, with the password as an `env:PANOPTICON_INT_<NAME>` variable or a `file:<name>` secret. As soon as a broker exists in Settings > Integrations, the connection from the old keys stops, without a restart, and Settings lists the old keys as ignored
 3. After the instance exists, delete the `mqtt:` block as above
 
-Once an instance exists the old keys are ignored, and Settings > General no longer shows an MQTT group. The `record`, `replay` and `compare` commands use the default broker from the database and fall back to the old keys.
+Once an instance exists the old keys are ignored, and Settings > General no longer shows an MQTT group. The move happens once: if you delete the migrated broker, it does not come back at the next start, even while the `mqtt:` block is still in the file. The `record`, `replay` and `compare` commands use the default broker from the database and fall back to the old keys.
 
 ## Installing the agent
 

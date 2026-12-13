@@ -39,7 +39,7 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 
 - MQTT brokers moved from the `mqtt:` block of the config file into integration instances. Several brokers can exist; one is the default. Everything configurable is stored in the database; the password is an integration secret, sealed with `PANOPTICON_SECRETS_KEY` (the `secret:` reference kind now works for every integration)
 - Saving a broker reconnects only that broker. Consumers look up their broker at each use, so a reconnect needs no restart of the channel, the stack light or the agent ingest. A node's commands go to the broker its messages came from
-- Migration at start: the old keys create the instance `mqtt` (the default) when the secrets key is set; without it the old keys keep working and Settings shows a notice. After the instance exists, delete the `mqtt:` block from the file
+- Migration at start: the old keys create the instance `mqtt` (the default) when the secrets key is set; without it the old keys keep working and Settings shows a notice, until a broker is added in Settings > Integrations, which stops the old connection without a restart. The migration runs once, so a deleted migrated broker stays deleted. After the instance exists, delete the `mqtt:` block from the file
 - Deploying: no schema migration. Set `PANOPTICON_SECRETS_KEY` before the first start of this version if the broker has a password, then check Settings > Integrations and delete the `mqtt:` block and `PANOPTICON_MQTT_PASSWORD`
 - Known limits: the legacy connection (no secrets key) is not checked against `network.allow`; the shutdown grace is one value taken from the default broker; the mqtt channel's broker is set in the file, not in the console
 

@@ -238,7 +238,7 @@ AI targets are where AI tasks (triage, smart review) run. They are set in the fi
 | `ai.targets[].ssh` | | `host`, `port` (22), `user`, `command`, `agent_label`, `model_hint`, `key_env`, `known_hosts_env`, `pinned_host` (one known_hosts line) |
 | `ai.targets[].api` | | `endpoint`, `model`, `key_env`, `effort`, `tokens_per_run`, `in_usd_per_mtok`, `out_usd_per_mtok`, `tools` (`off`, `read` default, `read-write`) |
 | `ai.targets[].webhook` | | `url`, `secret_env` (HMAC-SHA256 signing secret) |
-| `ai.targets[].mqtt` | | `prefix`, `broker` (id of an MQTT broker integration; empty is the default broker) |
+| `ai.targets[].mqtt` | | `prefix`, `broker` (id of an MQTT broker integration; empty is the default broker). A target saved in Settings with an id that is not an MQTT broker integration is refused; a target in this file with such an id logs a warning when it is built and each call fails with the broker error |
 | `ai.tasks.triage.min_interval` | `5m` | Shortest time between two runs for one issue. Alias of `triage.min_interval`; the new key wins when both are set |
 | `ai.tasks.triage.max_bundle_bytes` | `120000` | Cap of the context bundle, at least `8000`. Alias of `triage.max_bundle_bytes` |
 
@@ -305,7 +305,7 @@ Agent triage runs only for the targets you enable. See [Issues](../../user-guide
 | `triage.webhook.url`, `secret_env`, `timeout` | `60s` timeout | http or https URL, the variable holding the HMAC-SHA256 secret (required), timeout |
 | `triage.mqtt.enabled` | `false` | Publish requests on MQTT |
 | `triage.mqtt.prefix`, `timeout` | `homelab/triage`, `10m` | Requests go to `<prefix>/requests/<id>`, replies come on `<prefix>/replies/<session>` |
-| `triage.mqtt.broker` | none | Id of the MQTT broker integration to publish on; empty is the default broker |
+| `triage.mqtt.broker` | none | Id of the MQTT broker integration to publish on; empty is the default broker. Saving an id that is not an MQTT broker integration in Settings is refused |
 
 The `claudeapi` target and the `triage` MCP actor get the read tools and the [write tools](../mcp-write-tools/); every write is recorded with the actor `triage`.
 

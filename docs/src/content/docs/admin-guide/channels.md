@@ -50,7 +50,7 @@ Messages are HTML: severity, title, event kind, age, and a link to `<public_url>
 
 ## MQTT
 
-Publishes issues through an [MQTT broker integration](../../integrations/mqtt-broker/). The `broker` setting names the integration instance; empty means the default broker. A `broker` that names no MQTT broker instance is refused at save.
+Publishes issues through an [MQTT broker integration](../../integrations/mqtt-broker/). The `broker` setting names the integration instance; empty means the default broker. A `broker` that names no MQTT broker instance is refused when the channel is saved in Settings. A channel in this file with such a `broker` is built with a warning at start, and its publishes fail with the broker error until the broker exists.
 
 ```yaml
 channels:
