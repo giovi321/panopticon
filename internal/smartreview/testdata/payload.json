@@ -1,0 +1,1 @@
+{"smartctl":{"device":{"name":"/dev/sda","type":"sat"},"model_name":"Example HDD 12TB","serial_number":"ABC123","smart_status":{"passed":true},"ata_smart_attributes":{"table":[{"id":5,"name":"Reallocated_Sector_Ct","raw":{"value":0}},{"id":197,"name":"Current_Pending_Sector","raw":{"value":8}}]}},"arrays":[{"name":"md0","level":"raid1","state":"clean"}]}

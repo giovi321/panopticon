@@ -1,0 +1,98 @@
+package smartreview
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// Reason is one signal behind a verdict.
+type Reason struct {
+	Signal   string `json:"signal"`
+	Evidence string `json:"evidence"`
+	Weight   string `json:"weight"`
+}
+
+// Verdict is the parsed reply of a review.
+type Verdict struct {
+	Verdict    string   `json:"verdict"`
+	Confidence string   `json:"confidence"`
+	Summary    string   `json:"summary"`
+	Reasons    []Reason `json:"reasons"`
+	ArrayRisk  string   `json:"array_risk"`
+	Actions    []string `json:"actions"`
+}
+
+var (
+	verdictValues    = []string{"healthy", "watch", "replace_soon", "replace_now"}
+	confidenceValues = []string{"low", "medium", "high"}
+	arrayRiskValues  = []string{"none", "reduced", "at_risk"}
+	weightValues     = []string{"major", "minor"}
+)
+
+func oneOf(field, v string, allowed []string) error {
+	for _, a := range allowed {
+		if v == a {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s %q is not one of %s", field, v, strings.Join(allowed, ", "))
+}
+
+// stripFence returns the body of the first code fence in s, or s itself.
+func stripFence(s string) string {
+	s = strings.TrimSpace(s)
+	i := strings.Index(s, "```")
+	if i < 0 {
+		return s
+	}
+	body := s[i+3:]
+	// The rest of the opening line is the language tag.
+	if nl := strings.IndexByte(body, '\n'); nl >= 0 {
+		body = body[nl+1:]
+	} else {
+		return ""
+	}
+	if j := strings.Index(body, "```"); j >= 0 {
+		body = body[:j]
+	}
+	return strings.TrimSpace(body)
+}
+
+// ParseReply reads the reply of a review: one JSON object, code fences
+// stripped, every enumerated field one of its allowed values. The error
+// says what is wrong, for the retry that appends it to the request.
+func ParseReply(text string) (Verdict, error) {
+	body := stripFence(text)
+	if body == "" {
+		return Verdict{}, fmt.Errorf("the reply holds no JSON object")
+	}
+	dec := json.NewDecoder(strings.NewReader(body))
+	var v Verdict
+	if err := dec.Decode(&v); err != nil {
+		return Verdict{}, fmt.Errorf("the reply is not a JSON object: %v", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return Verdict{}, fmt.Errorf("the reply holds more than one JSON object or text after it")
+	}
+	if bytes.TrimSpace([]byte(body))[0] != '{' {
+		return Verdict{}, fmt.Errorf("the reply is not a JSON object")
+	}
+	if err := oneOf("verdict", v.Verdict, verdictValues); err != nil {
+		return Verdict{}, err
+	}
+	if err := oneOf("confidence", v.Confidence, confidenceValues); err != nil {
+		return Verdict{}, err
+	}
+	if err := oneOf("array_risk", v.ArrayRisk, arrayRiskValues); err != nil {
+		return Verdict{}, err
+	}
+	for i, r := range v.Reasons {
+		if err := oneOf(fmt.Sprintf("reasons[%d] weight", i), r.Weight, weightValues); err != nil {
+			return Verdict{}, err
+		}
+	}
+	return v, nil
+}
