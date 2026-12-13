@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -203,11 +204,17 @@ func (m *Manager) Create(in Input, who string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	cfg, claimed, err := m.claimSealed(t, in.ID, cfg, who)
+	if err != nil {
+		return View{}, err
+	}
 	rec := Record{ID: in.ID, Type: in.Type, Name: in.Name, Enabled: enabled, Config: cfg, SecretHosts: bindAll(FullSchema(t), cfg),
 		SchemaVersion: t.Manifest().SchemaVersion, ManagedBy: ManagedUI, CreatedAt: now, UpdatedAt: now, ScopedKeys: scoped}
 	if err := m.repo.PutIntegration(rec); err != nil {
+		claimed.undo(m, who)
 		return View{}, err
 	}
+	claimed.done(m, who)
 	if err := m.load(rec); err != nil {
 		return View{}, err
 	}
@@ -266,6 +273,7 @@ func (m *Manager) Update(id string, p Patch, who string) (View, error) {
 	r.mu.Lock()
 	rec := r.rec
 	r.mu.Unlock()
+	old := rec.Config
 	if rec.ManagedBy == ManagedFile {
 		return View{}, fmt.Errorf("%w: %s is managed by the config file; edit it there", ErrConflict, id)
 	}
@@ -298,10 +306,19 @@ func (m *Manager) Update(id string, p Patch, who string) (View, error) {
 		rec.Config, rec.SecretHosts = cfg, hosts
 		fields = sortedKeys(p.Config)
 	}
+	var claimed claim
+	if p.Config != nil {
+		if rec.Config, claimed, err = m.claimSealed(r.typ, id, rec.Config, who); err != nil {
+			return View{}, err
+		}
+	}
 	rec.UpdatedAt = m.clock.Now()
 	if err := m.repo.PutIntegration(rec); err != nil {
+		claimed.undo(m, who)
 		return View{}, err
 	}
+	claimed.done(m, who)
+	m.dropReplacedSealed(r.typ, id, old, rec.Config, who)
 	r.stop()
 	r.mu.Lock()
 	r.rec = rec
@@ -352,9 +369,6 @@ func (m *Manager) Delete(id string, forget bool, who string) error {
 	cfg, name := r.rec.Config, r.rec.Name
 	r.mu.Unlock()
 	r.clearFailing(cfg, id, name)
-	if r.known {
-		m.dropSealed(r.typ, id, cfg, who)
-	}
 	// The instance's own node goes with it; a node it was attached to stays.
 	if n, ok := m.st.Node(InstanceNode(id)); ok && n.Source == state.SourceIntegrationPrefix+id && m.forget != nil {
 		if err := m.forget(n.ID); err != nil && !errors.Is(err, topo.ErrNotFound) {
@@ -372,6 +386,9 @@ func (m *Manager) Delete(id string, forget bool, who string) error {
 	}
 	if err := m.repo.DeleteIntegration(id); err != nil {
 		return err
+	}
+	if r.known {
+		m.dropSealed(r.typ, id, cfg, who)
 	}
 	m.mu.Lock()
 	delete(m.inst, id)
@@ -846,6 +863,137 @@ func (m *Manager) dropSealed(t Type, id string, cfg Config, who string) {
 		if err := m.secrets.Sealed.Delete(r.Name, who); err != nil {
 			m.log.Warn("sealed secret of a deleted integration not removed", "id", id, "ref", r.String(), "err", err)
 		}
+	}
+}
+
+// tempSealed matches the name the editor gives a sealed secret entered for
+// an instance not saved yet: int.new-<hex>.<field>.
+var tempSealed = regexp.MustCompile(`^int\.new-[0-9a-f]{1,32}\.`)
+
+// claim is the sealed secrets claimSealed copied to an instance's own
+// names: from (temporary) -> to (int.<id>.<field>).
+type claim []struct{ from, to string }
+
+// done deletes the temporary names once the instance is saved.
+func (c claim) done(m *Manager, who string) {
+	for _, x := range c {
+		if err := m.secrets.Sealed.Delete(x.from, who); err != nil {
+			m.log.Warn("temporary sealed secret not removed", "ref", "secret:"+x.from, "err", err)
+		}
+	}
+}
+
+// undo deletes the copies when the instance was not saved.
+func (c claim) undo(m *Manager, who string) {
+	for _, x := range c {
+		_ = m.secrets.Sealed.Delete(x.to, who)
+	}
+}
+
+// claimSealed gives the instance id its own copy of every sealed secret
+// its config names under a temporary editor name (int.new-<hex>.<field>):
+// sealed again as int.<id>.<field>, and the reference rewritten. The caller
+// saves the instance, then calls done (or undo when the save failed).
+func (m *Manager) claimSealed(t Type, id string, cfg Config, who string) (Config, claim, error) {
+	if m.secrets.Sealed == nil || !m.secrets.SealedOn() {
+		return cfg, nil, nil
+	}
+	var c claim
+	out := cfg
+	for _, k := range SecretFields(FullSchema(t)) {
+		r, err := ParseSecretRef(cfg.String(k))
+		if err != nil || r.Kind != "secret" || !tempSealed.MatchString(r.Name) {
+			continue
+		}
+		v, found, err := m.secrets.Sealed.Open(r.Name)
+		if err != nil || !found || v == "" {
+			continue // resolving it reports the problem
+		}
+		to := SealedPrefix(id) + k
+		if !ValidSealedName(to) {
+			continue
+		}
+		if err := m.secrets.Sealed.Put(to, v, who); err != nil {
+			c.undo(m, who)
+			return cfg, nil, fmt.Errorf("storing the secret of %s failed", k)
+		}
+		if len(c) == 0 {
+			out = cfg.clone()
+		}
+		out[k] = "secret:" + to
+		c = append(c, struct{ from, to string }{r.Name, to})
+	}
+	return out, c, nil
+}
+
+// dropReplacedSealed deletes the instance's own sealed secrets (under
+// int.<id>.) that an edit stopped naming.
+func (m *Manager) dropReplacedSealed(t Type, id string, before, after Config, who string) {
+	if t == nil || m.secrets.Sealed == nil {
+		return
+	}
+	for _, k := range SecretFields(FullSchema(t)) {
+		was := before.String(k)
+		if was == after.String(k) {
+			continue
+		}
+		r, err := ParseSecretRef(was)
+		if err != nil || r.Kind != "secret" || !strings.HasPrefix(r.Name, SealedPrefix(id)) {
+			continue
+		}
+		if err := m.secrets.Sealed.Delete(r.Name, who); err != nil {
+			m.log.Warn("replaced sealed secret not removed", "id", id, "ref", r.String(), "err", err)
+		}
+	}
+}
+
+// SealedLister is implemented by a SealedStore that can list the names it
+// holds (never values), for the removal of abandoned editor secrets.
+type SealedLister interface {
+	SealedNames() ([]SealedName, error)
+}
+
+// SealedName is one stored sealed secret.
+type SealedName struct {
+	Name      string
+	UpdatedAt time.Time
+}
+
+// abandonedAfter is the age after which a temporary editor secret no
+// instance names is removed at start: the form it was entered in was
+// cancelled.
+const abandonedAfter = 24 * time.Hour
+
+// dropAbandonedSealed deletes the temporary editor secrets
+// (int.new-<hex>.<field>) older than abandonedAfter that no instance names.
+func (m *Manager) dropAbandonedSealed() {
+	l, ok := m.secrets.Sealed.(SealedLister)
+	if !ok || !m.secrets.SealedOn() {
+		return
+	}
+	names, err := l.SealedNames()
+	if err != nil {
+		m.log.Warn("sealed integration secrets not listed", "err", err)
+		return
+	}
+	used := map[string]bool{}
+	for _, v := range m.List() {
+		for _, val := range v.Config {
+			if s, ok := val.(string); ok {
+				used[s] = true
+			}
+		}
+	}
+	cutoff := m.clock.Now().Add(-abandonedAfter)
+	for _, n := range names {
+		if !tempSealed.MatchString(n.Name) || used["secret:"+n.Name] || n.UpdatedAt.IsZero() || n.UpdatedAt.After(cutoff) {
+			continue
+		}
+		if err := m.secrets.Sealed.Delete(n.Name, "cleanup"); err != nil {
+			m.log.Warn("abandoned sealed secret not removed", "ref", "secret:"+n.Name, "err", err)
+			continue
+		}
+		m.log.Info("abandoned sealed secret removed", "ref", "secret:"+n.Name)
 	}
 }
 

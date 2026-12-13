@@ -194,7 +194,7 @@ func TestSealedPasswordAndCleanup(t *testing.T) {
 	if err != nil || ref != "secret:int.b1.password" {
 		t.Fatalf("store: %q %v", ref, err)
 	}
-	if _, err := m.StoreSecret("shared.password", "other-pass-2", integrations.StoreSealed, "ann"); err != nil {
+	if _, err := m.StoreSecret("int.shared.password", "other-pass-2", integrations.StoreSealed, "ann"); err != nil {
 		t.Fatal(err)
 	}
 	h.state = integrations.BrokerState{Connected: true, LastMessageAt: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
@@ -222,7 +222,7 @@ func TestSealedPasswordAndCleanup(t *testing.T) {
 	if sealed.has("int.b1.password") {
 		t.Error("the instance's sealed password survived its deletion")
 	}
-	if !sealed.has("shared.password") {
+	if !sealed.has("int.shared.password") {
 		t.Error("a secret outside the instance's prefix was deleted")
 	}
 }
@@ -281,3 +281,84 @@ func (wrapRefused) Error() string {
 	return "address not allowed for integrations: 127.0.0.1 is loopback"
 }
 func (wrapRefused) Unwrap() error { return integrations.ErrRefused }
+
+// A password entered in the Add form is stored under a temporary name; the
+// saved instance gets its own copy (int.<id>.<field>) and the temporary one
+// goes. A password replaced by another reference is deleted.
+func TestNewInstanceClaimsTemporarySecret(t *testing.T) {
+	m, h, sealed := rig(t)
+	ref, err := m.StoreSecret("int.new-0a1b2c.password", "broker-pass-3", integrations.StoreSealed, "ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := m.Create(integrations.Input{ID: "b2", Type: mqttbroker.ID, Config: integrations.Config{
+		"broker": "tcp://host1:1883", "username": "ann", "password": ref}}, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Config.String("password"); got != "secret:int.b2.password" {
+		t.Errorf("password ref %q", got)
+	}
+	if sealed.has("int.new-0a1b2c.password") || !sealed.has("int.b2.password") {
+		t.Errorf("sealed names %v", sealed.vals)
+	}
+	eventually(t, "the connection", func() bool { c, ok := h.cfg("b2"); return ok && c.Password == "broker-pass-3" })
+
+	if _, err := m.Update("b2", integrations.Patch{Config: integrations.Config{"password": "env:PANOPTICON_INT_BROKER"}}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if sealed.has("int.b2.password") {
+		t.Error("the replaced sealed password survived the edit")
+	}
+}
+
+type listedSealed struct {
+	memSealed
+	at map[string]time.Time
+}
+
+func (l *listedSealed) SealedNames() ([]integrations.SealedName, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []integrations.SealedName
+	for n := range l.vals {
+		out = append(out, integrations.SealedName{Name: n, UpdatedAt: l.at[n]})
+	}
+	return out, nil
+}
+
+// At start, temporary editor secrets older than a day that no instance
+// names are removed; recent ones and named ones stay.
+func TestAbandonedTemporarySecretsRemovedAtStart(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	sealed := &listedSealed{memSealed: memSealed{vals: map[string]string{
+		"int.new-aaaaaa.password": "a", "int.new-bbbbbb.password": "b", "int.new-cccccc.password": "c", "int.b3.password": "d"}},
+		at: map[string]time.Time{"int.new-aaaaaa.password": old, "int.new-bbbbbb.password": now.Add(-time.Hour),
+			"int.new-cccccc.password": old, "int.b3.password": old}}
+	if err := db.PutIntegration(integrations.Record{ID: "b3", Type: mqttbroker.ID, Name: "B3", Enabled: false, CreatedAt: old, UpdatedAt: old,
+		SchemaVersion: 1, ManagedBy: integrations.ManagedUI, Config: integrations.Config{"broker": "tcp://host1:1883", "username": "u",
+			"password": "secret:int.new-cccccc.password"}}); err != nil {
+		t.Fatal(err)
+	}
+	m := integrations.New(integrations.Options{Repo: db, State: state.New(time.Now, 5*time.Minute), Brokers: &fakeHost{cfgs: map[string]integrations.BrokerConfig{}},
+		Secrets: &integrations.Secrets{Sealed: sealed}})
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); m.Wait() })
+	if sealed.has("int.new-aaaaaa.password") {
+		t.Error("an abandoned temporary secret stayed")
+	}
+	for _, n := range []string{"int.new-bbbbbb.password", "int.new-cccccc.password", "int.b3.password"} {
+		if !sealed.has(n) {
+			t.Errorf("%s was removed", n)
+		}
+	}
+}

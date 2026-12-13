@@ -156,6 +156,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	m.dropAbandonedSealed()
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
