@@ -35,8 +35,6 @@ func viewerWrite(method, path string) bool {
 	switch {
 	case method == http.MethodPost && path == "/api/me/password":
 		return true
-	case method == http.MethodDelete && path == "/api/me/sessions":
-		return true
 	case strings.HasPrefix(path, "/api/me/sessions/"):
 		return true
 	case (method == http.MethodPut || method == http.MethodDelete) && strings.HasPrefix(path, "/api/prefs/"):

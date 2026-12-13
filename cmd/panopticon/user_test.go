@@ -228,3 +228,41 @@ func TestCLINeedsAConfigFile(t *testing.T) {
 		t.Error("an unknown subcommand is accepted")
 	}
 }
+
+func TestCLIDoesNotCreateADatabase(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "c.yaml")
+	os.WriteFile(cfg, []byte("database: "+filepath.Join(dir, "none.db")+"\n"), 0o600)
+	if err := userCmd([]string{"list", "--config", cfg}, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+		t.Error("list on a missing database succeeds")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "none.db")); err == nil {
+		t.Error("the CLI created a database that was not there")
+	}
+}
+
+func TestCLIEnableUnlocks(t *testing.T) {
+	r := newCLIRig(t, "")
+	if _, err := r.run(cliPassword+"\n", "add", "sam"); err != nil {
+		t.Fatal(err)
+	}
+	sam, _, _ := r.db.UserByName("sam")
+	n, until := 6, time.Now().Add(time.Hour)
+	r.db.UpdateUser(sam.ID, store.UserPatch{FailedCount: &n, LockedUntil: &until})
+	if _, err := r.run("", "enable", "sam"); err != nil {
+		t.Fatal(err)
+	}
+	if u, _, _ := r.db.UserByName("sam"); u.FailedCount != 0 || !u.LockedUntil.IsZero() {
+		t.Errorf("enable leaves the lock: %+v", u)
+	}
+}
+
+func TestCLIEnvUserWithoutHashDoesNotCountAsAdmin(t *testing.T) {
+	r := newCLIRig(t, "auth:\n  basic:\n    users:\n      - name: ops\n        password_hash_env: T9_UNSET_HASH\n")
+	if _, err := r.run(cliPassword+"\n", "add", "alex", "--admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.run("", "disable", "alex"); err == nil {
+		t.Error("the last database admin was disabled because of an env user that cannot sign in here")
+	}
+}

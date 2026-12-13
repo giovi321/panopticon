@@ -76,6 +76,12 @@ func (a *Authenticator) Mode() string {
 	return a.effMode()
 }
 
+// ClearSessionCookies tells the browser to drop the session cookie, for a
+// request that ended the session it came with.
+func (a *Authenticator) ClearSessionCookies(w http.ResponseWriter, r *http.Request) {
+	a.clearSessionCookies(w, r)
+}
+
 // forwardedWindow is how long a request with forwarded headers counts for the
 // proxy warning.
 const forwardedWindow = 10 * time.Minute

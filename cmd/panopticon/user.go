@@ -29,9 +29,12 @@ const defaultConfigPath = "/config/panopticon.yaml"
 // accounts is the database named by the config file, and the names of the
 // environment users that file declares.
 type accounts struct {
-	db   *store.Store
-	env  []string
-	mode string // the sign-in mode the server will run in
+	db  *store.Store
+	env []string // every environment user the file declares: their names are reserved
+	// envUsable counts those whose hash variable is set here, as the server
+	// counts the ones it can check.
+	envUsable int
+	mode      string // the sign-in mode the server will run in
 }
 
 func (a *accounts) isEnv(name string) bool {
@@ -65,6 +68,10 @@ func openAccounts(cfgPath string) (*accounts, config.Config, error) {
 	if err != nil {
 		return nil, config.Config{}, fmt.Errorf("settings: %w", err)
 	}
+	// A wrong path must not leave a new, empty database behind.
+	if _, err := os.Stat(boot.Database); err != nil {
+		return nil, config.Config{}, fmt.Errorf("database %s: %w (the config file names it; start Panopticon once to create it)", boot.Database, err)
+	}
 	db, err := store.Open(boot.Database)
 	if err != nil {
 		return nil, config.Config{}, err
@@ -72,6 +79,9 @@ func openAccounts(cfgPath string) (*accounts, config.Config, error) {
 	a := &accounts{db: db}
 	for _, u := range cfg.Auth.Basic.Users {
 		a.env = append(a.env, u.Name)
+		if strings.HasPrefix(os.Getenv(u.PasswordHashEnv), "$2") {
+			a.envUsable++
+		}
 	}
 	a.mode = a.signInMode(cfg)
 	return a, cfg, nil
@@ -293,9 +303,9 @@ func (a *accounts) passwd(name string, stdin io.Reader, out io.Writer) error {
 func (a *accounts) countAdmins() (auth.AdminCounts, error) {
 	users, err := a.db.Users()
 	if err != nil {
-		return auth.AdminCounts{Env: len(a.env)}, err
+		return auth.AdminCounts{Env: a.envUsable}, err
 	}
-	return auth.CountAdmins(a.mode, len(a.env), users), nil
+	return auth.CountAdmins(a.mode, a.envUsable, users), nil
 }
 
 func (a *accounts) setDisabled(name string, disable bool, out io.Writer) error {
@@ -303,7 +313,7 @@ func (a *accounts) setDisabled(name string, disable bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if u.Disabled == disable {
+	if u.Disabled == disable && (disable || u.LockedUntil.IsZero() && u.FailedCount == 0) {
 		fmt.Fprintf(out, "%s is already %s\n", u.Username, map[bool]string{true: "disabled", false: "enabled"}[disable])
 		return nil
 	}
@@ -316,7 +326,13 @@ func (a *accounts) setDisabled(name string, disable bool, out io.Writer) error {
 			return err
 		}
 	}
-	if err := a.db.UpdateUser(u.ID, store.UserPatch{Disabled: &disable}); err != nil {
+	patch := store.UserPatch{Disabled: &disable}
+	if !disable {
+		// Enabling is also how the command line unlocks an account.
+		zero, none := 0, time.Time{}
+		patch.FailedCount, patch.LockedUntil = &zero, &none
+	}
+	if err := a.db.UpdateUser(u.ID, patch); err != nil {
 		return err
 	}
 	if disable {
@@ -400,6 +416,6 @@ func authCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	} else if cfg.Auth.Mode != "" {
 		fmt.Fprintf(stdout, "note: auth.mode is set to %q in the config file and wins over the stored value\n", cfg.Auth.Mode)
 	}
-	fmt.Fprintln(stdout, "Restart Panopticon to apply it; the sign-in form is then open to the administrators above.")
+	fmt.Fprintln(stdout, "A running Panopticon applies it within a few seconds.")
 	return nil
 }

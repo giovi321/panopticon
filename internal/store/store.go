@@ -315,3 +315,12 @@ func (s *Store) Load() ([]state.Node, []state.Item, error) {
 	}
 	return nodes, items, rows.Err()
 }
+
+// DataVersion is SQLite's data_version: it changes when another connection,
+// that is another process, commits a change. The pool holds one connection,
+// so the server's own writes never move it.
+func (s *Store) DataVersion() (int64, error) {
+	var v int64
+	err := s.db.QueryRow(`PRAGMA data_version`).Scan(&v)
+	return v, err
+}

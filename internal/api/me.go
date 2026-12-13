@@ -195,8 +195,8 @@ func (s *Server) meSessionEnd(w http.ResponseWriter, r *http.Request) {
 	writeStatus(w, http.StatusNotFound, "no such session")
 }
 
-// meSessionsRevokeAll ends every session of the signed-in user except the one
-// making the request.
+// meSessionsRevokeAll is "sign out everywhere": it ends every session of the
+// signed-in user, the one making the request included, and clears the cookie.
 func (s *Server) meSessionsRevokeAll(w http.ResponseWriter, r *http.Request) {
 	if s.accountsOff(w) {
 		return
@@ -206,12 +206,13 @@ func (s *Server) meSessionsRevokeAll(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, http.StatusForbidden, "no signed-in user")
 		return
 	}
-	n, err := s.Accounts.RevokeSessions(p.Name, p.SessionHash)
+	n, err := s.Accounts.RevokeSessions(p.Name, "")
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	s.Auth.Audit(store.AuthEvent{Event: auth.EventSessionsRevoked, Actor: p.Name, Subject: p.Name, Method: p.Method,
-		Remote: s.Auth.Remote(r), Outcome: "ok", Detail: "others ended"})
-	writeJSON(w, map[string]int{"revoked": n})
+		Remote: s.Auth.Remote(r), Outcome: "ok", Detail: "all ended"})
+	s.Auth.ClearSessionCookies(w, r)
+	writeJSON(w, map[string]any{"revoked": n, "signedOut": p.SessionHash != ""})
 }

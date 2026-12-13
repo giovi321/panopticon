@@ -201,8 +201,9 @@ func TestResetShowsPasswordOnce(t *testing.T) {
 	if ok, _, err := auth.Verify(u.PasswordHash, out.Password); err != nil || !ok {
 		t.Errorf("the stored hash does not match the generated password: %v", err)
 	}
-	for _, path := range []string{"/api/users", "/api/users/" + r.id("sam"), "/api/auth/events"} {
+	for _, path := range []string{"/api/users", "/api/auth/events"} {
 		g := r.do("alex", "GET", path, "")
+		r.wantCode(g, 200)
 		if strings.Contains(g.Body.String(), out.Password) {
 			t.Errorf("GET %s shows the generated password again", path)
 		}
@@ -603,9 +604,19 @@ func TestMeSessions(t *testing.T) {
 		t.Errorf("revoking another user's session = %d", w.Code)
 	}
 	third := r.login("sam")
-	r.wantCode(r.doCookie(cur, "POST", "/api/me/sessions/revoke-all", "", nil), 200)
-	if r.doCookie(third, "GET", "/api/me", "", nil).Code != 401 || r.doCookie(cur, "GET", "/api/me", "", nil).Code != 200 {
-		t.Error("revoke-all must end the others and keep this one")
+	w = r.doCookie(cur, "POST", "/api/me/sessions/revoke-all", "", nil)
+	r.wantCode(w, 200)
+	if r.doCookie(third, "GET", "/api/me", "", nil).Code != 401 || r.doCookie(cur, "GET", "/api/me", "", nil).Code != 401 {
+		t.Error("sign out everywhere must end every session, this one included")
+	}
+	cleared := false
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "panopticon_session" && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Error("the session cookie is not cleared")
 	}
 }
 

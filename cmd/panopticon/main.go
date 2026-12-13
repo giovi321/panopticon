@@ -215,6 +215,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
+	fileCfg := cfg
 	eff, err := settings.Resolve(cfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
@@ -442,6 +443,17 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	srv.Integrations = im
 	followNetwork(ctx, live, im.Guard(), log)
 	followSignIn(ctx, live, authn, log)
+	followStore(ctx, db, live, func() (settings.Effective, error) {
+		rows, err := db.SettingRows("")
+		if err != nil {
+			return settings.Effective{}, err
+		}
+		lists, err := settings.StoredLists(db)
+		if err != nil {
+			return settings.Effective{}, err
+		}
+		return settings.Resolve(fileCfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
+	}, storeWatchEvery, log)
 
 	bsvc, err := startBindings(db, st, im, demoMode, now, log)
 	if err != nil {
