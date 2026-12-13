@@ -409,3 +409,23 @@ func TestLastRunWithoutRunIDStandsAlone(t *testing.T) {
 		t.Errorf("lastRun: %+v", lr)
 	}
 }
+
+// A disk row says whether its host's agent can run self-tests, so a drive
+// block needs no second request to know.
+func TestDisksCarrySmartTests(t *testing.T) {
+	r := newSmartRig(t)
+	type d struct {
+		ID         string `json:"id"`
+		SmartTests bool   `json:"smartTests"`
+	}
+	rows := decode[[]d](t, r.do("GET", "/api/disks?host=host1", ""))
+	if len(rows) == 0 || rows[0].SmartTests {
+		t.Fatalf("no agent feature: %+v", rows)
+	}
+	r.manifest("host1", "1.7.0", "smart-tests")
+	for _, x := range decode[[]d](t, r.do("GET", "/api/disks?host=host1", "")) {
+		if !x.SmartTests {
+			t.Errorf("%s: smartTests false with the feature on", x.ID)
+		}
+	}
+}

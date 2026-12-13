@@ -23,6 +23,8 @@ type diskView struct {
 	Verdict   string        `json:"verdict,omitempty"`
 	VerdictAt *time.Time    `json:"verdict_at,omitempty"`
 	LastTest  *diskLastTest `json:"last_test,omitempty"`
+	// SmartTests is set when the host's agent can run self-tests.
+	SmartTests bool `json:"smartTests"`
 }
 
 // GET /api/disks lists the physical disks of every host, worst score first;
@@ -42,6 +44,9 @@ func (s *Server) disks(w http.ResponseWriter, r *http.Request) {
 	out := make([]diskView, len(rows))
 	for i, d := range rows {
 		out[i] = diskView{Row: d}
+		if ag, ok := s.State.Agent(d.Host); ok {
+			out[i].SmartTests = ag.HasSmartTests()
+		}
 		if s.Smart != nil {
 			s.addVerdict(&out[i])
 		}
