@@ -32,7 +32,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
 | `internal/probe` | Check types, thresholds, scheduling, map probes, groups |
 | `internal/channels` | Adapters, routing, outbox ordering and backoff |
 | `internal/tracker` | Note creation and numbering, appending, read-back of decisions, a note edited between two writes, renames |
-| `internal/auth` | Basic auth, OIDC flow, sessions |
+| `internal/auth` | Sign-in form and setup, local accounts, lockouts, HTTP basic, OIDC flow, sessions |
 | `internal/api` | Endpoints, errors, map and channel APIs |
 
 ## Rules for time-based tests

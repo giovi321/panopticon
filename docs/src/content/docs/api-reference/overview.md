@@ -7,7 +7,7 @@ The web UI is built on the same HTTP API you can call from scripts. All bodies a
 
 ## Authentication
 
-Every endpoint under `/api/` except `/api/health` and `/api/ingest` needs a signed-in user: a session cookie from OIDC, or basic auth. Without credentials the answer is `401 {"error": "sign in required"}`.
+Every endpoint under `/api/` except `/api/health` and `/api/ingest` needs a signed-in user: a session cookie from a local account or OIDC, or HTTP basic credentials of an environment user. Without credentials the answer is `401 {"error": "sign in required"}`.
 
 ```sh
 curl -u admin:password https://panopticon.example.com/api/hosts
@@ -44,7 +44,7 @@ Every error is JSON with one field. The message names the field at fault:
 | `GET /api/about` | Build (version, commit, build date), uptime, database size, snapshots | [Ingest and health](../ingest-health/#get-apiabout) |
 | `GET /metrics` | Prometheus metrics | [Ingest and health](../ingest-health/#get-metrics) |
 | `POST /api/ingest` | Send values | [Ingest and health](../ingest-health/) |
-| `GET /api/me` | Signed-in user and method | |
+| `GET /api/me` | Signed-in user, method, role and sign-in mode | |
 | `GET /api/hosts` | Hosts for the Status screen | [Ingest and health](../ingest-health/#state) |
 | `GET /api/nodes` | All nodes with their state | [Ingest and health](../ingest-health/#state) |
 | `GET /api/items` | All items with their last value; `?node=` limits to one node | [Ingest and health](../ingest-health/#state) |
@@ -81,6 +81,6 @@ Every error is JSON with one field. The message names the field at fault:
 | `/mcp` | The MCP server | [MCP access](../../admin-guide/mcp-access/) |
 | `/api/integrations/...`, `/api/integration-secrets/{name}` | Integrations | [Integrations](../integrations/) |
 
-The OIDC flow uses `/auth/login`, `/auth/callback` and `/auth/logout`, outside `/api/`. See [Authentication](../../admin-guide/authentication/).
+The sign-in form and first-run setup use `/auth/sign-in`, `/auth/setup` and `/auth/change-password`, and the OIDC flow uses `/auth/login` and `/auth/callback`, with `/auth/logout` for both, all outside `/api/`. See [Authentication](../../admin-guide/authentication/).
 
 `POST /api/channels` is not built: channels are set in the config file.

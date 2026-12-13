@@ -64,7 +64,7 @@ Accounts live in the database and are managed in Settings > Accounts (administra
 | Role | Can |
 |---|---|
 | `admin` | Everything |
-| `viewer` | Read the status, map, issues, rules, maintenance and channels screens; change their own password, end their own sessions and save their own table preferences. No snooze, ignore or ask-the-agent, no edits, no dry runs or tests, no export, no sign-in or account settings, no secrets |
+| `viewer` | Read every screen that is not an administrator screen (status, map, issues, rules, maintenance, channels, storage, dashboards, history); change their own password, end their own sessions and save their own table preferences. No snooze, ignore or ask-the-agent, no edits, no dry runs or tests, no export, no sign-in or account settings, no secrets |
 
 Environment users are administrators.
 
@@ -86,20 +86,22 @@ Settings shows a warning to administrators when forwarded headers arrive from on
 
 ### Sessions
 
-Signing in creates a server-side session. The cookie `panopticon_session` (`__Host-panopticon_session` when `Secure`) holds a random 32-byte id; only its SHA-256 is stored. It is `HttpOnly` and `SameSite=Lax`, and `Secure` over HTTPS.
+Signing in creates a server-side session. The cookie `panopticon_session` (`__Host-panopticon_session` when `Secure`) holds a random 32-byte id; only its SHA-256 is stored. It is `HttpOnly` and `SameSite=Lax`. It is `Secure`, with the `__Host-` name, only when the request shows TLS: the connection is HTTPS, or `X-Forwarded-Proto` says `https`. A request over plain HTTP gets the plain cookie, whatever the OIDC redirect URL is, so the break-glass sign-in at a LAN address keeps working.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `auth.session_ttl` | `12h` | A session ends after this long without use |
 | `auth.session_max` | `720h` (30 days) | A session ends this long after sign-in, used or not |
 
-A person sees and ends their own sessions in Settings > Your account, and can sign out everywhere. Changing your own password ends your other sessions. Disabling, demoting or deleting a person, and resetting their password, ends all their sessions. Ended sessions are deleted after `storage.retention.sessions_days` (7), sign-in events after `storage.retention.auth_events_days` (365).
+A person sees and ends their own sessions in Settings > Your account, and can sign out everywhere. Changing your own password ends your other sessions. Disabling, demoting or deleting a person, and resetting their password, ends all their sessions.
+
+A session belongs to a name and a sign-in method together. A provider user may carry the name of an environment user (probably the same person), but the two never share sessions: neither lists, ends or acts through the other's, and an action on one account (disable, delete, reset, sign out everywhere) leaves the other's sessions alone. A session whose method the current mode refuses (a provider session in mode `local`, a form session in mode `oidc`) is rejected at once, whatever ended or did not end it when the mode changed. Provider sessions also end when the issuer, the client id, `allowed_groups` or `admin_groups` change, whether saved in Settings or changed in the file or the environment before a start, so a person removed from a group does not keep access for up to 30 days. Changing the client secret, the redirect URL or the button label does not end them. Ended sessions are deleted after `storage.retention.sessions_days` (7), sign-in events after `storage.retention.auth_events_days` (365).
 
 Earlier versions signed the cookie with `PANOPTICON_SESSION_KEY`. That variable and `auth.session_key_env` are ignored now, with one log line, and people sign in once more after the upgrade.
 
 ## Environment users and break-glass
 
-`auth.basic.users` in the file still works: each entry names a variable with a bcrypt hash (`panopticon hash-password`). Environment users are administrators, are never locked, cannot be edited on screen (their row says "Change it in the environment") and work for scripts with HTTP basic. They also sign in at the form in every mode, so they are the way in when the provider is down or every local account is lost. Keep at least one.
+`auth.basic.users` in the file still works: each entry names a variable with a bcrypt hash (`panopticon hash-password`). Environment users are administrators, are never locked, cannot be edited on screen (their row says "Change it in the environment") and work for scripts with HTTP basic, which counts failures per address and writes them to the sign-in events (below). They also sign in at the form in every mode, so they are the way in when the provider is down or every local account is lost. Keep at least one.
 
 ```yaml
 auth:
@@ -116,6 +118,8 @@ docker run --rm -i ghcr.io/giovi321/panopticon:main hash-password
 Put the hash in `.env` in single quotes: `PANOPTICON_HASH_ADMIN1='$2a$12$...'`. A username that an environment user holds cannot be created as a local account.
 
 Database accounts do not work with HTTP basic. A script uses an environment user, or a bearer token where the route accepts one.
+
+HTTP basic is rate limited like the form. A failed attempt counts against the client address and writes a sign-in event; twenty failures within 15 minutes block the address for 15 minutes, and a blocked address gets `401` without a password check, even with the right password. An environment user is never locked, so another address still works, and a successful request does not count. A `401` carries `WWW-Authenticate: Basic` for scripts only: a request that a browser marks with `Sec-Fetch-Site` or `Sec-Fetch-Mode` gets no challenge, so the browser's own password prompt does not open over the console when a session ends.
 
 ## Sign-in settings
 
@@ -139,7 +143,7 @@ A save that changes the mode or the provider asks for your current password. An 
 The page refuses a change that could lock everyone out:
 
 - Switching to `oidc` or `both`, or changing the provider values, needs a passed "Test sign-in" for those exact values. The test opens the provider in a new tab, signs you in there without creating a session, and shows your username, groups, whether `allowed_groups` lets you in and the role you would get. A test by another administrator does not count. When you signed in through the provider yourself, the test must be your own sign-in and must give you the administrator role
-- Switching to `oidc` or `local` needs at least one administrator who can then sign in: an environment user, or an enabled administrator of that source (with a password, for `local`)
+- Switching to `oidc` or `local` needs an environment user or an enabled administrator with a password. For `oidc` that is the way back when the provider is down; an administrator who signs in through the provider does not count
 - The last administrator who can sign in under the current mode cannot be disabled, deleted or demoted
 - Switching to `local` ends OIDC sessions, and switching to `oidc` ends local ones. Environment-user sessions stay
 

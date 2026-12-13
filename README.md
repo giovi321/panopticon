@@ -127,7 +127,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 ```
 
-Edit `panopticon.yaml`: set `mqtt.broker` and the `auth` block (the example names every key; the full reference is in the docs). Then:
+Edit `panopticon.yaml`: set `mqtt.broker`, and delete the whole `auth` block for local accounts (the example names every key; the full reference is in the docs). With the example's `basic` or `oidc` entries left in, setup stays closed and the environment variable each one names must be set. Then:
 
 ```bash
 docker compose up -d

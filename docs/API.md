@@ -32,7 +32,7 @@ Every error is JSON with one field, and the message names the field at fault:
 | Status | When |
 |---|---|
 | 400 | Validation failed, an unknown field was sent, the body is not JSON, or an id in the path is not a number (links) |
-| 401 | No session and no basic credentials |
+| 401 | No session and no basic credentials, wrong basic credentials, or a client address blocked after 20 failures in 15 minutes. The answer carries `WWW-Authenticate: Basic` for scripts only: a request with `Sec-Fetch-Site` or `Sec-Fetch-Mode` (a browser) gets none |
 | 404 | No such node or link |
 | 409 | The node id or link exists already, or a reported node was sent to `DELETE /api/map/nodes/{id}` |
 | 503 | The map is off (only in tests) |
@@ -825,7 +825,11 @@ Sign-in answers are the same for an unknown name, a disabled or locked account a
 | `GET /auth/login`, `GET /auth/callback` | The OIDC flow. The callback of a provider test records the result and creates no session |
 | `GET /auth/logout`, `POST /auth/logout` | `GET` shows a confirmation page and ends nothing; `POST` ends the session and clears the cookie |
 
-The session cookie is `panopticon_session` (`__Host-panopticon_session` when `Secure`), `HttpOnly`, `SameSite=Lax`.
+The session cookie is `panopticon_session` (`__Host-panopticon_session` when `Secure`), `HttpOnly`, `SameSite=Lax`. It is `Secure` only when the request shows TLS: the connection is HTTPS, or `X-Forwarded-Proto` says `https` (from any peer; an untrusted peer can only add `Secure`). The OIDC redirect URL never decides it, so a plain-HTTP sign-in at a LAN address gets a plain cookie.
+
+A session belongs to a name and a sign-in method (`local`, `oidc`, `env`). `GET /api/me/sessions`, the end calls and every account action (disable, role change, reset, delete, sign out everywhere) touch only the sessions of the account's own method, and names match without regard to case. A provider user named like an environment user is allowed, and the two never share sessions. A session the current mode refuses is answered `401`, and provider sessions end when the issuer, client id, `allowed_groups` or `admin_groups` change.
+
+HTTP basic is for environment users only; database accounts get `401`. A failed basic request counts against the client address like a failed form sign-in and writes a sign-in event (`event: sign_in`, `outcome: failed`, `method: env`, `detail` starting `http basic`). Twenty failures in 15 minutes block the address for 15 minutes, and a blocked address is answered `401` without a password check. Environment users are never locked, and a good request is not counted.
 
 ### Your account
 
@@ -861,6 +865,8 @@ The sign-in settings are the section `sign-in` of [the settings API](#settings):
 - `?dry_run=1` runs the rules and asks for no password
 - The body of a section save may carry `auth.oidc.client_secret` (a string): the checks judge it with the other values, it is sealed and stored in the same save and never echoed. `412` without `PANOPTICON_SECRETS_KEY`
 - While sign-in is off, `auth.mode` cannot be saved: `409` with the message that it is set in the file or the environment and needs a restart
+- Saving `auth.mode: none` is refused with `400`: none can be set in the config file or the environment only
+- A save that carries `auth.oidc.client_secret` and fails after the secret was stored puts the stored secret back as it was (or deletes it when there was none) before it answers `500`
 - When the mode changes, the answer adds `"revokedSessions": n` and `"signedOut": bool`, because sessions of the method the new mode refuses end
 
 ### OIDC test (administrators)
