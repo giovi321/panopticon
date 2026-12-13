@@ -543,6 +543,19 @@ func TestSecretWriteAndClear(t *testing.T) {
 	}
 }
 
+// The settings secret routes leave the integration secrets (int.*) alone.
+func TestSecretRoutesRefuseIntegrationNames(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	for _, name := range []string{"int.mqtt.password", "int.new-0a1b2c.password"} {
+		if w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`); w.Code != 400 {
+			t.Errorf("put %s = %d %s", name, w.Code, w.Body)
+		}
+		if w := r.do("DELETE", "/api/config/secrets/"+name, ""); w.Code != 400 {
+			t.Errorf("delete %s = %d %s", name, w.Code, w.Body)
+		}
+	}
+}
+
 func TestSecretFromOtherKeyIsUnreadable(t *testing.T) {
 	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
 	const name = "triage.claudeapi.api_key_env"

@@ -23,7 +23,9 @@ import (
 )
 
 // sealedStore keeps integration secrets sealed in the secrets table, under
-// PANOPTICON_SECRETS_KEY.
+// PANOPTICON_SECRETS_KEY. It serves only names in the integration namespace
+// (integrations.SealedNamespace): the same table holds the Settings secrets and
+// the AI target keys, which an integration must neither read nor replace.
 type sealedStore struct {
 	sealer *sealing.Sealer
 	db     interface {
@@ -35,11 +37,20 @@ type sealedStore struct {
 
 func (s sealedStore) Available() bool { return s.sealer != nil }
 
+// errNotIntegrationSecret refuses a name outside the integration namespace.
+var errNotIntegrationSecret = errors.New("not an integration secret name")
+
 func (s sealedStore) Open(name string) (string, bool, error) {
+	if !integrations.ValidSealedName(name) {
+		return "", false, errNotIntegrationSecret
+	}
 	return settings.StoreOpener(s.sealer, s.db)(name)
 }
 
 func (s sealedStore) Put(name, value, who string) error {
+	if !integrations.ValidSealedName(name) {
+		return errNotIntegrationSecret
+	}
 	if s.sealer == nil {
 		return sealing.ErrNoKey
 	}
@@ -50,7 +61,12 @@ func (s sealedStore) Put(name, value, who string) error {
 	return s.db.PutSecret(name, sealed, who, "api")
 }
 
-func (s sealedStore) Delete(name, who string) error { return s.db.DeleteSecret(name, who, "api") }
+func (s sealedStore) Delete(name, who string) error {
+	if !integrations.ValidSealedName(name) {
+		return errNotIntegrationSecret
+	}
+	return s.db.DeleteSecret(name, who, "api")
+}
 
 // legacyBrokerID is the id of the broker the old mqtt.* keys describe: the
 // instance the migration creates, or the broker served from the keys.

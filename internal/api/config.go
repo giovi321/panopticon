@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/actor"
+	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
@@ -64,8 +65,12 @@ var secretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // validSecretName accepts the names of the registry's secrets and the names
 // of the secrets of list items (list:<list>/<id>/<field>, which carry the
-// item's id and so may hold other characters).
+// item's id and so may hold other characters). Names in the integration
+// namespace (int.) are refused: those are written by the integrations only.
 func validSecretName(name string) bool {
+	if strings.HasPrefix(name, integrations.SealedNamespace) {
+		return false
+	}
 	if settings.IsRowSecretName(name) {
 		return settings.ValidSecretName(name)
 	}

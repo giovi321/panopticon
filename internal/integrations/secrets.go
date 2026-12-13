@@ -37,10 +37,20 @@ func (r SecretRef) String() string { return r.Kind + ":" + r.Name }
 
 var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-var sealedName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+// SealedNamespace starts the name of every sealed integration secret. The
+// secrets table also holds the Settings secrets and the AI target keys; the
+// prefix keeps a secret: reference from reading or replacing those.
+const SealedNamespace = "int."
 
-// ValidSealedName reports whether name is a usable secret: reference name.
+var sealedName = regexp.MustCompile(`^int\.[a-z0-9][a-z0-9._-]{0,123}$`)
+
+// ValidSealedName reports whether name is a usable secret: reference name:
+// int. followed by 1 to 124 lower case letters, digits, dots, dashes or
+// underscores, starting with a letter or digit.
 func ValidSealedName(name string) bool { return sealedName.MatchString(name) }
+
+// sealedNameRule describes ValidSealedName for error messages.
+const sealedNameRule = "int. followed by 1 to 124 lower case letters, digits, dots, dashes or underscores, starting with a letter or digit"
 
 // ErrNoSealing is returned for a secret: reference when stored secrets
 // cannot be used.
@@ -80,7 +90,7 @@ func ParseSecretRef(s string) (SecretRef, error) {
 		}
 	case "secret":
 		if !sealedName.MatchString(name) {
-			return SecretRef{}, fmt.Errorf("secret:%s: 1 to 128 lower case letters, digits, dots, dashes or underscores, starting with a letter or digit", name)
+			return SecretRef{}, fmt.Errorf("secret:%s: the name must be %s", name, sealedNameRule)
 		}
 	default:
 		return SecretRef{}, errors.New(`must be env:NAME, file:NAME or secret:NAME`)
@@ -126,6 +136,9 @@ func (s *Secrets) Resolve(ref string) (string, error) {
 		}
 		return v, nil
 	case "secret":
+		if !ValidSealedName(r.Name) {
+			return "", fmt.Errorf("secret:%s: the name must be %s", r.Name, sealedNameRule)
+		}
 		if !s.SealedOn() {
 			return "", fmt.Errorf("secret:%s: %w", r.Name, ErrNoSealing)
 		}
@@ -247,7 +260,7 @@ func (s *Secrets) StoreSealed(name, value, who string) (string, error) {
 		return "", fmt.Errorf("%w: %v; set it and restart, or store the key in a file", ErrInvalid, ErrNoSealing)
 	}
 	if !ValidSealedName(name) {
-		return "", fmt.Errorf("%w: the name must be 1 to 128 lower case letters, digits, dots, dashes or underscores, starting with a letter or digit", ErrInvalid)
+		return "", fmt.Errorf("%w: the name must be %s", ErrInvalid, sealedNameRule)
 	}
 	value = strings.TrimRight(value, "\r\n")
 	if value == "" {

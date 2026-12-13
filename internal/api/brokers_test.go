@@ -205,6 +205,18 @@ func TestIntegrationSecretSealedStore(t *testing.T) {
 	if w := r.do("PUT", "/api/integration-secrets/Bad", `{"value":"v","store":"sealed"}`); w.Code != 400 {
 		t.Errorf("bad name = %d", w.Code)
 	}
+	// Names outside the integration namespace belong to Settings and the
+	// AI targets: neither stored nor checked through this route.
+	sealed.vals["auth.oidc.client_secret_env"] = "oidc-value-123"
+	if w := r.do("PUT", "/api/integration-secrets/auth.oidc.client_secret_env", `{"value":"x","store":"sealed"}`); w.Code != 400 {
+		t.Errorf("settings secret put = %d %s", w.Code, w.Body)
+	}
+	if sealed.vals["auth.oidc.client_secret_env"] != "oidc-value-123" {
+		t.Error("settings secret replaced")
+	}
+	if w := r.do("GET", "/api/integration-secrets/auth.oidc.client_secret_env?store=sealed", ""); w.Code != 400 {
+		t.Errorf("settings secret check = %d %s", w.Code, w.Body)
+	}
 	// The default store is still the file store, here without a folder.
 	if w := r.do("PUT", "/api/integration-secrets/tok", `{"value":"v"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "secrets_dir") {
 		t.Errorf("file store = %d %s", w.Code, w.Body)
