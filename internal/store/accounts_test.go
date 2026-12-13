@@ -225,3 +225,22 @@ func TestAuthEventNoSecretColumns(t *testing.T) {
 		t.Fatal("auth_events has no columns")
 	}
 }
+
+func TestSessionUserCaseInsensitive(t *testing.T) {
+	s := openTemp(t)
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateSession(newSession("u1", "ALICE", now)); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.UserSessions("Alice")
+	if err != nil || len(list) != 1 {
+		t.Fatalf("UserSessions(Alice): %d %v, want 1", len(list), err)
+	}
+	n, err := s.RevokeSessions("Alice", "")
+	if err != nil || n != 1 {
+		t.Fatalf("RevokeSessions(Alice) = %d, %v; want 1", n, err)
+	}
+	if got, _, _ := s.SessionByHash("u1"); !got.Revoked() {
+		t.Error("session of ALICE not revoked")
+	}
+}

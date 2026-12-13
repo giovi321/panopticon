@@ -23,7 +23,7 @@ CREATE TABLE users (
 -- id_hash is the SHA-256 of the session id; the id itself is never stored.
 CREATE TABLE sessions (
   id_hash      TEXT PRIMARY KEY,
-  user         TEXT NOT NULL,
+  user         TEXT NOT NULL COLLATE NOCASE,
   method       TEXT NOT NULL CHECK (method IN ('local', 'env', 'oidc')),
   created_at   TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
