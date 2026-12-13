@@ -143,7 +143,11 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 
 func (r *cfgRig) do(method, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	r.h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	r.h.ServeHTTP(w, req)
 	return w
 }
 

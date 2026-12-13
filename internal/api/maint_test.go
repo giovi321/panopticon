@@ -94,6 +94,7 @@ type switchOut struct {
 
 func (r *rig) bearer(path, token, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)
@@ -133,6 +134,7 @@ func TestMaintenanceSwitchForHomeAssistant(t *testing.T) {
 	}
 	// Signed in with basic auth works too.
 	req := httptest.NewRequest("POST", "/api/maintenance/switch", strings.NewReader(`{"on":true}`))
+	req.Header.Set("Content-Type", "application/json")
 	req.SetBasicAuth("alex", "correct horse battery")
 	w = httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)

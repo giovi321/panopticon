@@ -1,6 +1,12 @@
 package api
 
-import "net/http"
+import (
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+)
 
 // ContentSecurityPolicy is sent with every answer. The front end is served
 // from this origin and loads nothing from elsewhere, so every source is
@@ -11,7 +17,7 @@ import "net/http"
 // <style> elements and React sets style attributes.
 const ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self'; " +
-	"object-src 'none'; base-uri 'self'"
+	"object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
 // securityHeaders sets the Content-Security-Policy and nosniff on every
 // answer.
@@ -20,6 +26,71 @@ func securityHeaders(h http.Handler) http.Handler {
 		hd := w.Header()
 		hd.Set("Content-Security-Policy", ContentSecurityPolicy)
 		hd.Set("X-Content-Type-Options", "nosniff")
+		h.ServeHTTP(w, r)
+	})
+}
+
+// crossOrigin rejects a mutating request that a browser marks as coming from
+// another site (Sec-Fetch-Site, or an Origin that is not this host) with 403.
+// A request that carries neither header, such as a script or curl, passes:
+// it cannot be a forged browser form post. It covers every route, the sign-in
+// form included. The origin of the configured public URL is trusted as well,
+// because a reverse proxy may rewrite Host.
+func (s *Server) crossOrigin(h http.Handler) http.Handler {
+	var mu sync.Mutex
+	byOrigin := map[string]http.Handler{}
+	handlerFor := func(origin string) http.Handler {
+		mu.Lock()
+		defer mu.Unlock()
+		if c, ok := byOrigin[origin]; ok {
+			return c
+		}
+		p := http.NewCrossOriginProtection()
+		if origin != "" {
+			if err := p.AddTrustedOrigin(origin); err != nil {
+				origin = ""
+			}
+		}
+		c := p.Handler(h)
+		byOrigin[origin] = c
+		return c
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := ""
+		if s.Config != nil {
+			if u, err := url.Parse(s.Config.Get().Config.PublicURL); err == nil && u.Scheme != "" && u.Host != "" {
+				origin = u.Scheme + "://" + u.Host
+			}
+		}
+		handlerFor(origin).ServeHTTP(w, r)
+	})
+}
+
+// jsonExempt lists the /api/ routes that take a body which is not a JSON
+// document: the webhook ingest, the integration push contract (senders choose
+// their own type) and the YAML config import.
+func jsonExempt(path string) bool {
+	return path == "/api/ingest" || path == "/api/config/import" ||
+		(strings.HasPrefix(path, "/api/integrations/") && strings.HasSuffix(path, "/push"))
+}
+
+// requireJSON answers 415 to a POST, PUT or PATCH under /api/ that has a body
+// and no application/json content type. A request without a body (a bare
+// action such as an acknowledge) needs no content type.
+func requireJSON(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch:
+			if strings.HasPrefix(r.URL.Path, "/api/") && !jsonExempt(r.URL.Path) && r.ContentLength != 0 {
+				mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if err != nil || mt != "application/json" {
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.WriteHeader(http.StatusUnsupportedMediaType)
+					w.Write([]byte(`{"error":"Content-Type must be application/json"}` + "\n"))
+					return
+				}
+			}
+		}
 		h.ServeHTTP(w, r)
 	})
 }

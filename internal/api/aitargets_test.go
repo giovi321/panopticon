@@ -118,6 +118,7 @@ func newAIRigRows(t *testing.T, yaml string, saved map[string][]store.ListRow) *
 
 func (r *aiRig) do(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	if method == "POST" {
 		req.Header.Set("Origin", "http://example.com")
 	}
@@ -238,6 +239,7 @@ func TestGenerateKeyNeedsOwnPageAndCommand(t *testing.T) {
 		t.Errorf("without a command = %d %s", w.Code, w.Body)
 	}
 	req := httptest.NewRequest("POST", "/api/ai/targets/host1/generate-key", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)
 	if w.Code != 403 {

@@ -62,6 +62,9 @@ func newRig(t *testing.T, authn *auth.Authenticator) *rig {
 
 func (r *rig) do(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)
 	return w

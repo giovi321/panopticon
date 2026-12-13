@@ -156,6 +156,7 @@ func TestIntegrationsBehindAuth(t *testing.T) {
 		{"POST", "/api/integrations/test"}, {"GET", "/api/integrations/export"}, {"DELETE", "/api/integrations/filed"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		w := httptest.NewRecorder()
 		r.h.ServeHTTP(w, req)

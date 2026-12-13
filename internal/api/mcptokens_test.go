@@ -55,6 +55,7 @@ func basicAuth(t *testing.T) *auth.Authenticator {
 
 func (r *rig) as(method, path, token, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	} else {

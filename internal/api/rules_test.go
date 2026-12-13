@@ -37,6 +37,7 @@ func overrideRig(t *testing.T) (*rig, engine.Rule) {
 
 func (r *rig) signed(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("alex:pw")))
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)
