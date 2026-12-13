@@ -351,3 +351,7 @@ Known limitations:
   - **Watches:** a subscription the broker refuses (SUBACK failure) or does not acknowledge in time stays registered and is tried again on the broker's next connect and every 30 s. Each watch is moved under its own lock, on its own goroutine, so one slow broker holds up neither the others nor a save or a stop; a closing connection drops its watches without waiting for an unsubscribe
   - **Agent commands of a deleted broker:** a node whose broker was deleted gets its commands on the default broker, and the remembered node to broker entries of deleted brokers are dropped
   - **Documentation:** the old `mqtt:` block is dropped from the example config and replaced by a comment, so a new install sets the broker in Settings. The install instructions for a coding agent no longer set `mqtt.broker` in the file nor ask for `PANOPTICON_MQTT_PASSWORD`; without `PANOPTICON_SECRETS_KEY` the password goes in a `PANOPTICON_INT_*` variable
+
+## 2026-12-13, dead session key
+
+206. **Dead session key removed from the examples and docs; the loader still accepts the key:** `auth.session_key_env` and `PANOPTICON_SESSION_KEY` have no effect, because sessions are kept in the database. They are no longer listed in the example config or the configuration reference. A file that still sets the key loads as before, with one log line saying it is ignored

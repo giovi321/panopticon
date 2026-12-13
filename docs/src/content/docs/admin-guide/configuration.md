@@ -143,7 +143,6 @@ Without senders, `POST /api/ingest` answers `404`. See [Webhook ingest](../webho
 | `auth.session_ttl` | `12h` | A session ends after this long without use. At least `60s` |
 | `auth.session_max` | `720h` | A session ends this long after sign-in. At least `60s` |
 | `auth.trusted_proxies` | none | Addresses and networks whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed. Set it to the reverse proxy's address, or every client looks like the proxy and shares one failure limit |
-| `auth.session_key_env` | none | Ignored. Sessions are kept in the database, so no signing key is needed |
 | `auth.basic.users[].name` | | Optional. Environment user: administrator, never locked, works for scripts. No colons, unique |
 | `auth.basic.users[].password_hash_env` | | Variable holding a bcrypt hash from `panopticon hash-password` |
 | `auth.oidc.issuer` | | Issuer URL of the identity provider. Environment: `PANOPTICON_OIDC_ISSUER` |
