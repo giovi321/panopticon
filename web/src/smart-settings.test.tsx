@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { SmartHostView, SmartHostsPage, UPDATE_LINE, OFF_LINE, CHECK_STEPS, leftOutLine, reviewTargetLine, type SmartHost } from "@/smart-settings"
+import { SmartHostView, SmartHostsPage, olderThanMin, UPDATE_LINE, OFF_LINE, CHECK_STEPS, leftOutLine, reviewTargetLine, type SmartHost } from "@/smart-settings"
 
 const text = (el: React.ReactElement) => renderToStaticMarkup(el).replaceAll("&#x27;", "'").replaceAll("&quot;", '"')
 const snippet = 'smart_tests:\n  enabled: true\n  type: long\n  disks: arrays\n  arrays:\n    - md0\n  schedule:\n    every: monthly\n    day: 15\n    window: "01:00-05:00"\n'
@@ -59,7 +59,7 @@ describe("SMART host rows", () => {
     expect(out).toContain(OFF_LINE)
     expect(OFF_LINE).toContain("panopticon")
   })
-  it("Review focus 4: a config with smart_tests on an agent older than 1.7.0 says update, not set up", () => {
+  it("a config with smart_tests on an agent older than 1.7.0 says update, not set up", () => {
     const row: SmartHost = {
       ...base,
       agentVersion: "v1.6.0",
@@ -79,12 +79,37 @@ describe("SMART host rows", () => {
     expect(CHECK_STEPS).toEqual([
       "Run server-status smart-tests plan on the host and expect every disk listed with its group",
       "After a restart the host shows here with its schedule",
-      "Run now with a short test on one disk gives a result within minutes",
+      '"Run now" with a short test on one disk gives a result within minutes',
     ])
     expect(out).toContain("server-status smart-tests plan")
     expect(out).toContain("expect every disk listed with its group")
     expect(out).toContain("After a restart the host shows here with its schedule")
     expect(out).toContain("gives a result within minutes")
+  })
+})
+
+describe("run in progress", () => {
+  it("shows the disks of a run only while it is running", () => {
+    const done: SmartHost = { ...running, run: { enabled: true, runId: "r2", runState: "finished", disks: [{ component: "disk-abc123", device: "sda", state: "finished", result: "passed" }] } }
+    const out = text(<SmartHostView row={done} />)
+    expect(out).not.toContain("sda finished")
+    expect(out).toMatch(/Run in progress<\/dt><dd[^>]*><span[^>]*>none/)
+    expect(text(<SmartHostView row={running} />)).toContain("sda testing 40 %")
+  })
+})
+
+describe("update fallback", () => {
+  it("says update for an agent older than 1.7.0 even when the server gave no reason", () => {
+    const row: SmartHost = { ...base, agentVersion: "v1.6.0", feature: false, schedule: { enabled: true, type: "long", every: "monthly", day: 15 }, setup: {} }
+    const out = text(<SmartHostView row={row} />)
+    expect(out).toContain(UPDATE_LINE)
+    expect(out).not.toContain("day 15")
+  })
+  it("compares versions by number", () => {
+    expect(olderThanMin("v1.6.0")).toBe(true)
+    expect(olderThanMin("1.10.0")).toBe(false)
+    expect(olderThanMin("v1.7.0")).toBe(false)
+    expect(olderThanMin("")).toBe(false)
   })
 })
 

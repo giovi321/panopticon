@@ -247,8 +247,18 @@ function decode(s: string | undefined): string | null {
   }
 }
 
+// smartHash is the link to a drive's SMART block on the Storage screen: the
+// drive's row opens in the physical drives list.
+export function smartHash(node: string, component: string): string {
+  return `${storageHash(node, component)}/smart`
+}
+
+export function hashWantsSmart(hash: string): boolean {
+  return /^#\/storage\/[^/]+\/[^/]+\/smart\/?$/.test(hash)
+}
+
 export function parseStorageHash(hash: string): { node: string | null; component: string | null } {
-  const m = /^#\/storage(?:\/([^/]*))?(?:\/([^/]*))?\/?$/.exec(hash)
+  const m = /^#\/storage(?:\/([^/]*))?(?:\/([^/]*))?(?:\/smart)?\/?$/.exec(hash)
   if (!m) return { node: null, component: null }
   return { node: decode(m[1]), component: decode(m[2]) }
 }
@@ -367,6 +377,7 @@ export type PhysicalDrive = {
   partitions: number
   passedFrom?: string
   verdict?: string
+  component?: string
 }
 export type PhysicalView = { drives: PhysicalDrive[]; virtual: number }
 
@@ -434,6 +445,7 @@ export function physicalView(host: StorageHost, disks: Disk[]): PhysicalView {
       partitions: diskRow?.parts?.length ?? 0,
       passedFrom,
       verdict: d?.verdict,
+      component: c.comp || undefined,
     })
   }
   // Members of one array sit together: by the first chain's array in natural

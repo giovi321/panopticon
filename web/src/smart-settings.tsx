@@ -43,8 +43,18 @@ export type ReviewLine = { text: string; note?: string }
 export const CHECK_STEPS = [
   "Run server-status smart-tests plan on the host and expect every disk listed with its group",
   "After a restart the host shows here with its schedule",
-  "Run now with a short test on one disk gives a result within minutes",
+  '"Run now" with a short test on one disk gives a result within minutes',
 ]
+
+// olderThanMin is whether an agent version ("v1.6.0") is below AGENT_MIN.
+export function olderThanMin(version: string | undefined): boolean {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version ?? "")
+  if (!m) return false
+  const have = m.slice(1, 4).map(Number)
+  const min = AGENT_MIN.split(".").map(Number)
+  for (let i = 0; i < 3; i++) if (have[i] !== min[i]) return have[i] < min[i]
+  return false
+}
 
 export function leftOutLine(n: number): string {
   if (n <= 0) return ""
@@ -127,7 +137,9 @@ function CheckItWorks() {
 
 function NotRunning({ row }: { row: SmartHost }) {
   const s = row.setup
-  if (s.reason === "update") {
+  // An agent that cannot run tests says update whatever the config holds.
+  const reason = s.reason || (olderThanMin(row.agentVersion) ? "update" : "")
+  if (reason === "update") {
     return (
       <div className="mt-1.5 space-y-1 text-[0.8125rem]">
         <p className="font-semibold">{UPDATE_LINE}</p>
@@ -137,7 +149,7 @@ function NotRunning({ row }: { row: SmartHost }) {
       </div>
     )
   }
-  if (s.reason === "snippet") {
+  if (reason === "snippet") {
     return (
       <div className="mt-1.5 space-y-2 text-[0.8125rem]">
         <p className="text-ink-2">
@@ -148,7 +160,7 @@ function NotRunning({ row }: { row: SmartHost }) {
       </div>
     )
   }
-  if (s.reason === "panopticon_off") return <p className="mt-1.5 text-[0.8125rem] text-ink-2">{OFF_LINE}</p>
+  if (reason === "panopticon_off") return <p className="mt-1.5 text-[0.8125rem] text-ink-2">{OFF_LINE}</p>
   return <p className="mt-1.5 text-[0.8125rem] text-ink-2">This host does not run scheduled SMART tests.</p>
 }
 
@@ -222,7 +234,7 @@ export function SmartHostView({ row, disks = [] }: { row: SmartHost; disks?: Dis
   // smart_tests block on an agent that cannot run it is not a set-up host.
   const runs = row.feature
   const counts = countsText(row.lastRun?.counts)
-  const inProgress = row.run && row.run.runState && row.run.runState !== "idle" && (row.run.disks?.length ?? 0) > 0
+  const inProgress = row.run?.runState === "running" && (row.run.disks?.length ?? 0) > 0
   return (
     <li className="border-b border-rule px-4 py-3 last:border-b-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

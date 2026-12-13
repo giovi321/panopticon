@@ -1,8 +1,8 @@
-import { useState, type CSSProperties, type ReactNode } from "react"
+import { Fragment, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { STORAGE_SCORE_TEXT, levelOf, tempLevel } from "@/lib/disks"
-import { VerdictChip, verdictText } from "@/smart-drive"
+import { SmartDriveBlock, VerdictChip, VerdictsContext, verdictText } from "@/smart-drive"
 import { DriveChips } from "@/storage-columns"
 import {
   asOfText,
@@ -88,7 +88,8 @@ function Used({ row }: { row: StorageRow }) {
   )
 }
 
-function Health({ row }: { row: StorageRow }) {
+export function Health({ row }: { row: StorageRow }) {
+  const verdict = useContext(VerdictsContext).get(row.type === "disk" ? (row.component ?? "") : "")
   const sl = row.scoreLevel ?? "ok"
   const tl = row.stateLevel ?? "ok"
   if (row.score === undefined && !row.state) return <Dash />
@@ -101,6 +102,11 @@ function Health({ row }: { row: StorageRow }) {
             <span className={LEVEL_FILL[sl]} style={{ width: `${Math.min(100, Math.max(0, row.score))}%` }} />
           </span>
           {LEVEL_WORD[sl] && <span className="sr-only"> ({LEVEL_WORD[sl]})</span>}
+          {verdictText(verdict) && (
+            <span className="mt-0.5 block font-sans">
+              <VerdictChip verdict={verdict} />
+            </span>
+          )}
         </span>
       )}
       {row.state && (
@@ -387,7 +393,34 @@ export function StackBlock({
   )
 }
 
-function FlatDisks({ host, query }: { host: StorageHost; query?: string }) {
+// The disclosure of a drive's SMART block: a chevron button before the name.
+function SmartToggle({ name, open, onClick }: { name: string; open: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-expanded={open} aria-label={`${name}, SMART tests`} onClick={onClick} className="-ml-1 mr-0.5 inline-block p-1 align-middle">
+      <Chevron open={open} />
+    </button>
+  )
+}
+
+// The set of drives whose SMART block is open. A drive the URL names opens on
+// its own, and again when the URL changes to another.
+function useOpenDrives(openComponent: string | null | undefined): [Set<string>, (c: string) => void] {
+  const [open, setOpen] = useState<Set<string>>(() => new Set(openComponent ? [openComponent] : []))
+  useEffect(() => {
+    if (openComponent) setOpen((o) => (o.has(openComponent) ? o : new Set(o).add(openComponent)))
+  }, [openComponent])
+  const toggle = (c: string) =>
+    setOpen((o) => {
+      const n = new Set(o)
+      if (n.has(c)) n.delete(c)
+      else n.add(c)
+      return n
+    })
+  return [open, toggle]
+}
+
+export function FlatDisks({ host, query, openComponent, tick = 0 }: { host: StorageHost; query?: string; openComponent?: string | null; tick?: number }) {
+  const [openDrives, toggleDrive] = useOpenDrives(openComponent)
   const disks = host.disks ?? []
   if (disks.length === 0) return null
   return (
@@ -404,9 +437,12 @@ function FlatDisks({ host, query }: { host: StorageHost; query?: string }) {
         {disks.map((d) => {
           const hit = diskMatchesQuery(d, query ?? "")
           const level = levelOf(d.score)
+          const isOpen = openDrives.has(d.id)
           return (
-            <tr key={d.id} data-marked={hit ? "true" : undefined} className={cn("border-t border-rule", hit && "bg-sunk")}>
+            <Fragment key={d.id}>
+            <tr data-marked={hit ? "true" : undefined} className={cn("border-t border-rule", hit && "bg-sunk")}>
               <td className={cn("py-1.5 pr-2 align-top", hit && "border-l-[3px] border-ink")}>
+                <SmartToggle name={d.name} open={isOpen} onClick={() => toggleDrive(d.id)} />
                 <span className="break-all font-mono text-[0.8125rem]">{d.name}</span>
                 <span className="block break-all text-xs text-ink-2 sm:hidden">{[d.model, d.serial].filter(Boolean).join(" · ")}</span>
               </td>
@@ -422,6 +458,14 @@ function FlatDisks({ host, query }: { host: StorageHost; query?: string }) {
                 )}
               </td>
             </tr>
+            {isOpen && (
+              <tr>
+                <td colSpan={4} className="p-0 font-sans text-ink">
+                  <SmartDriveBlock node={host.node} component={d.id} tick={tick} />
+                </td>
+              </tr>
+            )}
+            </Fragment>
           )
         })}
       </tbody>
@@ -440,6 +484,7 @@ export function HostSheet({
   indent,
   now,
   parentName,
+  tick = 0,
 }: {
   host: StorageHost
   open: boolean
@@ -449,6 +494,7 @@ export function HostSheet({
   indent: boolean
   now: Date
   parentName?: string
+  tick?: number
 }) {
   const asOf = asOfText(host.asOf, now)
   const quiet = host.state === "stale" || host.state === "down"
@@ -493,7 +539,7 @@ export function HostSheet({
           {!host.reported ? (
             <div className="px-3 py-2 text-sm text-ink-2">
               <p>{notReportedText(host)}</p>
-              <FlatDisks host={host} query={query} />
+              <FlatDisks host={host} query={query} openComponent={marked} tick={tick} />
             </div>
           ) : empty ? (
             <p className="px-3 py-2 text-sm text-ink-2">{empty}</p>
@@ -591,6 +637,8 @@ export function PhysicalSheet({
   indent,
   now,
   parentName,
+  openComponent,
+  tick = 0,
 }: {
   host: StorageHost
   view: PhysicalView
@@ -602,11 +650,14 @@ export function PhysicalSheet({
   indent: boolean
   now: Date
   parentName?: string
+  openComponent?: string | null
+  tick?: number
 }) {
   const quiet = host.state === "stale" || host.state === "down"
   const asOf = asOfText(host.asOf, now)
   const headingId = `storage-h-${host.node}`
   const n = view.drives.length
+  const [openDrives, toggleDrive] = useOpenDrives(openComponent)
   const cell = (c: PhysicalColumn, d: PhysicalDrive) => {
     switch (c.id) {
       case "drive":
@@ -712,8 +763,10 @@ export function PhysicalSheet({
             <tbody>
               {view.drives.map((d) => {
                 const hit = driveMatches(d, query ?? "")
+                const isOpen = !!d.component && openDrives.has(d.component)
                 return (
-                  <tr key={d.key} data-marked={hit ? "true" : undefined} className={cn("border-b border-rule last:border-b-0", hit && "bg-sunk")}>
+                  <Fragment key={d.key}>
+                  <tr data-marked={hit ? "true" : undefined} className={cn("border-b border-rule last:border-b-0", hit && "bg-sunk")}>
                     {columns.map((c, i) => (
                       <td
                         key={c.id}
@@ -726,10 +779,19 @@ export function PhysicalSheet({
                           cellClass(c),
                         )}
                       >
+                        {i === 0 && d.component && <SmartToggle name={d.kname} open={isOpen} onClick={() => toggleDrive(d.component!)} />}
                         {cell(c, d)}
                       </td>
                     ))}
                   </tr>
+                  {isOpen && (
+                    <tr className="border-b border-rule last:border-b-0">
+                      <td colSpan={columns.length} className="p-0">
+                        <SmartDriveBlock node={host.node} component={d.component!} tick={tick} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 )
               })}
             </tbody>
