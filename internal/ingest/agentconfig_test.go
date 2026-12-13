@@ -170,3 +170,28 @@ func TestDeletedNodeConfigDoesNotComeBack(t *testing.T) {
 		t.Fatal("deleted node's config came back")
 	}
 }
+
+func TestAgentConfigURLCredentialsStripped(t *testing.T) {
+	c, db, _ := configRig(t)
+	body := `{"v":1,"version":"v1.6.0","config":{"sink":"mqtt://user:pw@broker.example.net:1883?token=x","web":"https://example.net/a?k=1","n":12345678901234567890,"plain":"mqtt://broker.example.net:1883"}}`
+	c.Handle("server-status/host1/panopticon/config", []byte(body), true)
+	row, ok, err := db.AgentConfig("host1")
+	if err != nil || !ok {
+		t.Fatalf("row %v %v", ok, err)
+	}
+	got := string(row.Payload)
+	for _, bad := range []string{"pw", "user", "token=x", "k=1"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("stored payload still holds %q: %s", bad, got)
+		}
+	}
+	for _, want := range []string{"mqtt://broker.example.net:1883", "https://example.net/a", "12345678901234567890"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stored payload lost %q: %s", want, got)
+		}
+	}
+	mem, _ := c.st.AgentConfigOf("host1")
+	if string(mem.Payload) != got {
+		t.Errorf("memory and table differ: %s", mem.Payload)
+	}
+}

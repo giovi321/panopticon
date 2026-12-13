@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 
@@ -175,7 +176,8 @@ func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained 
 		}
 	case "config":
 		// The agent's effective config, secrets removed by the agent. Kept
-		// as received; an empty payload clears nothing.
+		// as received except for URL credentials; an empty payload clears
+		// nothing.
 		var c wireConfig
 		if len(payload) == 0 || !decodeV(payload, &c, func() int { return c.V }) {
 			return
@@ -186,6 +188,9 @@ func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained 
 			}
 			return
 		}
+		// The agent strips its secrets; a URL that still carries user
+		// information or a query is cleaned here before it is stored.
+		payload = stripConfigURLs(payload)
 		// A retained copy comes back on every reconnect and refresh: an
 		// identical payload changes nothing, receivedAt included.
 		if old, ok := s.State.AgentConfigOf(node); ok && bytes.Equal(old.Payload, payload) {
@@ -253,4 +258,53 @@ func truncate(s string, n int) string {
 // payload "1", not retained.
 func (s *ServerStatus) CommandTopic(node, name string) string {
 	return s.Base + "/" + node + "/cmd/" + name
+}
+
+// stripConfigURLs removes user information and the query from every string of
+// the payload that is a URL, so a sink address such as
+// mqtt://user:pw@broker.example.net:1883?token=x is stored as
+// mqtt://broker.example.net:1883. A payload with nothing to strip is returned
+// as received.
+func stripConfigURLs(payload []byte) []byte {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return payload
+	}
+	changed := false
+	v = stripURLValues(v, &changed)
+	if !changed {
+		return payload
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return payload
+	}
+	return out
+}
+
+func stripURLValues(v any, changed *bool) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			x[k] = stripURLValues(val, changed)
+		}
+	case []any:
+		for i := range x {
+			x[i] = stripURLValues(x[i], changed)
+		}
+	case string:
+		if !strings.Contains(x, "://") {
+			return x
+		}
+		u, err := url.Parse(x)
+		if err != nil || u.Host == "" || (u.User == nil && u.RawQuery == "" && !u.ForceQuery) {
+			return x
+		}
+		u.User, u.RawQuery, u.ForceQuery = nil, "", false
+		*changed = true
+		return u.String()
+	}
+	return v
 }
