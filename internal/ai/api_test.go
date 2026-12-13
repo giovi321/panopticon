@@ -481,3 +481,20 @@ func answerFor(typ string, rec *recorder) http.Handler {
 		}
 	})
 }
+
+// A key that would straddle the clip boundary of the error body is redacted
+// before the body is cut.
+func TestRedactBeforeClip(t *testing.T) {
+	const key = "sk-test-0123456789abcdef"
+	for _, typ := range []string{TypeOpenAI, TypeOllama} {
+		g, ep := provider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(500)
+			io.WriteString(w, strings.Repeat("x", maxErrorBody-5)+key)
+		}))
+		tg, _ := NewAPITarget(apiCfg(typ, ep), keyText(key), g)
+		_, err := tg.Run(context.Background(), apiReq())
+		if err == nil || strings.Contains(err.Error(), "sk-te") {
+			t.Errorf("%s: error leaks the start of the key: %v", typ, err)
+		}
+	}
+}

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/history"
@@ -224,7 +224,7 @@ func (f *fakeAllow) SetAllowList(p []netip.Prefix, _ []string) {
 	f.list = p
 	f.mu.Unlock()
 }
-func (f *fakeAllow) get() []netip.Prefix       { f.mu.Lock(); defer f.mu.Unlock(); return f.list }
+func (f *fakeAllow) get() []netip.Prefix { f.mu.Lock(); defer f.mu.Unlock(); return f.list }
 
 // network.allow reaches the guard; an empty list means the private ranges.
 func TestNetworkAllowHotReload(t *testing.T) {

@@ -213,8 +213,17 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 		known := ""
 		if ref := settings.ReadableRef(s.KnownHostsRef); ref != "" && s.PinnedHostKey == "" {
 			if p, ok := strings.CutPrefix(ref, "file:"); ok {
-				if !filepath.IsAbs(p) {
-					p = filepath.Join(secretsDir, p)
+				if tc.ManagedBy == "file" {
+					if !filepath.IsAbs(p) {
+						p = filepath.Join(secretsDir, p)
+					}
+				} else {
+					// A saved row follows the rule of the key reference: a
+					// plain file name in the integrations folder.
+					if _, err := integrations.ParseSecretRef("file:" + p); err != nil || secretsDir == "" {
+						return nil, fmt.Errorf("known hosts: a saved target may only name a file in %s", integrations.SecretsSubdir)
+					}
+					p = filepath.Join(secretsDir, integrations.SecretsSubdir, p)
 				}
 				known = p
 			} else {

@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/history"
 	"github.com/giovi321/panopticon/internal/integrations"

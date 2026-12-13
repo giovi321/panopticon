@@ -72,7 +72,7 @@ type Guard struct {
 	// nil. Tests replace it.
 	Dialer func(ctx context.Context, network, address string) (net.Conn, error)
 
-	mu   sync.RWMutex
+	mu        sync.RWMutex
 	live      []netip.Prefix // set by SetAllow; replaces Allow
 	liveHosts []string
 	set       bool

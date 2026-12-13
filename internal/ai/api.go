@@ -287,15 +287,17 @@ func (b *apiBase) post(ctx context.Context, url string, body any, headers map[st
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, httpFailure(b.cfg.Type, resp.StatusCode, string(data))
+		return nil, b.httpFailure(resp.StatusCode, string(data))
 	}
 	return data, nil
 }
 
 // httpFailure turns a failed provider response into an error. Rate limits
-// and overload are busy; the body is clipped (the caller redacts it).
-func httpFailure(typ string, code int, body string) error {
-	text := fmt.Sprintf("%s: status %d: %s", typ, code, clipText(strings.TrimSpace(body), maxErrorBody))
+// and overload are busy; the body is redacted first and clipped after, so a
+// key cut at the clip boundary cannot escape the redaction.
+func (b *apiBase) httpFailure(code int, body string) error {
+	typ := b.cfg.Type
+	text := fmt.Sprintf("%s: status %d: %s", typ, code, clipText(Redact(strings.TrimSpace(body), b.key, b.endpoint), maxErrorBody))
 	switch code {
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable, 529:
 		return &StatusError{Status: StatusBusy, Text: text}

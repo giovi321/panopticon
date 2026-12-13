@@ -1383,7 +1383,7 @@ The `pin`, `generate-key` and `move-to-db` endpoints change credentials or read 
 
 A `*_env` field holds a reference (`env:NAME`, `file:NAME` or `secret:NAME`), never a value. A saved target's `env:` references need the `PANOPTICON_INT_` prefix and its `file:` references read from `integrations.secrets_dir`; only the config file can name any variable.
 
-Cap rules. A paid target (`anthropic`, `openai`, `openrouter`, and `openai-compatible` with prices) needs `daily_cap_usd` above 0 before it can be enabled, and prices unless the provider reports cost (`openrouter`) or the model has a built-in price (only `claude-opus-5-5`, USD 4 in and 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: they are allowed without a cap and count runs only, so a cap on them is not enforced (an `ssh-agent` target is metered only when its runner reports `total_cost_usd`). A capped target whose spend cannot be read is skipped, not run.
+Cap rules. A paid target (`anthropic`, `openai`, `openrouter`, and `openai-compatible` with prices) needs `daily_cap_usd` above 0 and `tokens_per_run` above 0 before it can be enabled, and prices unless the provider reports cost (`openrouter`) or the model has a built-in price (only `claude-opus-5-5`, USD 4 in and 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: they are allowed without a cap and count runs only, so a cap on them is not enforced (an `ssh-agent` target is metered only when its runner reports `total_cost_usd`). A capped target whose spend cannot be read is skipped, not run.
 
 ### PUT /api/ai/targets/{id}
 
@@ -1399,7 +1399,7 @@ Removes a saved target, its stored keys and its place in the task lists. `204`. 
 
 ### POST /api/ai/targets/{id}/test
 
-Sends the connection probe to the target in use (file or saved, saved ones tested as stored, not as edited). Answers `{"status", "runner", "kinds", "hostKeyFingerprint", "message"}`. `status` is `ok`, `error` or `unpinned`. For an `ssh-agent` target the host key is read first: a pinned key that differs gives `error` with "Host key changed"; an unpinned host gives `unpinned` and its `hostKeyFingerprint`, which is what the pin step confirms. `kinds` lists the runner's task kinds when the runner reports them. A runner that predates the probe gives an error that says so. `404` when no target with the id is in use (unknown, or one whose row failed validation), `503` when testing is not available. The call waits at most 30 s.
+Sends the connection probe to the target in use (file or saved, saved ones tested as stored, not as edited). Answers `{"status", "runner", "kinds", "hostKeyFingerprint", "message"}`. `status` is `ok`, `error` or `unpinned`. For an `ssh-agent` target the host key is read first: a pinned key that differs gives `error` with "Host key changed"; an unpinned host gives `unpinned` and its `hostKeyFingerprint`, which is what the pin step confirms. `kinds` lists the runner's task kinds when the runner reports them. A runner that predates the probe answers `ok` with a message that says so. `404` when no target with the id is in use (unknown, or one whose row failed validation), `503` when testing is not available. The call waits at most 30 s.
 
 ### POST /api/ai/targets/{id}/pin
 
@@ -1434,7 +1434,7 @@ Every run writes its cost to `ai_spend` (UTC day, target, task, USD, runs, token
 
 ### Network policy
 
-Every AI target connection, from the file or saved, goes through `network.allow`: the private ranges plus the CIDRs, single addresses and host names listed there. A provider API host (for example `api.anthropic.com`) must be listed. Loopback, link-local and this host's own addresses are reachable only through a single-address entry (`127.0.0.1`) or a host name entry, never a range. A webhook target's receiver must be listed the same way. At start, a file or legacy target whose host is outside `network.allow` logs one warning naming the host to add, once per target and host. An `ssh-agent` target's SSH connection is not checked against `network.allow`.
+Every AI target connection, from the file or saved, goes through `network.allow`: the private ranges unless a CIDR or single address is listed (which replaces them), plus the host names listed there. A provider API host (for example `api.anthropic.com`) must be listed. Loopback, link-local and this host's own addresses are reachable only through a single-address entry (`127.0.0.1`) never a range or a host name. A webhook target's receiver must be listed the same way. At start, a file or legacy target whose host is outside `network.allow` logs one warning naming the host to add, once per target and host. An `ssh-agent` target's SSH connection is not checked against `network.allow`.
 
 ### GET /api/agents/configs and GET /api/agents/{node}/config
 

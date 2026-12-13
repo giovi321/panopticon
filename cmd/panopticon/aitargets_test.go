@@ -159,3 +159,24 @@ type fixedAddr struct{ a netip.Addr }
 func (f fixedAddr) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
 	return []netip.Addr{f.a}, nil
 }
+
+// A saved ssh-agent row may name a known_hosts file only as a plain file name
+// in the integrations folder; a file target may name any path.
+func TestSavedKnownHostsFollowsKeyRule(t *testing.T) {
+	t.Setenv("PANOPTICON_INT_KEY", "not-a-key")
+	d := aiDeps{Log: quietLog, Guard: &integrations.Guard{}}
+	mk := func(by, ref string) ai.TargetConfig {
+		return ai.TargetConfig{ID: "t1", Type: ai.TypeSSHAgent, Enabled: true, ManagedBy: by,
+			SSH: &ai.SSHConfig{Host: "host1.example.net", KeyRef: "env:PANOPTICON_INT_KEY", KnownHostsRef: ref}}
+	}
+	for _, ref := range []string{"file:/etc/known_hosts", "file:../known_hosts", "file:a/b"} {
+		_, err := buildTarget(mk("ui", ref), d.resolver("/srv/secrets"), d, "/srv/secrets")
+		if err == nil || !strings.Contains(err.Error(), "may only name a file") {
+			t.Errorf("%s on a saved row: %v", ref, err)
+		}
+	}
+	_, err := buildTarget(mk("file", "file:/etc/known_hosts"), d.resolver("/srv/secrets"), d, "/srv/secrets")
+	if err != nil && strings.Contains(err.Error(), "may only name a file") {
+		t.Errorf("a file target was held to the saved-row rule: %v", err)
+	}
+}

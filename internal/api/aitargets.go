@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -645,10 +646,7 @@ func (s *Server) aiTargetTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res)
 }
 
-func itoa(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
-}
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // aiMessage is an error text for the page, with credentials removed and cut.
 func aiMessage(err error) string {
@@ -960,7 +958,7 @@ func (s *Server) fileKeyResolver() ai.KeyResolver {
 	return ai.KeyResolver{Trusted: true, Getenv: s.getenv, SecretsDir: dir,
 		ReadFile: func(p string) ([]byte, error) {
 			if !filepath.IsAbs(p) && dir != "" {
-				p = dir + "/" + p
+				p = filepath.Join(dir, p)
 			}
 			return os.ReadFile(p)
 		}}

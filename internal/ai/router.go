@@ -41,7 +41,10 @@ func optionsOf(task string) TaskOptions {
 	return taskOpt[task]
 }
 
-func init() { RegisterTask(TaskTriage, TaskOptions{}) }
+func init() {
+	RegisterTask(TaskTriage, TaskOptions{})
+	RegisterTask(TaskSmartReview, TaskOptions{NeedsAnswerInCall: true})
+}
 
 // ErrDeferred is returned by a target that accepted the request and will
 // answer later; the run counts as handed over.
@@ -174,6 +177,10 @@ func (r *Router) reserve(e Entry, task, day string, opts TaskOptions) (release f
 	if cap <= 0 || r.Store == nil {
 		return none, ""
 	}
+	// The spend is read under the lock on purpose: a run that finishes writes
+	// its spend before it releases its reservation, so a read outside the
+	// lock could see neither and let a run past the cap. Readers of the
+	// router state wait for one small query.
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	total, byTask, err := r.Store.SpendDay(day, e.Cfg.ID)

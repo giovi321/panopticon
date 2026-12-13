@@ -96,7 +96,7 @@ func runAnthropic(ctx context.Context, b *apiBase, req Request) (Answer, error) 
 			finish()
 			var apierr *anthropic.Error
 			if errors.As(err, &apierr) {
-				return ans, httpFailure(b.cfg.Type, apierr.StatusCode, apierr.Error())
+				return ans, b.httpFailure(apierr.StatusCode, apierr.Error())
 			}
 			return ans, fmt.Errorf("anthropic: %w", err)
 		}

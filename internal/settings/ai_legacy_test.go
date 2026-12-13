@@ -42,7 +42,7 @@ func TestLegacyTargetsOnFileSide(t *testing.T) {
 			t.Errorf("item %+v", it)
 		}
 	}
-	const dupFixed = `{"id":"claudeapi","type":"anthropic","enabled":true,"daily_cap_usd":1,"api":{"model":"m","key_env":"env:PANOPTICON_INT_A","in_usd_per_mtok":3,"out_usd_per_mtok":15}}`
+	const dupFixed = `{"id":"claudeapi","type":"anthropic","enabled":true,"daily_cap_usd":1,"api":{"model":"m","tokens_per_run":10000,"key_env":"env:PANOPTICON_INT_A","in_usd_per_mtok":3,"out_usd_per_mtok":15}}`
 	e = mustStart(t, legacyTriage, env, map[string][]store.ListRow{"ai.targets": {lrowOf("claudeapi", dupFixed)}}, nil)
 	if got := targetIDs(e); got != "claudecode,claudeapi" {
 		t.Fatalf("with a saved claudeapi: %s", got)
