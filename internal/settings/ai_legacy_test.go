@@ -66,7 +66,7 @@ func TestLegacyTargetsOnFileSide(t *testing.T) {
 
 // A target the file declares under ai.targets wins over the old block's.
 func TestFileTargetBeatsLegacyBlock(t *testing.T) {
-	body := legacyTriage + "ai:\n  targets:\n    - id: claudeapi\n      type: anthropic\n      enabled: true\n      daily_cap_usd: 2\n      api:\n        model: m2\n        key_env: env:LEGACY_KEY\n        in_usd_per_mtok: 3\n        out_usd_per_mtok: 15\n"
+	body := legacyTriage + "ai:\n  targets:\n    - id: claudeapi\n      type: anthropic\n      enabled: true\n      daily_cap_usd: 2\n      api:\n        model: m2\n        tokens_per_run: 10000\n        key_env: env:LEGACY_KEY\n        in_usd_per_mtok: 3\n        out_usd_per_mtok: 15\n"
 	e := mustStart(t, body, map[string]string{"LEGACY_KEY": "x"}, nil, nil)
 	if got := targetIDs(e); got != "claudeapi,claudecode" {
 		t.Fatalf("targets = %s", got)
