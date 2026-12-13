@@ -43,6 +43,13 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 - Deploying: no schema migration. Set `PANOPTICON_SECRETS_KEY` before the first start of this version if the broker has a password, then check Settings > Integrations and delete the `mqtt:` block and `PANOPTICON_MQTT_PASSWORD`
 - Known limits: the legacy connection (no secrets key) is not checked against `network.allow`; the shutdown grace is one value taken from the default broker; the mqtt channel's broker is set in the file, not in the console
 
+## Channel editor and history sources as integrations (2026-12-13)
+
+- Settings > Channels has an editor for every channel type: add, edit, on and off, delete, test. Saved channels live in the database; file channels are read only. Secrets are references (`secret:list:channels/<id>/settings.token_env`, `env:PANOPTICON_INT_*`, `file:NAME`). `GET /api/channels/events` lists the event names; `GET /api/channels` items carry `source`; a failed row save returns `item` and `field` (decision 204)
+- OpenObserve is an integration type with a key map editor. History sources are integration instances chosen and ordered in Settings > History sources, next to `own`; the old `history.home_assistant.*` and `history.openobserve.*` keys are moved into instances at the first start and then ignored (decision 205)
+- Fixes: "Move to database" for an AI target resolves a `known_hosts` file path into the host key; the Settings file notice counts an alias pair once and as copied
+- Deploying: no schema migration. Set `PANOPTICON_SECRETS_KEY` before the first start if the history keys name a token or password, then check Settings > Integrations and History sources and delete the old `history` keys from the file
+
 ## What is next
 
 - Compare Panopticon against an existing alerting system with `record`, `replay` and `compare` before moving channels over

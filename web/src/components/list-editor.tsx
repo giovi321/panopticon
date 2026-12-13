@@ -3,7 +3,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { NO_SECRETS_KEY, BAD_SECRETS_KEY, durationText, stamp, type ListItem, type Raw, type SchemaKey } from "@/lib/config"
+import { StoreSecret } from "@/components/row-secret"
+import { durationText, stamp, type ListItem, type Raw, type SchemaKey } from "@/lib/config"
 import { cn } from "@/lib/utils"
 import { checkRow, hiddenLine, rowOf, rowSecretName, saveList, valuesOf, type ListField, type ListSave, type ListSpec } from "@/lib/lists"
 
@@ -100,41 +101,6 @@ function FieldControl({ f, value, onChange, disabled, error, extra }: { f: ListF
         )
       )}
       {extra}
-    </div>
-  )
-}
-
-// StoreSecret writes a secret of one row's field, write only, and hands back
-// the reference that names it.
-function StoreSecret({ name, label, available, reason, onStored }: { name: string | null; label: string; available: boolean; reason: string; onStored: (ref: string) => void }) {
-  const [text, setText] = useState("")
-  const [msg, setMsg] = useState<string | null>(null)
-  if (!available) return <p role="status" className="mt-1 text-[0.8125rem] text-ink-2">{reason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}</p>
-  return (
-    <div className="mt-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input type="password" autoComplete="new-password" spellCheck={false} aria-label={`New ${label} value`} placeholder={`New ${label} value`} value={text} onChange={(e) => setText(e.target.value)} className="max-w-[16rem] placeholder:font-sans" disabled={!name} />
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={!name || !text}
-          onClick={async () => {
-            const r = await fetch(`/api/config/secrets/${encodeURIComponent(name!)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: text }) }).catch(() => null)
-            if (r && r.ok) {
-              setText("")
-              setMsg("Stored. Save the list to use it")
-              onStored(`secret:${name}`)
-              return
-            }
-            setMsg(r ? (((await r.json().catch(() => ({}))) as { error?: string }).error ?? `the secret answered ${r.status}`) : "Panopticon could not be reached")
-          }}
-        >
-          Store as secret
-        </Button>
-      </div>
-      {!name && <p className="mt-1 text-[0.75rem] text-ink-3">Fill in the name first</p>}
-      {msg && <p role="status" className="mt-1 text-[0.8125rem] text-ink-2">{msg}</p>}
     </div>
   )
 }

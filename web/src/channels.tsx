@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useCanWrite } from "@/lib/role"
-import { Send } from "lucide-react"
+import { Plus, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { SignInAgain } from "@/components/sign-in-again"
@@ -25,11 +25,12 @@ import {
 } from "@/lib/channels"
 import { cn } from "@/lib/utils"
 import { choiceText, type BrokersAnswer } from "@/lib/brokers"
+import type { ConfigDoc } from "@/lib/config"
+import { ChannelEditor } from "@/channel-editor"
+import { CHANNEL_LIST, TYPE_WORD, editable, originLine, originOf, othersOf, type EventName, type Origin } from "@/lib/channel-editor"
 
 const LIST_LIMIT = 20
 const DETAIL_LIMIT = 50
-
-const TYPE_WORD: Record<string, string> = { telegram: "Telegram", webhook: "Webhook", mqtt: "MQTT", vault: "Vault issue notes" }
 
 const TONE_CLASS: Record<Tone, string> = {
   quiet: "text-ink-2",
@@ -91,35 +92,96 @@ function Health({ c, ob }: { c: Channel; ob: ChannelOutbox | null }) {
   )
 }
 
+// savedOnly are the channels saved in Settings that the running list does
+// not have (a row the server could not use), so they can still be fixed.
+function savedOnly(list: Channel[], doc: ConfigDoc | null): Channel[] {
+  const have = new Set(list.map((c) => c.id))
+  return (doc?.lists?.[CHANNEL_LIST] ?? [])
+    .filter((i) => i.source === "db" && !i.hidden && !have.has(i.id))
+    .map((i) => {
+      const cfg = i.config ?? {}
+      return {
+        id: i.id,
+        type: String(cfg.type ?? ""),
+        enabled: cfg.enabled !== false,
+        events: Array.isArray(cfg.events) ? (cfg.events as string[]) : [],
+        trackedOnly: false,
+        settings: {},
+        source: "db" as const,
+        error: i.error || "Saved, but not in use yet",
+      }
+    })
+}
+
 export function ChannelsSection({ tick }: { tick: number }) {
-  const channels = useJSON<Channel[]>("/api/channels", tick)
+  const canWrite = useCanWrite()
+  // A save bumps version, so the lists load again at once.
+  const [version, setVersion] = useState(0)
+  const reload = useCallback(() => setVersion((v) => v + 1), [])
+  const t = tick + version * 1000003
+  const channels = useJSON<Channel[]>("/api/channels", t)
   const rules = useJSON<RoutedRule[]>("/api/rules", tick)
   const triage = useJSON<TriageState>("/api/triage", tick)
-  const list = useMemo(() => (Array.isArray(channels.data) ? channels.data : []), [channels.data])
+  // The saved rows and the event list are an editor's reads; a viewer makes
+  // neither and gets no edit controls.
+  const doc = useJSON<ConfigDoc>(canWrite ? "/api/config" : null, t)
+  const events = useJSON<EventName[]>(canWrite ? "/api/channels/events" : null, version)
+  const running = useMemo(() => (Array.isArray(channels.data) ? channels.data : []), [channels.data])
+  const list = useMemo(() => [...running, ...savedOnly(running, doc.data)], [running, doc.data])
+  const items = doc.data?.lists?.[CHANNEL_LIST] ?? null
   const outboxes = useOutboxes(
-    list.map((c) => c.id),
+    running.map((c) => c.id),
     tick,
     LIST_LIMIT,
   )
   const [picked, setPicked] = useState<string | null>(() => selectedFromHash(location.hash))
-  const current = list.find((c) => c.id === picked) ?? list[0] ?? null
+  const [adding, setAdding] = useState(false)
+  const current = adding ? null : (list.find((c) => c.id === picked) ?? list[0] ?? null)
   const { results, send } = useTestSend()
   const on = list.filter((c) => c.enabled).length
+  const canAdd = canWrite && !!doc.data
+  const catalog = Array.isArray(events.data) ? events.data : null
 
   // Selection lives in the hash so a channel can be linked, without a
   // hashchange that would scroll the page.
   // On a narrow screen the detail sits below the list: bring it into view.
   const detail = useRef<HTMLDivElement>(null)
+  const show = () => {
+    if (!matchMedia("(min-width: 80rem)").matches) window.setTimeout(() => detail.current?.scrollIntoView({ block: "start" }), 0)
+  }
   const pick = (id: string) => {
+    setAdding(false)
     setPicked(id)
     history.replaceState(null, "", channelHref(id))
-    if (!matchMedia("(min-width: 80rem)").matches) window.setTimeout(() => detail.current?.scrollIntoView({ block: "start" }), 0)
+    show()
+  }
+  const editorFor = (c: Channel, origin: Origin): ReactNode => {
+    if (!editable(origin, canWrite) || !doc.data) return null
+    const item = (items ?? []).find((i) => i.id === c.id && i.source === "db")
+    if (!item) return null
+    return (
+      <ChannelEditor
+        key={`${c.id}:${item.updatedAt ?? ""}:${JSON.stringify(item.config ?? {})}`}
+        saved={{ id: c.id, row: item.config ?? {} }}
+        items={items ?? []}
+        others={othersOf(items, list, c.id)}
+        catalog={catalog}
+        secretsAvailable={doc.data.secretsAvailable}
+        secretsReason={doc.data.secretsReason}
+        onSaved={reload}
+        onDeleted={() => {
+          setPicked(null)
+          history.replaceState(null, "", "#/settings/channels")
+          reload()
+        }}
+      />
+    )
   }
 
   return (
     <div className="grid gap-x-8 gap-y-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] xl:grid-rows-[auto_1fr] xl:items-start">
       <section aria-labelledby="channels-h" className="min-w-0">
-        <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-2">
           <h2 id="channels-h" className="text-xl font-bold tracking-[-0.01em]">
             Channels
           </h2>
@@ -128,6 +190,20 @@ export function ChannelsSection({ tick }: { tick: number }) {
               <span className="tabular font-semibold text-ink">{list.length}</span> {list.length === 1 ? "channel" : "channels"},{" "}
               <span className="tabular font-semibold text-ink">{on}</span> on
             </p>
+          )}
+          {canAdd && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto self-center"
+              aria-pressed={adding}
+              onClick={() => {
+                setAdding(true)
+                show()
+              }}
+            >
+              <Plus aria-hidden /> Add channel
+            </Button>
           )}
         </div>
 
@@ -166,9 +242,10 @@ export function ChannelsSection({ tick }: { tick: number }) {
                 {channels.data && list.length === 0 && (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={3} className="py-8">
-                      <p className="font-semibold">No channels configured</p>
+                      <p className="font-semibold">No channels yet</p>
                       <p className="mt-1 text-sm text-ink-2">
-                        Issues stay in Panopticon. Add channels under <span className="font-mono">channels:</span> in the config file and restart.
+                        Issues stay in Panopticon until a channel sends them on: Telegram, a webhook, MQTT or the vault.
+                        {canAdd ? " Add one with Add channel." : canWrite ? "" : " An admin can add one here."}
                       </p>
                     </TableCell>
                   </TableRow>
@@ -176,6 +253,7 @@ export function ChannelsSection({ tick }: { tick: number }) {
                 {list.map((c) => {
                   const sel = current?.id === c.id
                   const ob = outboxes.data[c.id] ?? null
+                  const origin = originOf(c.id, c.source, items)
                   return (
                     <TableRow key={c.id} data-state={sel ? "selected" : undefined} className={cn(sel && "bg-sunk", !c.enabled && "text-ink-2")}>
                       <TableCell className="h-12 py-2">
@@ -193,6 +271,7 @@ export function ChannelsSection({ tick }: { tick: number }) {
                         >
                           {c.id}
                         </a>
+                        {(origin === "file" || origin === "hidden") && <SourceStamp origin={origin} />}
                         <span className="block text-xs text-ink-2">
                           {TYPE_WORD[c.type] ?? c.type}
                           <span className="sm:hidden">
@@ -206,7 +285,11 @@ export function ChannelsSection({ tick }: { tick: number }) {
                         {c.trackedOnly && <span className="block text-xs text-ink-2">tracked issues only</span>}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Health c={c} ob={ob} />
+                        {c.error ? (
+                          <span className="text-[0.8125rem] font-semibold text-blaze">not in use</span>
+                        ) : (
+                          <Health c={c} ob={ob} />
+                        )}
                         {ob && ob.counts.pending + ob.counts.failed > 0 && (
                           <span className="tabular block font-mono text-xs text-ink-3">
                             {[ob.counts.pending > 0 && `${ob.counts.pending} pending`, ob.counts.failed > 0 && `${ob.counts.failed} failed`]
@@ -227,15 +310,69 @@ export function ChannelsSection({ tick }: { tick: number }) {
             Could not load the outbox: {outboxes.error}.
           </p>
         )}
-        <p className="mt-2 text-xs text-ink-3">Channels are set in the config file. A switched-off channel gets nothing but can still send a test.</p>
+        {doc.error && canWrite && (
+          <p role="alert" className="mt-2 text-sm text-blaze">
+            Could not load the saved channels, so they cannot be changed here: {doc.error}.
+          </p>
+        )}
+        <p className="mt-2 text-xs text-ink-3">
+          Channels added here take effect at once, without a restart. Channels from the config file are read only here. A switched-off channel gets nothing but can still send a test.
+        </p>
       </section>
 
       <div ref={detail} className="min-w-0 scroll-mt-28 xl:col-start-2 xl:row-span-2 xl:row-start-1">
-        {current && <Detail key={current.id} c={current} tick={tick} rules={rules.data} result={results[current.id]} onTest={() => send(current.id)} />}
+        {adding && doc.data ? (
+          <section aria-labelledby="new-channel-h" className="min-w-0 border border-rule-strong bg-surface">
+            <header className="border-b border-rule px-4 py-3">
+              <h2 id="new-channel-h" className="text-lg font-bold leading-snug">
+                New channel
+              </h2>
+              <p className="text-sm text-ink-2">Saved with the channels of Settings. It takes events as soon as it is added.</p>
+            </header>
+            <div className="px-4 py-4">
+              <ChannelEditor
+                saved={null}
+                items={items ?? []}
+                others={othersOf(items, list, null)}
+                catalog={catalog}
+                secretsAvailable={doc.data.secretsAvailable}
+                secretsReason={doc.data.secretsReason}
+                onCancel={() => setAdding(false)}
+                onSaved={(id) => {
+                  pick(id)
+                  reload()
+                }}
+              />
+            </div>
+          </section>
+        ) : (
+          current && (
+            <Detail
+              key={current.id}
+              c={current}
+              tick={tick}
+              rules={rules.data}
+              result={results[current.id]}
+              onTest={() => send(current.id)}
+              origin={originOf(current.id, current.source, items)}
+              editor={editorFor(current, originOf(current.id, current.source, items))}
+            />
+          )
+        )}
       </div>
 
       <Triage t={triage} />
     </div>
+  )
+}
+
+// SourceStamp marks a channel the page cannot change: it comes from the
+// config file.
+function SourceStamp({ origin }: { origin: Origin }) {
+  return (
+    <span className="ml-2 border border-rule-strong px-1 align-middle font-mono text-[0.6875rem] text-ink-3">
+      {origin === "hidden" ? "file wins" : "config file"}
+    </span>
   )
 }
 
@@ -324,15 +461,23 @@ export function Detail({
   rules,
   result,
   onTest,
+  origin,
+  editor,
 }: {
   c: Channel
   tick: number
   rules: RoutedRule[] | null
   result?: TestResult
   onTest: () => void
+  // Where the channel comes from; a file channel says so.
+  origin?: Origin
+  // The editor of a channel saved in Settings, for an account that may
+  // change it; it takes the place of the read-only settings.
+  editor?: ReactNode
 }) {
   const canWrite = useCanWrite()
-  const ob = useJSON<ChannelOutbox>(`/api/channels/${encodeURIComponent(c.id)}/deliveries?limit=${DETAIL_LIMIT}`, tick)
+  const ob = useJSON<ChannelOutbox>(c.error ? null : `/api/channels/${encodeURIComponent(c.id)}/deliveries?limit=${DETAIL_LIMIT}`, tick)
+  const fromWhere = originLine(origin ?? (c.source === "file" ? "file" : "unknown"))
   const changes = useMemo(() => routeChanges(c, Array.isArray(rules) ? rules : []), [c, rules])
   const t = takes(c)
   const brokers = useJSON<BrokersAnswer>("/api/brokers", tick)
@@ -362,16 +507,22 @@ export function Detail({
               )}
             </p>
           </div>
-          {canWrite && (
+          {canWrite && !c.error && (
             <Button variant="outline" size="sm" disabled={sending} onClick={onTest}>
               <Send aria-hidden /> {sending ? "Sending" : "Send a test message"}
             </Button>
           )}
         </div>
-        <TestFeedback c={c} r={result} />
+        {fromWhere && <p className="mt-1 text-[0.8125rem] text-ink-2">{fromWhere}</p>}
+        {c.error && (
+          <p role="alert" className="mt-1 text-[0.8125rem] font-semibold text-blaze">
+            Not in use: {c.error}
+          </p>
+        )}
+        {!c.error && <TestFeedback c={c} r={result} />}
       </header>
 
-      <div className="grid gap-x-8 gap-y-5 px-4 py-4 sm:grid-cols-2">
+      <div className={cn("grid gap-x-8 gap-y-5 px-4 py-4", !editor && "sm:grid-cols-2")}>
         <div className="min-w-0">
           <h3 className={sectionH}>Takes</h3>
           <p className="text-sm">
@@ -418,6 +569,7 @@ export function Detail({
           )}
         </div>
 
+        {!editor && (
         <div className="min-w-0">
           <h3 className={sectionH}>Settings</h3>
           {brokerChoice && (
@@ -443,7 +595,15 @@ export function Detail({
           )}
           <p className="mt-1.5 text-xs text-ink-3">Tokens and secrets are never shown; values in URLs are hidden.</p>
         </div>
+        )}
       </div>
+
+      {editor && (
+        <div className="border-t border-rule px-4 py-4">
+          <h3 className={sectionH}>Settings</h3>
+          {editor}
+        </div>
+      )}
 
       <div className="border-t border-rule px-4 py-3">
         <h3 className={sectionH}>Outbox</h3>

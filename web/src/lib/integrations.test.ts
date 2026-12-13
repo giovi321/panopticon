@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest"
 import {
   buildConfig,
   countsLine,
+  entryErrors,
+  entryProblems,
   fieldErrors,
+  formField,
+  mapRows,
+  mapText,
   healthLine,
   hostOf,
   initialValues,
@@ -237,5 +242,35 @@ describe("field groups", () => {
     expect(formField({ key: "a", label: "A", type: "string" })).toBe(true)
     expect(formField({ key: "b", label: "B", type: "string", widget: "mqtt-broker" })).toBe(true)
     expect(formField({ key: "c", label: "C", type: "list", widget: "ha-entities" })).toBe(false)
+  })
+})
+
+describe("key map rows", () => {
+  it("reads and writes the form text", () => {
+    expect(mapRows("")).toEqual([])
+    expect(mapText([])).toBe("")
+    const rows = [{ key: "fs_usage/*", query: "up" }, { key: "", query: "" }]
+    expect(mapRows(mapText(rows))).toEqual(rows)
+    expect(mapRows('[{"key":"a"}]')).toEqual([{ key: "a", query: "" }])
+  })
+  it("leaves anything that is not a list of entries to the JSON box", () => {
+    expect(mapRows("{")).toBeNull()
+    expect(mapRows('{"key":"a"}')).toBeNull()
+    expect(mapRows('[1]')).toBeNull()
+    expect(mapRows('[{"key":2}]')).toBeNull()
+  })
+  it("draws the widget in the form", () => {
+    expect(formField({ key: "map", label: "Key map", type: "object", widget: "openobserve-map" } as never)).toBe(true)
+    expect(formField({ key: "x", label: "X", type: "object", widget: "other" } as never)).toBe(false)
+  })
+  it("maps server errors to entries", () => {
+    const f = fieldErrors("invalid: config.map[2].query: is required\nconfig.map[0].key: is required\nconfig.map[1]: is not an object\nconfig.map: at least one entry\nconfig.url: bad")
+    expect(f.rest).toEqual([])
+    expect(f.byField.map).toBe("at least one entry")
+    expect(f.byField.url).toBe("bad")
+    expect(entryErrors(f.byField, "map")).toEqual({ 2: { query: "is required" }, 0: { key: "is required" }, 1: { entry: "is not an object" } })
+    expect(entryProblems(entryErrors(f.byField, "map"))).toBe(3)
+    expect(entryProblems({ 0: {}, 1: { query: "is required" } })).toBe(1)
+    expect(entryErrors({ "other[1].key": "x" }, "map")).toEqual({})
   })
 })

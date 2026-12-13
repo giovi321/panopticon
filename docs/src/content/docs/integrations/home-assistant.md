@@ -52,9 +52,11 @@ The node button on a selected row opens its mapping: a map node instead of the d
 - Each entity is an item `ha/<entity_id>`. A second or later Home Assistant instance writes `ha/<instance id>/<entity_id>`, so two instances that report the same node keep separate items. `GET /api/integrations` gives each instance's prefix as `keyPrefix`. Units come from Home Assistant; `binary_sensor`, `switch`, `update` and similar are booleans; `update` items carry the installed and latest version. `unavailable` and `unknown` are not values: the item keeps its last value and goes stale
 - Links from `via_device` are off by default, because Home Assistant uses `via_device` loosely; "Draw links from via_device" draws `network_via` to the hub, `runs_on` for Proxmox VE
 
-## Rule test history
+## History source
 
-A running Home Assistant instance serves the `home_assistant` history source of "Test against last 7 days". It covers the items it imports and the agent's items, which it finds in the entity registry by their MQTT discovery `unique_id`. The older `history.home_assistant` block in the config file keeps working and is asked after the instances. With neither, the source is not offered.
+A Home Assistant instance also serves history: the recorder's values behind "Test against last 7 days" on the Rules screen and the dashboard time series. It covers the items it imports and the agent's items, which it finds in the entity registry by their MQTT discovery `unique_id`.
+
+Choose it in Settings > History sources, which lists every instance that can serve history and the own history, in the order they are asked. The source is the instance itself, named by its id, so two Home Assistant instances can both be sources. An instance that is switched off or deleted is skipped and shown as missing. The instance's address and token are the ones from the connection step; there is no separate history setting. See [Configuration](../../admin-guide/configuration/#history) for the order and for how the old `history.home_assistant` keys are moved into an instance.
 
 ## In the config file
 

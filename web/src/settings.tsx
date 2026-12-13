@@ -8,6 +8,7 @@ import { StackLightSection } from "@/stacklight-settings"
 import { GeneralBrokerNotice, IntegrationsSection } from "@/integrations"
 import { McpSection } from "@/mcp-settings"
 import { McpActivitySection } from "@/mcp-activity"
+import { HistorySourcesPageNotice } from "@/components/history-sources-field"
 import { ConfigSection } from "@/settings-config"
 import { DataRetentionSection } from "@/data-retention"
 import { SettingsActivitySection } from "@/settings-activity"
@@ -76,7 +77,13 @@ const SECTIONS: Section[] = [
   {
     slug: "history",
     label: "History sources",
-    render: (tick) => <ConfigSection section="history" title="History sources" intro="Where series come from, and how long Panopticon keeps its own." tick={tick} />,
+    keywords: "series home assistant openobserve integration retention",
+    render: (tick) => (
+      <>
+        <HistorySourcesPageNotice tick={tick} />
+        <ConfigSection section="history" title="History sources" intro="Where series come from, and how long Panopticon keeps its own. Home Assistant and OpenObserve sources are integrations: set them up under Integrations, then list them here in the order to ask." tick={tick} />
+      </>
+    ),
   },
   {
     slug: "integrations",

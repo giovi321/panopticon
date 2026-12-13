@@ -216,7 +216,7 @@ export function fieldErrors(text: string): { byField: Record<string, string>; re
   for (const raw of text.split("\n")) {
     const line = raw.replace(/^invalid: /, "").trim()
     if (!line) continue
-    const m = /^config\.([a-z0-9_]+): (.*)$/.exec(line)
+    const m = /^config\.([a-z0-9_]+(?:\[\d+\](?:\.[a-z0-9_]+)?)?): (.*)$/.exec(line)
     if (m && !byField[m[1]]) byField[m[1]] = m[2]
     else rest.push(line)
   }
@@ -359,7 +359,67 @@ export function fieldGroups(fields: Field[], values: FormValues): { plain: Field
 // widget is drawn by that widget's own control, and only the broker picker
 // is part of the form.
 export function formField(f: Field): boolean {
-  return !f.widget || f.widget === "mqtt-broker"
+  return !f.widget || f.widget === "mqtt-broker" || f.widget === MAP_WIDGET
+}
+
+// The OpenObserve key map: a JSON array of {key, query} entries, each a glob
+// over item keys and the PromQL that serves it. In the form it is kept as the
+// JSON text of the array, like every object field.
+export const MAP_WIDGET = "openobserve-map"
+
+export type MapRow = { key: string; query: string }
+
+// mapRows reads the form text of a map field. Empty text is no rows; text
+// that is not an array of objects is null, and the field falls back to the
+// JSON box so nothing is lost.
+export function mapRows(text: string): MapRow[] | null {
+  const t = text.trim()
+  if (t === "") return []
+  let v: unknown
+  try {
+    v = JSON.parse(t)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(v)) return null
+  const out: MapRow[] = []
+  for (const e of v) {
+    if (e === null || typeof e !== "object" || Array.isArray(e)) return null
+    const r = e as Record<string, unknown>
+    if ((r.key !== undefined && typeof r.key !== "string") || (r.query !== undefined && typeof r.query !== "string")) return null
+    out.push({ key: (r.key as string | undefined) ?? "", query: (r.query as string | undefined) ?? "" })
+  }
+  return out
+}
+
+// mapText is the form text of rows; no rows is empty text.
+export function mapText(rows: MapRow[]): string {
+  return rows.length === 0 ? "" : JSON.stringify(rows.map((r) => ({ key: r.key, query: r.query })), null, 2)
+}
+
+export type EntryErrors = Record<number, { entry?: string; key?: string; query?: string }>
+
+// entryErrors picks the per-entry messages of one list field out of the
+// field errors: config.map[2].query arrives as "map[2].query", config.map[2]
+// as "map[2]".
+export function entryErrors(errors: Record<string, string>, field: string): EntryErrors {
+  const out: EntryErrors = {}
+  const re = new RegExp(`^${field.replace(/[^a-z0-9_]/gi, "")}\\[(\\d+)\\](?:\\.(key|query))?$`)
+  for (const [k, msg] of Object.entries(errors)) {
+    const m = re.exec(k)
+    if (!m) continue
+    const i = Number(m[1])
+    const e = (out[i] ??= {})
+    if (m[2] === "key") e.key = msg
+    else if (m[2] === "query") e.query = msg
+    else e.entry = msg
+  }
+  return out
+}
+
+// entryProblems counts the entries that carry a message.
+export function entryProblems(e: EntryErrors): number {
+  return Object.values(e).filter((m) => !!(m.entry || m.key || m.query)).length
 }
 
 // apiError reads the error text of an API answer.
