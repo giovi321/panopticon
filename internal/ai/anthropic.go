@@ -26,7 +26,7 @@ func runAnthropic(ctx context.Context, b *apiBase, req Request) (Answer, error) 
 	}
 	client := anthropic.NewClient(append(opts, b.sdk...)...)
 
-	p := buildPrompt(req)
+	p := buildPrompt(req, toolMode(b.cfg.API))
 	var tools toolRunner
 	if p.tools {
 		tools = newToolRunner(b.tools, toolMode(b.cfg.API))

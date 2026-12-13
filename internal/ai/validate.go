@@ -161,6 +161,9 @@ func validateAPI(t TargetConfig, l string) error {
 		if t.DailyCapUSD <= 0 {
 			return fmt.Errorf("%s: a paid target needs daily_cap_usd above 0", l)
 		}
+		if a.TokensPerRun <= 0 {
+			return fmt.Errorf("%s: a paid target with a cap needs tokens_per_run above 0, so a run can be bounded and reserved against the cap", l)
+		}
 		in, out := a.InUSDPerMTok, a.OutUSDPerMTok
 		if in <= 0 && out <= 0 {
 			if di, do, ok := DefaultPrices(t.Type, a.Model); ok {

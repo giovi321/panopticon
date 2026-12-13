@@ -28,7 +28,7 @@ type ollamaResponse struct {
 // runOllama talks to Ollama's native chat endpoint, without streaming. The
 // cost is zero: the model runs on a host of your own.
 func runOllama(ctx context.Context, b *apiBase, req Request) (Answer, error) {
-	p := buildPrompt(req)
+	p := buildPrompt(req, toolMode(b.cfg.API))
 	var tools toolRunner
 	if p.tools {
 		tools = newToolRunner(b.tools, toolMode(b.cfg.API))

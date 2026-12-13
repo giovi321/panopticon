@@ -472,7 +472,7 @@ func (s *Server) auditTargetRows(r *http.Request, cur *settings.Effective, rows 
 }
 
 // dropTargetSecrets deletes the sealed keys a removed target held, under all
-// three names. The row is already gone, so a key that cannot be deleted is
+// their names. The row is already gone, so a key that cannot be deleted is
 // logged and noted in the audit instead of failing the request; it stays
 // unreachable because no row can adopt a key left under an id.
 func (s *Server) dropTargetSecrets(r *http.Request, id string) {
@@ -481,6 +481,7 @@ func (s *Server) dropTargetSecrets(r *http.Request, id string) {
 		ai.SecretName(id, ai.APIKeySecret),
 		ai.SecretName(id, ai.SSHKeySecret),
 		settings.RowSecretName(aiTargetsList, id, "api.key_env"),
+		settings.RowSecretName(aiTargetsList, id, "webhook.secret_env"),
 	}
 	for _, n := range names {
 		if err := s.ConfigStore.DeleteSecret(n, who, configVia); err != nil {

@@ -135,7 +135,7 @@ func TestStoredKeyFollowsEndpoint(t *testing.T) {
 	for name, row := range map[string]string{
 		"other host":   strings.Replace(keyedRow, "api.example.net", "other.example.net", 1),
 		"other scheme": strings.Replace(keyedRow, "https://", "http://", 1),
-		"plan 1 name":  strings.Replace(keyedRow, "secret:ai.cloud1.api_key", "secret:list:ai.targets/cloud1/api.key_env", 1),
+		"row secret name":  strings.Replace(keyedRow, "secret:ai.cloud1.api_key", "secret:list:ai.targets/cloud1/api.key_env", 1),
 	} {
 		if _, _, err := CandidateList(e, "ai.targets", rawRows(row)); err == nil {
 			t.Errorf("%s: saved", name)

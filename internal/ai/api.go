@@ -222,7 +222,7 @@ func str(m map[string]any, k string) string {
 	return strings.TrimSpace(s)
 }
 
-func buildPrompt(req Request) prompt {
+func buildPrompt(req Request, toolMode string) prompt {
 	p := prompt{bundle: str(req.Fields, "bundle"), system: str(req.Fields, "system")}
 	switch req.Kind {
 	case KindProbe:
@@ -230,7 +230,7 @@ func buildPrompt(req Request) prompt {
 		return p
 	case KindTriage:
 		if p.system == "" {
-			p.system = TriageSystemPrompt
+			p.system = TriagePrompt(toolMode)
 		}
 		p.user = str(req.Fields, "question")
 		if p.user == "" {

@@ -137,14 +137,16 @@ func (r *Router) TaskTargets(task string) []string {
 }
 
 // EstimateRunUSD is the most one run of an API target with prices can cost:
-// its token bound at the dearer of the two prices. 0 when there is no bound
-// or no price.
+// its token bound at the dearer of the two prices, the same prices the cost
+// of a run is counted with (the target's own, else the built-in default).
+// 0 when there is no bound or no price.
 func EstimateRunUSD(t TargetConfig) float64 {
 	a := t.API
 	if a == nil || a.TokensPerRun <= 0 {
 		return 0
 	}
-	return float64(a.TokensPerRun) * max(a.InUSDPerMTok, a.OutUSDPerMTok) / 1e6
+	in, out, _ := a.prices(t.Type)
+	return float64(a.TokensPerRun) * max(in, out) / 1e6
 }
 
 func (r *Router) now() time.Time {

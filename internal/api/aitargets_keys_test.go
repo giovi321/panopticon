@@ -2,9 +2,10 @@ package api_test
 
 import (
 	"bytes"
-	"log/slog"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,7 @@ import (
 	"github.com/giovi321/panopticon/internal/store"
 )
 
-const planOneKeyName = "list:ai.targets/cloud1/api.key_env"
+const rowKeyName = "list:ai.targets/cloud1/api.key_env"
 
 // putSecret stores a sealed secret straight in the store, as an earlier
 // version or a failed delete would have left it.
@@ -102,14 +103,14 @@ func TestImportCannotMoveStoredKey(t *testing.T) {
 
 func TestEndpointChangeClearsPlanOneKeyName(t *testing.T) {
 	// a row saved by an earlier version, with the key under the old name
-	r := newAIRigRows(t, "", map[string][]store.ListRow{"ai.targets": {{ID: "cloud1", ManagedBy: "ui", Config: json.RawMessage(cloudRow("https://api.example.net/v1", "secret:"+planOneKeyName, ""))}}})
-	r.putSecret(planOneKeyName, apiSecret)
-	if !strings.Contains(string(r.targets()["cloud1"].Config), planOneKeyName) {
+	r := newAIRigRows(t, "", map[string][]store.ListRow{"ai.targets": {{ID: "cloud1", ManagedBy: "ui", Config: json.RawMessage(cloudRow("https://api.example.net/v1", "secret:"+rowKeyName, ""))}}})
+	r.putSecret(rowKeyName, apiSecret)
+	if !strings.Contains(string(r.targets()["cloud1"].Config), rowKeyName) {
 		t.Fatalf("setup: %s", r.targets()["cloud1"].Config)
 	}
-	r.ok("PUT", "/api/ai/targets/cloud1", `{"type":"anthropic","api":{"endpoint":"https://other.example.net/v1","model":"model-a","key_env":"secret:`+planOneKeyName+`"}}`)
-	if _, ok := r.secret(planOneKeyName); ok {
-		t.Error("the plan 1 key survived a host change")
+	r.ok("PUT", "/api/ai/targets/cloud1", `{"type":"anthropic","api":{"endpoint":"https://other.example.net/v1","model":"model-a","key_env":"secret:`+rowKeyName+`"}}`)
+	if _, ok := r.secret(rowKeyName); ok {
+		t.Error("the key stored under the row name survived a host change")
 	}
 	if cfg := string(r.targets()["cloud1"].Config); strings.Contains(cfg, "key_env") {
 		t.Errorf("reference stays: %s", cfg)
@@ -119,9 +120,9 @@ func TestEndpointChangeClearsPlanOneKeyName(t *testing.T) {
 func TestNewTargetDoesNotAdoptLeftoverKey(t *testing.T) {
 	r := newAIRig(t, "")
 	r.putSecret("ai.cloud1.api_key", apiSecret)
-	r.putSecret(planOneKeyName, apiSecret)
+	r.putSecret(rowKeyName, apiSecret)
 	r.ok("PUT", "/api/ai/targets/cloud1", `{"type":"anthropic","api":{"endpoint":"https://other.example.net/v1","model":"model-a","key_env":"secret:ai.cloud1.api_key"}}`)
-	for _, n := range []string{"ai.cloud1.api_key", planOneKeyName} {
+	for _, n := range []string{"ai.cloud1.api_key", rowKeyName} {
 		if _, ok := r.secret(n); ok {
 			t.Errorf("new target adopted %s", n)
 		}
@@ -327,5 +328,50 @@ func TestSpendTodayZeroForCappedTarget(t *testing.T) {
 	body := r.ok("GET", "/api/ai/targets", "")
 	if !strings.Contains(body, `"spendTodayUsd":0`) || strings.Contains(body, `"spendTodayUsd":null`) {
 		t.Errorf("capped target with no spend: %s", body)
+	}
+}
+
+const hookSecretName = "list:ai.targets/hook1/webhook.secret_env"
+
+func hookRow() string {
+	return `{"type":"webhook","enabled":true,"webhook":{"url":"https://hooks.example.net/in","secret_env":"secret:` + hookSecretName + `"}}`
+}
+
+// An enabled webhook is saved with the signing secret stored under the name
+// the server requires, and the secret goes with the target.
+func TestWebhookSecretSavedAndDeletedWithTarget(t *testing.T) {
+	r := newAIRig(t, "")
+	r.ok("PUT", "/api/config/secrets/"+url.PathEscape(hookSecretName), `{"value":"s3cret-value-1"}`)
+	r.ok("PUT", "/api/ai/targets/hook1", hookRow())
+	if _, ok := r.secret(hookSecretName); !ok {
+		t.Fatal("signing secret not stored")
+	}
+	if w := r.do("DELETE", "/api/ai/targets/hook1", ""); w.Code != 204 {
+		t.Fatalf("DELETE = %d %s", w.Code, w.Body)
+	}
+	if _, ok := r.secret(hookSecretName); ok {
+		t.Error("the signing secret stays after its target is removed")
+	}
+}
+
+// A secret under another name is refused for the row.
+func TestWebhookSecretWrongNameRefused(t *testing.T) {
+	r := newAIRig(t, "")
+	wrong := "list:ai.targets/hook1/secret_env"
+	r.ok("PUT", "/api/config/secrets/"+url.PathEscape(wrong), `{"value":"s3cret-value-1"}`)
+	body := strings.Replace(hookRow(), hookSecretName, wrong, 1)
+	if w := r.do("PUT", "/api/ai/targets/hook1", body); w.Code != 400 {
+		t.Fatalf("PUT with a wrongly named secret = %d %s", w.Code, w.Body)
+	}
+}
+
+// A list save that drops a webhook target deletes its signing secret.
+func TestGenericListSaveDeletesDroppedWebhookSecret(t *testing.T) {
+	r := newAIRig(t, "")
+	r.ok("PUT", "/api/config/secrets/"+url.PathEscape(hookSecretName), `{"value":"s3cret-value-1"}`)
+	r.ok("PUT", "/api/ai/targets/hook1", hookRow())
+	r.ok("PUT", "/api/config/ai-targets", `{"rows":[]}`)
+	if _, ok := r.secret(hookSecretName); ok {
+		t.Error("the signing secret of the dropped target stays")
 	}
 }

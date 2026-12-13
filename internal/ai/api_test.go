@@ -390,7 +390,7 @@ func TestOpenRouterNoCostFlagged(t *testing.T) {
 
 func TestDefaultPriceEnablesTarget(t *testing.T) {
 	cfg := TargetConfig{ID: "a", Type: TypeAnthropic, Enabled: true, DailyCapUSD: 5,
-		API: &APIConfig{Model: "claude-opus-5-5", KeyRef: "env:PANOPTICON_INT_K"}}
+		API: &APIConfig{Model: "claude-opus-5-5", KeyRef: "env:PANOPTICON_INT_K", TokensPerRun: 50000}}
 	if err := Validate(cfg); err != nil {
 		t.Errorf("known default price: %v", err)
 	}

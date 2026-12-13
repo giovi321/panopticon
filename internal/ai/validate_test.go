@@ -8,7 +8,7 @@ import (
 func api(typ string, cap float64, in, out float64) TargetConfig {
 	return TargetConfig{
 		ID: "t1", Type: typ, Enabled: true, DailyCapUSD: cap,
-		API: &APIConfig{Model: "m1", KeyRef: "env:PANOPTICON_INT_K", InUSDPerMTok: in, OutUSDPerMTok: out},
+		API: &APIConfig{Model: "m1", KeyRef: "env:PANOPTICON_INT_K", TokensPerRun: 100000, InUSDPerMTok: in, OutUSDPerMTok: out},
 	}
 }
 
@@ -156,5 +156,24 @@ func TestCapEnforceable(t *testing.T) {
 	c.API.InUSDPerMTok = 1
 	if !CapEnforceable(c) {
 		t.Error("openai-compatible with prices is metered")
+	}
+}
+
+func TestPaidNeedsTokensPerRun(t *testing.T) {
+	tg := api(TypeAnthropic, 5, 3, 15)
+	tg.API.TokensPerRun = 0
+	err := Validate(tg)
+	if err == nil || !strings.Contains(err.Error(), "tokens_per_run") {
+		t.Fatalf("a paid target with a cap and no token bound: %v", err)
+	}
+	tg.Enabled = false
+	if err := Validate(tg); err != nil {
+		t.Fatalf("a disabled target needs no token bound: %v", err)
+	}
+	free := api(TypeOllama, 0, 0, 0)
+	free.API.TokensPerRun = 0
+	free.API.Endpoint = "http://127.0.0.1:11434"
+	if err := Validate(free); err != nil {
+		t.Fatalf("an unmetered target needs no token bound: %v", err)
 	}
 }

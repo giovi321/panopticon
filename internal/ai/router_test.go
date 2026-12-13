@@ -318,3 +318,40 @@ func TestCapShareCountsReservationInFlight(t *testing.T) {
 		t.Errorf("first run went to %q", got)
 	}
 }
+
+// The estimate uses the built-in default price when the target sets none, and
+// the reservation it makes holds against runs that start together.
+func TestCapConcurrentRunsReserveWithDefaultPrices(t *testing.T) {
+	cfg := TargetConfig{ID: "a", Type: TypeAnthropic, Enabled: true, DailyCapUSD: 2.0,
+		API: &APIConfig{Model: "claude-opus-5-5", TokensPerRun: 50000}} // 50000 tokens at USD 20 per MTok: USD 1.00
+	if got := EstimateRunUSD(cfg); got < 0.999 || got > 1.001 {
+		t.Fatalf("estimate with default prices = %v, want 1.0", got)
+	}
+	sp := newSpend()
+	sp.set("a", TaskTriage, 0.6)
+	a := &gateTarget{id: "a", started: make(chan struct{}, 4), release: make(chan struct{})}
+	b := &fakeTarget{id: "b", inCall: true, ans: ok("from b", 0)}
+	r, _ := newRouter(sp, 0, Entry{Target: a, Cfg: cfg}, entry(b, 0))
+	var wg sync.WaitGroup
+	ids := make(chan string, 2)
+	run := func() {
+		defer wg.Done()
+		_, id, err := r.Run(context.Background(), TaskTriage, Request{})
+		if err != nil {
+			t.Error(err)
+		}
+		ids <- id
+	}
+	wg.Add(2)
+	go run()
+	<-a.started
+	go run()
+	if id := <-ids; id != "b" {
+		t.Fatalf("second concurrent run went to %q, want b", id)
+	}
+	close(a.release)
+	wg.Wait()
+	if a.runs != 1 {
+		t.Errorf("a ran %d times, want 1", a.runs)
+	}
+}

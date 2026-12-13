@@ -53,7 +53,7 @@ func toolSchema(d ToolDef) map[string]any {
 // runOpenAI serves openai, openrouter and openai-compatible: a chat
 // completions endpoint with function calling.
 func runOpenAI(ctx context.Context, b *apiBase, req Request) (Answer, error) {
-	p := buildPrompt(req)
+	p := buildPrompt(req, toolMode(b.cfg.API))
 	var tools toolRunner
 	if p.tools {
 		tools = newToolRunner(b.tools, toolMode(b.cfg.API))
