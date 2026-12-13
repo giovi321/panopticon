@@ -22,6 +22,7 @@ import (
 //	<base>/<node>/panopticon/containers   retained  container inventory (docker.Tracker)
 //	<base>/<node>/panopticon/storage      retained  disk and pool layout (disklayout.Tracker)
 //	<base>/<node>/panopticon/config       retained  effective config, secrets removed
+//	<base>/<node>/panopticon/smart/...    result, state and event of the SMART self-tests (smart.go)
 //	<base>/<node>/cmd/refresh             to agent  collect and publish now
 //
 // Every payload carries "v"; unknown fields are ignored and a payload with a
@@ -54,6 +55,8 @@ type wireManifest struct {
 	Commands []string `json:"commands"`
 	Features []string `json:"features"`
 	At       string   `json:"at"`
+	// SmartTests is the agent's scheduled self-test config; kept as sent.
+	SmartTests json.RawMessage `json:"smart_tests"`
 }
 
 // wireConfig reads the part of the config topic Panopticon needs to store
@@ -132,6 +135,10 @@ func decodeV(payload []byte, v any, version func() int) bool {
 const maxInterval = 24 * 60 * 60
 
 func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained bool) {
+	if rest, ok := strings.CutPrefix(topic, "smart/"); ok {
+		s.handleSmart(node, rest, payload, retained)
+		return
+	}
 	switch topic {
 	case "manifest":
 		var m wireManifest
@@ -143,7 +150,7 @@ func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained 
 		}
 		am := state.AgentManifest{
 			Version: m.Version, Hostname: m.Hostname, Kind: m.Kind, Parent: m.Parent, Address: m.Address,
-			Doc: m.Doc, Tags: m.Tags, Commands: m.Commands, Features: m.Features, Interval: time.Duration(m.Interval) * time.Second,
+			Doc: m.Doc, Tags: m.Tags, Commands: m.Commands, Features: m.Features, SmartTests: m.SmartTests, Interval: time.Duration(m.Interval) * time.Second,
 			Boot: parseTime(m.Boot), Started: parseTime(m.Started), At: parseTime(m.At),
 		}
 		s.State.EnsureNode(node, "host", SourceServerStatus)

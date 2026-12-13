@@ -464,6 +464,16 @@ var builtinStores = []StoreDef{
 		Oldest:       minText(`SELECT coalesce(min(created_at), '') FROM sessions`),
 		Prune:        func(s *Store, cutoff time.Time) (int64, error) { return s.pruneSessions(cutoff) },
 	},
+	{
+		ID: "smart", Label: "SMART tests and reviews",
+		Tables:       []string{"smart_tests", "smart_reviews"},
+		RetentionKey: "storage.retention.smart_payload_days",
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.SmartPayloadDays) },
+		Oldest:       minText(`SELECT coalesce(min(started_at), '') FROM smart_tests`),
+		// Rows stay: a drive's history is what a review reads. Only the
+		// smartctl payload of old tests is cleared.
+		Prune: func(s *Store, cutoff time.Time) (int64, error) { return s.pruneSmartPayloads(cutoff) },
+	},
 	// Files in the snapshot folder, not tables: the numbers come from
 	// SetSnapshotInfo and the keeper deletes them.
 	{ID: "snapshots", Label: "Snapshots", RetentionKey: "storage.snapshot.keep"},

@@ -490,6 +490,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			Docker:    dk,
 			Storage:   dl,
 			Configs:   db,
+			Smart:     db,
 		}
 		if err := ingest.LoadAgentConfigs(st, db); err != nil {
 			log.Warn("stored agent configs not loaded", "err", err)

@@ -163,7 +163,9 @@ type State struct {
 	// Panopticon contract (agent.go); shutdownGrace nil means the default.
 	agents map[string]*Agent
 	// agentConfigs holds the configuration each agent published.
-	agentConfigs  map[string]AgentConfig
+	agentConfigs map[string]AgentConfig
+	// smartRuns holds each agent's SMART runner view (smart.go).
+	smartRuns     map[string]RunView
 	shutdownGrace *time.Duration
 	// rankSeen is when the agent and the probes last reported per node, for
 	// the availability precedence (precedence.go). In memory only.
@@ -402,6 +404,7 @@ func (s *State) Forget(id string) bool {
 	delete(s.dirtyNodes, id)
 	delete(s.agents, id)
 	delete(s.agentConfigs, id)
+	delete(s.smartRuns, id)
 	delete(s.rankSeen, id)
 	for iid, it := range s.items {
 		if it.Node == id {
