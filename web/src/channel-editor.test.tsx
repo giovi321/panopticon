@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MeContext, type Me } from "@/lib/role"
-import { ChannelEditor } from "@/channel-editor"
+import { ChannelEditor, RefField } from "@/channel-editor"
+import { SETTINGS, secretIdBlock } from "@/lib/channel-editor"
 import { ChannelsSection, Detail } from "@/channels"
 import type { Channel } from "@/lib/channels"
 
@@ -40,6 +41,27 @@ describe("channel editor", () => {
     const html = as("admin", <ChannelEditor saved={{ id: "tg", row }} {...base} catalog={null} />)
     expect(html).toContain("raised")
     expect(html).toContain(`placeholder="Add"`)
+  })
+})
+
+describe("store as secret on a new channel", () => {
+  const spec = SETTINGS.telegram.find((x) => x.kind === "ref")!
+  const field = (channelId: string, idBlock?: string) =>
+    as("admin", <RefField s={spec} value="" channelId={channelId} idBlock={idBlock} secretsAvailable secretsReason="" onChange={() => {}} />)
+  it("blocks a taken id with a name-less field and says why", () => {
+    const block = secretIdBlock(true, "tg", [{ id: "tg" }])
+    expect(block).toMatch(/taken/)
+    const html = field("tg", block)
+    expect(html).toContain("is taken by another channel")
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Store as secret/)
+  })
+  it("blocks while the form reports an id error, and never for a saved channel", () => {
+    expect(secretIdBlock(true, "x", [], "is required")).toMatch(/is required/)
+    expect(secretIdBlock(true, "free", [{ id: "tg" }])).toBe("")
+    expect(secretIdBlock(false, "tg", [{ id: "tg" }])).toBe("")
+  })
+  it("offers the name when the id is free", () => {
+    expect(field("free")).not.toContain("is taken")
   })
 })
 

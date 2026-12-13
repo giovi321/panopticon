@@ -371,3 +371,112 @@ func TestSameURL(t *testing.T) {
 		}
 	}
 }
+
+func haInstance(t *testing.T, r *migRig, id, url string, enabled bool) {
+	t.Helper()
+	if _, err := r.im.Create(integrations.Input{ID: id, Type: homeassistant.ID, Name: id, Enabled: &enabled,
+		Config: integrations.Config{"url": url, "token": "env:PANOPTICON_INT_X"}}, "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The type name stood for every enabled instance of the type, then the old
+// source: the rewrite keeps them all, in that order, without duplicates.
+func TestRebindKeepsEveryInstanceOfAType(t *testing.T) {
+	r := newMigRig(t, haYAML, map[string]string{"HA_TOK": histToken, "PANOPTICON_INT_X": "t", sealing.KeyEnv: migKey})
+	haInstance(t, r, "ha-b", "http://127.0.0.1:9", true)
+	haInstance(t, r, "ha-a", "http://127.0.0.1:8", true)
+	haInstance(t, r, "ha-off", "http://127.0.0.1:7", false)
+	r.db.PutSetting(historySourcesKey, []byte(`["home_assistant","own"]`))
+	r.eff.Values[historySourcesKey] = settings.Resolved{Source: "db"}
+	r.eff.Config.History.Sources = []string{"home_assistant", "own"}
+	mig := migrateHistory(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.db, r.log)
+	if !mig.Rewrote || mig.Bound[history.SourceHA] != "home-assistant" {
+		t.Fatalf("migration %+v", mig)
+	}
+	if got := storedSources(t, r); got != `["ha-a","ha-b","home-assistant","own"]` {
+		t.Errorf("stored history.sources %s", got)
+	}
+
+	// The bound instance is not repeated when it is one of the enabled ones.
+	b := newMigRig(t, haYAML, map[string]string{"HA_TOK": histToken, "PANOPTICON_INT_X": "t"})
+	haInstance(t, b, "ha-x", "http://127.0.0.1:1", true)
+	haInstance(t, b, "ha-y", "http://127.0.0.1:5", true)
+	b.db.PutSetting(historySourcesKey, []byte(`["own","home_assistant"]`))
+	b.eff.Values[historySourcesKey] = settings.Resolved{Source: "db"}
+	b.eff.Config.History.Sources = []string{"own", "home_assistant"}
+	migrateHistory(b.eff, b.im, b.sealed, &integrations.Guard{}, b.db, b.db, b.log)
+	if got := storedSources(t, b); got != `["own","ha-x","ha-y"]` {
+		t.Errorf("stored history.sources %s", got)
+	}
+}
+
+func TestRebindKeepsEveryOpenObserveInstance(t *testing.T) {
+	r := newMigRig(t, strings.Replace(o2YAML, "  sources: [openobserve, own]\n", "", 1), map[string]string{"O2_PW": o2Secret, "PANOPTICON_INT_X": "t", sealing.KeyEnv: migKey})
+	if _, err := r.im.Create(integrations.Input{ID: "o2-other", Type: openobserve.ID, Name: "Other", Config: integrations.Config{
+		openobserve.FURL: "http://127.0.0.1:9", openobserve.FOrg: "default", openobserve.FUser: "u", openobserve.FPassword: "env:PANOPTICON_INT_X",
+		openobserve.FMap: openobserve.MapConfig([]history.O2Map{{Key: "*", Query: "up"}})}}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	r.db.PutSetting(historySourcesKey, []byte(`["own","openobserve"]`))
+	r.eff.Values[historySourcesKey] = settings.Resolved{Source: "db"}
+	r.eff.Config.History.Sources = []string{"own", "openobserve"}
+	if mig := migrateHistory(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.db, r.log); !mig.Rewrote {
+		t.Fatalf("migration %+v", mig)
+	}
+	if got := storedSources(t, r); got != `["own","o2-other","openobserve-1"]` {
+		t.Errorf("stored history.sources %s", got)
+	}
+}
+
+// Binding prefers an enabled instance with the address; a switched-off one
+// still binds, with a warning.
+func TestBindingPrefersEnabledInstance(t *testing.T) {
+	r := newMigRig(t, haYAML, map[string]string{"HA_TOK": histToken, "PANOPTICON_INT_X": "t"})
+	haInstance(t, r, "ha-a-off", "http://127.0.0.1:1", false)
+	haInstance(t, r, "ha-b-on", "http://127.0.0.1:1", true)
+	mig := migrateHistory(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.db, r.log)
+	if mig.Bound[history.SourceHA] != "ha-b-on" {
+		t.Errorf("bound %+v", mig.Bound)
+	}
+	if strings.Contains(r.logs.String(), "switched-off") {
+		t.Error("warned although an enabled instance matched")
+	}
+
+	o := newMigRig(t, haYAML, map[string]string{"HA_TOK": histToken, "PANOPTICON_INT_X": "t"})
+	haInstance(t, o, "ha-only-off", "http://127.0.0.1:1", false)
+	mig = migrateHistory(o.eff, o.im, o.sealed, &integrations.Guard{}, o.db, o.db, o.log)
+	if mig.Bound[history.SourceHA] != "ha-only-off" {
+		t.Errorf("bound %+v", mig.Bound)
+	}
+	if !strings.Contains(o.logs.String(), "switched-off") || !strings.Contains(o.logs.String(), "ha-only-off") {
+		t.Errorf("no warning naming the instance: %s", o.logs.String())
+	}
+}
+
+// While a source still runs from the old keys (no secrets key), the overview
+// does not tell the user to delete them; a source that moved does.
+func TestOverviewKeepsLegacyKeysThatStillDriveHistory(t *testing.T) {
+	r := newMigRig(t, haYAML+strings.TrimPrefix(o2YAML, "history:\n"), map[string]string{"HA_TOK": histToken, "O2_PW": o2Secret})
+	mig := migrateHistory(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.db, r.log)
+	if !mig.LegacyHA || !mig.LegacyO2 {
+		t.Fatalf("migration %+v", mig)
+	}
+	f := &history.Fetcher{}
+	if ov := historyOverview(&r.eff, r.im, f, mig); len(ov.LegacyKeys) != 0 {
+		t.Errorf("legacy keys listed: %+v", ov.LegacyKeys)
+	}
+	// Only Home Assistant is in legacy mode: the openobserve keys are listed.
+	ov := historyOverview(&r.eff, r.im, f, historyMigration{LegacyHA: true})
+	for _, k := range ov.LegacyKeys {
+		if strings.HasPrefix(k.Key, "history.home_assistant.") {
+			t.Errorf("home assistant key listed: %s", k.Key)
+		}
+	}
+	if len(ov.LegacyKeys) == 0 {
+		t.Error("openobserve keys not listed")
+	}
+	if ov := historyOverview(&r.eff, r.im, f, historyMigration{}); len(ov.LegacyKeys) == 0 {
+		t.Error("nothing listed after the move")
+	}
+}

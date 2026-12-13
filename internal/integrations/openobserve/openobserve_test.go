@@ -344,3 +344,43 @@ func TestHealthAndNoCredentialLeak(t *testing.T) {
 		t.Errorf("good run: %v %+v", err, inst.Health())
 	}
 }
+
+// A server that answers 500 with the Authorization header and the password
+// in its body: no text the instance produces holds the credentials.
+func TestServerErrorBodyIsRedacted(t *testing.T) {
+	basic := base64.StdEncoding.EncodeToString([]byte(o2user + ":" + o2pass))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom auth="+r.Header.Get("Authorization")+" password="+o2pass+" b64="+basic, http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	r := rig(t)
+	ctx := context.Background()
+	res, err := r.m.Test(ctx, integrations.Input{Type: openobserve.ID, Config: cfg(srv.URL, nil)}, "k")
+	if err != nil || res.OK || !strings.Contains(res.Summary, "500") {
+		t.Fatalf("test: %+v %v", res, err)
+	}
+	texts := []string{res.Summary}
+	if _, err := r.m.Create(integrations.Input{ID: "echo", Type: openobserve.ID, Config: cfg(srv.URL, nil)}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	var v integrations.View
+	eventually(t, "health error", func() bool {
+		v, _ = r.m.Get("echo")
+		return v.Health.LastError != ""
+	})
+	texts = append(texts, v.Health.LastError)
+	h := history(t, r)
+	_, err = h.History(ctx, integrations.ItemRef{Node: "host1", Key: "cpu/0"}, t0.Add(-time.Hour), t0)
+	if err == nil {
+		t.Fatal("history error expected")
+	}
+	texts = append(texts, err.Error())
+	texts = append(texts, r.logs.String())
+	for _, txt := range texts {
+		for _, s := range []string{o2pass, basic} {
+			if strings.Contains(txt, s) {
+				t.Errorf("credential %q in %q", s, txt)
+			}
+		}
+	}
+}

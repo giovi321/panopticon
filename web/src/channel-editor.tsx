@@ -26,6 +26,7 @@ import {
   problemOf,
   refState,
   rowOf,
+  secretIdBlock,
   secretName,
   settingPath,
   toggleEvent,
@@ -74,10 +75,11 @@ const describedBy = (id: string, error?: string, hint?: string) => (error ? `${i
 // RefField holds a secret reference: the value is stored as a secret of this
 // row (write only), or the field names a variable or a file. What is set is
 // said in words; the value never comes back.
-function RefField({
+export function RefField({
   s,
   value,
   channelId,
+  idBlock,
   error,
   secretsAvailable,
   secretsReason,
@@ -86,6 +88,9 @@ function RefField({
   s: SettingSpec
   value: string
   channelId: string
+  // idBlock is why the id may not hold a secret yet (a new channel whose id is
+  // taken): the secret would replace the other channel's.
+  idBlock?: string
   error?: string
   secretsAvailable: boolean
   secretsReason: string
@@ -118,12 +123,12 @@ function RefField({
       )}
       <StoreSecret
         label={s.label.toLowerCase()}
-        name={idOK ? secretName(channelId.trim(), s.name) : null}
+        name={idOK && !idBlock ? secretName(channelId.trim(), s.name) : null}
         available={secretsAvailable}
         reason={secretsReason}
         onStored={onChange}
         storedText="Stored. Save the channel to use it"
-        needName="Fill in the channel id first"
+        needName={idBlock || "Fill in the channel id first"}
       />
       <div className="mt-2">
         <label htmlFor={id} className="mb-1 block text-[0.75rem] text-ink-2">
@@ -155,6 +160,7 @@ function RefField({
 function SettingField({
   s,
   form,
+  idBlock,
   error,
   secretsAvailable,
   secretsReason,
@@ -162,6 +168,7 @@ function SettingField({
 }: {
   s: SettingSpec
   form: ChannelForm
+  idBlock?: string
   error?: string
   secretsAvailable: boolean
   secretsReason: string
@@ -169,7 +176,7 @@ function SettingField({
 }) {
   const id = useId()
   const value = form.settings[s.name] ?? ""
-  if (s.kind === "ref") return <RefField s={s} value={value} channelId={form.id} error={error} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChange={onChange} />
+  if (s.kind === "ref") return <RefField s={s} value={value} channelId={form.id} idBlock={idBlock} error={error} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChange={onChange} />
   if (s.kind === "broker")
     return (
       <Field id={id} title={s.label} error={error} hint="Empty uses the default broker">
@@ -270,6 +277,7 @@ export function ChannelEditor({ saved, items, others, catalog, secretsAvailable,
   const trigger = useFocusBack<HTMLButtonElement>(confirm)
   const dirty = isNew || isDirty(base, form)
   const idField = useId()
+  const idBlock = secretIdBlock(isNew, form.id, others, errors.id)
   const settings = SETTINGS[form.type] ?? []
   const plain = settings.filter((s) => !s.advanced)
   const advanced = settings.filter((s) => s.advanced)
@@ -373,7 +381,7 @@ export function ChannelEditor({ saved, items, others, catalog, secretsAvailable,
           <EventPicker form={form} catalog={catalog} error={errors.events} onChange={(v) => edit((f) => ({ ...f, events: v }), "events")} />
         </div>
         {plain.map((s) => (
-          <SettingField key={`${form.type}:${s.name}`} s={s} form={form} error={errors[settingPath(s.name)]} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChange={(v) => setSetting(s.name, v)} />
+          <SettingField key={`${form.type}:${s.name}`} s={s} form={form} idBlock={idBlock} error={errors[settingPath(s.name)]} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChange={(v) => setSetting(s.name, v)} />
         ))}
         {form.type === "vault" && (
           <p className="text-[0.8125rem] text-ink-2 sm:col-span-2">The vault channel has no settings of its own: it writes issue notes to the folder set under Vault and outbox.</p>
@@ -384,7 +392,7 @@ export function ChannelEditor({ saved, items, others, catalog, secretsAvailable,
           <summary className={cn(sectionH, "mb-0 cursor-pointer select-none hover:text-ink")}>Advanced</summary>
           <div className="mt-3 grid gap-x-6 gap-y-4 sm:grid-cols-2">
             {advanced.map((s) => (
-              <SettingField key={`${form.type}:${s.name}`} s={s} form={form} error={errors[settingPath(s.name)]} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChange={(v) => setSetting(s.name, v)} />
+              <SettingField key={`${form.type}:${s.name}`} s={s} form={form} idBlock={idBlock} error={errors[settingPath(s.name)]} secretsAvailable={secretsAvailable} secretsReason={secretsReason} onChange={(v) => setSetting(s.name, v)} />
             ))}
           </div>
         </details>
