@@ -9,11 +9,14 @@ import (
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/mcp"
 	"github.com/giovi321/panopticon/internal/mcpwrite"
 	"github.com/giovi321/panopticon/internal/settings"
+	"github.com/giovi321/panopticon/internal/smartreview"
+	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/topo"
 	"github.com/giovi321/panopticon/internal/triage"
@@ -24,7 +27,7 @@ import (
 // is always on: the read-only toolbox over the vault copy and the state,
 // and the write toolset (dashboards, rules, mutes, map bindings).
 func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mp *topo.Map, mq *ingest.MQTT,
-	open settings.Opener, now func() time.Time, log *slog.Logger, srv *api.Server) error {
+	open settings.Opener, now func() time.Time, log *slog.Logger, srv *api.Server, st *state.State, scores *disks.Service) error {
 	tc := cfg.Triage
 	src := triage.Sources{Issues: eng, State: srv.State, Links: mp.Links}
 	vault := triage.Vault{VaultDir: tc.VaultDir, DocsDir: tc.DocsDir, IssuesDir: tc.IssuesDir}
@@ -59,6 +62,16 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		f, _ := live.Get().Values[key].Value.(float64)
 		return f
 	}
+	// The SMART review task gets its first target before the routing is read.
+	var enabled []string
+	for _, t := range cfg.AI.Targets {
+		if t.Enabled {
+			enabled = append(enabled, t.ID)
+		}
+	}
+	if err := smartreview.Seed(db, enabled); err != nil {
+		return err
+	}
 	rt, err := buildRouting(cfg, db, deps)
 	if err != nil {
 		return err
@@ -80,5 +93,6 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		return buildRouting(c, db, deps)
 	}, log)
 	go svc.Run(ctx)
+	startSmartReview(ctx, live, db, router, st, srv.Storage, scores, now, log)
 	return nil
 }
