@@ -83,7 +83,7 @@ Channels, ingest senders, probe checks and groups, and integration instances are
 | `env:PANOPTICON_INT_<NAME>` | An environment variable; the `PANOPTICON_INT_` prefix is required, so a row cannot point at the secrets key or other variables |
 | `file:<NAME>` | The file `<integrations.secrets_dir>/integrations/<NAME>` |
 
-A `secret:` reference to any other stored secret is refused. `auth.basic.users` and `history.openobserve.map` are list-like settings that only the config file can set; Settings shows them read only. The Channels page has no row editor yet: manage database channels through `PUT /api/config/{section}` with `rows`, or through import.
+A `secret:` reference to any other stored secret is refused. `auth.basic.users` is a list-like setting that only the config file can set; Settings shows it read only. Channels have an editor on Settings > Channels (see [Channels](../channels/#the-channel-editor)); a saved channel is a row of the list `channels`, and a failed save names the row (`item`) and the field. A channel secret is stored as `secret:list:channels/<id>/settings.token_env` (Telegram) or `settings.secret_env` (webhook).
 
 ### Export and import
 
@@ -310,31 +310,40 @@ The `claudeapi` target and the `triage` MCP actor get the read tools and the [wr
 
 ## history
 
-The sources of "Test against last 7 days" on the Rules screen ([POST /api/rules/{id}/test](../../api-reference/rules-issues/)). Per item, the first source in `history.sources` that is reachable and covers the item wins; the Rules screen can also force one source.
+The sources of "Test against last 7 days" on the Rules screen ([POST /api/rules/{id}/test](../../api-reference/rules-issues/)) and of the dashboard time series. Per item, the first source in `history.sources` that is reachable and covers the item wins; the Rules screen can also force one source.
+
+A source is an integration instance that serves history, or the own history. Add the instances in Settings > Integrations: a [Home Assistant](../../integrations/home-assistant/) instance and an [OpenObserve](../../integrations/openobserve/) instance both serve history. Then choose and order them in Settings > History sources, which lists every instance that can serve history, switched on or off, and `own`. Instances added, changed or removed there count without a restart.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `history.sources` | `[home_assistant, own]` | Order the sources are asked in: `home_assistant`, `openobserve`, `own`. A listed source that is not configured is skipped |
+| `history.sources` | `[home_assistant, own]` | Order the sources are asked in. Each entry is an integration instance id, or `own`. An entry must match `^[a-z0-9][a-z0-9_-]{0,31}$`; duplicates are refused. A listed instance that does not exist, is switched off or does not serve history is skipped, and Settings lists it as missing with the reason. The type names `home_assistant` and `openobserve` are still accepted in a file: each means every enabled instance of that type, by id |
 | `history.retention` | `168h` | How long the own history keeps item values; at least `1h`, or `0s` to switch it off |
 | `history.sample_every` | `5m` | The own history stores every value change and an unchanged value at most once per this interval; at least `10s` |
-| `history.home_assistant.url` | none | Home Assistant base URL, for example `http://203.0.113.20:8123`. Empty: not used. Kept for compatibility: a running `home_assistant` integration instance serves the same source and is asked first, see [Home Assistant](../../integrations/home-assistant/) |
-| `history.home_assistant.token_env` | `PANOPTICON_HA_TOKEN` | Variable holding a long-lived access token. Required when `url` is set |
-| `history.home_assistant.timeout` | `10s` | Per request; at least `1s` |
-| `history.home_assistant.registry_refresh` | `10m` | How long the entity registry is cached; at least `1m` |
-| `history.openobserve.url` | none | OpenObserve base URL. Empty: not used |
-| `history.openobserve.org` | `default` | Organisation in `/api/<org>/prometheus/api/v1/query_range` |
-| `history.openobserve.stream` | none | Substituted for `{stream}` in the queries |
-| `history.openobserve.user`, `password_env` | none | Basic auth user and the variable holding its password |
-| `history.openobserve.token_env` | none | Instead of user and password: variable holding the value after `Basic ` that OpenObserve shows for a user |
-| `history.openobserve.step` | `60s` | Query resolution; raised so a range stays under 10 000 points |
-| `history.openobserve.timeout` | `15s` | Per query |
-| `history.openobserve.map[]` | none, required with `url` | `key` (glob over the item key) and `query` (PromQL). In the query `{node}` is the node id, `{key}` the item key, `{match}` what the first `*` matched, `{stream}` the stream. The first matching entry wins; an item no entry matches is not covered by OpenObserve |
 
-OpenObserve holds the host metrics Fluent Bit ships under node_exporter names, not server-status keys, so each key needs its own query, for example:
+The source names in answers (`series[].source`, the rule test's `sources`) are the instance ids, `own` or `none`.
+
+### Old keys
+
+The `history.home_assistant.*` and `history.openobserve.*` keys (url, token and password variables, timeout, registry refresh, step, map) are deprecated. They are read only to move them into instances, and Settings no longer shows them.
+
+At the first start of this version, when `history.home_assistant.url` or `history.openobserve.url` is set, Panopticon:
+
+- binds an existing instance of that type with the same address (and, for OpenObserve, the same organization). An enabled instance is preferred; when only a switched-off instance matches it is bound too, and the log warns that history needs it switched on. This works without `PANOPTICON_SECRETS_KEY`
+- or creates one: `home-assistant` (`home-assistant-2` and so on when the id is taken) or `openobserve-1` (`openobserve-2`, ...). The id is never plain `openobserve`, because the type names in `history.sources` always mean every instance of that type. Creating needs `PANOPTICON_SECRETS_KEY` only when a token or password has to be stored: when the variable is empty there is nothing to seal and the instance is created without the key
+- seals the token or password from the variable the old key named, as `secret:int.<id>.token` or `secret:int.<id>.password`. When the variable is empty, the instance is created with the reference and nothing stored, the log names the variable, and the instance shows an error until you enter the secret in Settings
+- copies the OpenObserve organization, stream, user, step, timeout and key map. A moved Home Assistant instance gets only the address and the token: the old timeout and registry refresh are dropped
+- adds the loopback or refused host to the instance's `allow_networks`, as the MQTT move does
+- replaces `home_assistant` and `openobserve` in `history.sources`, when the list comes from the default or the database, by every instance of that type that served the group: the enabled instances by id, then the bound or created one, duplicates removed. An existing instance on another address keeps serving history. When the file sets `history.sources`, it is left alone, the type names keep working, and Settings lists the key as one to update
+
+The new Home Assistant instance has no entities selected, so nothing comes in as items until you choose entities in the picker. It serves history for the entities it imports and for the agent's items.
+
+Without `PANOPTICON_SECRETS_KEY`, nothing is created when a secret would have to be stored. The old keys keep working as before: the old sources are served under the type names, after the instances of that type, until a restart. Settings shows "History sources still come from the history settings of the config file. Set PANOPTICON_SECRETS_KEY and restart to move them into Settings > Integrations, or add them there by hand." The move runs once; after it the old keys are ignored, logged once at start and listed in Settings until you delete them from the file. While a source still runs from the old keys (the legacy mode above), its old keys are not listed, because they still drive history: `history.home_assistant.*` stays out of the list while Home Assistant is in that mode, and `history.openobserve.*` while OpenObserve is. `history.sources` is listed there too when the file sets a type name and an instance of that type exists.
+
+An OpenObserve key map, with the queries, is described on the [OpenObserve](../../integrations/openobserve/#the-key-map) page. The old file form, for reference:
 
 ```yaml
 history:
-  sources: [home_assistant, openobserve, own]
+  sources: [openobserve, own]
   openobserve:
     url: http://<openobserve-host>:5080
     org: default
@@ -343,15 +352,11 @@ history:
     map:
       - key: memory_used
         query: '100 * (1 - node_memory_MemAvailable_bytes{host="{node}"} / node_memory_MemTotal_bytes{host="{node}"})'
-      - key: fs_usage/root
-        query: '100 * (1 - node_filesystem_avail_bytes{host="{node}",mountpoint="/"} / node_filesystem_size_bytes{host="{node}",mountpoint="/"})'
 ```
-
-Check the label that carries the host name in your streams (`host`, `instance` or another) before copying the queries.
 
 ### Home Assistant token
 
-Create a user in Home Assistant for Panopticon that is not an administrator, sign in as that user and create a long-lived access token on its profile page (Security). Home Assistant has no read-only role: a non-administrator user cannot change the configuration, but it can still call services, so keep the token on the Panopticon host only. Put it in `.env` as `PANOPTICON_HA_TOKEN`. Panopticon only reads the entity registry (websocket) and the recorder history (REST). The token never appears in a log line, an error or an API answer.
+Create a user in Home Assistant for Panopticon that is not an administrator, sign in as that user and create a long-lived access token on its profile page (Security). Home Assistant has no read-only role: a non-administrator user cannot change the configuration, but it can still call services, so keep the token on the Panopticon host only. Store it as the Home Assistant integration's token, see [Home Assistant](../../integrations/home-assistant/#create-the-home-assistant-user-and-token). Panopticon only reads the entity registry (websocket) and the recorder history (REST). The token never appears in a log line, an error or an API answer.
 
 ### Own history size
 
@@ -477,12 +482,9 @@ outbox:
   max_attempts: 20
 
 history:
-  sources: [home_assistant, own]
+  sources: [home, own]   # integration instance ids, in the order they are asked
   retention: 168h
   sample_every: 5m
-  home_assistant:
-    url: http://203.0.113.20:8123
-    token_env: PANOPTICON_HA_TOKEN
 ```
 
 ## Environment file
@@ -495,7 +497,7 @@ PANOPTICON_HASH_ADMIN='$2a$12$...'
 PANOPTICON_OIDC_SECRET=...
 PANOPTICON_TOKEN_AUTOMATION=...
 PANOPTICON_TELEGRAM_TOKEN=...
-PANOPTICON_HA_TOKEN=...
+PANOPTICON_INT_HA_TOKEN=...
 PANOPTICON_SECRETS_KEY=...
 ```
 

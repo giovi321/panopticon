@@ -434,3 +434,49 @@ func TestPutListWithRefusedRowStillSaves(t *testing.T) {
 		t.Errorf("view after = %+v", items)
 	}
 }
+
+func TestChannelRowErrorsNameItemAndField(t *testing.T) {
+	r := listRig(t)
+	cases := []struct {
+		name, row, field string
+	}{
+		{"bad type", `{"id":"a","type":"fax"}`, "type"},
+		{"bad id", `{"id":"A b","type":"mqtt"}`, "id"},
+		{"unknown event", `{"id":"a","type":"mqtt","events":["raised","exploded"]}`, "events[1]"},
+		{"telegram without chat", `{"id":"a","type":"telegram","settings":{"token_env":"secret:list:channels/a/settings.token_env"}}`, "settings.chat_id"},
+		{"telegram without token", `{"id":"a","type":"telegram","settings":{"chat_id":"1"}}`, "settings.token_env"},
+		{"webhook bad url", `{"id":"a","type":"webhook","settings":{"url":"nope","secret_env":"secret:list:channels/a/settings.secret_env"}}`, "settings.url"},
+		{"webhook without secret", `{"id":"a","type":"webhook","settings":{"url":"https://host1.example.net/in"}}`, "settings.secret_env"},
+		{"secret under another name", `{"id":"a","type":"webhook","settings":{"url":"https://host1.example.net/in","secret_env":"secret:list:channels/b/settings.secret_env"}}`, "settings.secret_env"},
+		{"literal secret", `{"id":"a","type":"telegram","settings":{"chat_id":"1","token":"sk-live-123"}}`, "settings.token"},
+	}
+	for _, c := range cases {
+		w := r.do("PUT", "/api/config/channels", `{"rows":[`+c.row+`]}`)
+		if w.Code != 400 {
+			t.Errorf("%s: %d %s", c.name, w.Code, w.Body)
+			continue
+		}
+		var body struct {
+			Error, Item, Field string
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		wantItem := "a"
+		if c.name == "bad id" {
+			wantItem = "A b"
+		}
+		if body.Field != c.field || body.Item != wantItem || !strings.Contains(body.Error, c.field) || strings.Contains(w.Body.String(), "sk-live-123") {
+			t.Errorf("%s: %s", c.name, w.Body)
+		}
+	}
+	if rows, _ := r.db.ListRows("channels"); len(rows) != 0 {
+		t.Errorf("rows stored: %+v", rows)
+	}
+	// An error that is not about one field carries no field, and an error
+	// about no item no item.
+	w := r.do("PUT", "/api/config/channels", `{"rows":[{"id":"a","type":"mqtt"},{"id":"a","type":"mqtt"}]}`)
+	if w.Code != 400 || strings.Contains(w.Body.String(), `"field"`) {
+		t.Errorf("duplicate ids: %d %s", w.Code, w.Body)
+	}
+}

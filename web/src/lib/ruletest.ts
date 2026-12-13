@@ -2,8 +2,12 @@
 // POST /api/rules/{id}/test and the pure logic the Rules screen draws it with.
 
 import { span } from "@/lib/issues"
+import { sourceLabel } from "@/lib/history-sources"
 
-export type SourceName = "home_assistant" | "openobserve" | "own" | "none"
+export { sourceLabel, sourceOption, type HistorySources } from "@/lib/history-sources"
+
+// A source name is an integration instance id, "own" or "none".
+export type SourceName = string
 
 export type TestBucket = { t: string; min: number; max: number }
 
@@ -42,31 +46,12 @@ export type TestResult = {
   tick: string
   requested: string
   order: string[]
+  labels?: Record<string, string>
   matched: number
-  sources: Partial<Record<SourceName, number>>
+  sources: Record<SourceName, number>
   items: TestItem[]
   issues: TestIssue[]
   notes: string[]
-}
-
-export type HistorySources = { enabled: boolean; order: string[] }
-
-const LABEL: Record<string, string> = {
-  home_assistant: "Home Assistant",
-  openobserve: "OpenObserve",
-  own: "own history",
-  none: "no history",
-}
-
-export function sourceLabel(name: string): string {
-  return LABEL[name] ?? name
-}
-
-// sourceOption is the picker's text for a source; "auto" names the order.
-export function sourceOption(name: string, order: string[]): string {
-  if (name === "auto") return order.length ? `Automatic: ${order.map(sourceLabel).join(", then ")}` : "Automatic"
-  const l = sourceLabel(name)
-  return l.charAt(0).toUpperCase() + l.slice(1)
 }
 
 // testURL: a saved rule is tested by id (with the edited draft in the body),
@@ -77,12 +62,12 @@ export function testURL(id: number | null): string {
 
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`
 
-// sourceSentence says where the values came from, in the configured order.
-export function sourceSentence(r: TestResult): string {
-  const order: SourceName[] = ["home_assistant", "openobserve", "own", "none"]
-  const parts = order
-    .filter((s) => (r.sources[s] ?? 0) > 0)
-    .map((s) => (s === "none" ? `no history for ${plural(r.sources[s] ?? 0, "item")}` : `${sourceLabel(s)} for ${plural(r.sources[s] ?? 0, "item")}`))
+// sourceSentence says where the values came from, in the order the test asked.
+export function sourceSentence(r: TestResult, labels?: Record<string, string>): string {
+  const names = Object.keys(r.sources).filter((s) => (r.sources[s] ?? 0) > 0)
+  const rank = (s: string) => (s === "none" ? 1e6 : r.order.includes(s) ? r.order.indexOf(s) : 1e5)
+  names.sort((a, b) => rank(a) - rank(b))
+  const parts = names.map((s) => (s === "none" ? `no history for ${plural(r.sources[s] ?? 0, "item")}` : `${sourceLabel(s, labels)} for ${plural(r.sources[s] ?? 0, "item")}`))
   if (parts.length === 0) return "No item had history to replay."
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
   return `Values from ${list}.`

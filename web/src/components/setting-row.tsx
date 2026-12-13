@@ -1,4 +1,5 @@
 import { useId, useMemo, useState, type ReactNode } from "react"
+import { HistorySourcesField } from "@/components/history-sources-field"
 import { OptionPicker } from "@/components/option-picker"
 import { DurationField, NumberField, Segmented, SelectField, TimeField, TokenField } from "@/components/setting-controls"
 import { unitOf } from "@/lib/setting-controls"
@@ -117,7 +118,6 @@ function TimeZonePicker({ k, id, raw, onChange, error, describedBy }: { k: Schem
 
 // Known values offered under a list, and lists whose order is the order of use.
 const SUGGEST: Record<string, { values: string[]; ordered?: boolean }> = {
-  "history.sources": { values: ["home_assistant", "openobserve", "own"], ordered: true },
   "triage.order": { values: ["claudecode", "claudeapi", "webhook", "mqtt"], ordered: true },
   "auth.oidc.scopes": { values: ["openid", "profile", "email", "groups"] },
 }
@@ -144,6 +144,7 @@ function Control({ k, id, raw, onChange, error, describedBy }: { k: SchemaKey; i
   }
   if (k.type === "duration") return <DurationField {...base} />
   if (k.type === "int" || k.type === "float") return <NumberField {...base} min={k.min} max={k.max} float={k.type === "float"} unit={unitOf(k.label)} />
+  if (k.type === "strings" && k.path === "history.sources") return <HistorySourcesField id={id} label={k.label} raw={String(raw)} onChange={onChange} invalid={!!error} describedBy={describedBy} />
   if (k.type === "strings") {
     const sg = SUGGEST[k.path]
     return <TokenField {...base} suggestions={sg?.values} ordered={sg?.ordered} />

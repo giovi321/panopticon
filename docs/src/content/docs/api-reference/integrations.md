@@ -366,6 +366,24 @@ A push type on an [MQTT broker integration](#mqtt-broker-mqtt). See the [MQTT JS
 
 Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later instance). Test connection listens for 5 s and maps the first JSON message it sees; a quiet topic passes with a note. Without a broker the instance waits and the test fails with the reason (no broker is set up, or the named one does not exist or is disabled).
 
+## OpenObserve (`openobserve`)
+
+A poll type with the capability `history`, shown as "OpenObserve". It serves the history of the items its key map covers and reports no objects, so `auto_add`, `merge` and `forget_after` are not part of its schema. See the [OpenObserve page](../../integrations/openobserve/).
+
+| Key | Type | Meaning |
+|---|---|---|
+| `url` | url, required | `http(s)://host:port` |
+| `org` | string, default `default` | Organization in `/api/<org>/prometheus/api/v1/query_range` |
+| `stream` | string | Fills `{stream}` in the queries |
+| `user` | string | With `password` |
+| `password` | secret_ref | `secret:<name>`, `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
+| `token` | secret_ref | The value after `Basic `. Set either the token, or user and password |
+| `step` | duration, default `1m` | At least `1s` |
+| `timeout` | duration, default `15s` | At least `1s` |
+| `map` | list, required, widget `openobserve-map` | `[{"key": "<glob over the item key>", "query": "<PromQL>"}]`, first match wins; in a query `{node}`, `{key}`, `{match}` and `{stream}` are replaced. At least one entry; key and query are required. Errors name the entry, for example `config.map[2].query: is required` |
+
+Test connection (`POST /api/integrations/test`, unsaved values) runs one small query over the last minute and says in words whether OpenObserve answered, refused the login (HTTP 401 or 403) or is not in `network.allow`. Credentials never appear in an answer, a log line or an error. Health: `connected` is true after a good check (every 5 minutes), `lastError` is the last failed check.
+
 ## MQTT broker (`mqtt`)
 
 A push type, shown as "MQTT broker". Several instances are allowed; each owns one connection, opened when the instance is enabled, reconnected when it is saved and closed when it is disabled or deleted. Consumers (the `mqtt` channel, the stack light, `mqtt_json` instances, the MQTT AI target and the server-status agent ingest) name a broker by instance id, empty meaning the default broker. The instance reports no objects, so `auto_add`, `merge` and `forget_after` are not part of its schema. See the [MQTT broker page](../../integrations/mqtt-broker/).

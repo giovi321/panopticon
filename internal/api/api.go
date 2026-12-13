@@ -113,6 +113,11 @@ type Server struct {
 	// History serves GET /api/history/series from the same sources as the
 	// rule tests, in the same order; nil (or no source) answers 503.
 	History *history.Fetcher
+	// HistoryOverview adds to GET /api/history/sources the configured
+	// list, what of it serves nothing and why, the integration instances
+	// that can serve history and the old history settings still set; nil
+	// leaves those fields empty.
+	HistoryOverview func() history.Overview
 	// Light computes the stack light towers and holds their settings; nil
 	// leaves the towers out and switches /api/stacklight off.
 	Light *stacklight.Service
@@ -245,6 +250,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/map/links/{id}", s.deleteMapLink)
 	mux.HandleFunc("POST /api/map/import", s.importMap)
 	mux.HandleFunc("GET /api/channels", s.channelsList)
+	mux.HandleFunc("GET /api/channels/events", s.channelEvents)
 	mux.HandleFunc("POST /api/channels/{id}/test", s.channelTest)
 	mux.HandleFunc("GET /api/channels/{id}/deliveries", s.channelDeliveries)
 	mux.HandleFunc("GET /api/issues/{ref}/deliveries", s.issueDeliveries)

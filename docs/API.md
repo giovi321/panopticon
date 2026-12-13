@@ -328,18 +328,44 @@ Rules (`GET|POST /api/rules`, `PATCH /api/rules/{id}`) carry two more fields. Cl
 
 ### GET /api/channels
 
-The configured channels. No secrets: settings ending in `_env` are left out, and the API masks what could still be one: the value of a key that names a token, secret, password, key, auth or credential becomes `(hidden)`, a password in a URL and the values of URL query parameters become `xxxxx`. URLs in error messages (test answers, `lastError`, attempt errors) are masked the same way.
+The configured channels, from the config file and from the database. Each item has `source`: `file` for a channel the config file declares (read only in the editor) or `db` for a saved one. No secrets: settings ending in `_env` are left out, and the API masks what could still be one: the value of a key that names a token, secret, password, key, auth or credential becomes `(hidden)`, a password in a URL and the values of URL query parameters become `xxxxx`. URLs in error messages (test answers, `lastError`, attempt errors) are masked the same way.
 
 ```json
 [
-  {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false,
+  {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false, "source": "db",
    "settings": {"chat_id": "-1001234567890"}},
-  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "settings": {"prefix": "homelab"}},
-  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "settings": {}, "status": "ok"}
+  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "source": "file", "settings": {"prefix": "homelab"}},
+  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "source": "file", "settings": {}, "status": "ok"}
 ]
 ```
 
 `status` is only set for the vault: `ok` or `unavailable` (the issues directory is missing or not writable).
+
+### GET /api/channels/events
+
+The event names a channel's `events` list accepts, for the editor's picker. Viewers can read it. `all` comes first, then every routable kind and the kinds only the vault and MQTT channels get:
+
+```json
+[{"name": "all", "label": "Every event"}, {"name": "raised", "label": "Raised"}, {"name": "worse", "label": "Got worse"}]
+```
+
+### Saving channels
+
+Channels are saved as rows of the list setting `channels`: `PUT /api/config/channels` with `{"list": "channels", "rows": [...]}`, which replaces the saved rows, so send every row to keep. Administrators only. A row is `{"id", "type", "enabled", "events": [...], "settings": {...}}`.
+
+- `id`: lowercase letters, digits, `-` and `_`, up to 64, starting with a letter or digit
+- `type`: `telegram`, `webhook`, `mqtt` or `vault`
+- `events`: known event names or `all`
+- telegram settings: `chat_id` (required while on), `message_thread_id` (optional number), `token_env`. webhook: `url` (http or https, required while on), `secret_env`. mqtt: `prefix` (no `+` or `#`), `broker` (empty is the default broker)
+- `token_env` and `secret_env` hold a reference: `secret:list:channels/<id>/settings.token_env` (or `.secret_env`), stored first with `PUT /api/config/secrets/list:channels/<id>/settings.token_env` (or `.secret_env`), `env:PANOPTICON_INT_<NAME>`, or `file:<NAME>`. A secret is required while the channel is on
+
+A channel is checked when it is saved. A failure is a `400` whose `error` starts with the field path and whose body names the row and the field when known:
+
+```json
+{"error": "settings.chat_id: is required for a telegram channel", "item": "telegram", "field": "settings.chat_id"}
+```
+
+`field` is a dotted path relative to the row: `id`, `type`, `events`, `events[1]`, `settings.chat_id`, `settings.token_env`, `settings.url`, `settings.secret_env`, `settings.broker`, `settings.prefix`, `settings.message_thread_id`. `item` is the row id. The `400` of any list save that fails on one row carries the same two members, `field` only where the check names one.
 
 ### POST /api/channels/{id}/test
 
@@ -1374,17 +1400,17 @@ Replays a rule over the last days of history of the items it matches now, with t
 - `rule`: fields laid over the stored rule, as in the check, so the editor can test an edited rule before saving it; a full rule body works too, and fields left out stay. `overrides` inside it is ignored. It is validated like a saved rule, except that a missing name is allowed. A draft that breaks a stored override that is in force is a `400`, as on save
 - `override`, `removeOverrides`: as in the check: a draft override replaces the stored one of its node and key whole, and `removeOverrides` drops stored ones
 - `days`: 1 to 14, default 7
-- `source`: `auto` (default) asks the sources in the configured order (`history.sources`); `home_assistant`, `openobserve` or `own` forces that one source. A source that is not configured is a `400`
+- `source`: `auto` (default) asks the sources in the configured order (`history.sources`); an integration instance id, or `own`, forces that one source. A source that is not available (no such instance, switched off, or one that does not serve history) is a `400`. The type names `home_assistant` and `openobserve` are still accepted when the configured list uses them
 
 `POST /api/rules/test` tests a rule that is not saved yet; the body must carry `rule`, the whole rule.
 
 The rule is tested as if it were switched on. Each item's history comes from the first source in the order that is reachable and covers it:
 
-- `home_assistant`: the recorder, through `/api/history/period` with `minimal_response` and `no_attributes`. The source is served by every running `home_assistant` integration instance (by id), then by `history.home_assistant` when its `url` is set; per item the first that covers it wins, and the source is listed only while one of them exists. An instance covers the items it imports under its own key prefix (`ha/<entity>`, or `ha/<instance id>/<entity>` for a later instance) and agent items through its entity registry: the MQTT discovery `unique_id` the ingest saw, else `server-status-<node>-<key with / as ->`, MQTT platform only. `history.home_assistant` maps an item to its entity by the MQTT discovery config Panopticon ingests: the `unique_id` looked up in Home Assistant's entity registry (websocket `config/entity_registry/list`, cached for `registry_refresh`), else the config's `default_entity_id` or `<component>.<object_id>`. A value holds until the next recorded state; `unavailable` and `unknown` have no value, so they neither raise nor clear
-- `openobserve`: the PromQL `query_range` endpoint, with the query from `history.openobserve.map`. An item whose key matches no entry is not covered. A value counts as reporting for two steps
+- A `home_assistant` instance: the recorder, through `/api/history/period` with `minimal_response` and `no_attributes`. Its address and token are the instance's. An instance covers the items it imports under its own key prefix (`ha/<entity>`, or `ha/<instance id>/<entity>` for a later instance) and agent items found in the entity registry by their MQTT discovery `unique_id`. The source is named by the instance id
+- An `openobserve` instance: the PromQL `query_range` endpoint, with the query from the instance's key map. An item whose key matches no entry is not covered. A value counts as reporting for two steps. The source is named by the instance id
 - `own`: Panopticon's own rolling history. A value counts as reporting for `history.sample_every` after its row, so an item that stopped reporting goes stale as it would have live
 
-An item no source covers is listed with `source: "none"` and a note. Answer, `200`:
+An item no source covers is listed with `source: "none"` and a note. The answer also carries `labels`, a map from each source name in it to its label. Answer, `200`:
 
 ```json
 {
@@ -1417,7 +1443,29 @@ Errors: `400` for an invalid rule, an availability rule (node state has no histo
 
 ### GET /api/history/sources
 
-The configured sources in the order they are asked, for the source picker: `{"enabled": true, "order": ["home_assistant", "own"]}`. `enabled` is false when there is none; `home_assistant` is listed while a `home_assistant` instance runs or `history.home_assistant.url` is set.
+The configured sources, for the source pickers and Settings > History sources. Viewers can read it.
+
+```json
+{
+  "enabled": true,
+  "order": ["ha-main", "own"],
+  "labels": {"ha-main": "Home Assistant (ha-main)", "own": "own history"},
+  "configured": ["ha-main", "o2", "own"],
+  "missing": [{"id": "o2", "why": "is switched off"}],
+  "candidates": [
+    {"id": "ha-main", "name": "Home Assistant", "type": "home_assistant", "typeName": "Home Assistant", "enabled": true}
+  ],
+  "legacyKeys": [{"key": "history.home_assistant.url", "source": "file"}],
+  "notice": ""
+}
+```
+
+- `enabled` is false when there is no source
+- `order`: the available sources in the order they are asked. An entry is an instance id or `own`
+- `labels`: the words for each source name in `order` and in answers, so a client never has to guess
+- `configured`: the effective `history.sources`. `missing`: entries of it that were skipped, with `why` in words, for example "is not an integration", "is switched off", "does not serve history", "is not running; see Settings > Integrations", "is switched off (retention 0s)" for `own`, or "has no enabled integration that serves history" for a type name. Labels read `<name> (<id>)`. The arrays are always present
+- `candidates`: every integration instance whose type serves history, enabled or not. The own history is not listed; clients add it
+- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`file`, `env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys set in the file, the environment or the database, except the `history.home_assistant.*` keys while Home Assistant still runs from them and the `history.openobserve.*` keys while OpenObserve does (without `PANOPTICON_SECRETS_KEY`: they still drive history), plus `history.sources` (source `file`) when the file sets a type name and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
 
 ### GET /api/history/series
 
@@ -1429,7 +1477,7 @@ The values of items over a span, downsampled on the server, for the dashboard's 
 - `range`: a duration back from `to`, such as `1h`, `24h` or `7d` (default 24 h); or `from` as an RFC 3339 time. The span is at most 14 days
 - `to`: an RFC 3339 time, default now
 - `points`: buckets per series, 2 to 500, default 240
-- `source`: `auto` (default), or `home_assistant`, `openobserve` or `own` for that one source
+- `source`: `auto` (default), or an integration instance id, or `own`, for that one source
 
 Each series is cut into `points` equal buckets. A bucket holds the mean of the values in it as `v`, with `min` and `max`. A bucket without values carries the last value before it while that value still holds (for Home Assistant, which records changes only, until the next change; for the own history, `history.sample_every`; for OpenObserve, two steps); after that `v` is null, so a silent item draws a gap. `t` is the start of the bucket.
 
@@ -1447,7 +1495,7 @@ Each series is cut into `points` equal buckets. A bucket holds the mean of the v
 }
 ```
 
-`source` is the source each series came from, or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
+`labels` maps every source name in the answer to its label. `source` is the source each series came from (an instance id or `own`), or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
 
 Errors: `400` for a missing node or key, more than 32 items, a bad time, range or point count, a span over 14 days, or an unknown or unconfigured source; `503` when no history source is configured. Behind sign-in like every `/api` path.
 
@@ -2401,7 +2449,7 @@ The endpoints below read and write the settings described in Configuration (`doc
 |---|---|
 | `GET /api/config/schema` | The registry: `sections` and `keys` with `path`, `section`, `label`, `type`, `class` (`bootstrap`, `restart` or `hot`), `secret`, `envName`, `min`, `max`, `pattern`, `default`, `enum` |
 | `GET /api/config` | `values` (per key: `value`, `source` of `env`, `file`, `db` or `default`, `envName`, `filePath`, `updatedAt`, `updatedBy`, `restartPending`, `overridden`), `secrets` (per secret: `set`, `source`, `envName`, `updatedAt`, `updatedBy`, `unreadable`, `restartPending`), `lists` (items of each list setting, with their source), `secretsAvailable` and `secretsReason` (`unset` or `invalid` when secrets cannot be stored) |
-| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message; `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB. The `sign-in` section adds the checks of [Sign-in settings](#sign-in-settings-administrators) |
+| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message (a list row that fails adds `item`, the row id, and `field`, the path inside the row, when they are known); `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB. The `sign-in` section adds the checks of [Sign-in settings](#sign-in-settings-administrators) |
 | `PUT /api/config/{section}` with `rows` | Saves a list setting. Body `{"rows": [...]}`, plus `"list": "<path>"` when the page has several lists (probes). The save replaces the saved rows of that list, so send every row to keep. Rows use the field names of the config file. Rows cannot be combined with scalar keys (`400`). Same answer and status codes as above |
 | `DELETE /api/config/{key}` | Clears the stored value of a key, back to the file, the environment or the default. For a list setting it removes every saved row (file rows stay). `204`; `404` for an unknown key |
 | `PUT /api/config/secrets/{name}` | Stores a secret. Body `{"value": "..."}`. `204`; `400` for an invalid name or an empty value; `412` when `PANOPTICON_SECRETS_KEY` is unset or shorter than 32 bytes; `413` over 64 KiB. Names are registry paths such as `triage.claudeapi.api_key_env`, or `list:<list>/<id>/<field>` for a row. A name that starts with `int.` (an integration secret) is a `400`, for `DELETE` too |

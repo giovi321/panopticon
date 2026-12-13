@@ -70,6 +70,10 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 			if !ok {
 				continue
 			}
+			s.Source = "file"
+			if saved[c.ID] {
+				s.Source = "db"
+			}
 			specs = append(specs, s)
 			if start {
 				log.Info("channel", "id", s.ID, "type", s.Type, "enabled", s.Enabled, "events", s.Events)
