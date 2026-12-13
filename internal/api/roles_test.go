@@ -72,6 +72,7 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/bindings/entities":                      read,
 	"GET /api/bindings/suggestions":                   read,
 	"GET /api/channels":                               read,
+	"GET /api/channels/events":                        read,
 	"GET /api/channels/{id}/deliveries":               read,
 	"GET /api/config":                                 admin,
 	"GET /api/config/audit":                           admin,

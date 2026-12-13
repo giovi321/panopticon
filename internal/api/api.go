@@ -245,6 +245,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/map/links/{id}", s.deleteMapLink)
 	mux.HandleFunc("POST /api/map/import", s.importMap)
 	mux.HandleFunc("GET /api/channels", s.channelsList)
+	mux.HandleFunc("GET /api/channels/events", s.channelEvents)
 	mux.HandleFunc("POST /api/channels/{id}/test", s.channelTest)
 	mux.HandleFunc("GET /api/channels/{id}/deliveries", s.channelDeliveries)
 	mux.HandleFunc("GET /api/issues/{ref}/deliveries", s.issueDeliveries)
