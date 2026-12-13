@@ -99,7 +99,9 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 	if err := os.WriteFile(p, []byte(authPrefix(yaml)+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, src, err := config.LoadWithSources(p, getenv)
+	// As the server starts: the file is read without resolving secrets, which
+	// settings.Resolve then takes from the environment or the database.
+	file, src, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}

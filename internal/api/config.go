@@ -706,7 +706,7 @@ func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Config.Lock()
 	defer s.Config.Unlock()
-	if draft, ok := secretDraft(s.Config.Get(), name, in.Value); ok {
+	if draft, ok := s.secretDraft(s.Config.Get(), name, in.Value); ok {
 		if _, ok := s.gateSwitch(w, r, s.Config.Get().Config.Auth, draft, false); !ok {
 			return
 		}
@@ -733,7 +733,7 @@ func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Config.Lock()
 	defer s.Config.Unlock()
-	if draft, ok := secretDraft(s.Config.Get(), name, ""); ok {
+	if draft, ok := s.secretDraft(s.Config.Get(), name, ""); ok {
 		if _, ok := s.gateSwitch(w, r, s.Config.Get().Config.Auth, draft, false); !ok {
 			return
 		}

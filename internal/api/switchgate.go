@@ -61,7 +61,8 @@ func (s *Server) gateSwitch(w http.ResponseWriter, r *http.Request, cur, next co
 	}
 	counts, err := s.Auth.AdminCounts()
 	if err != nil {
-		configError(w, http.StatusInternalServerError, "the administrators could not be counted: "+err.Error(), nil)
+		slog.Error("sign-in change: administrators could not be counted", "err", err)
+		configError(w, http.StatusInternalServerError, "the administrators could not be counted", nil)
 		return plan, false
 	}
 	var reauth func() error
@@ -69,7 +70,7 @@ func (s *Server) gateSwitch(w http.ResponseWriter, r *http.Request, cur, next co
 		pw := r.Header.Get(passwordHeader)
 		reauth = func() error { return s.Auth.Reauth(r, actor, pw) }
 	}
-	if err := auth.CheckSwitch(plan.cur, plan.draft, actor, s.Auth, counts, reauth); err != nil {
+	if err := auth.CheckSwitch(plan.cur, plan.draft, actor, ownTests{s.Auth, actor.Name}, counts, reauth); err != nil {
 		body := map[string]any{"error": err.Error()}
 		var rule *auth.SwitchError
 		if errors.As(err, &rule) {
@@ -96,13 +97,24 @@ func (s *Server) finishSwitch(plan switchPlan) (revoked int, signedOut bool) {
 
 // secretDraft is the sign-in config as it would be with the stored client
 // secret set to value ("" when deleted). ok is false when name is not the
-// client secret or the file or the environment supplies it, so the stored
-// value changes nothing that is in use.
-func secretDraft(cur *settings.Effective, name, value string) (config.Auth, bool) {
+// client secret or the stored value is not the one in use: the variable the
+// file names, or the registry's fixed variable, is set and wins.
+func (s *Server) secretDraft(cur *settings.Effective, name, value string) (config.Auth, bool) {
 	if name != oidcSecretKey {
 		return config.Auth{}, false
 	}
-	if src := cur.Values[name].Source; src == "env" || src == "file" {
+	v := cur.Values[name]
+	if v.Source == "env" {
+		return config.Auth{}, false
+	}
+	if v.Source == "file" {
+		// The source reads "file" even when that variable is empty and the
+		// stored secret is what runs.
+		if fv, _ := v.Value.(string); fv != "" && s.getenv(fv) != "" {
+			return config.Auth{}, false
+		}
+	}
+	if v.EnvName != "" && s.getenv(v.EnvName) != "" {
 		return config.Auth{}, false
 	}
 	next := cur.Config.Auth
@@ -112,4 +124,22 @@ func secretDraft(cur *settings.Effective, name, value string) (config.Auth, bool
 		next.OIDC = &o
 	}
 	return next, true
+}
+
+// ownTests offers the provider tests that the acting administrator started:
+// another administrator's test, or one from another browser session of
+// somebody else, cannot be saved on.
+type ownTests struct {
+	a  *auth.Authenticator
+	by string
+}
+
+func (o ownTests) Recent(fp string) []auth.TestResult {
+	var out []auth.TestResult
+	for _, r := range o.a.Recent(fp) {
+		if r.By == o.by {
+			out = append(out, r)
+		}
+	}
+	return out
 }

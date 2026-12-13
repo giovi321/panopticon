@@ -241,7 +241,7 @@ func TestAdminCountsCountsEnvAndDatabaseAdmins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (AdminCounts{Env: 1, Admins: 2, WithPassword: 1}); got != want {
+	if want := (AdminCounts{Env: 1, Admins: 1, WithPassword: 1, Mode: "local"}); got != want {
 		t.Fatalf("counts = %+v, want %+v", got, want)
 	}
 }
@@ -545,5 +545,56 @@ func TestReauthEnvAndOIDC(t *testing.T) {
 	}
 	if err := a.Reauth(reauthReq("192.0.2.10"), Principal{Name: "alex", Role: "admin", Method: "oidc", SessionHash: "o2"}, ""); !errors.Is(err, ErrSignInStale) {
 		t.Fatalf("old oidc sign-in: %v", err)
+	}
+}
+
+func TestCountAdminsPerMode(t *testing.T) {
+	users := []store.User{
+		{Username: "l1", Source: "local", Role: "admin", PasswordHash: "h"},
+		{Username: "l2", Source: "local", Role: "admin"}, // no password
+		{Username: "l3", Source: "local", Role: "admin", PasswordHash: "h", Disabled: true},
+		{Username: "o1", Source: "oidc", Role: "admin"},
+		{Username: "o2", Source: "oidc", Role: "admin", Disabled: true},
+		{Username: "v1", Source: "oidc", Role: "viewer"},
+	}
+	for mode, want := range map[string]AdminCounts{
+		"local": {Env: 1, Admins: 1, WithPassword: 1, Mode: "local"},
+		"oidc":  {Env: 1, Admins: 1, WithPassword: 1, Mode: "oidc"},
+		"both":  {Env: 1, Admins: 3, WithPassword: 1, Mode: "both"},
+	} {
+		if got := CountAdmins(mode, 1, users); got != want {
+			t.Errorf("%s: %+v, want %+v", mode, got, want)
+		}
+	}
+}
+
+func TestCheckLastAdminCountsOnlyThoseWhoCanSignIn(t *testing.T) {
+	local := store.User{Username: "l1", Source: "local", Role: "admin", PasswordHash: "h"}
+	sso := store.User{Username: "o1", Source: "oidc", Role: "admin"}
+	users := []store.User{local, sso}
+	// local mode: the provider admin cannot sign in, so the local one is the last.
+	c := CountAdmins("local", 0, users)
+	if err := CheckLastAdmin(c, local, ChangeDisable); err == nil {
+		t.Error("local mode: the only local admin may be disabled")
+	}
+	if err := CheckLastAdmin(c, sso, ChangeDelete); err != nil {
+		t.Errorf("local mode: a provider admin is not usable, deleting is fine: %v", err)
+	}
+	// oidc mode: the reverse.
+	c = CountAdmins("oidc", 0, users)
+	if err := CheckLastAdmin(c, sso, ChangeDemote); err == nil {
+		t.Error("oidc mode: the only provider admin may be demoted")
+	}
+	if err := CheckLastAdmin(c, local, ChangeDisable); err != nil {
+		t.Errorf("oidc mode: a local admin is not usable: %v", err)
+	}
+	// both: either one can go while the other stays.
+	c = CountAdmins("both", 0, users)
+	if err := CheckLastAdmin(c, local, ChangeDisable); err != nil {
+		t.Errorf("both: %v", err)
+	}
+	// An environment user keeps every mode safe.
+	if err := CheckLastAdmin(CountAdmins("oidc", 1, users), sso, ChangeDelete); err != nil {
+		t.Errorf("env user present: %v", err)
 	}
 }

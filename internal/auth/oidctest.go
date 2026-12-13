@@ -49,6 +49,8 @@ type TestStatus struct {
 	Allowed  bool     `json:"allowed"`
 	Role     string   `json:"role,omitempty"`
 	Error    string   `json:"error,omitempty"`
+	// By is who started the test.
+	By string `json:"-"`
 	// Draft is the fingerprint of the tested values.
 	Draft string `json:"-"`
 }
@@ -115,7 +117,7 @@ func (a *Authenticator) finishTest(id string, res TestResult, errMsg string) {
 		a.mu.Unlock()
 		return
 	}
-	res.Draft, res.At = t.fp, a.Now()
+	res.Draft, res.At, res.By = t.fp, a.Now(), t.by
 	t.res, t.done, t.errMsg = res, true, errMsg
 	by := t.by
 	a.mu.Unlock()
@@ -143,7 +145,7 @@ func (a *Authenticator) TestStatus(id string) (TestStatus, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return TestStatus{Done: t.done, Username: t.res.Username, Groups: slices.Clone(t.res.Groups),
-		Allowed: t.res.Allowed, Role: t.res.Role, Error: t.errMsg, Draft: t.fp}, true
+		Allowed: t.res.Allowed, Role: t.res.Role, Error: t.errMsg, Draft: t.fp, By: t.by}, true
 }
 
 // Recent returns the finished tests of the draft with this fingerprint that

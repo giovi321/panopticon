@@ -102,6 +102,8 @@ type TestResult struct {
 	Allowed  bool
 	Role     string
 	At       time.Time
+	// By is the administrator who started the test.
+	By string
 }
 
 // TestResults finds finished provider tests.
@@ -112,10 +114,14 @@ type TestResults interface {
 }
 
 // AdminCounts says who could sign in as an administrator. Env counts the
-// environment users, Admins the enabled administrators in the database,
-// WithPassword those of them that have a password (a local account).
+// environment users, Admins the enabled administrators in the database that
+// the mode lets in (see CountAdmins), WithPassword the enabled local admins
+// that have a password.
 type AdminCounts struct {
 	Env, Admins, WithPassword int
+	// Mode is the sign-in mode Admins was counted for; empty counts every
+	// enabled admin.
+	Mode string
 }
 
 // SwitchError is a rule of a safe switch that the draft does not meet. Rule
@@ -254,36 +260,63 @@ const (
 	ChangeDemote
 )
 
-// CheckLastAdmin refuses a change that would leave no enabled administrator:
-// disabling, deleting or demoting the last one. Environment users count as
-// administrators. A target that is not an enabled admin cannot be the last.
+// usableIn reports whether an enabled administrator can sign in under mode: a
+// local account needs a password and the form (local, both), a provider
+// account needs the provider (oidc, both). An empty mode counts everyone.
+func usableIn(mode string, u store.User) bool {
+	if u.Role != "admin" || u.Disabled {
+		return false
+	}
+	switch mode {
+	case "local":
+		return u.Source == "local" && u.PasswordHash != ""
+	case "oidc":
+		return u.Source == "oidc"
+	}
+	return true
+}
+
+// CountAdmins counts, from the environment users and the database users, the
+// administrators who can sign in under mode: Admins holds the enabled ones the
+// mode lets in (local: local accounts with a password; oidc: provider
+// accounts; both: all), WithPassword the enabled local admins with a password
+// whatever the mode. It needs no Authenticator.
+func CountAdmins(mode string, env int, users []store.User) AdminCounts {
+	c := AdminCounts{Env: env, Mode: mode}
+	for _, u := range users {
+		if u.Role == "admin" && !u.Disabled && u.Source == "local" && u.PasswordHash != "" {
+			c.WithPassword++
+		}
+		if usableIn(mode, u) {
+			c.Admins++
+		}
+	}
+	return c
+}
+
+// CheckLastAdmin refuses a change that would leave nobody able to sign in as
+// an administrator: disabling, deleting or demoting the last one. Environment
+// users count as administrators in every mode. A target who is not an enabled
+// admin the mode lets in is not the last one.
 func CheckLastAdmin(c AdminCounts, target store.User, change AdminChange) error {
-	if target.Role != "admin" || target.Disabled || c.Env > 0 || c.Admins > 1 {
+	if !usableIn(c.Mode, target) || c.Env > 0 || c.Admins > 1 {
 		return nil
 	}
 	what := map[AdminChange]string{ChangeDisable: "disabled", ChangeDelete: "deleted", ChangeDemote: "made a viewer"}[change]
-	return fmt.Errorf("%s is the last enabled administrator and cannot be %s: make another user an admin first", target.Username, what)
+	return fmt.Errorf("%s is the last enabled administrator who can sign in and cannot be %s: make another user an admin first", target.Username, what)
 }
 
-// AdminCounts counts the administrators who could sign in now.
+// AdminCounts counts the administrators who could sign in now, under the
+// running mode.
 func (a *Authenticator) AdminCounts() (AdminCounts, error) {
-	c := AdminCounts{Env: len(a.basic)}
 	if a.store == nil {
-		return c, nil
+		return AdminCounts{Env: len(a.basic), Mode: a.effMode()}, nil
 	}
 	users, err := a.store.Users()
 	if err != nil {
-		return c, err
+		return AdminCounts{Env: len(a.basic), Mode: a.effMode()}, err
 	}
-	for _, u := range users {
-		if u.Role == "admin" && !u.Disabled {
-			c.Admins++
-			if u.Source == "local" && u.PasswordHash != "" {
-				c.WithPassword++
-			}
-		}
-	}
-	return c, nil
+	return CountAdmins(a.effMode(), len(a.basic), users), nil
 }
 
 // RefusedMethods lists the session methods a mode no longer accepts. The

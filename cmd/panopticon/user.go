@@ -29,8 +29,9 @@ const defaultConfigPath = "/config/panopticon.yaml"
 // accounts is the database named by the config file, and the names of the
 // environment users that file declares.
 type accounts struct {
-	db  *store.Store
-	env []string
+	db   *store.Store
+	env  []string
+	mode string // the sign-in mode the server will run in
 }
 
 func (a *accounts) isEnv(name string) bool {
@@ -72,7 +73,27 @@ func openAccounts(cfgPath string) (*accounts, config.Config, error) {
 	for _, u := range cfg.Auth.Basic.Users {
 		a.env = append(a.env, u.Name)
 	}
+	a.mode = a.signInMode(cfg)
 	return a, cfg, nil
+}
+
+// signInMode resolves auth.mode as the server does: environment, file, stored
+// value, then oidc when the file has a provider block, else local.
+func (a *accounts) signInMode(cfg config.Config) string {
+	mode := os.Getenv("PANOPTICON_AUTH_MODE")
+	if mode == "" {
+		mode = cfg.Auth.Mode
+	}
+	if mode == "" {
+		if rows, err := a.db.SettingRows("auth.mode"); err == nil {
+			for _, r := range rows {
+				if r.Key == "auth.mode" {
+					_ = json.Unmarshal(r.Value, &mode)
+				}
+			}
+		}
+	}
+	return auth.EffectiveOf(config.Auth{Mode: mode, OIDC: cfg.Auth.OIDC}, "").Mode
 }
 
 func (a *accounts) audit(event, subject, detail string) {
@@ -266,23 +287,15 @@ func (a *accounts) passwd(name string, stdin io.Reader, out io.Writer) error {
 	return nil
 }
 
-// countAdmins counts the administrators who could sign in now, as the server
-// does for its own checks.
+// countAdmins counts the administrators who can sign in under the mode the
+// server will run in: the environment, the file, the stored value, then the
+// default, as the server resolves it.
 func (a *accounts) countAdmins() (auth.AdminCounts, error) {
-	c := auth.AdminCounts{Env: len(a.env)}
 	users, err := a.db.Users()
 	if err != nil {
-		return c, err
+		return auth.AdminCounts{Env: len(a.env)}, err
 	}
-	for _, u := range users {
-		if u.Role == "admin" && !u.Disabled {
-			c.Admins++
-			if u.Source == "local" && u.PasswordHash != "" {
-				c.WithPassword++
-			}
-		}
-	}
-	return c, nil
+	return auth.CountAdmins(a.mode, len(a.env), users), nil
 }
 
 func (a *accounts) setDisabled(name string, disable bool, out io.Writer) error {

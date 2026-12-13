@@ -278,6 +278,7 @@ func TestSaveRefusedWhenTestedUserWouldBeViewer(t *testing.T) {
 	// Review focus 1: signed in through the provider, tested as myself.
 	e.session("alex-oidc", "alex", "oidc", time.Now())
 	e.signInAs(auth.Principal{Name: "alex", Role: "admin", Method: "oidc", SessionHash: "alex-oidc"})
+	e.runTest(e.draft("ops", false))
 	w = e.put(e.draft("ops", true), "")
 	if w.Code != 409 || !strings.Contains(errorOf(w), "viewer") {
 		t.Fatalf("oidc admin demoting themselves = %d %s", w.Code, w.Body)
@@ -453,5 +454,60 @@ func TestKeyExportForBasicCredentialsNeedsNoPassword(t *testing.T) {
 	r := keyedRig(t) // requests carry a basic-auth user
 	if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 200 {
 		t.Fatalf("basic admin = %d %s", w.Code, w.Body)
+	}
+}
+
+// A test counts for the administrator who started it only.
+func TestAnotherAdminsTestDoesNotCount(t *testing.T) {
+	e := newSwitchEnv(t, []string{"monitoring-users", "ops"})
+	id := e.runTest(e.draft("ops", false))
+	h, _ := auth.Hash(swPassword)
+	if _, err := e.db.CreateUser(store.User{Username: "admin2", Source: "local", PasswordHash: h, Role: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	e.session("admin2-session", "admin2", "local", time.Now())
+	e.signInAs(auth.Principal{Name: "admin2", Role: "admin", Method: "local", SessionHash: "admin2-session"})
+	if w := e.put(e.draft("ops", true), swPassword); w.Code != 409 || !strings.Contains(errorOf(w), "Test sign-in") {
+		t.Fatalf("save on another admin's test = %d %s", w.Code, w.Body)
+	}
+	if w := e.do("GET", "/api/auth/oidc/test/"+id, ""); w.Code != 404 {
+		t.Fatalf("status of another admin's test = %d", w.Code)
+	}
+}
+
+// The file names a variable that is empty: the stored secret is the one in
+// use although the source reads "file".
+func TestStoredSecretBehindAnEmptyFileVariableIsGated(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	sealer, _ := sealing.FromEnv(func(string) string { return secretKeyVal })
+	sealed, _ := sealer.Seal("auth.oidc.client_secret_env", []byte(swSecret))
+	if err := db.PutSecret("auth.oidc.client_secret_env", sealed, "t", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	yaml := "auth:\n  mode: oidc\n  basic: {users: [{name: alex, password_hash_env: TEST_PW}]}\n" +
+		"  oidc: {issuer: \"http://127.0.0.1:1\", client_id: panopticon, client_secret_env: IDP_SECRET, redirect_url: \"https://panopticon.example.net/auth/callback\"}\n"
+	r := newCfgRigWithDB(t, yaml, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal}), db)
+	if v := r.get().Secrets["auth.oidc.client_secret_env"]; !v.Set {
+		t.Fatalf("setup: the stored secret should be in use: %+v", v)
+	}
+	w := r.do("DELETE", "/api/config/secrets/auth.oidc.client_secret_env", "")
+	if w.Code != 409 || !strings.Contains(errorOf(w), "client secret") {
+		t.Fatalf("delete = %d %s", w.Code, w.Body)
+	}
+	w = r.do("PUT", "/api/config/secrets/auth.oidc.client_secret_env", `{"value":"another-secret"}`)
+	if w.Code != 409 || !strings.Contains(errorOf(w), "Test sign-in") {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	if metas, _ := db.SecretsMeta(); len(metas) != 1 {
+		t.Fatalf("the stored secret changed: %+v", metas)
+	}
+	// With the variable set, the stored value is shadowed and changes nothing.
+	r2 := newCfgRigWithDB(t, yaml, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal, "IDP_SECRET": swSecret}), db)
+	if w := r2.do("DELETE", "/api/config/secrets/auth.oidc.client_secret_env", ""); w.Code != 204 {
+		t.Fatalf("shadowed secret delete = %d %s", w.Code, w.Body)
 	}
 }

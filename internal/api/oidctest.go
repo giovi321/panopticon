@@ -94,6 +94,9 @@ func (s *Server) oidcTestStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, ok := s.Auth.TestStatus(r.PathValue("id"))
+	if who, _ := principalOf(r); ok && st.By != who.Name {
+		ok = false // another administrator's test
+	}
 	if !ok {
 		configError(w, http.StatusNotFound, "unknown or expired test", nil)
 		return
