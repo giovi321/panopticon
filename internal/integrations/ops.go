@@ -184,7 +184,7 @@ func (m *Manager) Create(in Input, who string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	if err := m.checkPeers(t, in.ID, cfg); err != nil {
+	if err := m.checkPeers(t, in.ID, cfg, true); err != nil {
 		return View{}, err
 	}
 	m.mu.Lock()
@@ -296,7 +296,7 @@ func (m *Manager) Update(id string, p Patch, who string) (View, error) {
 		if err != nil {
 			return View{}, err
 		}
-		if err := m.checkPeers(r.typ, id, cfg); err != nil {
+		if err := m.checkPeers(r.typ, id, cfg, true); err != nil {
 			return View{}, err
 		}
 		hosts, err := rebind(FullSchema(r.typ), cfg, rec.SecretHosts, sent)
@@ -552,7 +552,7 @@ func (m *Manager) resolveInput(in Input) (Type, Config, map[string]string, error
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if err := m.checkPeers(r.typ, in.ID, c); err != nil {
+		if err := m.checkPeers(r.typ, in.ID, c, true); err != nil {
 			return nil, nil, nil, err
 		}
 		h, err := rebind(FullSchema(r.typ), c, rec.SecretHosts, sent)
@@ -569,7 +569,7 @@ func (m *Manager) resolveInput(in Input) (Type, Config, map[string]string, error
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := m.checkPeers(t, "", c); err != nil {
+	if err := m.checkPeers(t, "", c, true); err != nil {
 		return nil, nil, nil, err
 	}
 	return t, c, bindAll(FullSchema(t), c), nil

@@ -210,7 +210,7 @@ func (m *Manager) applyFile() error {
 		if err != nil {
 			return fmt.Errorf("%s (%s): %w", where, f.ID, err)
 		}
-		if err := m.checkPeers(t, f.ID, cfg); err != nil {
+		if err := m.checkPeers(t, f.ID, cfg, false); err != nil {
 			return fmt.Errorf("%s (%s): %w", where, f.ID, err)
 		}
 		name := f.Name
@@ -291,10 +291,15 @@ func (m *Manager) checkConfig(t Type, cfg Config) (Config, error) {
 }
 
 // checkPeers runs a type's checks against the other instances of the type
-// (PeerValidator); id is the instance being saved, "" for a test.
-func (m *Manager) checkPeers(t Type, id string, cfg Config) error {
+// (PeerValidator); id is the instance being saved, "" for a test. A broker
+// field is checked only when checkBroker is set: a config-file instance may
+// name a broker that is declared later or gone, and reports it in its health.
+func (m *Manager) checkPeers(t Type, id string, cfg Config, checkBroker bool) error {
 	pv, isPeer := t.(PeerValidator)
 	broker := brokerFields(t)
+	if !checkBroker {
+		broker = nil
+	}
 	if !isPeer && len(broker) == 0 {
 		return nil
 	}
