@@ -27,6 +27,7 @@ import { Switch } from "@/components/ui/switch"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
 import { useCanWrite } from "@/lib/role"
+import { ReadOnlyNote, ReadOnlyProvider } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import { classify, parseScope, scopeNodes, type MaintWindow } from "@/lib/maintenance"
 import {
@@ -1293,7 +1294,9 @@ function NodePanel({
           Edit node
         </button>
       )}
-      <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
+      <ReadOnlyProvider value={!canWrite}>
+      {!canWrite && <ReadOnlyNote className="mb-3" />}
+      <fieldset className="m-0 min-w-0 border-0 p-0">
       <div id="node-editor" hidden={!editOpen} className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         {isNew && (
@@ -1363,6 +1366,7 @@ function NodePanel({
       {node && canWrite && deps}
       </div>
       </fieldset>
+      </ReadOnlyProvider>
       {node && !canWrite && deps}
     </PanelShell>
   )
@@ -1566,7 +1570,9 @@ function LinkPanel({
         )
       }
     >
-      <fieldset disabled={ro} className="m-0 min-w-0 space-y-5 border-0 p-0">
+      <ReadOnlyProvider value={ro}>
+      {ro && <ReadOnlyNote />}
+      <fieldset className="m-0 min-w-0 space-y-5 border-0 p-0">
       {general && (
         <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
           {general}
@@ -1590,17 +1596,19 @@ function LinkPanel({
             />
           )}
         </Field>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className={cn(e.from && "self-center")}
-          aria-label="Swap the two nodes"
-          title="Swap the two nodes"
-          onClick={() => setD((x) => ({ ...x, from: x.to, to: x.from }))}
-        >
-          <ArrowLeftRight aria-hidden />
-        </Button>
+        {!ro && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className={cn(e.from && "self-center")}
+            aria-label="Swap the two nodes"
+            title="Swap the two nodes"
+            onClick={() => setD((x) => ({ ...x, from: x.to, to: x.from }))}
+          >
+            <ArrowLeftRight aria-hidden />
+          </Button>
+        )}
         <Field id="l-to" label="On (parent)" error={e.to} className="col-span-2">
           {(a) => (
             <Picker
@@ -1669,6 +1677,7 @@ function LinkPanel({
         {(a) => <Input {...a} mono={false} value={d.note} onChange={(ev) => set("note", ev.target.value)} maxLength={1000} autoComplete="off" />}
       </Field>
       </fieldset>
+      </ReadOnlyProvider>
     </PanelShell>
   )
 }

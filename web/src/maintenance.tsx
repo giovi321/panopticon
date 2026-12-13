@@ -8,6 +8,7 @@ import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
 import { clock } from "@/lib/issues"
 import { useCanWrite } from "@/lib/role"
+import { ReadOnlyNote, ReadOnlyProvider, useReadOnly } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import {
   PRESETS,
@@ -762,8 +763,10 @@ function Editor({
           </Button>
         </header>
 
-        <fieldset disabled={ro} className="m-0 min-w-0 border-0 p-0">
+        <ReadOnlyProvider value={ro}>
+        <fieldset className="m-0 min-w-0 border-0 p-0">
         <div className="space-y-5 px-4 py-4">
+          {ro && <ReadOnlyNote />}
           {general && (
             <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
               {general}
@@ -906,6 +909,7 @@ function Editor({
           )}
         </div>
         </fieldset>
+        </ReadOnlyProvider>
 
         <footer className="border-t border-rule px-4 py-3">
           {ro ? (
@@ -975,6 +979,8 @@ function Chip({
   radio?: boolean
   children: React.ReactNode
 }) {
+  // A viewer reads the choice that was made, not the ones that were not.
+  if (useReadOnly()) return pressed ? <span className="text-[0.875rem] text-ink">{children}</span> : null
   return (
     <button
       type="button"

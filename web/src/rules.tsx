@@ -14,6 +14,7 @@ import { useJSON } from "@/lib/data"
 import { rfc3339 } from "@/lib/maintenance"
 import { ago, type Issue } from "@/lib/issues"
 import { useCanWrite } from "@/lib/role"
+import { ReadOnlyNote, ReadOnlyProvider } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import {
   dur,
@@ -743,7 +744,7 @@ export function RuleEditor({
   onSaved: (r: Rule) => void
   onDeleted: () => void
 }) {
-  // A viewer reads the whole rule: every input is disabled and nothing saves.
+  // A viewer reads the whole rule as text and nothing saves.
   const ro = !useCanWrite()
   const [d, setD] = useState<Draft>(rule ? toDraft(rule) : BLANK)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -828,8 +829,10 @@ export function RuleEditor({
           </Button>
         </header>
 
-        <fieldset disabled={ro} className="m-0 min-w-0 border-0 p-0">
+        <ReadOnlyProvider value={ro}>
+        <fieldset className="m-0 min-w-0 border-0 p-0">
         <div className="space-y-5 px-4 py-4">
+          {ro && <ReadOnlyNote />}
           {general && (
             <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
               {general}
@@ -1018,6 +1021,7 @@ export function RuleEditor({
           )}
         </div>
         </fieldset>
+        </ReadOnlyProvider>
 
         <footer className="border-t border-rule px-4 py-3">
           {ro ? (

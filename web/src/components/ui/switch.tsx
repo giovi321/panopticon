@@ -1,5 +1,6 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
+import { useReadOnly } from "@/components/read-only"
 
 // Switch: a square track and knob, ink when on. Not yellow, not a signal
 // colour: on and off are not states of the estate.
@@ -12,6 +13,7 @@ export function Switch({
   checked: boolean
   onCheckedChange: (v: boolean) => void
 }) {
+  if (useReadOnly()) return <span id={props.id} className="block min-h-6 text-[0.875rem] text-ink">{checked ? "on" : "off"}</span>
   return (
     <button
       type="button"
