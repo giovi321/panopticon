@@ -605,6 +605,8 @@ func (s *Server) aiTargetTest(w http.ResponseWriter, r *http.Request) {
 		s.aiPins.put(id, net.JoinHostPort(host, itoa(port)), hk)
 		res.HostKeyFingerprint = hk.Fingerprint
 		switch pinned := strings.TrimSpace(tc.SSH.PinnedHostKey); {
+		case ai.PinnedIsPath(pinned):
+			// The build reads the file and the connection checks the key.
 		case pinned != "":
 			fp, err := ai.Fingerprint(pinned)
 			if err != nil {
