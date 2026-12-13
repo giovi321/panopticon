@@ -371,6 +371,11 @@ func (c *Config) Resolve(getenv func(string) string) error {
 	if err := c.AI.validate(); err != nil {
 		return err
 	}
+	if s := &c.AI.Tasks.SmartReview; s.CapShare == 0 {
+		s.CapShare = 0.5
+	} else if s.CapShare < 0 || s.CapShare > 1 {
+		return fmt.Errorf("ai.tasks.smart-review.cap_share: must be above 0 and at most 1")
+	}
 	return nil
 }
 

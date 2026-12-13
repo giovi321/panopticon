@@ -307,3 +307,18 @@ func TestSignInKeys(t *testing.T) {
 		t.Error("the client secret must be a secret key")
 	}
 }
+
+func TestSmartReviewTaskKeys(t *testing.T) {
+	k, ok := Lookup("ai.tasks.smart-review.cap_share")
+	if !ok {
+		t.Fatal("ai.tasks.smart-review.cap_share is not in the registry")
+	}
+	if k.Type != "float" || k.Class != Hot || k.Section != "ai-tasks" || k.Default != 0.5 ||
+		k.Min == nil || *k.Min != 0 || k.Max == nil || *k.Max != 1 {
+		t.Errorf("cap_share = %+v", k)
+	}
+	m, ok := Lookup("ai.tasks.smart-review.model")
+	if !ok || m.Type != "string" || m.Class != Hot || m.Section != "ai-tasks" || m.Default != nil {
+		t.Errorf("model = %+v (%v)", m, ok)
+	}
+}
