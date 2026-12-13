@@ -477,7 +477,7 @@ func TestFileRowsAreShownWithoutSecrets(t *testing.T) {
 }
 
 func TestListKinds(t *testing.T) {
-	if got := ListPaths(); !reflect.DeepEqual(got, []string{"channels", "probes.checks", "probes.groups", "ingest.senders"}) {
+	if got := ListPaths(); !reflect.DeepEqual(got, []string{"channels", "probes.checks", "probes.groups", "ingest.senders", "ai.targets"}) {
 		t.Errorf("paths = %v", got)
 	}
 	if got := ListsOfSection("probes"); !reflect.DeepEqual(got, []string{"probes.checks", "probes.groups"}) {

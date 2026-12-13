@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/integrations"
@@ -76,6 +77,10 @@ type listKind struct {
 	decode func(m map[string]any) (any, error)
 	// typedID is the id of a decoded item.
 	typedID func(any) string
+	// check is an extra check of a decoded item, for a rule that spans its
+	// fields; nil when the list has none. A saved item it refuses is not
+	// saved and, at the start, not used.
+	check func(any) error
 	// fileItems are the config file's items.
 	fileItems func(c config.Config) []any
 	// merge adds the decoded database items to c's list and reports the ids
@@ -149,6 +154,16 @@ var listKinds = []listKind{
 		func(m map[string]any) string { return strField(m, "name") },
 		func(s config.Sender) string { return s.Name },
 		func(c *config.Config) *[]config.Sender { return &c.Ingest.Senders }),
+	withCheck(kindOf("ai.targets", "ai-targets",
+		func(m map[string]any) string { return strField(m, "id") },
+		func(t config.AITarget) string { return t.ID },
+		func(c *config.Config) *[]config.AITarget { return &c.AI.Targets }),
+		func(a any) error { return ai.Validate(ai.FromFile(a.(config.AITarget), "ui")) }),
+}
+
+func withCheck(k listKind, check func(any) error) listKind {
+	k.check = check
+	return k
 }
 
 func listKindOf(path string) (listKind, bool) {
@@ -262,7 +277,7 @@ func checkRowSecrets(v any, path, ns, field string) error {
 				if err != nil {
 					return fmt.Errorf("%s: %w", p, err)
 				}
-				if kind == "secret" && ref != ns+f {
+				if kind == "secret" && ref != ns+f && !targetSecretName(ns, f, ref) {
 					return fmt.Errorf("%s: a stored secret of an item must be named %s%s", p, ns, f)
 				}
 			case looksSecret(name) && !emptyValue(val):
@@ -285,6 +300,24 @@ func checkRowSecrets(v any, path, ns, field string) error {
 		}
 	}
 	return nil
+}
+
+// targetSecretName reports whether ref is the stored secret an AI target
+// keeps its API key or SSH key in (ai.<id>.api_key, ai.<id>.ssh_key), named
+// from the target's own id.
+func targetSecretName(ns, field, ref string) bool {
+	id, ok := strings.CutPrefix(ns, "list:ai.targets/")
+	if !ok {
+		return false
+	}
+	id = strings.TrimSuffix(id, "/")
+	switch field {
+	case "api.key_env":
+		return ref == ai.SecretName(id, ai.APIKeySecret)
+	case "ssh.key_env":
+		return ref == ai.SecretName(id, ai.SSHKeySecret)
+	}
+	return false
 }
 
 // urlHasPassword reports whether s is a URL with a password in its user info.
@@ -554,6 +587,11 @@ func decodeRow(k listKind, row store.ListRow, env *rowEnv) (any, error) {
 	if k.typedID(item) != row.ID {
 		return nil, errors.New("the stored item does not match its id")
 	}
+	if k.check != nil {
+		if err := k.check(item); err != nil {
+			return nil, err
+		}
+	}
 	return item, nil
 }
 
@@ -591,6 +629,13 @@ func fileItemJSON(item any) json.RawMessage {
 // references), then the whole config goes through the loader's checks, so a
 // list that breaks a rule across keys is refused with the loader's message.
 func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effective, []store.ListRow, error) {
+	return CandidateListWithKeys(cur, list, rows, nil)
+}
+
+// CandidateListWithKeys is CandidateList for a caller that has just stored
+// the API key of the targets in freshKeys: only their rows may name a stored
+// key they did not hold before.
+func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, freshKeys []string) (Effective, []store.ListRow, error) {
 	k, ok := listKindOf(list)
 	if !ok {
 		return Effective{}, nil, fmt.Errorf("%s: unknown list setting", list)
@@ -632,6 +677,15 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 	for key, d := range cur.droppedLists {
 		if strings.HasPrefix(key, list+"[") {
 			old[d.row.ID] = d.row
+		}
+	}
+	if list == "ai.targets" {
+		for _, it := range items {
+			if it.dropped == nil {
+				if err := checkStoredKey(it.id, it.norm, old, freshKeys); err != nil {
+					return Effective{}, nil, err
+				}
+			}
 		}
 	}
 	var blocked []string
@@ -845,6 +899,37 @@ func RedactRow(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
+// RedactListRow is the redaction for the saved rows of a list: RedactRow, and
+// for ai.targets also the query and credentials of an endpoint or URL, as the
+// audit notes of the same fields leave them out.
+func RedactListRow(list string) func(json.RawMessage) json.RawMessage {
+	if list != "ai.targets" {
+		return RedactRow
+	}
+	return func(raw json.RawMessage) json.RawMessage {
+		m, err := decodeJSONObject(RedactRow(raw))
+		if err != nil {
+			return json.RawMessage(`{}`)
+		}
+		for _, block := range []string{"api", "webhook"} {
+			sub, ok := m[block].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, f := range []string{"endpoint", "url"} {
+				if v, ok := sub[f].(string); ok && v != withheld {
+					sub[f] = ai.RedactEndpoint(v)
+				}
+			}
+		}
+		out, err := json.Marshal(m)
+		if err != nil {
+			return json.RawMessage(`{}`)
+		}
+		return out
+	}
+}
+
 // ListSource is the part of the store StoredLists reads.
 type ListSource interface {
 	ListRows(list string) ([]store.ListRow, error)
@@ -863,6 +948,20 @@ func StoredLists(src ListSource) (map[string][]store.ListRow, error) {
 		}
 	}
 	return out, nil
+}
+
+// WithSavedItems returns the settings with the saved items of list replaced by
+// rows, read again by the loader. It is for a saved item that repeats the id
+// of an item the config file declares (it stays hidden behind the file's
+// item), which CandidateList refuses to create. The rows are not read as a
+// submission, so the caller builds them with valid references.
+func WithSavedItems(cur Effective, list string, rows []store.ListRow) (Effective, error) {
+	lists := maps.Clone(cur.lists)
+	if lists == nil {
+		lists = listSet{}
+	}
+	lists[list] = slices.Clone(rows)
+	return rebuildWith(cur, cur.rows, lists)
 }
 
 // SavedItems returns the saved items of a list that are in use, in order.

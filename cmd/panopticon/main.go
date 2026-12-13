@@ -8,6 +8,7 @@
 //	panopticon record -config panopticon.yaml -out week.jsonl [-until 2026-12-14T17:30:00Z]
 //	panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-json out.json]
 //	panopticon compare -replay out.json -alerts n8n.csv [-tolerance 10m]
+//	panopticon runner-test -host 192.0.2.10 -user triage -key ./key   checks a runner host against runner contract v1
 package main
 
 import (
@@ -69,6 +70,8 @@ func main() {
 			err = runReplay(os.Args[2:], os.Stdout)
 		case "compare":
 			err = compare(os.Args[2:], os.Stdout)
+		case "runner-test":
+			err = runnerTest(os.Args[2:], os.Stdout)
 		case "vault-plan":
 			err = vaultPlan(os.Args[2:], os.Stdout)
 		default:
@@ -215,6 +218,11 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	logDeprecated(log, src)
 	if keys := eff.DBKeys(); len(keys) > 0 {
 		log.Info("settings from the database", "keys", keys)
+	}
+	for _, it := range eff.Lists["ai.targets"] {
+		if it.Source == "file" && it.Error != "" {
+			log.Warn("AI target from the config file not used", "target", it.ID, "err", it.Error)
+		}
 	}
 	if bad := eff.BadLists(); len(bad) > 0 {
 		msgs := make([]string, 0, len(bad))
@@ -466,6 +474,10 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			Log:       log,
 			Docker:    dk,
 			Storage:   dl,
+			Configs:   db,
+		}
+		if err := ingest.LoadAgentConfigs(st, db); err != nil {
+			log.Warn("stored agent configs not loaded", "err", err)
 		}
 		ss.Discovered = disc.Discovered
 		m := ingest.StartMQTT(ctx, ingest.MQTTOptions{
@@ -525,7 +537,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err := startStackLight(ctx, cfg, db, eng, mq, mm, st, demoMode, now, log, srv); err != nil {
 		return err
 	}
-	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, now, log, srv); err != nil {
+	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, settings.StoreOpener(sealer, db), now, log, srv); err != nil {
 		return err
 	}
 	go mm.Run(ctx)

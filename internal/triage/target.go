@@ -1,10 +1,13 @@
+// Package triage sends an issue with its context to an agent and records
+// the answer: the context bundle, the targets (an agent on the triage host
+// through the SSH gate, the Claude API, a webhook, MQTT), the fallback order
+// and the read-only tools shared with the MCP server.
 package triage
 
 import (
 	"context"
-	"crypto/rand"
-	"errors"
-	"fmt"
+
+	"github.com/giovi321/panopticon/internal/ai"
 )
 
 // Request is one triage run as a target gets it.
@@ -34,24 +37,16 @@ type Target interface {
 
 // ErrDeferred is returned by a target that accepted the request and will
 // answer later, through POST /api/issues/{ref}/notes.
-var ErrDeferred = errors.New("accepted; the answer comes later")
+var ErrDeferred = ai.ErrDeferred
 
 // NewSession returns a random lowercase UUID (version 4).
-func NewSession() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
+func NewSession() string { return ai.NewSessionID() }
 
 // PayloadVersion is the version of the JSON shape sent to the targets.
-const PayloadVersion = 1
+const PayloadVersion = ai.ContractVersion
 
 // PayloadKind names the shape.
-const PayloadKind = "panopticon.triage"
+const PayloadKind = ai.KindTriage
 
 // IssueRef is the issue in a payload.
 type IssueRef struct {

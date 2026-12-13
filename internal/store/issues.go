@@ -30,6 +30,9 @@ func (s *Store) DeleteNode(id string) error {
 	if _, err := tx.Exec(`DELETE FROM storage_layouts WHERE node = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM agent_configs WHERE node = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM nodes WHERE id = ?`, id); err != nil {
 		return err
 	}

@@ -154,7 +154,7 @@ var keys = []Key{
 	k("storage.retention.resolved_days", "data", "Keep resolved issues for (days)", "int", Hot, def(400), atLeast(0)),
 	k("storage.retention.notices_days", "data", "Keep notices for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.retention.mcp_audit_days", "data", "Keep MCP activity for (days)", "int", Hot, def(0), atLeast(0)),
-	k("storage.retention.spend_days", "data", "Keep triage spend for (days)", "int", Hot, def(0), atLeast(0)),
+	k("storage.retention.spend_days", "data", "Keep AI spend for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.retention.settings_audit_days", "data", "Keep settings activity for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.snapshot.keep", "data", "Snapshots to keep", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.at", "data", "Snapshot and retention time", "string", Hot, def("03:30"), pat(hhmm)),
@@ -239,10 +239,14 @@ var keys = []Key{
 	k("triage.mqtt.prefix", "ai-targets", "MQTT target topic prefix", "string", Hot, def("homelab/triage")),
 	k("triage.mqtt.timeout", "ai-targets", "MQTT target timeout", "duration", Hot, def("10m"), atLeast(1)),
 
+	k("ai.targets", "ai-targets", "AI targets", "list", Hot),
+
 	// ai-tasks: what a triage run sees and the order of the targets
 	k("triage.order", "ai-tasks", "Target order", "strings", Hot, def([]string{"claudecode", "claudeapi", "webhook", "mqtt"})),
 	k("triage.min_interval", "ai-tasks", "Shortest time between runs of one issue", "duration", Hot, def("5m"), atLeast(0)),
 	k("triage.max_bundle_bytes", "ai-tasks", "Context bundle limit (bytes)", "int", Hot, def(120000), atLeast(8000)),
+	k("ai.tasks.triage.min_interval", "ai-tasks", "Shortest time between runs of one issue", "duration", Hot, def("5m"), atLeast(0)),
+	k("ai.tasks.triage.max_bundle_bytes", "ai-tasks", "Context bundle limit (bytes)", "int", Hot, def(120000), atLeast(8000)),
 	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),
 	k("triage.docs_dir", "ai-tasks", "Docs folder", "string", Restart),
 	k("triage.issues_dir", "ai-tasks", "Issue notes folder", "string", Restart),

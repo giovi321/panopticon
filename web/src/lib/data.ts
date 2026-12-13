@@ -25,7 +25,12 @@ export function useJSON<T>(url: string, tick: number): { data: T | null; error: 
     fetch(url, { headers: { Accept: "application/json" } })
       .then((r) => {
         if (r.status === 401) throw new SignedOut()
-        return r.ok ? r.json() : Promise.reject(new Error(`${url} answered ${r.status}`))
+        if (r.ok) return r.json()
+        // The server's own message, when it sent one, says more than the status.
+        return r.json().then(
+          (b: { error?: unknown }) => Promise.reject(new Error(typeof b?.error === "string" && b.error !== "" ? b.error : `${url} answered ${r.status}`)),
+          () => Promise.reject(new Error(`${url} answered ${r.status}`)),
+        )
       })
       .then((d) => {
         if (!live) return

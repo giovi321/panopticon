@@ -34,7 +34,7 @@ import (
 // made in the UI and one from the "config file" the first time.
 func startIntegrations(ctx context.Context, cfg config.Config, db *store.Store, st *state.State, mp *topo.Map,
 	eng *engine.Engine, dl *disklayout.Tracker, demoMode bool, log *slog.Logger) (*integrations.Manager, error) {
-	allow, err := allowPrefixes(cfg)
+	allow, hosts, err := allowPrefixes(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func startIntegrations(ctx context.Context, cfg config.Config, db *store.Store, 
 		},
 		Log:     log,
 		Secrets: &integrations.Secrets{Getenv: os.Getenv, Dir: cfg.Integrations.SecretsDir},
-		Guard:   &integrations.Guard{Allow: allow, Own: integrations.OwnAddresses()},
+		Guard:   &integrations.Guard{Allow: allow, AllowHosts: hosts, Own: integrations.OwnAddresses()},
 		File:    file,
 	})
 	if err := m.Start(ctx); err != nil {
