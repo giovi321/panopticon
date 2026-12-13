@@ -92,6 +92,8 @@ func TestRulesTable(t *testing.T) {
 		{"username other case", "Alexander.Long", "ALEXANDER.long", "Must not be the username"},
 		{"common", "alex", "unbelievable", "Too common"},
 		{"common other case", "alex", "UnBelievable", "Too common"},
+		{"common digits", "alex", "password1234", "Too common"},
+		{"common keyboard run", "alex", "QwertyUiop12", "Too common"},
 	}
 	for _, c := range cases {
 		err := CheckRules(c.user, c.pw)
@@ -123,7 +125,14 @@ func TestGenerate(t *testing.T) {
 }
 
 func TestDummyVerifyRuns(t *testing.T) {
+	DummyVerify() // builds the fixed hash, if not built yet
+	runs := 0
+	argonHook = func() { runs++ }
+	defer func() { argonHook = nil }()
 	DummyVerify()
+	if runs != 1 {
+		t.Fatalf("DummyVerify should run exactly one argon2 check, ran %d", runs)
+	}
 }
 
 func TestSemaphoreTwo(t *testing.T) {
