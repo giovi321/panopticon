@@ -493,6 +493,42 @@ func TestMoveToDBReadsFiles(t *testing.T) {
 	}
 }
 
+func TestMoveToDBResolvesPinnedHostPath(t *testing.T) {
+	dir := t.TempDir()
+	priv, _, _ := ai.GenerateKey("")
+	keyFile := filepath.Join(dir, "id_triage")
+	os.WriteFile(keyFile, []byte(priv), 0o600)
+	_, hostPub, _ := ai.GenerateKey("")
+	hostKey, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(hostPub))
+	khFile := filepath.Join(dir, "triage_known_hosts")
+	os.WriteFile(khFile, []byte(knownhosts.Line([]string{"host1.example.net"}, hostKey)+"\n"), 0o600)
+
+	yaml := fmt.Sprintf("ai:\n  targets:\n    - id: agent1\n      type: ssh-agent\n      ssh:\n        host: host1.example.net\n        user: triage\n        command: /home/triage/bin/run.sh\n        key_env: %q\n        pinned_host: %q\n",
+		"file:"+filepath.ToSlash(keyFile), filepath.ToSlash(khFile))
+	r := newAIRig(t, yaml)
+	r.ok("POST", "/api/ai/targets/agent1/move-to-db", `{}`)
+	rows, _ := r.db.ListRows("ai.targets")
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	cfg := string(rows[0].Config)
+	if strings.Contains(cfg, khFile) || strings.Contains(cfg, filepath.ToSlash(khFile)) {
+		t.Errorf("the stored target still names the path: %s", cfg)
+	}
+	var row struct {
+		SSH struct {
+			Pinned string `json:"pinned_host"`
+		} `json:"ssh"`
+	}
+	json.Unmarshal(rows[0].Config, &row)
+	if ai.PinnedIsPath(row.SSH.Pinned) || ai.CheckPinned(row.SSH.Pinned) != nil {
+		t.Errorf("pinned_host is not a host key: %q", row.SSH.Pinned)
+	}
+	if !strings.Contains(row.SSH.Pinned, strings.Fields(hostPub)[1]) {
+		t.Errorf("pinned_host lacks the host key: %q", row.SSH.Pinned)
+	}
+}
+
 func TestSmartReviewTaskRejectsWebhook(t *testing.T) {
 	r := newAIRig(t, "")
 	r.ok("PUT", "/api/ai/targets/hook1", `{"type":"webhook","webhook":{"url":"https://hooks.example.net/in"}}`)

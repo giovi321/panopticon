@@ -872,8 +872,17 @@ func (s *Server) aiTargetMoveToDB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pin := strings.TrimSpace(str(sshm, "pinned_host"))
+	ref := str(sshm, "known_hosts_env")
+	if ai.PinnedIsPath(pin) {
+		// The pinned host key names a file (the old known_hosts setting); a
+		// saved target may not name a path, so it becomes the key itself.
+		ref = pin
+		if !strings.HasPrefix(ref, "file:") {
+			ref = "file:" + ref
+		}
+		pin = ""
+	}
 	if pin == "" {
-		ref := str(sshm, "known_hosts_env")
 		if ref == "" {
 			configError(w, http.StatusBadRequest, "the target has neither a pinned host key nor a known_hosts file", nil)
 			return
