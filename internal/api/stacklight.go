@@ -161,6 +161,10 @@ func (s *Server) readSettings(w http.ResponseWriter, r *http.Request) (stackligh
 		badRequest(w, err.Error())
 		return stacklight.Settings{}, false
 	}
+	if err := set.CheckBroker(); err != nil {
+		badRequest(w, err.Error())
+		return stacklight.Settings{}, false
+	}
 	return set, true
 }
 

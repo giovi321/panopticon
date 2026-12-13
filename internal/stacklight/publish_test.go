@@ -383,7 +383,11 @@ func TestSettingsBrokerIsStoredAndChecked(t *testing.T) {
 	if _, err := Parse([]byte(`{"broker":"edge"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Parse([]byte(`{"broker":"nope"}`)); err == nil || !strings.Contains(err.Error(), `broker "nope" is not an MQTT broker integration`) {
+	s, err = Parse([]byte(`{"broker":"nope"}`))
+	if err != nil || s.Broker != "nope" {
+		t.Fatalf("a stored broker that is gone must load: %+v %v", s, err)
+	}
+	if err := s.CheckBroker(); err == nil || !strings.Contains(err.Error(), `broker "nope" is not an MQTT broker integration`) {
 		t.Fatalf("got %v", err)
 	}
 	if got := Default().Broker; got != "" {
@@ -422,5 +426,30 @@ func TestPublisherLogsAFailureOncePerChange(t *testing.T) {
 	<-done
 	if n := strings.Count(logs.String(), "publishing again"); n != 1 {
 		t.Fatalf("recovery logged %d times:\n%s", n, logs.String())
+	}
+}
+
+type rawStore struct{ raw json.RawMessage }
+
+func (r rawStore) Setting(string) (json.RawMessage, bool, error) { return r.raw, true, nil }
+func (r rawStore) PutSetting(string, json.RawMessage) error      { return nil }
+
+// A stored broker that was deleted since does not reset the other settings at
+// load: they are kept, the broker is kept, and the gap is logged.
+func TestLoadKeepsSettingsWhoseBrokerIsGone(t *testing.T) {
+	brokerref.SetCheck(func(string) bool { return false })
+	defer brokerref.SetCheck(nil)
+	var logs bytes.Buffer
+	sv := &Service{Store: rawStore{[]byte(`{"broker":"edge","rateHz":2,"greenOnHealthy":true}`)},
+		Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	if err := sv.Load(); err != nil {
+		t.Fatal(err)
+	}
+	got := sv.Settings()
+	if got.Broker != "edge" || got.RateHz != 2 || !got.GreenOnHealthy {
+		t.Fatalf("settings reset at load: %+v", got)
+	}
+	if strings.Contains(logs.String(), "using defaults") || !strings.Contains(logs.String(), "gone") {
+		t.Fatalf("log: %s", logs.String())
 	}
 }

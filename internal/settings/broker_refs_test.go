@@ -62,8 +62,8 @@ func TestStoredRowWithGoneBrokerStillLoads(t *testing.T) {
 	if len(e.Config.Channels) != 1 || e.Config.Channels[0].ID != "bus" || len(e.BadLists()) != 0 {
 		t.Fatalf("the saved channel was dropped when its broker went away: %+v %v", e.Config.Channels, e.BadLists())
 	}
-	if _, _, err := CandidateList(e, "channels", rawRows(`{"id":"bus","type":"mqtt","settings":{"broker":"edge"}}`)); err == nil {
-		t.Fatal("saving it again must be refused")
+	if _, _, err := CandidateList(e, "channels", rawRows(`{"id":"bus","type":"mqtt","settings":{"broker":"gone"}}`)); err == nil {
+		t.Fatal("pointing it at another missing broker must be refused")
 	}
 }
 
@@ -75,13 +75,53 @@ func TestLegacyTargetBrokerKey(t *testing.T) {
 	if !ok {
 		t.Fatal("triage.mqtt.broker is not a setting")
 	}
-	if err := check(k, "edge"); err != nil {
+	if err := checkSaved(k, "edge"); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(k, ""); err != nil {
+	if err := checkSaved(k, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(k, "nope"); err == nil || !strings.Contains(err.Error(), `broker "nope" is not an MQTT broker integration`) {
+	if err := checkSaved(k, "nope"); err == nil || !strings.Contains(err.Error(), `broker "nope" is not an MQTT broker integration`) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A saved row whose broker is gone does not block saving the other rows of
+// its list; changing or adding a row to a missing broker is still refused.
+func TestGoneBrokerRowDoesNotBlockOtherRows(t *testing.T) {
+	brokerref.SetCheck(func(string) bool { return true })
+	e, err := startLists(t, "", aiEnv, map[string][]store.ListRow{"channels": {
+		lrowOf("bus", `{"id":"bus","type":"mqtt","settings":{"broker":"edge"}}`),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokerref.SetCheck(func(string) bool { return false })
+	t.Cleanup(func() { brokerref.SetCheck(nil) })
+	bus := `{"id":"bus","type":"mqtt","settings":{"broker":"edge"}}`
+	other := `{"id":"alerts","type":"mqtt"}`
+	if _, _, err := CandidateList(e, "channels", rawRows(bus, other)); err != nil {
+		t.Fatalf("an unchanged row with a gone broker blocked the save: %v", err)
+	}
+	if _, _, err := CandidateList(e, "channels", rawRows(`{"id":"bus","type":"mqtt","settings":{"broker":"other"}}`)); err == nil {
+		t.Fatal("a changed broker that is missing was accepted")
+	}
+	if _, _, err := CandidateList(e, "channels", rawRows(bus, `{"id":"new","type":"mqtt","settings":{"broker":"edge"}}`)); err == nil {
+		t.Fatal("a new row naming a missing broker was accepted")
+	}
+}
+
+// A stored triage.mqtt.broker that names a deleted broker is kept when the
+// settings are read again; only saving it is checked.
+func TestLegacyBrokerKeyKeptAtReload(t *testing.T) {
+	k, _ := Lookup("triage.mqtt.broker")
+	brokerref.SetCheck(func(string) bool { return false })
+	t.Cleanup(func() { brokerref.SetCheck(nil) })
+	v, err := parseJSON(k, []byte(`"edge"`))
+	if err != nil || v != "edge" {
+		t.Fatalf("a stored value naming a gone broker was refused at read: %v %v", v, err)
+	}
+	if err := checkSaved(k, v); err == nil {
+		t.Fatal("saving it must be refused")
 	}
 }

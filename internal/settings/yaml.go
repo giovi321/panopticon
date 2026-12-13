@@ -398,6 +398,9 @@ func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
 			continue
 		}
 		v, err := parseJSON(k, leaves[p])
+		if err == nil {
+			err = checkSaved(k, v)
+		}
 		if err != nil {
 			return ImportPlan{}, err
 		}

@@ -194,7 +194,11 @@ func candidate(cur Effective, section string, draft map[string]json.RawMessage, 
 			continue
 		}
 		k, _ := Lookup(name)
-		if _, err := parseJSON(k, draft[name]); err != nil {
+		v, err := parseJSON(k, draft[name])
+		if err == nil {
+			err = checkSaved(k, v)
+		}
+		if err != nil {
 			return Effective{}, err
 		}
 	}

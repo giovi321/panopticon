@@ -391,7 +391,7 @@ func emptyValue(v any) bool {
 // parseRow reads one submitted item: a JSON object with an id and no secret
 // value. It returns the id and the item in its stored form (compact, keys in
 // order, numbers as written).
-func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.RawMessage, err error) {
+func parseRow(k listKind, index int, raw json.RawMessage, saved []store.ListRow) (id string, norm json.RawMessage, err error) {
 	label := fmt.Sprintf("%s[%d]", k.path, index)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -410,7 +410,7 @@ func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.
 		return "", nil, err
 	}
 	if k.saveCheck != nil {
-		if err := k.saveCheck(m); err != nil {
+		if err := k.saveCheck(m); err != nil && !sameFailure(k, id, err, saved) {
 			return "", nil, fmt.Errorf("%s: %w", listLabel(k.path, id), err)
 		}
 	}
@@ -419,6 +419,25 @@ func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.
 		return "", nil, err
 	}
 	return id, norm, nil
+}
+
+// sameFailure reports whether the saved row with this id already fails the
+// save check with the same message: the row names a value that went away
+// since it was saved, and this save did not change it, so it must not block
+// the other rows of the list.
+func sameFailure(k listKind, id string, err error, saved []store.ListRow) bool {
+	for _, r := range saved {
+		if r.ID != id {
+			continue
+		}
+		old, derr := decodeJSONObject(r.Config)
+		if derr != nil {
+			return false
+		}
+		oerr := k.saveCheck(old)
+		return oerr != nil && oerr.Error() == err.Error()
+	}
+	return false
 }
 
 // rowNS is the start of the names of an item's stored secrets.
@@ -706,7 +725,7 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 			items = append(items, parsed{id: id, norm: d.row.Config, dropped: &d})
 			continue
 		}
-		id, norm, err := parseRow(k, i, raw)
+		id, norm, err := parseRow(k, i, raw, cur.lists[list])
 		if err != nil {
 			return Effective{}, nil, err
 		}

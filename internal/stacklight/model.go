@@ -143,6 +143,14 @@ func (s Settings) Validate() error {
 	if s.RateHz != 1 && s.RateHz != 2 {
 		return fmt.Errorf("rateHz: %d must be 1 or 2", s.RateHz)
 	}
+	return nil
+}
+
+// CheckBroker refuses a broker that is not an MQTT broker integration. It is
+// the check of a save, not of Validate: settings already stored are read back
+// whatever their broker, so deleting a broker never resets the other
+// settings, and the publisher reports the missing broker at each tick.
+func (s Settings) CheckBroker() error {
 	if err := brokerref.Check(s.Broker); err != nil {
 		return fmt.Errorf("broker: %w", err)
 	}

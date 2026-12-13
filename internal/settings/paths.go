@@ -302,11 +302,17 @@ func check(k Key, v any) error {
 		if k.Pattern != "" && s != "" && !regexp.MustCompile(k.Pattern).MatchString(s) {
 			return fmt.Errorf("%q does not have the expected form", s)
 		}
-		if k.Path == "triage.mqtt.broker" {
-			if err := brokerref.Check(s); err != nil {
-				return err
-			}
-		}
+	}
+	return nil
+}
+
+// checkSaved is the check of a value that is being saved, on top of check: a
+// broker setting must name an MQTT broker integration. A value that is
+// already stored is not checked again when it is read, so deleting a broker
+// never changes what a consumer is set to; the consumer reports the gap.
+func checkSaved(k Key, v any) error {
+	if s, ok := v.(string); ok && k.Path == "triage.mqtt.broker" {
+		return brokerref.Check(s)
 	}
 	return nil
 }

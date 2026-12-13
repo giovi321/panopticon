@@ -294,7 +294,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, ad
 		if err != nil {
 			return err
 		}
-		id, _, err := parseRow(k, i, raw)
+		id, _, err := parseRow(k, i, raw, nil)
 		if err != nil {
 			return err
 		}
