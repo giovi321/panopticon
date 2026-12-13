@@ -366,6 +366,7 @@ export type PhysicalDrive = {
   chains: DiskChain[]
   partitions: number
   passedFrom?: string
+  verdict?: string
 }
 export type PhysicalView = { drives: PhysicalDrive[]; virtual: number }
 
@@ -432,6 +433,7 @@ export function physicalView(host: StorageHost, disks: Disk[]): PhysicalView {
       chains: d?.chains ?? [],
       partitions: diskRow?.parts?.length ?? 0,
       passedFrom,
+      verdict: d?.verdict,
     })
   }
   // Members of one array sit together: by the first chain's array in natural

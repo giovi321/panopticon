@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { STORAGE_SCORE_TEXT, levelOf, tempLevel } from "@/lib/disks"
+import { VerdictChip, verdictText } from "@/smart-drive"
 import { DriveChips } from "@/storage-columns"
 import {
   asOfText,
@@ -414,6 +415,11 @@ function FlatDisks({ host, query }: { host: StorageHost; query?: string }) {
               <td className={cn("tabular text-right align-top font-mono text-[0.9375rem]", STORAGE_SCORE_TEXT[level])}>
                 {d.score}
                 {LEVEL_WORD[level] && <span className="sr-only"> ({LEVEL_WORD[level]})</span>}
+                {verdictText(d.verdict) && (
+                  <span className="block font-sans">
+                    <VerdictChip verdict={d.verdict} />
+                  </span>
+                )}
               </td>
             </tr>
           )
@@ -622,6 +628,11 @@ export function PhysicalSheet({
               <span className={LEVEL_FILL[d.level]} style={{ width: `${Math.min(100, Math.max(0, d.score))}%` }} />
             </span>
             {LEVEL_WORD[d.level] && <span className="sr-only"> ({LEVEL_WORD[d.level]})</span>}
+            {verdictText(d.verdict) && (
+              <span className="mt-0.5 block">
+                <VerdictChip verdict={d.verdict} />
+              </span>
+            )}
           </span>
         )
       case "temp":

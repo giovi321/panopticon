@@ -32,6 +32,7 @@ import {
 } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 import { StoragePanel } from "@/storage-links"
+import { SmartIssuePanel } from "@/smart-drive"
 
 // ------------------------------------------------------------------ list
 
@@ -716,6 +717,8 @@ export function IssuePage({ issueRef: ref, tick }: { issueRef: string; tick: num
           </section>
 
           {p.node && p.itemKey && <StoragePanel node={p.node} itemKey={p.itemKey} tick={tick} />}
+
+          {p.node && p.itemKey && <SmartIssuePanel node={p.node} itemKey={p.itemKey} tick={tick} />}
 
           <Deliveries ds={deliveries} />
 
