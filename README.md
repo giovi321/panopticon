@@ -104,7 +104,6 @@ Write `.env` (mode 600). `PANOPTICON_SECRETS_KEY` seals secrets saved in Setting
 ```bash
 PANOPTICON_BIND=127.0.0.1:8080
 PANOPTICON_SECRETS_KEY=replace-with-32-or-more-random-characters
-PANOPTICON_MQTT_PASSWORD=replace-me
 ```
 
 Write `compose.yaml`:
@@ -127,11 +126,13 @@ services:
     security_opt: ["no-new-privileges:true"]
 ```
 
-Edit `panopticon.yaml`: set `mqtt.broker`, and delete the whole `auth` block for local accounts (the example names every key; the full reference is in the docs). With the example's `basic` or `oidc` entries left in, setup stays closed and the environment variable each one names must be set. Then:
+Edit `panopticon.yaml`: delete the whole `auth` block for local accounts (the example names every key; the full reference is in the docs). With the example's `basic` or `oidc` entries left in, setup stays closed and the environment variable each one names must be set. Then:
 
 ```bash
 docker compose up -d
 ```
+
+The MQTT broker is not set in the file. After signing in, add it in Settings > Integrations > Add integration > MQTT broker.
 
 Open <http://127.0.0.1:8080>. With the default sign-in (local accounts) the log holds a setup token: `docker compose logs panopticon | grep "setup token"`. Paste it on the first-run page and create the administrator. An environment user in `panopticon.yaml` (`auth.basic`, with a hash from `docker run --rm -i ghcr.io/giovi321/panopticon:main hash-password`) is optional and works for scripts and as a way in when everything else fails. For a pinned deployment, use the image digest or a `sha-<short>` tag instead of `main`. The step-by-step version is in [Quick start](https://giovi321.github.io/panopticon/getting-started/quick-start/).
 

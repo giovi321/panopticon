@@ -110,6 +110,9 @@ func commonFields(m Manifest) []Field {
 	if m.Merge {
 		merge = "auto"
 	}
+	if m.NoObjects {
+		return append(out, attachField, allowField)
+	}
 	return append(out,
 		Field{Key: FieldAutoAdd, Label: "New objects", Type: FieldEnum, Default: auto, Group: "Panopticon", Advanced: true,
 			Options: []Option{{"all", "Add them to the map"}, {"none", "Wait in the inbox"}},
@@ -119,12 +122,16 @@ func commonFields(m Manifest) []Field {
 			Help:    "An object whose name or address matches a node already on the map"},
 		Field{Key: FieldForgetAfter, Label: "Forget gone objects after", Type: FieldDuration, Default: "7d", Group: "Panopticon", Advanced: true,
 			Help: "0 never forgets. Nodes with edits on the map are kept as manual nodes"},
-		Field{Key: FieldAttachNode, Label: "Show health on node", Type: FieldNode, Group: "Panopticon", Advanced: true,
-			Placeholder: "home-assistant", Help: "A map node that gets the items integration/<id>/up and last_success_age"},
-		Field{Key: FieldAllowNetworks, Label: "Also allow networks", Type: FieldList, Group: "Panopticon", Advanced: true,
-			Placeholder: "127.0.0.1/32", Help: "CIDRs this instance may reach besides network.allow; loopback and link-local only when listed here"},
+		attachField, allowField,
 	)
 }
+
+var (
+	attachField = Field{Key: FieldAttachNode, Label: "Show health on node", Type: FieldNode, Group: "Panopticon", Advanced: true,
+		Placeholder: "home-assistant", Help: "A map node that gets the items integration/<id>/up and last_success_age"}
+	allowField = Field{Key: FieldAllowNetworks, Label: "Also allow networks", Type: FieldList, Group: "Panopticon", Advanced: true,
+		Placeholder: "127.0.0.1/32", Help: "CIDRs this instance may reach besides network.allow; loopback and link-local only when listed here"}
+)
 
 // FullSchema is the type's schema followed by the common fields.
 func FullSchema(t Type) Schema {

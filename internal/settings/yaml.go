@@ -291,7 +291,7 @@ func adoptDoc(e Effective) ([]byte, []string, error) {
 		m[parts[len(parts)-1]] = v
 	}
 	for _, k := range Registry() {
-		if k.Type == "list" || k.Type == "map" || k.Secret || k.Class == Bootstrap {
+		if k.Type == "list" || k.Type == "map" || k.Secret || k.Class == Bootstrap || k.Deprecated {
 			continue
 		}
 		v, ok := e.Values[k.Path]
@@ -398,6 +398,9 @@ func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
 			continue
 		}
 		v, err := parseJSON(k, leaves[p])
+		if err == nil {
+			err = checkSaved(k, v)
+		}
 		if err != nil {
 			return ImportPlan{}, err
 		}

@@ -32,6 +32,7 @@ var (
 	historySections  = []string{"history"}
 	probeSections    = []string{"probes"}
 	senderSections   = []string{"general"}
+	brokerSections   = []string{"general"} // the default MQTT broker
 	networkSections  = []string{"network"}
 	signInSections   = []string{"sign-in"}
 	triageSections   = []string{"ai-targets", "ai-tasks"}

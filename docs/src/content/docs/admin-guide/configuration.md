@@ -5,7 +5,7 @@ description: Every key of panopticon.yaml, its default, and how secrets are pass
 
 Panopticon reads one YAML file, passed with `-config`. In the container image the default command is `-config /config/panopticon.yaml`. The file holds no secret values: every key ending in `_env` names an environment variable, which you set in `.env` next to `compose.yaml`.
 
-Panopticon checks the whole file at start and refuses to start with a message naming the key at fault, for example `mqtt password: environment variable PANOPTICON_MQTT_PASSWORD is empty`.
+Panopticon checks the whole file at start and refuses to start with a message naming the key at fault, for example `auth.basic: environment variable PANOPTICON_HASH_ADMIN is empty`.
 
 ## Command line
 
@@ -17,7 +17,7 @@ panopticon health [url]       exits 0 when /api/health answers 200
 
 | Flag | Meaning |
 |---|---|
-| `-config` | Config file. Without it the defaults apply: loopback only, no auth, MQTT off |
+| `-config` | Config file. Without it the defaults apply: loopback only, no auth, no MQTT broker |
 | `-addr` | Listen address, overrides `listen` |
 | `-demo` | Serve fixed sample hosts and issues; probes do not run |
 | `-import-map` | Import an `outage-dependencies.json` into the map at start, then serve. Safe to repeat |
@@ -43,11 +43,11 @@ The environment name of a scalar key is `PANOPTICON_` plus the path in upper cas
 
 | Class | Keys | What a save does |
 |---|---|---|
-| bootstrap | `listen`, `database`, `mqtt.broker`, `mqtt.username`, `mqtt.client_id` | Read from the file or the environment only; shown read only |
-| restart | timing keys such as `stale_after`, `settle_window`, `boot_grace`, `public_url`, `mqtt.server_status.*`, `auth.basic.users`, `probes.concurrency`, `integrations.secrets_dir`, the vault folders | Saved in the database and read at the next start; the page shows "Restart needed" |
+| bootstrap | `listen`, `database` | Read from the file or the environment only; shown read only |
+| restart | timing keys such as `stale_after`, `settle_window`, `boot_grace`, `public_url`, `auth.basic.users`, `probes.concurrency`, `integrations.secrets_dir`, the vault folders | Saved in the database and read at the next start; the page shows "Restart needed" |
 | hot | everything else: the sign-in settings (`auth.*` except the environment users), retention, snapshots, maintenance, digest, outbox, vault grace and poll, history, probe defaults, channels, the outbound allowlist | Applied within 5 seconds of saving |
 
-A key that cannot change safely while running is restart, never forced hot. A hot reload does not drop the MQTT connection or the outbox. "Restart now" in Settings stops Panopticon with exit code 75; the container needs a restart policy (`restart: unless-stopped` or `on-failure`), otherwise it stays stopped.
+A key that cannot change safely while running is restart, never forced hot. A hot reload does not drop an MQTT broker connection or the outbox. Saving an MQTT broker integration reconnects that broker only, without a restart. "Restart now" in Settings stops Panopticon with exit code 75; the container needs a restart policy (`restart: unless-stopped` or `on-failure`), otherwise it stays stopped.
 
 If a stored database value fails its checks at start, that row is skipped and logged, the key falls back to the default and the page shows the error on the key. A bad value in the file or the environment still stops the start.
 
@@ -111,19 +111,19 @@ Settings > Data and retention lists nine stores: issues and events, history samp
 | `digest.timezone` | `vault.timezone` | IANA time zone of digest times (`digest: daily HH:MM` on a rule) and of the times in maintenance notices |
 | `public_url` | none | Address of the UI, for links in messages and notes. Must start with `http://` or `https://` |
 
-## mqtt
+## mqtt (deprecated)
+
+MQTT brokers are integrations now: they are added in Settings > Integrations, stored in the database, and a password is stored sealed or named by an `env:` or `file:` reference. The `mqtt:` block of the file is read only to migrate an old setup, and is not shown in Settings > General.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mqtt.broker` | none | Broker URL, for example `tcp://192.0.2.10:1883`. Empty switches MQTT ingest and the MQTT channel off |
-| `mqtt.username` | none | Broker user |
-| `mqtt.password_env` | none | Variable holding the password. Required when `username` is set |
-| `mqtt.client_id` | `panopticon` | MQTT client id |
-| `mqtt.server_status.base_topic` | `server-status` | Base topic of server-status |
-| `mqtt.server_status.discovery_prefix` | `homeassistant` | Prefix of the retained discovery configs, which give item names, units and kinds |
-| `mqtt.server_status.shutdown_grace` | `10m` | An offline that follows an agent's shutdown event reads unknown, not down, for this long. `0s` switches it off |
+| `mqtt.broker` | none | Old broker URL. Read once to create the broker instance |
+| `mqtt.username` | none | Old broker user |
+| `mqtt.password_env` | none | Old variable holding the password |
+| `mqtt.client_id` | `panopticon` | Old client id; kept by the migration |
+| `mqtt.server_status.base_topic`, `discovery_prefix`, `shutdown_grace` | `server-status`, `homeassistant`, `10m` | Old agent settings; moved into the instance |
 
-See [MQTT and server-status](../mqtt/).
+Once an MQTT broker instance exists these keys are ignored. Panopticon logs the ignored keys once at start, and Settings asks you to delete the `mqtt:` block from the file. See [MQTT and server-status](../mqtt/) for the migration and [MQTT broker](../../integrations/mqtt-broker/) for the integration.
 
 ## ingest
 
@@ -143,7 +143,6 @@ Without senders, `POST /api/ingest` answers `404`. See [Webhook ingest](../webho
 | `auth.session_ttl` | `12h` | A session ends after this long without use. At least `60s` |
 | `auth.session_max` | `720h` | A session ends this long after sign-in. At least `60s` |
 | `auth.trusted_proxies` | none | Addresses and networks whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed. Set it to the reverse proxy's address, or every client looks like the proxy and shares one failure limit |
-| `auth.session_key_env` | none | Ignored. Sessions are kept in the database, so no signing key is needed |
 | `auth.basic.users[].name` | | Optional. Environment user: administrator, never locked, works for scripts. No colons, unique |
 | `auth.basic.users[].password_hash_env` | | Variable holding a bcrypt hash from `panopticon hash-password` |
 | `auth.oidc.issuer` | | Issuer URL of the identity provider. Environment: `PANOPTICON_OIDC_ISSUER` |
@@ -238,7 +237,7 @@ AI targets are where AI tasks (triage, smart review) run. They are set in the fi
 | `ai.targets[].ssh` | | `host`, `port` (22), `user`, `command`, `agent_label`, `model_hint`, `key_env`, `known_hosts_env`, `pinned_host` (one known_hosts line) |
 | `ai.targets[].api` | | `endpoint`, `model`, `key_env`, `effort`, `tokens_per_run`, `in_usd_per_mtok`, `out_usd_per_mtok`, `tools` (`off`, `read` default, `read-write`) |
 | `ai.targets[].webhook` | | `url`, `secret_env` (HMAC-SHA256 signing secret) |
-| `ai.targets[].mqtt` | | `prefix` |
+| `ai.targets[].mqtt` | | `prefix`, `broker` (id of an MQTT broker integration; empty is the default broker). A target saved in Settings with an id that is not an MQTT broker integration is refused; a target in this file with such an id logs a warning when it is built and each call fails with the broker error |
 | `ai.tasks.triage.min_interval` | `5m` | Shortest time between two runs for one issue. Alias of `triage.min_interval`; the new key wins when both are set |
 | `ai.tasks.triage.max_bundle_bytes` | `120000` | Cap of the context bundle, at least `8000`. Alias of `triage.max_bundle_bytes` |
 
@@ -305,6 +304,7 @@ Agent triage runs only for the targets you enable. See [Issues](../../user-guide
 | `triage.webhook.url`, `secret_env`, `timeout` | `60s` timeout | http or https URL, the variable holding the HMAC-SHA256 secret (required), timeout |
 | `triage.mqtt.enabled` | `false` | Publish requests on MQTT |
 | `triage.mqtt.prefix`, `timeout` | `homelab/triage`, `10m` | Requests go to `<prefix>/requests/<id>`, replies come on `<prefix>/replies/<session>` |
+| `triage.mqtt.broker` | none | Id of the MQTT broker integration to publish on; empty is the default broker. Saving an id that is not an MQTT broker integration in Settings is refused; a stored id whose broker was deleted later is kept and reported when it is used |
 
 The `claudeapi` target and the `triage` MCP actor get the read tools and the [write tools](../mcp-write-tools/); every write is recorded with the actor `triage`.
 
@@ -375,7 +375,7 @@ Connections to other sources ([Integrations API](../../api-reference/integration
 | Key | Default | Meaning |
 |---|---|---|
 | `integrations.secrets_dir` | none | Folder of one-file-per-secret mounts. `file:<name>` reads `<secrets_dir>/integrations/<name>`. Empty switches `file:` references off. It must be writable for the "Paste key" button, which writes the key files there (folder mode `0700`, files `0600`). Keep it outside the database folder so backups never contain keys |
-| `integrations.instances[]` | none | `id`, `type`, `name`, `enabled` (default `true`) and `config`, the same fields as the form. Secret fields hold `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
+| `integrations.instances[]` | none | `id`, `type`, `name`, `enabled` (default `true`) and `config`, the same fields as the form. Secret fields hold `env:PANOPTICON_INT_<NAME>`, `file:<name>` or `secret:<name>` (a key stored sealed in the database; needs `PANOPTICON_SECRETS_KEY`) |
 
 ```yaml
 integrations:
@@ -399,15 +399,6 @@ database: /data/panopticon.db
 stale_after: 5m
 settle_window: 180s
 public_url: https://panopticon.example.com
-
-mqtt:
-  broker: tcp://192.0.2.10:1883
-  username: panopticon
-  password_env: PANOPTICON_MQTT_PASSWORD
-  client_id: panopticon
-  server_status:
-    base_topic: server-status
-    discovery_prefix: homeassistant
 
 ingest:
   senders:
@@ -462,6 +453,7 @@ channels:
     events: [all]
     settings:
       prefix: homelab
+      broker: ""       # empty is the default MQTT broker
   - id: vault
     type: vault
     events: [all]
@@ -501,7 +493,6 @@ history:
 PANOPTICON_BIND=127.0.0.1:8080
 PANOPTICON_HASH_ADMIN='$2a$12$...'
 PANOPTICON_OIDC_SECRET=...
-PANOPTICON_MQTT_PASSWORD=...
 PANOPTICON_TOKEN_AUTOMATION=...
 PANOPTICON_TELEGRAM_TOKEN=...
 PANOPTICON_HA_TOKEN=...

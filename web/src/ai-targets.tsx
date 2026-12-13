@@ -7,9 +7,10 @@ import { CopyButton } from "@/components/copy-button"
 import { SignInAgain } from "@/components/sign-in-again"
 import { LoadFailure } from "@/components/load-failure"
 import { TargetEditor } from "@/ai-target-editor"
+import { AllowDialog, AllowDialogView } from "@/components/allow-dialog"
 import { useJSON } from "@/lib/data"
 import { BAD_SECRETS_KEY, NO_SECRETS_KEY, stamp, type ConfigDoc } from "@/lib/config"
-import { TARGET_TYPES, TYPE_LABEL, allowProposal, allowQuestion, call, capNote, formOf, isType, targetHost, targetUrl, type Proposal, type TargetType, type TargetView } from "@/lib/ai"
+import { TARGET_TYPES, TYPE_LABEL, allowOf, allowProposal, call, capNote, formOf, isType, targetHost, targetUrl, type Allow, type Proposal, type TargetType, type TargetView } from "@/lib/ai"
 
 // Settings > AI targets: where the model-backed tasks run. A target from the
 // config file is read only here; a saved one is edited in place.
@@ -146,66 +147,6 @@ export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, secre
   )
 }
 
-type Allow = { list: string[]; editable: boolean; source: string }
-
-// AllowDialog asks before a host joins network.allow. Nothing is added unless
-// the user confirms.
-export function AllowDialog({ proposal, allow, onClose, onAdded }: { proposal: Proposal | null; allow: Allow; onClose: () => void; onAdded: () => void }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const add = async () => {
-    if (!proposal?.entry) return
-    setBusy(true)
-    const r = await call(fetch, "PUT", "/api/config/network", { "network.allow": [...allow.list, proposal.entry] })
-    setBusy(false)
-    if (!r.ok) return setError(r.message)
-    setError(null)
-    onAdded()
-  }
-  const close = () => {
-    setError(null)
-    onClose()
-  }
-  return <AllowDialogView proposal={proposal} allow={allow} busy={busy} error={error} onClose={close} onAdd={add} />
-}
-
-// AllowDialogView is the dialog itself. Cancel, Escape and the close button
-// all leave through onClose.
-export function AllowDialogView({ proposal, allow, busy, error, onClose, onAdd }: { proposal: Proposal | null; allow: Allow; busy: boolean; error: string | null; onClose: () => void; onAdd: () => void }) {
-  return (
-    <Dialog
-      open={proposal !== null}
-      onClose={onClose}
-      title={proposal?.entry ? allowQuestion(proposal.entry) : ""}
-      footer={
-        <div className="ml-auto flex gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} data-autofocus>
-            {allow.editable ? "Cancel" : "Close"}
-          </Button>
-          {allow.editable && (
-            <Button type="button" size="sm" disabled={busy} onClick={onAdd}>
-              Add to network.allow
-            </Button>
-          )}
-        </div>
-      }
-    >
-      <div className="space-y-2 p-4 text-sm text-ink-2">
-        <p>
-          Panopticon calls out only to hosts in <span className="font-mono">network.allow</span>. This target talks to <span className="font-mono text-ink">{proposal?.host}</span>.
-        </p>
-        {proposal && proposal.entry !== proposal.host && <p>{proposal.reason}.</p>}
-        {allow.editable ? <p>Nothing is added unless you confirm. Calls to the target may be refused until the host is listed.</p> : <p>network.allow is set in the {allow.source === "env" ? "environment" : "config file"}. Add the host there.</p>}
-        {error && (
-          <p role="alert" className="font-semibold text-blaze">
-            {error}
-          </p>
-        )}
-      </div>
-    </Dialog>
-  )
-}
-
 function MoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: () => void; onDone: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -320,6 +261,9 @@ function RemoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: (
     </Dialog>
   )
 }
+
+// The dialog lives in a shared component; the tests of this page import it from here.
+export { AllowDialog, AllowDialogView }
 
 export type PageProps = {
   targets: TargetView[]
@@ -480,11 +424,6 @@ export function AiTargetsSection({ tick }: { tick: number }) {
   const failure = t.error ?? c.error
   if (failure) return <LoadFailure id="ai-targets-h" title="AI targets" intro={TARGETS_INTRO} what="the AI targets" message={failure} />
   if (!t.data || !c.data) return <span aria-hidden className="skeleton h-40!" />
-  const a = c.data.values["network.allow"]
-  const allow: Allow = {
-    list: Array.isArray(a?.value) ? (a.value as unknown[]).map(String) : [],
-    editable: !a || a.source === "db" || a.source === "default",
-    source: a?.source ?? "default",
-  }
+  const allow = allowOf(c.data.values)
   return <TargetsPage targets={t.data.targets} secretsAvailable={c.data.secretsAvailable} secretsReason={c.data.secretsReason} allow={allow} onChanged={() => setVersion((v) => v + 1)} />
 }

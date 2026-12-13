@@ -47,6 +47,7 @@ export type Health = {
   lastOkAt?: string
   lastError?: string
   lastErrorAt?: string
+  lastMessageAt?: string
   lastRunMs: number
   nodes: number
   proposed: number
@@ -71,7 +72,7 @@ export type Instance = {
   health: Health
 }
 
-export type SecretRefs = { secretsDir: boolean; envPrefix: string; refs: { ref: string; set: boolean }[] }
+export type SecretRefs = { secretsDir: boolean; sealed?: boolean; envPrefix: string; refs: { ref: string; set: boolean }[] }
 
 export type TestAnswer = { ok: boolean; summary: string; version?: string; counts?: Record<string, number>; durationMs: number }
 
@@ -259,14 +260,50 @@ export function pasteKeyName(instance: string, field: string): string {
   return name.slice(0, 128)
 }
 
-// storeSecret sends a pasted key to the host. The answer is the reference
-// only; the value is never read back.
-export async function storeSecret(name: string, value: string): Promise<{ ok: true; ref: string } | { ok: false; error: string }> {
+export type SecretStore = "sealed" | "file"
+
+// secretStore is where a typed secret goes: sealed in the database when the
+// host has a secrets key, a file under secrets_dir otherwise, nowhere when it
+// has neither (the field then takes a reference only).
+export function secretStore(refs: Pick<SecretRefs, "secretsDir" | "sealed"> | null | undefined): SecretStore | null {
+  if (!refs) return null
+  if (refs.sealed === true) return "sealed"
+  return refs.secretsDir ? "file" : null
+}
+
+// secretNoun is what the control calls the value: a field named password
+// holds a password, the others a secret (a pasted key for the file store).
+export function secretNoun(field: string, store: SecretStore): string {
+  if (/pass(word|wd)?$/i.test(field)) return "password"
+  return store === "sealed" ? "secret" : "key"
+}
+
+// newToken is the random part of the name a not yet saved instance uses for
+// its sealed secrets: six hex digits.
+export function newToken(random: () => number = Math.random): string {
+  let out = ""
+  for (let i = 0; i < 6; i++) out += Math.floor(random() * 16).toString(16)
+  return out
+}
+
+// sealedSecretName is the name a sealed secret of an instance is stored under:
+// int.<instance id>.<field>, or int.new-<token>.<field> before the instance
+// has an id. The name keeps to what the server accepts.
+export function sealedSecretName(instance: string | undefined, field: string, token: string): string {
+  const clean = (x: string) => x.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")
+  const who = instance ? clean(instance) : `new-${clean(token)}`
+  return `int.${who}.${clean(field)}`.slice(0, 128)
+}
+
+// storeSecret sends a typed secret to the host: a file under secrets_dir by
+// default, sealed in the database when store is "sealed". The answer is the
+// reference only; the value is never read back.
+export async function storeSecret(name: string, value: string, store: SecretStore = "file"): Promise<{ ok: true; ref: string } | { ok: false; error: string }> {
   try {
     const r = await fetch(`/api/integration-secrets/${encodeURIComponent(name)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ value }),
+      body: JSON.stringify(store === "sealed" ? { value, store } : { value }),
     })
     if (!r.ok) return { ok: false, error: await apiError(r) }
     const a = (await r.json()) as { ref: string }
@@ -274,6 +311,55 @@ export async function storeSecret(name: string, value: string): Promise<{ ok: tr
   } catch {
     return { ok: false, error: "Panopticon did not answer. Check the connection and try again" }
   }
+}
+
+// secretUrl is the address that says whether a stored secret exists.
+export function secretUrl(name: string, store: SecretStore): string {
+  return `/api/integration-secrets/${encodeURIComponent(name)}${store === "sealed" ? "?store=sealed" : ""}`
+}
+
+// refName is the stored name a reference holds: secret:NAME and file:NAME.
+export function refName(ref: string): { store: SecretStore; name: string } | null {
+  if (ref.startsWith("secret:")) return { store: "sealed", name: ref.slice(7) }
+  if (ref.startsWith("file:")) return { store: "file", name: ref.slice(5) }
+  return null
+}
+
+// ---- field groups ----
+
+// GROUP_GATE names the switch that turns a group of fields on or off.
+const GROUP_GATE: Record<string, string> = { "Server-status agents": "agents" }
+
+export type FieldGroup = { name: string; gate?: Field; fields: Field[]; off: boolean }
+
+// fieldGroups splits the fields to show into the ungrouped ones and the named
+// groups. A group with a gate switch is off when the switch is; its other
+// fields are then disabled, not hidden, so the values stay in view.
+export function fieldGroups(fields: Field[], values: FormValues): { plain: Field[]; groups: FieldGroup[] } {
+  const plain: Field[] = []
+  const groups: FieldGroup[] = []
+  for (const f of fields) {
+    if (!f.group) {
+      plain.push(f)
+      continue
+    }
+    let g = groups.find((x) => x.name === f.group)
+    if (!g) {
+      g = { name: f.group, fields: [], off: false }
+      groups.push(g)
+    }
+    if (GROUP_GATE[f.group] === f.key && f.type === "bool") g.gate = f
+    else g.fields.push(f)
+  }
+  for (const g of groups) g.off = !!g.gate && values[g.gate.key] !== true
+  return { plain, groups }
+}
+
+// formField is whether a field is drawn by the generic form: a field with a
+// widget is drawn by that widget's own control, and only the broker picker
+// is part of the form.
+export function formField(f: Field): boolean {
+  return !f.widget || f.widget === "mqtt-broker"
 }
 
 // apiError reads the error text of an API answer.

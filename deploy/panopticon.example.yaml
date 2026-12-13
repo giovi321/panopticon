@@ -25,17 +25,11 @@ maintenance:
 digest:
   timezone: Europe/Berlin
 
-mqtt:
-  broker: tcp://10.0.0.40:1883
-  username: panopticon     # broker user, read and write (the mqtt channel publishes)
-  password_env: PANOPTICON_MQTT_PASSWORD
-  client_id: panopticon
-  server_status:
-    base_topic: server-status
-    discovery_prefix: homeassistant
-    # An offline that follows an agent's shutdown event reads unknown, not
-    # down, for this long (server-status agent contract, PLAN A3).
-    shutdown_grace: 10m
+# The MQTT broker is not set here. After the first sign-in, add it in
+# Settings > Integrations > Add integration > MQTT broker (address, user,
+# password, server-status topics). An old `mqtt:` block (broker, username,
+# password_env, client_id, server_status) is still read once to create that
+# integration at start; delete the block afterwards.
 
 ingest:
   # Each sender of POST /api/ingest has its own bearer token.
@@ -151,7 +145,8 @@ channels:
       # message_thread_id: 12       # forum topic, optional
       token_env: PANOPTICON_TELEGRAM_TOKEN
   # Retained state on harbour/issues/<id>, events on harbour/issues/events,
-  # over the MQTT connection above.
+  # through an MQTT broker integration (settings.broker; empty is the default
+  # broker).
   - id: mqtt
     type: mqtt
     enabled: true
@@ -248,7 +243,7 @@ ai:
     #   webhook: {url: "https://agent.example.net/triage", secret_env: env:PANOPTICON_INT_HOOK_SECRET}
     # - id: bus
     #   type: mqtt
-    #   mqtt: {prefix: harbour/triage}
+    #   mqtt: {prefix: harbour/triage}   # broker: <integration id>, empty is the default
   tasks:
     triage:
       min_interval: 5m          # one run per issue at most this often
