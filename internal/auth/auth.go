@@ -417,11 +417,12 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case !found:
-		if _, err := a.store.CreateUser(store.User{Username: name, Source: "oidc", Role: role, CreatedBy: "oidc"}); err != nil {
+		id, err := a.store.CreateUser(store.User{Username: name, Source: "oidc", Role: role, CreatedBy: "oidc"})
+		if err != nil {
 			fail(http.StatusInternalServerError, "user could not be created", err)
 			return
 		}
-		u, _, _ = a.store.UserByName(name)
+		u = store.User{ID: id, Username: name}
 	case u.Source != "oidc":
 		// A local account is never taken over by a provider user of the same name.
 		fail(http.StatusForbidden, "user "+name+" is a local account", nil)

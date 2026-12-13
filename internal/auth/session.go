@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -175,10 +176,41 @@ func (a *Authenticator) logoutPage(w http.ResponseWriter, r *http.Request) {
 	a.page(w, http.StatusOK, "Sign out", "Sign out of Panopticon?", logoutFormHTML)
 }
 
+// sameSite reports whether a request comes from this site. Sec-Fetch-Site is
+// decisive when the browser sends it; otherwise Origin, when present, must
+// name this host. A request with neither is not from a browser form.
+func (a *Authenticator) sameSite(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return true
+	case "":
+	default:
+		return false
+	}
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	return viaTrustedProxy(r, a.trusted) && strings.EqualFold(u.Host, r.Header.Get("X-Forwarded-Host"))
+}
+
 func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
+	if !a.sameSite(r) {
+		// No Set-Cookie: a form on another site must not clear anything either.
+		http.Error(w, "Cross-site sign-out refused", http.StatusForbidden)
+		return
+	}
 	end := "/"
+	id := sessionID(r)
 	if a.store != nil {
-		if id := sessionID(r); id != "" {
+		if id != "" {
 			h := hashID(id)
 			if s, found, err := a.store.SessionByHash(h); err == nil && found {
 				if _, err := a.store.RevokeSession(h); err != nil {
@@ -194,6 +226,8 @@ func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.clearSessionCookies(w, r)
+	if id != "" {
+		a.clearSessionCookies(w, r)
+	}
 	http.Redirect(w, r, end, http.StatusSeeOther)
 }

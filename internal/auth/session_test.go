@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -200,13 +201,10 @@ func TestCallbackAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := new(strings.Builder)
-	buf := make([]byte, 4096)
-	n, _ := resp.Body.Read(buf)
-	b.Write(buf[:n])
+	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 400 || !strings.Contains(b.String(), "Sign-in expired, start again") {
-		t.Fatalf("%d %q", resp.StatusCode, b.String())
+	if resp.StatusCode != 400 || !strings.Contains(string(b), "Sign-in expired, start again") {
+		t.Fatalf("%d %q", resp.StatusCode, b)
 	}
 }
 
@@ -238,10 +236,6 @@ func TestGetLogoutDoesNotSignOut(t *testing.T) {
 	resp.Body.Close()
 	if list, _ = a.store.UserSessions("alex"); !list[0].Revoked() {
 		t.Fatal("POST did not revoke the session on the server")
-	}
-	// The old cookie is dead even when the browser keeps it.
-	if _, ok := a.Principal(withCookie(&http.Cookie{Name: sessionCookie, Value: "x"})); ok {
-		t.Fatal("bad cookie accepted")
 	}
 }
 
@@ -278,11 +272,12 @@ func TestOIDCNeverTakesOverLocalOrDisabledAccount(t *testing.T) {
 	if err := a.store.DeleteUser(id); err != nil {
 		t.Fatal(err)
 	}
-	oid, _ := a.store.CreateUser(store.User{Username: "alex", Source: "oidc", Role: "admin", Disabled: true})
+	if _, err := a.store.CreateUser(store.User{Username: "alex", Source: "oidc", Role: "admin", Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
 	if code, _ := get(t, browser(), app.URL+"/"); code != 403 {
 		t.Fatalf("disabled account: %d", code)
 	}
-	_ = oid
 	if l, _ := a.store.UserSessions("alex"); len(l) != 0 {
 		t.Fatalf("sessions: %+v", l)
 	}

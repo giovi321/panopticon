@@ -441,8 +441,5 @@ func (a *Auth) resolve(getenv func(string) string) error {
 			return fmt.Errorf("auth.oidc: environment variable %s is empty", o.ClientSecretEnv)
 		}
 	}
-	if _, err := ParseProxies(a.TrustedProxies); err != nil {
-		return err
-	}
 	return nil
 }
