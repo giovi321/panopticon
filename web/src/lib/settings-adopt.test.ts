@@ -24,4 +24,25 @@ describe("fileSettings", () => {
     }
     expect(fileSettings(doc, keys)).toEqual({ total: 4, copied: 2 })
   })
+
+  it("counts an alias pair once and as copied when its pair holds the stored copy", () => {
+    const keys = [key("triage.max_bundle_bytes"), key("ai.tasks.triage.max_bundle_bytes"), key("triage.min_interval"), key("ai.tasks.triage.min_interval")]
+    const doc: ConfigDoc = {
+      values: {
+        // copied: the new name reports the file source but not the stored row
+        "triage.max_bundle_bytes": val("file", { overridden: true }),
+        "ai.tasks.triage.max_bundle_bytes": val("file"),
+        // not copied: neither name holds a stored row
+        "triage.min_interval": val("file"),
+        "ai.tasks.triage.min_interval": val("file"),
+      },
+      secrets: {},
+      lists: {},
+      secretsAvailable: true,
+      secretsReason: "",
+    }
+    expect(fileSettings(doc, keys)).toEqual({ total: 2, copied: 1 })
+    doc.values["ai.tasks.triage.min_interval"] = val("file", { overridden: true })
+    expect(fileSettings(doc, keys)).toEqual({ total: 2, copied: 2 })
+  })
 })
