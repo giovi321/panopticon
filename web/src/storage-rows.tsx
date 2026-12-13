@@ -95,14 +95,16 @@ export function Health({ row }: { row: StorageRow }) {
   if (row.score === undefined && !row.state) return <Dash />
   return (
     <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
-      {row.score !== undefined && verdictText(verdict) && <VerdictChip verdict={verdict} />}
       {row.score !== undefined && (
-        <span className={cn("inline-block text-right", STORAGE_SCORE_TEXT[sl])}>
-          <span className="tabular font-mono text-[0.9375rem]">{row.score}</span>
-          <span className="meter" aria-hidden>
-            <span className={LEVEL_FILL[sl]} style={{ width: `${Math.min(100, Math.max(0, row.score))}%` }} />
+        <span className="inline-flex items-baseline gap-x-2">
+          {verdictText(verdict) && <VerdictChip verdict={verdict} />}
+          <span className={cn("inline-block text-right", STORAGE_SCORE_TEXT[sl])}>
+            <span className="tabular font-mono text-[0.9375rem]">{row.score}</span>
+            <span className="meter" aria-hidden>
+              <span className={LEVEL_FILL[sl]} style={{ width: `${Math.min(100, Math.max(0, row.score))}%` }} />
+            </span>
+            {LEVEL_WORD[sl] && <span className="sr-only"> ({LEVEL_WORD[sl]})</span>}
           </span>
-          {LEVEL_WORD[sl] && <span className="sr-only"> ({LEVEL_WORD[sl]})</span>}
         </span>
       )}
       {row.state && (
@@ -669,7 +671,7 @@ export function PhysicalSheet({
         return d.score === undefined ? (
           <Dash />
         ) : (
-          <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
+          <span className="inline-flex items-baseline justify-end gap-x-2">
             <VerdictChip verdict={d.verdict} />
             <span className={cn("inline-block text-right", STORAGE_SCORE_TEXT[d.level])}>
               <span className="tabular font-mono text-[0.9375rem]">{d.score}</span>
