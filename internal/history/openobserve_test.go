@@ -129,3 +129,26 @@ func TestOpenObserveSeriesPingAndStatusError(t *testing.T) {
 		t.Fatalf("series: %v", err)
 	}
 }
+
+// errors.As still finds the status error, with its body redacted.
+func TestOpenObserveStatusErrorBodyRedacted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "echo "+r.Header.Get("Authorization")+" pw="+o2pass, http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	o, err := NewO2(O2Config{URL: srv.URL, Org: "homelab", User: "panopticon", Password: o2pass, Map: []O2Map{{Key: "*", Query: "up"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = o.Fetch(context.Background(), refs("orion/x"), t0.Add(-time.Hour), t0)
+	var se *StatusError
+	if !errors.As(err, &se) || se.Code != http.StatusInternalServerError {
+		t.Fatalf("no status error: %v", err)
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte("panopticon:" + o2pass))
+	for _, s := range []string{o2pass, b64} {
+		if strings.Contains(se.Body, s) || strings.Contains(err.Error(), s) {
+			t.Errorf("credential %q in %q / %q", s, se.Body, err.Error())
+		}
+	}
+}

@@ -180,7 +180,7 @@ func migrateHistory(eff settings.Effective, im *integrations.Manager, sealed int
 	if h.HomeAssistant.URL != "" {
 		if id := boundInstance(im, homeassistant.ID, func(c integrations.Config) bool {
 			return sameURL(c.String("url"), h.HomeAssistant.URL)
-		}); id != "" {
+		}, log); id != "" {
 			mig.Bound[history.SourceHA] = id
 		} else {
 			moves = append(moves, haMove(im, h.HomeAssistant, guard, log))
@@ -190,7 +190,7 @@ func migrateHistory(eff settings.Effective, im *integrations.Manager, sealed int
 		org := orText(o.Org, "default")
 		if id := boundInstance(im, openobserveType, func(c integrations.Config) bool {
 			return sameURL(c.String(openobserve.FURL), o.URL) && orText(c.String(openobserve.FOrg), openobserve.DefaultOrg) == org
-		}); id != "" {
+		}, log); id != "" {
 			mig.Bound[history.SourceO2] = id
 		} else {
 			moves = append(moves, o2Move(im, o, guard, log))
@@ -225,7 +225,7 @@ func migrateHistory(eff settings.Effective, im *integrations.Manager, sealed int
 	for name, id := range mig.Bound {
 		log.Info("history source bound to an integration: delete the old history settings from the config file", "source", name, "id", id)
 	}
-	mig.Rewrote = rebindSources(eff, mig.Bound, db, log)
+	mig.Rewrote = rebindSources(eff, mig.Bound, im, db, log)
 	if !mig.LegacyHA && !mig.LegacyO2 && meta != nil {
 		if err := meta.SetMeta(historyMigratedKey, "1"); err != nil {
 			log.Warn("history migration marker not stored", "err", err)
@@ -243,15 +243,26 @@ func (m *historyMigration) setLegacy(name string) {
 	}
 }
 
-// boundInstance is the first instance of the type (by id) that match
-// accepts, or "".
-func boundInstance(im *integrations.Manager, typeID string, match func(integrations.Config) bool) string {
+// boundInstance is the first enabled instance of the type (by id) that
+// match accepts. When only a switched-off instance matches it is bound too,
+// with a warning: its history needs it switched on. "" when none matches.
+func boundInstance(im *integrations.Manager, typeID string, match func(integrations.Config) bool, log *slog.Logger) string {
+	off := ""
 	for _, r := range im.RecordsOf(typeID) {
-		if match(r.Config) {
+		if !match(r.Config) {
+			continue
+		}
+		if r.Enabled {
 			return r.ID
 		}
+		if off == "" {
+			off = r.ID
+		}
 	}
-	return ""
+	if off != "" && log != nil {
+		log.Warn("history source bound to a switched-off integration: switch it on in Settings > Integrations for history to work", "id", off)
+	}
+	return off
 }
 
 // haMove is the home_assistant instance the old keys describe. It picks no
@@ -352,12 +363,13 @@ func redactAll(s string, secrets map[string]string) string {
 	return s
 }
 
-// rebindSources stores history.sources again with the type names replaced
-// by the bound instance ids, when it comes from the default or the
-// database. Set in the file (or the environment) it is left alone: the type
+// rebindSources stores history.sources again with each type name replaced
+// by the instances that served the group: the enabled instances of that
+// type by id, then the bound or created one (duplicates removed), when the
+// list comes from the default or the database. Set in the file (or the environment) it is left alone: the type
 // names still work, and the overview lists it. It reports whether it
 // stored the list.
-func rebindSources(eff settings.Effective, bound map[string]string, db settingsWriter, log *slog.Logger) bool {
+func rebindSources(eff settings.Effective, bound map[string]string, im *integrations.Manager, db settingsWriter, log *slog.Logger) bool {
 	if len(bound) == 0 || db == nil {
 		return false
 	}
@@ -369,11 +381,26 @@ func rebindSources(eff settings.Effective, bound map[string]string, db settingsW
 	var out []string
 	changed := false
 	for _, n := range eff.Config.History.Sources {
-		if id, ok := bound[n]; ok {
-			n, changed = id, changed || id != n
+		id, ok := bound[n]
+		if !ok {
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+			continue
 		}
-		if !slices.Contains(out, n) {
-			out = append(out, n)
+		changed = true
+		var names []string
+		if im != nil {
+			for _, r := range im.RecordsOf(historyTypes[n]) {
+				if r.Enabled {
+					names = append(names, r.ID)
+				}
+			}
+		}
+		for _, name := range append(names, id) {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
 		}
 	}
 	if !changed {
@@ -508,7 +535,15 @@ func (b historyBuilder) group(name string, c config.History) *history.Group {
 // order: computed per request from the live settings and instances.
 func historyOverview(eff *settings.Effective, im *integrations.Manager, fetch *history.Fetcher, mig historyMigration) history.Overview {
 	ov := history.Overview{Labels: map[string]string{}, Configured: append([]string{}, eff.Config.History.Sources...),
-		Missing: []history.Missing{}, Candidates: []history.Candidate{}, LegacyKeys: historyLegacyKeys(eff, im), Notice: mig.Notice}
+		Missing: []history.Missing{}, Candidates: []history.Candidate{}, LegacyKeys: []history.LegacyKey{}, Notice: mig.Notice}
+	// The old keys still drive a source while it is in legacy mode: they are
+	// not to be deleted yet.
+	for _, k := range historyLegacyKeys(eff, im) {
+		if mig.LegacyHA && strings.HasPrefix(k.Key, "history.home_assistant.") || mig.LegacyO2 && strings.HasPrefix(k.Key, "history.openobserve.") {
+			continue
+		}
+		ov.LegacyKeys = append(ov.LegacyKeys, k)
+	}
 	if im != nil {
 		for _, v := range im.List() {
 			t, ok := integrations.Lookup(v.Type)

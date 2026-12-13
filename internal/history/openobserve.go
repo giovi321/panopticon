@@ -101,25 +101,45 @@ func (o *O2) query(it ItemRef) string {
 	return ""
 }
 
-// redacted is an error whose text has the credentials removed; it still
-// unwraps to the original, so errors.Is and errors.As keep working.
+// redacted is an error whose text has the credentials removed. It still
+// unwraps to the original, so errors.Is keeps working; errors.As for a
+// *StatusError yields a copy whose body is redacted too.
 type redacted struct {
-	msg string
-	err error
+	msg    string
+	err    error
+	status *StatusError
 }
 
 func (r *redacted) Error() string { return r.msg }
 func (r *redacted) Unwrap() error { return r.err }
 
+// As hands out the redacted copy of the status error, so no caller can
+// reach the raw body through errors.As.
+func (r *redacted) As(target any) bool {
+	if p, ok := target.(**StatusError); ok && r.status != nil {
+		*p = r.status
+		return true
+	}
+	return false
+}
+
 // redact removes the credentials from an error.
 func (o *O2) redact(err error) error {
-	msg := err.Error()
-	for _, s := range []string{o.c.Token, o.c.Password, strings.TrimPrefix(o.auth, "Basic ")} {
-		if s != "" {
-			msg = strings.ReplaceAll(msg, s, "[secret]")
+	secrets := []string{o.c.Token, o.c.Password, strings.TrimPrefix(o.auth, "Basic ")}
+	scrub := func(msg string) string {
+		for _, s := range secrets {
+			if s != "" {
+				msg = strings.ReplaceAll(msg, s, "[secret]")
+			}
 		}
+		return msg
 	}
-	return &redacted{msg: msg, err: err}
+	r := &redacted{msg: scrub(err.Error()), err: err}
+	var se *StatusError
+	if errors.As(err, &se) {
+		r.status = &StatusError{Code: se.Code, Status: scrub(se.Status), Body: scrub(se.Body)}
+	}
+	return r
 }
 
 // StatusError is an answer of OpenObserve other than 200.
