@@ -12,6 +12,7 @@ import { DataRetentionSection } from "@/data-retention"
 import { SettingsActivitySection } from "@/settings-activity"
 import { AiTargetsSection } from "@/ai-targets"
 import { AiTasksSection } from "@/ai-tasks"
+import { SmartSection } from "@/smart-settings"
 import { SettingsImport } from "@/settings-import"
 import { SignInSection, ProxyWarning } from "@/signin-settings"
 import { AccountsSection } from "@/accounts"
@@ -75,6 +76,7 @@ const SECTIONS: Section[] = [
       </div>
     ),
   },
+  { slug: "smart", label: "SMART diagnostics", render: (tick) => <SmartSection tick={tick} /> },
   {
     slug: "ai-targets",
     label: "AI targets",

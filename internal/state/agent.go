@@ -25,6 +25,10 @@ type Agent struct {
 	// Features lists the optional agent features the manifest names, such
 	// as "containers" (the panopticon/containers topic).
 	Features []string `json:"features,omitempty"`
+	// SmartTests is the manifest's smart_tests block, as published: the
+	// schedule the agent runs its self-tests on. Empty when the agent has
+	// none.
+	SmartTests json.RawMessage `json:"smartTests,omitempty"`
 	// IntervalSeconds is the agent's publish interval; 0 when unknown.
 	IntervalSeconds int `json:"intervalSeconds,omitempty"`
 	// StaleAfterSeconds is the stale time the node gets: 3 times the
@@ -46,6 +50,7 @@ type Agent struct {
 type AgentManifest struct {
 	Version, Hostname, Kind, Parent, Address, Doc string
 	Tags, Commands, Features                      []string
+	SmartTests                                    json.RawMessage
 	Interval                                      time.Duration
 	Boot, Started, At                             time.Time
 }
@@ -111,6 +116,7 @@ func (s *State) SetAgentManifest(node string, m AgentManifest) {
 	a.Tags = append([]string(nil), m.Tags...)
 	a.Commands = append([]string(nil), m.Commands...)
 	a.Features = append([]string(nil), m.Features...)
+	a.SmartTests = append(json.RawMessage(nil), m.SmartTests...)
 	a.IntervalSeconds = int(m.Interval / time.Second)
 	if !m.Boot.IsZero() {
 		a.Boot = m.Boot
@@ -191,6 +197,7 @@ func (a *Agent) clone() Agent {
 	c.Tags = append([]string(nil), a.Tags...)
 	c.Commands = append([]string(nil), a.Commands...)
 	c.Features = append([]string(nil), a.Features...)
+	c.SmartTests = append(json.RawMessage(nil), a.SmartTests...)
 	if a.Maintenance != nil {
 		m := *a.Maintenance
 		c.Maintenance = &m

@@ -43,7 +43,7 @@ func optionsOf(task string) TaskOptions {
 
 func init() {
 	RegisterTask(TaskTriage, TaskOptions{})
-	RegisterTask(TaskSmartReview, TaskOptions{NeedsAnswerInCall: true})
+	RegisterTask(TaskSmartReview, TaskOptions{NeedsAnswerInCall: true, CapShareKey: "ai.tasks.smart-review.cap_share"})
 }
 
 // ErrDeferred is returned by a target that accepted the request and will
@@ -55,7 +55,12 @@ var ErrNoTargets = errors.New("no target is configured for this task")
 
 // RunError is returned when every target of a task failed or was skipped.
 // Why holds one entry per target, in order, each starting with the target id.
-type RunError struct{ Why []string }
+// Capped is true when every target was passed over because a daily cap or a
+// task's share of it was reached, with no target having failed.
+type RunError struct {
+	Why    []string
+	Capped bool
+}
 
 func (e *RunError) Error() string { return strings.Join(e.Why, "; ") }
 
@@ -166,6 +171,8 @@ func (r *Router) log() *slog.Logger {
 	return slog.Default()
 }
 
+const spendUnreadable = "spend could not be read"
+
 // reserve checks the daily cap for a run of task on the target and, when the
 // run may start, reserves its estimate until release is called, so runs that
 // start together cannot all pass a cap that has room for one. The check is
@@ -186,7 +193,7 @@ func (r *Router) reserve(e Entry, task, day string, opts TaskOptions) (release f
 	total, byTask, err := r.Store.SpendDay(day, e.Cfg.ID)
 	if err != nil {
 		r.log().Error("ai spend unreadable; target skipped", "target", e.Cfg.ID, "err", err)
-		return none, "spend could not be read"
+		return none, spendUnreadable
 	}
 	est := EstimateRunUSD(e.Cfg)
 	if r.Estimate != nil {
@@ -264,6 +271,7 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 	opts := optionsOf(task)
 	day := r.now().UTC().Format("2006-01-02")
 	var why []string
+	capped := 0
 	for _, id := range n.tasks[task] {
 		// A target that is switched off or could not be built, or that
 		// answers later when the task needs the answer now, is passed over
@@ -275,6 +283,9 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 		release, reason := r.reserve(e, task, day, opts)
 		if reason != "" {
 			why = append(why, id+": "+reason)
+			if reason != spendUnreadable {
+				capped++
+			}
 			continue
 		}
 		ans, err, timedOut := r.runTarget(ctx, e, id, task, day, req, release)
@@ -301,7 +312,7 @@ func (r *Router) Run(ctx context.Context, task string, req Request) (Answer, str
 	if len(why) == 0 {
 		return Answer{}, "", ErrNoTargets
 	}
-	return Answer{}, "", &RunError{Why: why}
+	return Answer{}, "", &RunError{Why: why, Capped: capped == len(why)}
 }
 
 func (r *Router) setOutcome(id string, ok bool) {

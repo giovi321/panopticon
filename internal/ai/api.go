@@ -202,7 +202,8 @@ func (t *APITarget) Run(ctx context.Context, req Request) (Answer, error) {
 }
 
 func (b *apiBase) modelFor(req Request) string {
-	if req.Model != "" {
+	// A review's hint names a runner model; an API target uses its own.
+	if req.Model != "" && req.Kind != KindSmartReview {
 		return req.Model
 	}
 	return b.cfg.API.Model
@@ -236,6 +237,13 @@ func buildPrompt(req Request, toolMode string) prompt {
 		if p.user == "" {
 			p.user = "Triage this issue."
 		}
+	case KindSmartReview:
+		// A review is read-only: the instructions are the system text, the
+		// bundle rides in the user turn, and no tools are offered.
+		p.system = str(req.Fields, "instructions")
+		p.user = "Review the drive in this report. Reply with the JSON object only.\n\n" + p.bundle
+		p.bundle = ""
+		return p
 	default:
 		if p.system == "" {
 			p.system = "You are an assistant of Panopticon, a monitoring service. Answer in plain text."

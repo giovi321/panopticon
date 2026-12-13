@@ -89,7 +89,7 @@ func (r *rig) want(w *httptest.ResponseRecorder, code int) {
 func TestRulesCRUD(t *testing.T) {
 	r := newRig(t, nil)
 	list := decode[[]engine.Rule](t, r.do("GET", "/api/rules", ""))
-	if len(list) != len(engine.DefaultRules())+len(engine.DockerRules())+len(engine.IntegrationRules())+len(engine.UnifiRules())+len(engine.DiskRules())+len(engine.StorageRules()) {
+	if len(list) != len(engine.DefaultRules())+len(engine.DockerRules())+len(engine.IntegrationRules())+len(engine.UnifiRules())+len(engine.DiskRules())+len(engine.StorageRules())+len(engine.SmartRules()) {
 		t.Fatalf("seeded rules over the API: %d", len(list))
 	}
 

@@ -7,7 +7,7 @@ import { LoadFailure } from "@/components/load-failure"
 import { ConfigSection } from "@/settings-config"
 import { useJSON } from "@/lib/data"
 import type { ConfigDoc } from "@/lib/config"
-import { LIMIT_ALIASES, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetType, type TargetView, type TaskView } from "@/lib/ai"
+import { LIMIT_ALIASES, SMART_LIMITS_INTRO, SMART_REVIEW_KEYS, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetType, type TargetView, type TaskView } from "@/lib/ai"
 
 // Settings > AI tasks: for each task, the ordered list of targets it tries.
 
@@ -188,8 +188,13 @@ export function TasksPage({ targets, tasks, tick, onSaved }: { targets: TargetVi
             <TaskPanel task={t} view={v} targets={targets} onSaved={onSaved} />
             {t.id === "triage" && (
               <div className="pt-4">
-                <ConfigSection section="ai-tasks" title="Triage limits" intro="How often a run may start for one issue, and how much context it gets." tick={tick} embedded hide={LIMIT_ALIASES.map((a) => a.old)} />
+                <ConfigSection section="ai-tasks" title="Triage limits" intro="How often a run may start for one issue, and how much context it gets." tick={tick} embedded hide={[...LIMIT_ALIASES.map((a) => a.old), ...SMART_REVIEW_KEYS]} />
                 <AliasNotes tick={tick} />
+              </div>
+            )}
+            {t.id === "smart-review" && (
+              <div className="pt-4">
+                <ConfigSection section="ai-tasks" title="SMART review limits" intro={SMART_LIMITS_INTRO} tick={tick} embedded only={SMART_REVIEW_KEYS} />
               </div>
             )}
           </div>

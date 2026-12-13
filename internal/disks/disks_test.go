@@ -232,3 +232,29 @@ func TestTemperatureLabelIsExact(t *testing.T) {
 		t.Errorf("json %s", b)
 	}
 }
+
+func TestOnScoreCalledOnChange(t *testing.T) {
+	c := &clock{time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
+	st := state.New(c.now, 10*time.Minute)
+	st.EnsureNode("h", "host", "server-status")
+	feed(st, c.t, "h", "disk-wd1234/disk_pending_sectors", "0")
+	feed(st, c.t, "h", "disk-wd1234/disk_model", "Example HDD")
+	type call struct {
+		node, comp string
+		score      float64
+	}
+	var calls []call
+	svc := &Service{State: st}
+	svc.SetOnScore(func(node, comp string, score float64, _ time.Time) { calls = append(calls, call{node, comp, score}) })
+	svc.Update()
+	svc.Update() // nothing changed: no call
+	if len(calls) != 1 || calls[0].node != "h" || calls[0].comp != "disk-wd1234" || calls[0].score != 100 {
+		t.Fatalf("calls after the first update: %+v", calls)
+	}
+	c.t = c.t.Add(time.Minute)
+	feed(st, c.t, "h", "disk-wd1234/disk_pending_sectors", "5")
+	svc.Update()
+	if len(calls) != 2 || calls[1].score >= 100 {
+		t.Fatalf("calls after a change: %+v", calls)
+	}
+}

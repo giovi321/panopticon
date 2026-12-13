@@ -15,6 +15,7 @@ import (
 	"github.com/giovi321/panopticon/internal/integrations/demotype"
 	"github.com/giovi321/panopticon/internal/integrations/inttest"
 	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/topo"
 	"github.com/giovi321/panopticon/internal/triage"
 )
@@ -242,4 +243,81 @@ func (probs) Resolve(ref string) (int64, error) {
 		return 0, engine.ErrInvalid
 	}
 	return r.Local, nil
+}
+
+type smartFake struct{}
+
+func (smartFake) SmartTests(f store.SmartTestFilter) ([]store.SmartTest, error) {
+	if f.Component != "disk-abc123" && f.Node != "host1" {
+		return nil, nil
+	}
+	return []store.SmartTest{{ID: 7, Node: "host1", Component: "disk-abc123", Type: "long", Result: "passed",
+		EndedAt: time.Unix(100, 0), Payload: []byte(`{"smartctl":{"big":true}}`)}}, nil
+}
+
+func (smartFake) SmartReviews(c string, _ int) ([]store.SmartReview, error) {
+	switch c {
+	case "disk-abc123":
+		return []store.SmartReview{{ID: 3, Component: c, State: "done", Verdict: "watch", Confidence: "medium", Summary: "one pending sector",
+			Reasons: json.RawMessage(`["pending sectors 1"]`), RawText: "raw reply"}}, nil
+	case "disk-newer":
+		return []store.SmartReview{
+			{ID: 9, Component: c, State: "deferred", CreatedAt: time.Unix(300, 0)},
+			{ID: 8, Component: c, State: "done", Verdict: "replace_soon", Summary: "reallocated sectors", CreatedAt: time.Unix(200, 0)},
+		}, nil
+	case "disk-pending":
+		return []store.SmartReview{{ID: 5, Component: c, State: "pending", CreatedAt: time.Unix(100, 0)}}, nil
+	}
+	return nil, nil
+}
+
+func TestSmartReadToolsOnly(t *testing.T) {
+	tb := &triage.Toolbox{Src: triage.Sources{Issues: probs{}, State: state.New(time.Now, time.Minute)}}
+	srv := httptest.NewServer(&Server{Tools: tb, Smart: smartFake{}, Version: "test"})
+	t.Cleanup(srv.Close)
+	_, out := call(t, srv.URL, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	have := map[string]bool{}
+	for _, x := range out["result"].(map[string]any)["tools"].([]any) {
+		m := x.(map[string]any)
+		have[m["name"].(string)] = true
+		if strings.Contains(m["name"].(string), "smart") && m["annotations"].(map[string]any)["readOnlyHint"] != true {
+			t.Errorf("%s is not read-only", m["name"])
+		}
+	}
+	if !have["list_smart_tests"] || !have["get_smart_review"] {
+		t.Fatalf("smart read tools missing: %v", have)
+	}
+	for name := range have {
+		if strings.Contains(name, "smart") && (strings.HasPrefix(name, "run_") || strings.HasPrefix(name, "start_") || strings.HasPrefix(name, "review_") || strings.HasPrefix(name, "create_") || strings.HasPrefix(name, "set_")) {
+			t.Errorf("SMART write tool %s", name)
+		}
+	}
+	s, bad := toolText(t, srv.URL, "list_smart_tests", `{"component":"disk-abc123"}`)
+	if bad || !strings.Contains(s, `"passed"`) || strings.Contains(s, "smartctl") {
+		t.Errorf("list_smart_tests: %s", s)
+	}
+	if _, bad := toolText(t, srv.URL, "list_smart_tests", `{}`); !bad {
+		t.Error("list_smart_tests without node or component")
+	}
+	s, bad = toolText(t, srv.URL, "get_smart_review", `{"component":"disk-abc123"}`)
+	if bad || !strings.Contains(s, "pending sectors 1") || !strings.Contains(s, `"watch"`) || strings.Contains(s, "raw reply") {
+		t.Errorf("get_smart_review: %s", s)
+	}
+	if strings.Contains(s, "newer") {
+		t.Errorf("newer field without a later review: %s", s)
+	}
+	if s, bad = toolText(t, srv.URL, "get_smart_review", `{"component":"disk-none"}`); !bad {
+		t.Errorf("no review: %s", s)
+	}
+	// A later review that has no verdict does not hide the verdict of the
+	// newest done one; it is reported next to it.
+	s, bad = toolText(t, srv.URL, "get_smart_review", `{"component":"disk-newer"}`)
+	if bad || !strings.Contains(s, `"replace_soon"`) || !strings.Contains(s, `"newer"`) || !strings.Contains(s, `"deferred"`) {
+		t.Errorf("newer review: %s", s)
+	}
+	// With no done review the newest one is returned as it is.
+	s, bad = toolText(t, srv.URL, "get_smart_review", `{"component":"disk-pending"}`)
+	if bad || !strings.Contains(s, `"pending"`) || strings.Contains(s, `"newer"`) {
+		t.Errorf("only pending: %s", s)
+	}
 }

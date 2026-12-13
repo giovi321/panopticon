@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/state"
@@ -20,6 +21,23 @@ import (
 // stale item.
 type Service struct {
 	State *state.State
+
+	onScore atomic.Pointer[ScoreFunc]
+}
+
+// ScoreFunc is told the new score of a disk: the host node, the component,
+// the score and the time of its newest input.
+type ScoreFunc func(node, component string, score float64, at time.Time)
+
+// SetOnScore sets the function called each time a disk's score item is
+// written with a new value, including its first. It may be called while the
+// service runs; nil stops the calls.
+func (s *Service) SetOnScore(f ScoreFunc) {
+	if f == nil {
+		s.onScore.Store(nil)
+		return
+	}
+	s.onScore.Store(&f)
 }
 
 // attrs is what the score item's attributes hold.
@@ -63,6 +81,9 @@ func (s *Service) Update() {
 		}
 		if !have || cur.Value != want || r.Seen.After(cur.Seen) {
 			s.State.Observe(state.Observation{Node: r.Host, Key: key, Source: Source, Raw: want, Kind: state.KindNumber, At: r.Seen})
+			if f := s.onScore.Load(); f != nil {
+				(*f)(r.Host, r.ID, float64(r.Score), r.Seen)
+			}
 		}
 		if !have || !bytes.Equal(cur.Attributes, wantAttrs) {
 			s.State.SetItemAttributes(r.Host, key, Source, wantAttrs)

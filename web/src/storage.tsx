@@ -4,7 +4,8 @@ import { Switch } from "@/components/ui/switch"
 import type { Disk } from "@/lib/disks"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
-import { NO_PHYSICAL_TEXT, columnsOf, filterHosts, filterPhysical, needle, parseStorageHash, readPhysicalOnly, writePhysicalOnly, type StorageHost } from "@/lib/storage"
+import { VerdictsContext } from "@/smart-drive"
+import { NO_PHYSICAL_TEXT, columnsOf, filterHosts, filterPhysical, hashWantsSmart, needle, parseStorageHash, readPhysicalOnly, writePhysicalOnly, type StorageHost } from "@/lib/storage"
 import { ColumnChooser, useColumnLayout, useColumnPrefs } from "@/storage-columns"
 import { HostSheet, PhysicalSheet } from "@/storage-rows"
 
@@ -36,6 +37,12 @@ export function StorageScreen({ tick }: { tick: number }) {
 
   const hosts = storage.data
   const disks = disksData.data
+  const verdicts = useMemo(() => new Map((disks ?? []).flatMap((d) => (d.verdict ? [[d.id, d.verdict] as [string, string]] : []))), [disks])
+  // A link to a drive's SMART block opens the physical drives list, once per
+  // link: the switch stays the owner's choice afterwards.
+  useEffect(() => {
+    if (hashWantsSmart(hash)) setPhysical(true)
+  }, [hash])
   const shown = useMemo(() => (hosts ? filterHosts(hosts, query) : []), [hosts, query])
   const shownPhysical = useMemo(() => (hosts && physical ? filterPhysical(hosts, disks ?? [], query) : []), [hosts, disks, query, physical])
   const visible = physical ? shownPhysical.map((e) => e.host) : shown
@@ -97,6 +104,7 @@ export function StorageScreen({ tick }: { tick: number }) {
   const parentName = (h: StorageHost) => hosts.find((p) => p.node === h.parent)?.name ?? h.parent
 
   return (
+    <VerdictsContext.Provider value={verdicts}>
     <main className={MAIN}>
       <h1 className="sr-only">Storage</h1>
       {unknownNode && (
@@ -169,6 +177,8 @@ export function StorageScreen({ tick }: { tick: number }) {
                   indent={!!h.parent}
                   now={now}
                   parentName={h.parent ? parentName(h) : undefined}
+                  openComponent={node === h.node ? component : null}
+                  tick={tick}
                 />
               ))
             : shown.map((h) => (
@@ -190,10 +200,12 @@ export function StorageScreen({ tick }: { tick: number }) {
               indent={!!h.parent}
               now={now}
               parentName={h.parent ? parentName(h) : undefined}
+              tick={tick}
             />
           ))}
         </div>
       )}
     </main>
+    </VerdictsContext.Provider>
   )
 }

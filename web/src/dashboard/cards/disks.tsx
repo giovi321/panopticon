@@ -11,6 +11,7 @@ import {
   ofHost,
   powerOn,
   reasonText,
+  sortDisks,
   tempLevel,
   testAge,
   testWord,
@@ -19,6 +20,7 @@ import {
 } from "@/lib/disks"
 import { useFoldCount } from "@/dashboard/fold"
 import { storageHash } from "@/lib/storage"
+import { DiskVerdict, verdictText } from "@/smart-drive"
 
 const LEVEL_FILL: Record<ScoreLevel, string> = { ok: "bg-ink-3", warning: "bg-ochre", critical: "bg-blaze" }
 const LEVEL_WORD: Record<ScoreLevel, string> = { ok: "", warning: "warning", critical: "critical" }
@@ -103,6 +105,11 @@ function DiskRow({ d, showHost, showHolds }: { d: Disk; showHost: boolean; showH
               </span>
             )}
             {why && <span className={cn("mt-0.5 block whitespace-normal text-xs", level === "ok" ? "text-ink-2" : "text-ochre")}>{why}</span>}
+            {verdictText(d.verdict) && (
+              <span className="mt-0.5 block sm:hidden">
+                <DiskVerdict d={d} />
+              </span>
+            )}
           </span>
         </span>
       </TableCell>
@@ -123,6 +130,9 @@ function DiskRow({ d, showHost, showHolds }: { d: Disk; showHost: boolean; showH
       <TableCell className="text-right">
         <Score d={d} />
       </TableCell>
+      <TableCell className="hidden whitespace-nowrap sm:table-cell">
+        <DiskVerdict d={d} />
+      </TableCell>
       <TableCell className={cn("tabular hidden whitespace-nowrap text-right font-mono text-[0.8125rem] sm:table-cell", temp === "warning" && "font-bold text-ochre", temp === "critical" && "font-bold text-blaze")}>
         {d.temperature === null ? <Dash /> : `${d.temperature} °C`}
       </TableCell>
@@ -142,7 +152,8 @@ function DiskRow({ d, showHost, showHolds }: { d: Disk; showHost: boolean; showH
 type DisksSettings = { title?: string; host: string; note: boolean; holds: boolean }
 
 // Disks card: one row per physical disk, worst health score first, from
-// GET /api/disks on the dashboard's tick. The score and its reasons are the
+// GET /api/disks on the dashboard's tick; a disk with a replace now SMART
+// verdict comes first, before the score. The score and its reasons are the
 // server's (internal/disks); the same score is the item
 // <component>/disk_health_score that the "Disk health low" rule watches.
 export const disksCard: CardType<DisksSettings> = {
@@ -204,12 +215,12 @@ export const disksCard: CardType<DisksSettings> = {
 
 function DisksView({ settings, tick, headingId }: { settings: DisksSettings; tick: number; headingId: string }) {
   const data = useJSON<Disk[]>("/api/disks", tick)
-  const list = data.data ? ofHost(data.data, settings.host) : []
+  const list = data.data ? sortDisks(ofHost(data.data, settings.host)) : []
   useFoldCount(data.data ? list.length : undefined, { one: "disk", many: "disks" })
   if (data.signedOut) return <SignInAgain />
   const trouble = list.filter((d) => levelOf(d.score) !== "ok").length
   const showHost = !settings.host
-  const cols = (showHost ? 7 : 6) + (settings.holds ? 1 : 0)
+  const cols = (showHost ? 8 : 7) + (settings.holds ? 1 : 0)
   return (
     <section aria-labelledby={headingId} className="min-w-0">
       <div className="card-head mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -241,6 +252,7 @@ function DisksView({ settings, tick, headingId }: { settings: DisksSettings; tic
                 {settings.holds && <TableHead className="hidden sm:table-cell">Holds</TableHead>}
                 {showHost && <TableHead className="hidden sm:table-cell">Host</TableHead>}
                 <TableHead className="text-right">Health</TableHead>
+                <TableHead className="hidden sm:table-cell">SMART verdict</TableHead>
                 <TableHead className="hidden text-right sm:table-cell">Temp</TableHead>
                 <TableHead className="hidden text-right sm:table-cell">Power on</TableHead>
                 <TableHead className="hidden text-right md:table-cell">Wear</TableHead>
