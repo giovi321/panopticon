@@ -684,6 +684,16 @@ Seeded once per database, also into a database seeded before it existed, without
 |---|---|---|---|
 | Disk health low | kind `host`, `disk-*/disk_health_score` | `< 60` for 5 min, `>= 60` for 5 min, warning; worse `< 30` for 5 min, critical | on |
 
+The SMART review rules act on items derived on the host node (source `smartreview`). Seeded once per database (meta key `rules_seeded_smart`), on, triage off:
+
+| Rule | Selector | Raise, clear | Default |
+|---|---|---|---|
+| SMART replace verdict | kind `host`, `disk-*/smart_verdict` | `>= 2`, clear `< 2`, warning; worse `>= 3`, critical | on |
+| SMART review failed | `disk-*/smart_verdict` | `< 0`, warning | on |
+| SMART test overdue | `disk-*/smart_test_overdue` | true for 1 h, warning | on |
+| SMART test runner failed | `smart-tests/runner_failed` | true for 5 min, warning | on |
+| SMART redundancy at risk | `*/smart_group_at_risk` | true, critical, on the array component | on |
+
 ### GET /api/disks
 
 The physical disks of every host, worst score first, then by host and name; `?host=<node id>` lists one host's. An empty list when no agent reports disks. The score is computed on the spot with the same function that writes the item, so the two never differ.
