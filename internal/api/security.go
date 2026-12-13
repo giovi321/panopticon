@@ -76,12 +76,15 @@ func jsonExempt(path string) bool {
 
 // requireJSON answers 415 to a POST, PUT or PATCH under /api/ that has a body
 // and no application/json content type. A request without a body (a bare
-// action such as an acknowledge) needs no content type.
+// action such as an acknowledge) needs no content type. A request with a
+// Bearer authorization header is exempt: a browser never attaches one on its
+// own, so the check adds nothing there, and existing senders keep working.
+// Authentication itself still happens in the token layer.
 func requireJSON(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch:
-			if strings.HasPrefix(r.URL.Path, "/api/") && !jsonExempt(r.URL.Path) && r.ContentLength != 0 {
+			if strings.HasPrefix(r.URL.Path, "/api/") && !jsonExempt(r.URL.Path) && r.ContentLength != 0 && !bearer(r) {
 				mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 				if err != nil || mt != "application/json" {
 					w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -93,4 +96,10 @@ func requireJSON(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// bearer reports whether the request carries a Bearer authorization header.
+func bearer(r *http.Request) bool {
+	a := r.Header.Get("Authorization")
+	return len(a) > 7 && strings.EqualFold(a[:7], "Bearer ")
 }

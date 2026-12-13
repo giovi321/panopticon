@@ -79,3 +79,15 @@ func TestCSPFrameAncestors(t *testing.T) {
 		t.Fatalf("csp %q", csp)
 	}
 }
+
+func TestBearerSkipsJSONRule(t *testing.T) {
+	r := newRig(t, nil)
+	w := r.send("POST", "/api/maintenance/switch", `on=1`, map[string]string{
+		"Authorization": "Bearer example-token", "Content-Type": "text/plain"})
+	if w.Code == http.StatusUnsupportedMediaType {
+		t.Fatalf("bearer request hit the content-type rule: %s", w.Body.String())
+	}
+	w = r.send("POST", "/api/maintenance/switch", `{"on":true}`, map[string]string{
+		"Authorization": "Basic YWxleDpzZWNyZXQ=", "Content-Type": "text/plain"})
+	r.want(w, http.StatusUnsupportedMediaType)
+}
