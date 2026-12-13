@@ -28,6 +28,7 @@ import { ViewGrid } from "@/dashboard/view-grid"
 import { PageTabs } from "@/dashboard/page-tabs"
 import { HOME_ID, pageHref, pickPage, type DashboardPage } from "@/lib/dashboard-pages"
 import { AddPage, PageActions } from "@/dashboard/page-actions"
+import { useCanWrite } from "@/lib/role"
 import { PhoneList } from "@/dashboard/phone-list"
 import { CardPicker } from "@/dashboard/picker"
 import { CardSettingsDialog } from "@/dashboard/card-settings"
@@ -106,6 +107,7 @@ function DashboardStyles({ board, layout }: { board: Dashboard; layout: Layout }
 }
 
 export function StatusScreen({ tick, page }: { tick: number; page: string | null }) {
+  const canWrite = useCanWrite()
   const hosts = useJSON<Host[]>("/api/hosts", tick)
   const issues = useJSON<Issue[]>("/api/issues", tick)
   const rules = useJSON<{ enabled: boolean }[]>("/api/rules", tick)
@@ -321,6 +323,7 @@ export function StatusScreen({ tick, page }: { tick: number; page: string | null
                 <AddPage pages={pages.data} draftChanged={draftChanged} onPages={onPages} onCreated={onCreated} announce={setSaid} />
               ) : (
                 board &&
+                canWrite &&
                 !loadError && (
                   <Button type="button" variant="ghost" size="sm" className="text-ink-2 hover:text-ink" onClick={startEdit}>
                     <Pencil aria-hidden />

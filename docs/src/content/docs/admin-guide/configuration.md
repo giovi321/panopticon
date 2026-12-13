@@ -43,9 +43,9 @@ The environment name of a scalar key is `PANOPTICON_` plus the path in upper cas
 
 | Class | Keys | What a save does |
 |---|---|---|
-| bootstrap | `listen`, `database`, `mqtt.broker`, `mqtt.username`, `mqtt.client_id`, `auth.mode` | Read from the file or the environment only; shown read only |
-| restart | timing keys such as `stale_after`, `settle_window`, `boot_grace`, `public_url`, `mqtt.server_status.*`, `auth.*`, `probes.concurrency`, `integrations.secrets_dir`, the vault folders | Saved in the database and read at the next start; the page shows "Restart needed" |
-| hot | everything else: retention, snapshots, maintenance, digest, outbox, vault grace and poll, history, probe defaults, channels, the outbound allowlist | Applied within 5 seconds of saving |
+| bootstrap | `listen`, `database`, `mqtt.broker`, `mqtt.username`, `mqtt.client_id` | Read from the file or the environment only; shown read only |
+| restart | timing keys such as `stale_after`, `settle_window`, `boot_grace`, `public_url`, `mqtt.server_status.*`, `auth.basic.users`, `probes.concurrency`, `integrations.secrets_dir`, the vault folders | Saved in the database and read at the next start; the page shows "Restart needed" |
+| hot | everything else: the sign-in settings (`auth.*` except the environment users), retention, snapshots, maintenance, digest, outbox, vault grace and poll, history, probe defaults, channels, the outbound allowlist | Applied within 5 seconds of saving |
 
 A key that cannot change safely while running is restart, never forced hot. A hot reload does not drop the MQTT connection or the outbox. "Restart now" in Settings stops Panopticon with exit code 75; the container needs a restart policy (`restart: unless-stopped` or `on-failure`), otherwise it stays stopped.
 
@@ -69,7 +69,7 @@ If the key changes, stored secrets read as unset and unreadable: "Stored with a 
 
 If the key is lost, every stored secret is lost: the database holds only sealed values. Settings, Data and retention has a card "Back up the secrets key" with the key id, the time and user of the last backup and a button "Download key backup". The button asks for a confirmation ("Anyone with this file can read every stored secret. Keep it in a password manager."), then downloads `panopticon-secrets-key-<key id>.txt`: the key, its id, the address of this instance and how to restore it. A banner stays on the page until a backup has been made once.
 
-The download is `POST /api/config/secrets-key/export` with `{"confirm": true}`. It answers `400` without the flag, `403` when the request does not come from a page of the same host (Origin or Referer; the host of `public_url` also counts, so set it when a proxy rewrites the Host header) and when `auth.mode` is `none`, `405` for any other method, `412` when no key is set and `429` after three downloads in an hour. The answer is `text/plain` with `Cache-Control: no-store` and is never logged. Each download is written to the settings activity as `secrets-key-export` with the user, never the key, and its time, user and key id are kept as a settings entry of their own. With `auth.mode: none` the download is refused, because anyone who reaches the port could take it; copy `PANOPTICON_SECRETS_KEY` from the environment instead. Any signed-in user can download it until sign-in has accounts with an admin role.
+The download is `POST /api/config/secrets-key/export` with `{"confirm": true}`. It answers `400` without the flag, `403` when the request does not come from a page of the same host (Origin or Referer; the host of `public_url` also counts, so set it when a proxy rewrites the Host header) and when `auth.mode` is `none`, `405` for any other method, `412` when no key is set and `429` after three downloads in an hour. The answer is `text/plain` with `Cache-Control: no-store` and is never logged. Each download is written to the settings activity as `secrets-key-export` with the user, never the key, and its time, user and key id are kept as a settings entry of their own. With `auth.mode: none` the download is refused, because anyone who reaches the port could take it; copy `PANOPTICON_SECRETS_KEY` from the environment instead. Only administrators can download it, and the request needs proof: `currentPassword` for a local account or an environment user signed in at the form, a provider sign-in within the last 15 minutes for an OIDC administrator; HTTP basic of an environment user needs nothing more.
 
 To restore, set `PANOPTICON_SECRETS_KEY` in the environment to the key in the file and restart; the key id in Settings must match the one in the file. A changed key is not converted: stored secrets read as unset and unreadable and each one is entered again, because there is no automatic re-encryption. The backup file is as sensitive as every secret stored with it. The "last backup" time is kept with the settings, so it stays when the retention of the settings activity deletes the entry. The limit of three downloads an hour also holds across a restart.
 
@@ -91,7 +91,7 @@ A `secret:` reference to any other stored secret is refused. `auth.basic.users` 
 
 ### Data and retention
 
-Settings > Data and retention lists seven stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity and snapshots. Each has a retention key in days (snapshots: a count to keep). The new keys default to `0`, which keeps everything, so an upgrade deletes nothing. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
+Settings > Data and retention lists nine stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity, sign-in events, sessions and snapshots. Each has a retention key in days (snapshots: a count to keep). The keys added with the notices store default to `0`, which keeps everything, so an upgrade deletes nothing from those; sign-in events are kept 365 days and ended sessions 7 days. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
 
 "Compact the database" runs `VACUUM`. It needs free disk space in the database folder of twice the database plus its write-ahead log, and it blocks all reads and writes until it ends. SQLite's temporary files go to a `tmp` folder next to the database.
 
@@ -137,19 +137,23 @@ Without senders, `POST /api/ingest` answers `404`. See [Webhook ingest](../webho
 
 | Key | Default | Meaning |
 |---|---|---|
-| `auth.mode` | unset | Leave it out to use basic and/or OIDC. `none` switches auth off, which is allowed only on a loopback listen address |
-| `auth.session_key_env` | none | Variable holding the key that signs session cookies, at least 32 characters. Required with OIDC |
-| `auth.session_ttl` | `12h` | Session lifetime |
-| `auth.basic.users[].name` | | User name, no colons, unique |
+| `auth.mode` | unset | `local`, `oidc`, `both` or `none`. Unset means `oidc` when an `auth.oidc` block exists, else `local`. `none` switches sign-in off, which is allowed only on a loopback listen address. Switching sign-in on or off needs a restart; changes among `local`, `oidc` and `both` apply at once. Environment: `PANOPTICON_AUTH_MODE` |
+| `auth.session_ttl` | `12h` | A session ends after this long without use. At least `60s` |
+| `auth.session_max` | `720h` | A session ends this long after sign-in. At least `60s` |
+| `auth.trusted_proxies` | none | Addresses and networks whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed. Set it to the reverse proxy's address, or every client looks like the proxy and shares one failure limit |
+| `auth.session_key_env` | none | Ignored. Sessions are kept in the database, so no signing key is needed |
+| `auth.basic.users[].name` | | Optional. Environment user: administrator, never locked, works for scripts. No colons, unique |
 | `auth.basic.users[].password_hash_env` | | Variable holding a bcrypt hash from `panopticon hash-password` |
-| `auth.oidc.issuer` | | Issuer URL of the identity provider |
-| `auth.oidc.client_id` | | Client id |
-| `auth.oidc.client_secret_env` | | Variable holding the client secret |
+| `auth.oidc.issuer` | | Issuer URL of the identity provider. Environment: `PANOPTICON_OIDC_ISSUER` |
+| `auth.oidc.client_id` | | Client id. Environment: `PANOPTICON_OIDC_CLIENT_ID` |
+| `auth.oidc.client_secret_env` | | Variable holding the client secret. Without a name in the file, `PANOPTICON_OIDC_CLIENT_SECRET`, or a secret stored sealed in Settings |
 | `auth.oidc.redirect_url` | | `<public address>/auth/callback` |
 | `auth.oidc.scopes` | `openid profile email` | Scopes to request |
 | `auth.oidc.allowed_groups` | none | When set, one of these must appear in the `groups` claim |
+| `auth.oidc.admin_groups` | none | When set, only these groups are administrators and the other allowed users are viewers. Unset: every allowed user is an administrator |
+| `auth.oidc.name` | `single sign-on` | Provider name on the sign-in page button |
 
-At least one of `auth.basic` and `auth.oidc` is required unless `auth.mode: none`. See [Authentication](../authentication/).
+No key here is required for an install that has none of them: the default is local accounts, and the first administrator is created at `/auth/setup` with the token from the log. Environment users are optional. All `auth.*` keys can be saved in Settings > Sign-in except where the file or the environment sets them. See [Authentication](../authentication/).
 
 ## probes
 
@@ -217,6 +221,8 @@ See [Probes](../probes/).
 | `storage.retention.mcp_audit_days` | `0` | MCP activity rows older than this many days are deleted. `0` keeps everything. Independently of this key, the table holds at most the newest 5000 rows |
 | `storage.retention.spend_days` | `0` | AI spend rows older than this many days are deleted. `0` keeps everything |
 | `storage.retention.settings_audit_days` | `0` | Settings activity rows older than this many days are deleted. `0` keeps everything |
+| `storage.retention.auth_events_days` | `365` | Sign-in events older than this many days are deleted. `0` keeps everything |
+| `storage.retention.sessions_days` | `7` | Expired and revoked sessions are deleted this many days after they ended. `0` keeps everything |
 
 Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. The retention keys `storage.retention.notices_days`, `storage.retention.mcp_audit_days`, `storage.retention.spend_days` and `storage.retention.settings_audit_days` apply at the next run after they are saved; the upgrade deletes nothing because they start at `0`. See [Backups](../backups/).
 
@@ -407,7 +413,6 @@ ingest:
       token_env: PANOPTICON_TOKEN_AUTOMATION
 
 auth:
-  session_key_env: PANOPTICON_SESSION_KEY
   session_ttl: 12h
   basic:
     users:
@@ -492,7 +497,6 @@ history:
 
 ```sh
 PANOPTICON_BIND=127.0.0.1:8080
-PANOPTICON_SESSION_KEY=at-least-32-random-characters-here
 PANOPTICON_HASH_ADMIN='$2a$12$...'
 PANOPTICON_OIDC_SECRET=...
 PANOPTICON_MQTT_PASSWORD=...

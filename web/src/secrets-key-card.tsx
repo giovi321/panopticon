@@ -1,4 +1,7 @@
 import { useState } from "react"
+import { Input } from "@/components/ui/input"
+import { useMe } from "@/lib/role"
+import { needsPassword } from "@/lib/signin"
 import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
 import { useJSON } from "@/lib/data"
@@ -39,6 +42,10 @@ export type CardProps = {
   onAsk: () => void
   onCancel: () => void
   onConfirm: () => void
+  // A local or environment session proves itself with its password.
+  askPassword?: boolean
+  password?: string
+  onPassword?: (v: string) => void
 }
 
 export function SecretsKeyView(p: CardProps) {
@@ -73,7 +80,7 @@ export function SecretsKeyView(p: CardProps) {
                 Downloaded {p.result.fileName}
               </p>
             )}
-            {p.result?.kind === "failed" && (
+            {p.result?.kind === "failed" && !p.confirming && (
               <p role="alert" className="text-[0.8125rem] font-semibold text-blaze">
                 {p.result.message}
               </p>
@@ -98,7 +105,7 @@ export function SecretsKeyView(p: CardProps) {
         className="max-w-[28rem]"
         footer={
           <>
-            <Button size="sm" disabled={p.busy} onClick={p.onConfirm}>
+            <Button size="sm" disabled={p.busy || (!!p.askPassword && !p.password)} onClick={p.onConfirm}>
               {p.busy ? "Downloading" : "Download key"}
             </Button>
             <Button size="sm" variant="ghost" onClick={p.onCancel}>
@@ -109,6 +116,19 @@ export function SecretsKeyView(p: CardProps) {
       >
         <div className="p-4 text-[0.875rem]">
           <p className="font-semibold">{CONFIRM_WARNING}</p>
+          {p.askPassword && (
+            <div className="mt-3">
+              <label htmlFor="key-password" className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
+                Your current password
+              </label>
+              <Input id="key-password" type="password" mono={false} autoComplete="current-password" value={p.password ?? ""} onChange={(e) => p.onPassword?.(e.target.value)} />
+            </div>
+          )}
+          {p.result?.kind === "failed" && p.confirming && (
+            <p role="alert" className="mt-2 text-[0.8125rem] font-semibold text-blaze">
+              {p.result.message}
+            </p>
+          )}
           <p className="mt-2 text-ink-2">
             The file is named <span className="break-all font-mono text-[0.8125rem]">{backupFileName(s.keyId ?? "")}</span> and holds the key, its id, this address and how to restore it.
           </p>
@@ -133,6 +153,8 @@ export function SecretsKeyCard({ sk }: { sk: SecretsKeyData }) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Download | null>(null)
+  const [password, setPassword] = useState("")
+  const askPassword = needsPassword(useMe()?.method)
   const state = sk.state
   if (!state) return null
   return (
@@ -142,15 +164,25 @@ export function SecretsKeyCard({ sk }: { sk: SecretsKeyData }) {
       confirming={confirming}
       busy={busy}
       result={result}
+      askPassword={askPassword}
+      password={password}
+      onPassword={setPassword}
       onAsk={() => {
         setResult(null)
+        setPassword("")
         setConfirming(true)
       }}
       onCancel={() => setConfirming(false)}
       onConfirm={async () => {
         setBusy(true)
-        const r = await downloadKeyBackup(fetch, saveBlob, backupFileName(state.keyId ?? ""))
+        const r = await downloadKeyBackup(fetch, saveBlob, backupFileName(state.keyId ?? ""), password)
         setBusy(false)
+        setPassword("")
+        // A refusal stays in the dialog, so the password can be typed again.
+        if (r.kind === "failed" && askPassword) {
+          setResult(r)
+          return
+        }
         setConfirming(false)
         setResult(r)
         if (r.kind === "done") sk.reload()

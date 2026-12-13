@@ -2,7 +2,7 @@
 
 The full endpoint list is in [PLAN.md](PLAN.md) A11. This file holds the contracts a screen is built against.
 
-Every endpoint under `/api/` except `/api/health` and `/api/ingest` sits behind the sign-in: a session cookie from OIDC or basic auth. Without credentials the answer is `401`. `GET /metrics` sits behind the sign-in too, and also accepts an ingest sender's bearer token, see [Metrics](#metrics).
+Every endpoint under `/api/` except `/api/health` and `/api/ingest` sits behind the sign-in: a session cookie (local account or OIDC) or HTTP basic credentials of an environment user. Without credentials the answer is `401`. Roles, the cross-site check and the content-type rule are described under [Session and sign-in](#session-and-sign-in). `GET /metrics` sits behind the sign-in too, and also accepts an ingest sender's bearer token, see [Metrics](#metrics).
 
 ## Map API
 
@@ -32,7 +32,7 @@ Every error is JSON with one field, and the message names the field at fault:
 | Status | When |
 |---|---|
 | 400 | Validation failed, an unknown field was sent, the body is not JSON, or an id in the path is not a number (links) |
-| 401 | No session and no basic credentials |
+| 401 | No session and no basic credentials, wrong basic credentials, or a client address blocked after 20 failures in 15 minutes. The answer carries `WWW-Authenticate: Basic` for scripts only: a request with `Sec-Fetch-Site` or `Sec-Fetch-Mode` (a browser) gets none |
 | 404 | No such node or link |
 | 409 | The node id or link exists already, or a reported node was sent to `DELETE /api/map/nodes/{id}` |
 | 503 | The map is off (only in tests) |
@@ -798,7 +798,86 @@ The signed-in user's saved preference under `key`, as JSON. `GET` answers the st
 
 ## Session and sign-in
 
-`GET /api/me` answers the signed-in user as `{"name": ..., "method": "basic" | "oidc" | "none" | "token", "groups": [...]}` (`groups` left out when empty); with auth off (`mode: none`, loopback only) the method is `none`. The OIDC flow runs outside `/api/`: `GET /auth/login` starts it, `GET /auth/callback` is the redirect URI registered with the identity provider and `GET /auth/logout` ends the session. Those three routes are served when `auth.oidc` is configured.
+### Roles, cross-site check and content type
+
+A signed-in request runs as an `admin` or a `viewer`. Environment users (`auth.basic`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens`, `GET /api/integrations/export` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
+
+Every mutating request is checked against cross-site use: one that a browser marks as cross-site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not the request's host or the origin of `public_url`) answers `403`. A request with neither header passes. A `POST`, `PUT` or `PATCH` under `/api/` that has a body must send `Content-Type: application/json`, else `415`. No content type is needed without a body. Exempt: requests with an `Authorization: Bearer` header, `POST /api/ingest`, `POST /api/integrations/{id}/push` and `POST /api/config/import` (YAML). HTTP basic is not exempt.
+
+Sign-in answers are the same for an unknown name, a disabled or locked account and a wrong password. A blocked address answers `429` before any password check.
+
+### GET /api/me
+
+```json
+{"name": "alex", "method": "local", "role": "admin", "mustChangePassword": false,
+ "canChangePassword": true, "mode": "both", "groups": ["monitoring-users"], "proxyWarning": false}
+```
+
+`method` is `local`, `env` (an environment user at the form), `oidc`, `basic` (HTTP basic), `token` or `none`. `groups` only for OIDC. `mode` is the effective sign-in mode (`none` when sign-in is off). `canChangePassword` is true for a local account signed in with a session. `proxyWarning` is present for administrators: true when `auth.trusted_proxies` is empty and recent requests carried forwarded headers from one address. With sign-in off the answer is `{"name": "local", "method": "none", "role": "admin", "mode": "none", ...}`.
+
+### Pages outside `/api/`
+
+| Route | Does |
+|---|---|
+| `GET /auth/sign-in`, `POST /auth/sign-in` | The form. Fields `username`, `password`, `next`. `?local=1` shows the form in mode `oidc` |
+| `GET /auth/setup`, `POST /auth/setup` | First run: `token`, `username`, `password`, `password2`. Open only while no administrator can sign in and no provider or environment user exists |
+| `GET /auth/change-password`, `POST /auth/change-password` | Forced or voluntary change for a local session: `current`, `password`, `password2` |
+| `GET /auth/login`, `GET /auth/callback` | The OIDC flow. The callback of a provider test records the result and creates no session |
+| `GET /auth/logout`, `POST /auth/logout` | `GET` shows a confirmation page and ends nothing; `POST` ends the session and clears the cookie |
+
+The session cookie is `panopticon_session` (`__Host-panopticon_session` when `Secure`), `HttpOnly`, `SameSite=Lax`. It is `Secure` only when the request shows TLS: the connection is HTTPS, or `X-Forwarded-Proto` says `https` (from any peer; an untrusted peer can only add `Secure`). The OIDC redirect URL never decides it, so a plain-HTTP sign-in at a LAN address gets a plain cookie.
+
+A session belongs to a name and a sign-in method (`local`, `oidc`, `env`). `GET /api/me/sessions`, the end calls and every account action (disable, role change, reset, delete, sign out everywhere) touch only the sessions of the account's own method, and names match without regard to case. A provider user named like an environment user is allowed, and the two never share sessions. A session the current mode refuses is answered `401`, and provider sessions end when the issuer, client id, `allowed_groups` or `admin_groups` change.
+
+HTTP basic is for environment users only; database accounts get `401`. A failed basic request counts against the client address like a failed form sign-in and writes a sign-in event (`event: sign_in`, `outcome: failed`, `method: env`, `detail` starting `http basic`). Twenty failures in 15 minutes block the address for 15 minutes, and a blocked address is answered `401` without a password check. Environment users are never locked, and a good request is not counted.
+
+### Your account
+
+| Endpoint | Answer |
+|---|---|
+| `POST /api/me/password` | Body `{"current": "...", "new": "..."}`. Changes the signed-in local user's password and ends their other sessions. `200 {"sessionsEnded": n}`; `400` for a password that breaks the rules (12 to 256 characters, not the username, not a common password) or equals the current one; `403` for the wrong current password or an account without a password here; `429` when the address or account is blocked |
+| `GET /api/me/sessions` | The user's live sessions: `[{id, method, current, createdAt, lastSeenAt, expiresAt, remote, userAgent}]`. `id` is a prefix of the stored hash, not the cookie |
+| `DELETE /api/me/sessions/{id}` | Ends one of the user's own sessions. `200 {"revoked": true}`; `404` for any other id |
+| `POST /api/me/sessions/revoke-all` | Sign out everywhere, this session included. `200 {"revoked": n, "signedOut": bool}`, and the cookie is cleared |
+
+### Users (administrators)
+
+A user is `{id, username, source, role, disabled, mustChangePassword, locked, lockedUntil, readOnly, hasPassword, createdAt, createdBy, passwordChangedAt, lastSignInAt, lastSignInMethod}`. `source` is `local`, `oidc` or `environment`. `id` is a string: `"7"` for a database user, `"env:admin1"` for an environment user, which is `readOnly` and answers `409` to every change. No answer holds a password hash.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/users` | Database and environment users, sorted by name |
+| `POST /api/users` | Body `{"username", "role": "admin" \| "viewer" (default viewer), "password" \| "generate": true, "mustChangePassword"}`. `201` with the user; with `generate` the answer carries `password` once (20 characters, `Cache-Control: no-store`) and the account must change it at first sign-in. `400` for a bad name or password, `409` for a taken name or an environment user's name |
+| `PATCH /api/users/{id}` | Body, any of `{"role", "disabled", "unlock": true}`. Changing the role or disabling ends the user's sessions. `409` when it would demote or disable the last administrator who can sign in under the current mode. Answers the user |
+| `DELETE /api/users/{id}` | Deletes the user and ends their sessions; audit rows stay. `409` for the last usable administrator. `{"deleted": true}` |
+| `POST /api/users/{id}/reset-password` | New generated password, shown once in `password`, sessions ended, lock cleared, must change at next sign-in. `400` for an OIDC account |
+| `POST /api/users/{id}/revoke-sessions` | `{"revoked": n}` |
+| `GET /api/auth/events` | Sign-in and account events, newest first: `{"events": [{id, at, event, actor, subject, method, remote, outcome, detail}], "next": id}`. Query `user` (subject or actor), `event`, `limit` (default 100, at most 500), `before` (an event id). `next` is 0 on the last page. Events: `sign_in`, `account_locked`, `address_blocked`, `setup_token_used`, `user_added`, `password_changed`, `password_change_failed`, `password_reset`, `user_disabled`, `user_enabled`, `user_role_changed`, `user_unlocked`, `user_deleted`, `sessions_revoked`, `auth_mode_changed`, `reauth_failed`, `oidc_test` |
+
+### Sign-in settings (administrators)
+
+The sign-in settings are the section `sign-in` of [the settings API](#settings): `GET /api/config` lists the keys `auth.mode`, `auth.oidc.issuer`, `auth.oidc.client_id`, `auth.oidc.client_secret_env`, `auth.oidc.redirect_url`, `auth.oidc.scopes`, `auth.oidc.allowed_groups`, `auth.oidc.admin_groups`, `auth.oidc.name`, `auth.session_ttl`, `auth.session_max` and `auth.trusted_proxies`, each with its source (`env`, `file`, `db`, `default`).
+
+`PUT /api/config/sign-in`, `DELETE /api/config/{key}` for a sign-in key and `PUT` or `DELETE /api/config/secrets/auth.oidc.client_secret_env` run the checks of a safe switch whenever the effective mode or provider values would change:
+
+- Re-authentication: the header `X-Current-Password: <the signed-in person's password>` for a local account or an environment user signed in at the form (a header, so `DELETE` can carry it; a reverse proxy must not log it); an OIDC administrator needs a sign-in within the last 15 minutes; HTTP basic needs nothing more. `403` with `{"error": "..."}` for a missing or wrong password or a stale sign-in, `429` for a blocked address or account. A wrong password counts toward the lockouts
+- `409 {"error": "...", "rule": "draft" | "test" | "way_back"}` for a draft that is incomplete or has a bad address (`draft`), a provider draft with no passed test of the same values by the person saving (`test`), or a switch that leaves nobody able to sign in (`way_back`)
+- `?dry_run=1` runs the rules and asks for no password
+- The body of a section save may carry `auth.oidc.client_secret` (a string): the checks judge it with the other values, it is sealed and stored in the same save and never echoed. `412` without `PANOPTICON_SECRETS_KEY`
+- While sign-in is off, `auth.mode` cannot be saved: `409` with the message that it is set in the file or the environment and needs a restart
+- Saving `auth.mode: none` is refused with `400`: none can be set in the config file or the environment only
+- A save that carries `auth.oidc.client_secret` and fails after the secret was stored puts the stored secret back as it was (or deletes it when there was none) before it answers `500`
+- When the mode changes, the answer adds `"revokedSessions": n` and `"signedOut": bool`, because sessions of the method the new mode refuses end
+
+### OIDC test (administrators)
+
+`POST /api/auth/oidc/test` takes the draft sign-in values as a flat object, for example `{"auth.oidc.issuer": "...", "auth.oidc.client_id": "...", "auth.oidc.redirect_url": "...", "auth.oidc.client_secret": "..."}` (the secret only when it is not stored yet; `auth.mode` is ignored). It answers `{"id", "url"}`: the page opens `url` in a new tab, the provider returns to `/auth/callback`, and the result is recorded without a session. `400` for incomplete values, `409` for a key the file or environment sets, while sign-in is off too.
+
+`GET /api/auth/oidc/test/{id}` answers `{"done", "username", "groups", "allowed", "role", "error"?}`. A test is visible only to the administrator who started it and counts for 10 minutes, bound to the values tested. `404` for an unknown, expired or other administrator's id.
+
+### Secrets key export
+
+`POST /api/config/secrets-key/export` takes `{"confirm": true, "currentPassword": "..."}`. A local administrator gives the current password, an environment user signed in at the form too, an OIDC administrator needs a sign-in within 15 minutes, and HTTP basic needs nothing more. Errors as for the sign-in settings above.
 
 ## Metrics
 
@@ -2151,13 +2230,13 @@ Deletes the stored layout and answers like GET with the default layout. The page
 
 ## Settings
 
-The endpoints below read and write the settings described in Configuration (`docs/src/content/docs/admin-guide/configuration.md`). Any signed-in user may use them. Errors are JSON, `{"error": "...", "keys": [...]}`, with `keys` present when the message names settings. Every endpoint answers `503` when settings are off. No secret value is part of any response. The MCP tools do not read or write settings, secrets or the activity list.
+The endpoints below read and write the settings described in Configuration (`docs/src/content/docs/admin-guide/configuration.md`). Administrators only: a viewer gets `403`. Errors are JSON, `{"error": "...", "keys": [...]}`, with `keys` present when the message names settings. Every endpoint answers `503` when settings are off. No secret value is part of any response. The MCP tools do not read or write settings, secrets or the activity list.
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/config/schema` | The registry: `sections` and `keys` with `path`, `section`, `label`, `type`, `class` (`bootstrap`, `restart` or `hot`), `secret`, `envName`, `min`, `max`, `pattern`, `default`, `enum` |
 | `GET /api/config` | `values` (per key: `value`, `source` of `env`, `file`, `db` or `default`, `envName`, `filePath`, `updatedAt`, `updatedBy`, `restartPending`, `overridden`), `secrets` (per secret: `set`, `source`, `envName`, `updatedAt`, `updatedBy`, `unreadable`, `restartPending`), `lists` (items of each list setting, with their source), `secretsAvailable` and `secretsReason` (`unset` or `invalid` when secrets cannot be stored) |
-| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message; `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB |
+| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message; `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB. The `sign-in` section adds the checks of [Sign-in settings](#sign-in-settings-administrators) |
 | `PUT /api/config/{section}` with `rows` | Saves a list setting. Body `{"rows": [...]}`, plus `"list": "<path>"` when the page has several lists (probes). The save replaces the saved rows of that list, so send every row to keep. Rows use the field names of the config file. Rows cannot be combined with scalar keys (`400`). Same answer and status codes as above |
 | `DELETE /api/config/{key}` | Clears the stored value of a key, back to the file, the environment or the default. For a list setting it removes every saved row (file rows stay). `204`; `404` for an unknown key |
 | `PUT /api/config/secrets/{name}` | Stores a secret. Body `{"value": "..."}`. `204`; `400` for an invalid name or an empty value; `412` when `PANOPTICON_SECRETS_KEY` is unset or shorter than 32 bytes; `413` over 64 KiB. Names are registry paths such as `triage.claudeapi.api_key_env`, or `list:<list>/<id>/<field>` for a row |
@@ -2166,7 +2245,7 @@ The endpoints below read and write the settings described in Configuration (`doc
 | `GET /api/config/export` | The database values as one YAML document (`text/yaml`). `?section=` limits it to one page; `400` for an unknown section. Secret values are never exported |
 | `POST /api/config/import` | Body: a YAML document, at most 256 KiB. `?dry_run=1` plans without writing. Answers `{"dryRun", "added", "changed", "unchanged", "skipped", "skippedWhy", "restartPending"}`. `skippedWhy` maps a skipped key to `file`, `env`, `bootstrap`, or "config-file setting: name the variable in panopticon.yaml" for a `*_env` name. `400` for a document that holds a secret value, an unknown key or a duplicate key, with nothing written. List rows are merged by id and never deleted |
 | `POST /api/config/restart` | Answers `200 {"restarting": true}`, then stops the services and exits with code 75 after 250 ms. Needs a container restart policy. `503` when restart is not wired |
-| `POST /api/config/secrets-key/export` | Body `{"confirm": true}`. Answers the secrets key as a `text/plain` attachment `panopticon-secrets-key-<key id>.txt` with `Cache-Control: no-store`. `400` without the flag, `403` unless Origin or Referer names the request's host (or the host of `public_url`) and when `auth.mode` is `none`, `405` for other methods, `412` without a usable key, `429` after three in an hour (`Retry-After`). Audited as `secrets-key-export`, never logged. `GET /api/config` carries `secretsKey` (`set`, `keyId`, `reason`, `lastBackup`, `signInRequired`), never the key |
+| `POST /api/config/secrets-key/export` | Body `{"confirm": true, "currentPassword": "..."}` (the password is needed for a local account or an environment user signed in at the form; an OIDC administrator needs a sign-in within 15 minutes; see [Session and sign-in](#session-and-sign-in)). Answers the secrets key as a `text/plain` attachment `panopticon-secrets-key-<key id>.txt` with `Cache-Control: no-store`. `400` without the flag, `403` unless Origin or Referer names the request's host (or the host of `public_url`) and when `auth.mode` is `none`, `405` for other methods, `412` without a usable key, `429` after three in an hour (`Retry-After`). Audited as `secrets-key-export`, never logged. `GET /api/config` carries `secretsKey` (`set`, `keyId`, `reason`, `lastBackup`, `signInRequired`), never the key |
 
 A key saved in the `restart` class keeps its running value until the next start and appears in `restartPending`.
 

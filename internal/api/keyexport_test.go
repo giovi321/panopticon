@@ -19,6 +19,7 @@ const exportPath = "/api/config/secrets-key/export"
 func (r *cfgRig) doExport(body string, hdr map[string]string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", exportPath, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
@@ -72,6 +73,7 @@ func TestKeyExportAcceptsPostOnly(t *testing.T) {
 	for _, m := range []string{"GET", "PUT", "DELETE", "PATCH"} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(m, exportPath, strings.NewReader(`{"confirm": true}`))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "http://example.com")
 		r.h.ServeHTTP(w, req)
 		if w.Code != 405 || strings.Contains(w.Body.String(), secretKeyVal) {

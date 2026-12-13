@@ -12,6 +12,16 @@ func (s *Store) MetaDone(key string) (bool, error) {
 	return err == nil, err
 }
 
+// Meta returns the value of the meta key, and whether it is set.
+func (s *Store) Meta(key string) (string, bool, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
 // SetMeta inserts the meta key or replaces its value.
 func (s *Store) SetMeta(key, value string) error {
 	_, err := s.db.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)

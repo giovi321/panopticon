@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/history"
@@ -32,9 +33,10 @@ var (
 	probeSections    = []string{"probes"}
 	senderSections   = []string{"general"}
 	networkSections  = []string{"network"}
+	signInSections   = []string{"sign-in"}
 	triageSections   = []string{"ai-targets", "ai-tasks"}
 	listenedSections = [][]string{storageSections, maintSections, channelSections, outboxSections, historySections,
-		probeSections, senderSections, networkSections, triageSections}
+		probeSections, senderSections, networkSections, signInSections, triageSections}
 )
 
 // onChange runs apply with the current config each time one of sections
@@ -229,6 +231,24 @@ func followNetwork(ctx context.Context, live *settings.Live, g allowSetter, log 
 		g.SetAllowList(allow, hosts)
 	}, networkSections...)
 }
+
+// signInReloader is the authenticator's part that follows the settings.
+type signInReloader interface {
+	Reload(context.Context, config.Auth) error
+}
+
+// followSignIn applies the sign-in settings to the authenticator: the OIDC
+// values, the session limits and the trusted proxies. Discovery of the
+// provider is done again when the issuer changed; sessions that exist stay.
+func followSignIn(ctx context.Context, live *settings.Live, a signInReloader, log *slog.Logger) {
+	onChange(ctx, live, func(cfg config.Config) {
+		if err := a.Reload(ctx, cfg.Auth); err != nil {
+			log.Error("sign-in settings not applied; the running ones stay", "err", err)
+		}
+	}, signInSections...)
+}
+
+var _ signInReloader = (*auth.Authenticator)(nil)
 
 // followTriage applies the AI targets and task lists, the shortest time
 // between runs and the bundle size. A set of targets that cannot be built is

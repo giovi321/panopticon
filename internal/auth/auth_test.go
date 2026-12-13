@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -53,7 +55,7 @@ func do(h http.Handler, method, path string, set func(*http.Request)) *httptest.
 }
 
 func TestNoneLetsEverythingThrough(t *testing.T) {
-	a, _ := New(context.Background(), config.Auth{Mode: "none"}, quiet)
+	a, _ := New(context.Background(), config.Auth{Mode: "none"}, nil, quiet)
 	if w := do(serve(a), "GET", "/api/hosts", nil); w.Body.String() != "none:local" {
 		t.Fatal(w.Body.String())
 	}
@@ -61,7 +63,7 @@ func TestNoneLetsEverythingThrough(t *testing.T) {
 
 func TestBasic(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct horse battery"), bcrypt.MinCost)
-	a, err := New(context.Background(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, quiet)
+	a, err := New(context.Background(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,18 +150,35 @@ func newIdP(t *testing.T, groups []string) *fakeIdP {
 	return p
 }
 
+func testStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
 func oidcApp(t *testing.T, idp *fakeIdP) (*httptest.Server, *Authenticator) {
+	return oidcAppWith(t, idp, nil)
+}
+
+func oidcAppWith(t *testing.T, idp *fakeIdP, mut func(*config.Auth)) (*httptest.Server, *Authenticator) {
 	var app *httptest.Server
 	cfg := config.Auth{
-		SessionKey: strings.Repeat("k", 32), SessionTTL: config.Duration{Duration: time.Hour},
-		OIDC: &config.OIDC{Issuer: idp.srv.URL, ClientID: "panopticon", ClientSecret: "s", AllowedGroups: []string{"monitoring-users"}},
+		SessionTTL: config.Duration{Duration: time.Hour},
+		OIDC:       &config.OIDC{Issuer: idp.srv.URL, ClientID: "panopticon", ClientSecret: "s", AllowedGroups: []string{"monitoring-users"}},
 	}
-	a, err := New(context.Background(), cfg, quiet)
+	if mut != nil {
+		mut(&cfg)
+	}
+	a, err := New(context.Background(), cfg, testStore(t), quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
 	app = httptest.NewServer(serve(a))
-	a.oidc.RedirectURL = app.URL + "/auth/callback"
+	a.oidcCfg().RedirectURL = app.URL + "/auth/callback"
 	t.Cleanup(app.Close)
 	return app, a
 }
@@ -200,9 +219,9 @@ func TestOIDCSignIn(t *testing.T) {
 	if code, body = get(t, c, app.URL+"/api/hosts"); body != "oidc:alex" {
 		t.Fatalf("session not kept: %d %q", code, body)
 	}
-	// Logout clears the cookie and hands over to the provider's end-session.
+	// Sign-out is a POST; it ends the session and hands over to the provider's end-session.
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, _ = c.Get(app.URL + "/auth/logout")
+	resp, _ = c.Post(app.URL+"/auth/logout", "application/x-www-form-urlencoded", nil)
 	if loc := resp.Header.Get("Location"); loc != idp.srv.URL+"/end" {
 		t.Fatalf("logout went to %q", loc)
 	}
@@ -228,20 +247,11 @@ func TestOIDCForgedOrReplayedState(t *testing.T) {
 	if code, _ := get(t, browser(), app.URL+"/auth/callback?code=x&state=y"); code != 400 {
 		t.Fatalf("callback without state cookie: %d", code)
 	}
-	// A session cookie signed with another key is refused.
-	other := &Authenticator{key: []byte(strings.Repeat("z", 32))}
-	forged, _ := other.sign(sessionData{User: "eve", Exp: time.Now().Add(time.Hour).Unix()})
+	// A cookie value the server never stored is refused.
 	r := httptest.NewRequest("GET", "/api/hosts", nil)
-	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: forged})
-	if a.session(r) != nil {
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "forged"})
+	if _, ok := a.Principal(r); ok {
 		t.Fatal("forged session accepted")
-	}
-	// An expired session is refused.
-	old, _ := a.sign(sessionData{User: "alex", Exp: time.Now().Add(-time.Second).Unix()})
-	r = httptest.NewRequest("GET", "/api/hosts", nil)
-	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: old})
-	if a.session(r) != nil {
-		t.Fatal("expired session accepted")
 	}
 }
 
@@ -254,7 +264,7 @@ func TestSafeNext(t *testing.T) {
 }
 
 func TestNoneReportsAnonymousName(t *testing.T) {
-	a, _ := New(context.Background(), config.Auth{Mode: "none"}, quiet)
+	a, _ := New(context.Background(), config.Auth{Mode: "none"}, nil, quiet)
 	a.AnonymousName = "alex"
 	if w := do(serve(a), "GET", "/api/hosts", nil); w.Body.String() != "none:alex" {
 		t.Fatal(w.Body.String())

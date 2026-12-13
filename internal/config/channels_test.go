@@ -55,8 +55,7 @@ vault:
 }
 
 func TestExampleConfigLoads(t *testing.T) {
-	env := map[string]string{"PANOPTICON_MQTT_PASSWORD": "pw", "PANOPTICON_SESSION_KEY": strings.Repeat("k", 32),
-		"PANOPTICON_OIDC_SECRET": "s", "PANOPTICON_HASH_ALEX": "$2a$12$abc", "PANOPTICON_HA_TOKEN": "t"}
+	env := map[string]string{"PANOPTICON_MQTT_PASSWORD": "pw", "PANOPTICON_OIDC_SECRET": "s", "PANOPTICON_HASH_ALEX": "$2a$12$abc", "PANOPTICON_HA_TOKEN": "t"}
 	c, err := Load("../../deploy/panopticon.example.yaml", func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)

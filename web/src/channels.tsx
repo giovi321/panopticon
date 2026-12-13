@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { useCanWrite } from "@/lib/role"
 import { Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -316,7 +317,7 @@ function TestFeedback({ c, r }: { c: Channel; r?: TestResult }) {
   )
 }
 
-function Detail({
+export function Detail({
   c,
   tick,
   rules,
@@ -329,6 +330,7 @@ function Detail({
   result?: TestResult
   onTest: () => void
 }) {
+  const canWrite = useCanWrite()
   const ob = useJSON<ChannelOutbox>(`/api/channels/${encodeURIComponent(c.id)}/deliveries?limit=${DETAIL_LIMIT}`, tick)
   const changes = useMemo(() => routeChanges(c, Array.isArray(rules) ? rules : []), [c, rules])
   const t = takes(c)
@@ -357,9 +359,11 @@ function Detail({
               )}
             </p>
           </div>
-          <Button variant="outline" size="sm" disabled={sending} onClick={onTest}>
-            <Send aria-hidden /> {sending ? "Sending" : "Send a test message"}
-          </Button>
+          {canWrite && (
+            <Button variant="outline" size="sm" disabled={sending} onClick={onTest}>
+              <Send aria-hidden /> {sending ? "Sending" : "Send a test message"}
+            </Button>
+          )}
         </div>
         <TestFeedback c={c} r={result} />
       </header>

@@ -13,6 +13,7 @@ import (
 // notRegistered lists config paths that are not settings, with the reason.
 var notRegistered = map[string]string{
 	"integrations.allow_networks": "old name of network.allow; the loader moves it (config.LoadFile)",
+	"auth.session_key_env":        "accepted and ignored: sessions are kept in the database, so no key is needed",
 }
 
 // registryOnly are keys the registry carries before the config struct has a
@@ -194,10 +195,9 @@ func TestEnvNameFixedAndSecret(t *testing.T) {
 }
 
 func TestBootstrapKeys(t *testing.T) {
-	want := []string{"listen", "database", "mqtt.broker", "mqtt.username", "mqtt.client_id", "auth.mode"}
-	// The sign-in keys are file or environment only until sign-in has an
-	// administrator check of its own.
-	want = append(want, "auth.session_key_env", "auth.oidc.issuer", "auth.oidc.client_id", "auth.oidc.client_secret_env", "auth.oidc.redirect_url", "auth.oidc.scopes", "auth.oidc.allowed_groups")
+	// auth.mode is hot: only its value none (sign-in off) is kept to the file
+	// and the environment, and the saved value is refused.
+	want := []string{"listen", "database", "mqtt.broker", "mqtt.username", "mqtt.client_id"}
 	for _, p := range want {
 		k, ok := Lookup(p)
 		if !ok {
@@ -267,5 +267,43 @@ func TestSecretEnvNameIsFallbackVariable(t *testing.T) {
 	}
 	if k.Default != nil {
 		t.Errorf("secret key has a default: %v", k.Default)
+	}
+}
+
+// The sign-in keys are registered in their own section, hot, with the fixed
+// variables of the sign-in design; the session key is not a setting.
+func TestSignInKeys(t *testing.T) {
+	want := map[string]string{
+		"auth.mode":                   "PANOPTICON_AUTH_MODE",
+		"auth.oidc.issuer":            "PANOPTICON_OIDC_ISSUER",
+		"auth.oidc.client_id":         "PANOPTICON_OIDC_CLIENT_ID",
+		"auth.oidc.client_secret_env": "PANOPTICON_OIDC_CLIENT_SECRET",
+		"auth.oidc.redirect_url":      "",
+		"auth.oidc.scopes":            "",
+		"auth.oidc.allowed_groups":    "",
+		"auth.oidc.admin_groups":      "",
+		"auth.oidc.name":              "",
+		"auth.session_ttl":            "",
+		"auth.session_max":            "",
+		"auth.trusted_proxies":        "",
+	}
+	for p, envName := range want {
+		k, ok := Lookup(p)
+		if !ok {
+			t.Errorf("%s not registered", p)
+			continue
+		}
+		if k.Section != "sign-in" || k.Class != Hot {
+			t.Errorf("%s: section %q class %v, want sign-in, hot", p, k.Section, k.Class)
+		}
+		if envName != "" && EnvName(k) != envName {
+			t.Errorf("%s: variable %q, want %q", p, EnvName(k), envName)
+		}
+	}
+	if _, ok := Lookup("auth.session_key_env"); ok {
+		t.Error("auth.session_key_env must not be a setting")
+	}
+	if k, _ := Lookup("auth.oidc.client_secret_env"); !k.Secret {
+		t.Error("the client secret must be a secret key")
 	}
 }

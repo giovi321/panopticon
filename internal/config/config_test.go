@@ -56,10 +56,9 @@ auth:
 	}
 
 	bad := []struct{ name, body, want string }{
-		{"no auth", "listen: ':8080'\n", "configure auth.basic or auth.oidc"},
 		{"bad mode", "auth: {mode: off}\n", "not valid"},
 		{"hash missing", "auth:\n  basic:\n    users: [{name: alex, password_hash_env: NOPE}]\n", "bcrypt hash"},
-		{"short key", "auth:\n  session_key_env: SHORT\n  oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r}\n", "shorter than 32"},
+		{"bad proxy", "auth:\n  trusted_proxies: [nope]\n  oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r}\n", "trusted_proxies"},
 		{"mqtt pw missing", "auth: {mode: none}\nmqtt: {broker: tcp://x:1, username: u, password_env: NOPE}\n", "NOPE is empty"},
 		{"short token", "auth: {mode: none}\ningest: {senders: [{name: a, token_env: SHORTTOK}]}\n", "shorter than 16"},
 	}
@@ -68,6 +67,20 @@ auth:
 		if _, err := load(t, b.body, env); err == nil || !strings.Contains(err.Error(), b.want) {
 			t.Errorf("%s: %v, want %q", b.name, err, b.want)
 		}
+	}
+}
+
+func TestSessionKeyIgnoredAndNewKeys(t *testing.T) {
+	body := "auth:\n  session_key_env: NOPE\n  session_max: 48h\n  trusted_proxies: [192.0.2.1, 198.51.100.0/24]\n  oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r, admin_groups: [ops], name: Example}\n"
+	c, err := load(t, body, map[string]string{"SECRET": "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Auth.SessionMax.Hours() != 48 || len(c.Auth.TrustedProxies) != 2 || c.Auth.OIDC.AdminGroups[0] != "ops" || c.Auth.OIDC.Name != "Example" {
+		t.Fatalf("%+v", c.Auth)
+	}
+	if c, _ = load(t, "auth: {mode: none}\n", nil); c.Auth.SessionMax.Hours() != 720 {
+		t.Errorf("session_max default %v", c.Auth.SessionMax)
 	}
 }
 
@@ -160,5 +173,34 @@ func TestNewRetentionKeysDefaultToKeepEverything(t *testing.T) {
 		if _, err := load(t, "auth: {mode: none}\nstorage: {retention: {"+key+": -1}}\n", nil); err == nil {
 			t.Errorf("%s: -1 accepted", key)
 		}
+	}
+}
+
+// With nothing configured the install starts in local mode; the old start
+// error is gone.
+func TestNoAuthBlockLoads(t *testing.T) {
+	c, err := load(t, "listen: ':8080'\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Auth.EffectiveMode() != "local" {
+		t.Errorf("mode %q", c.Auth.EffectiveMode())
+	}
+	c, err = load(t, "auth: {oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r}}\n", map[string]string{"SECRET": "s"})
+	if err != nil || c.Auth.EffectiveMode() != "oidc" {
+		t.Errorf("legacy oidc block: %v %q", err, c.Auth.EffectiveMode())
+	}
+	for _, m := range []string{"local", "oidc", "both"} {
+		body := "auth: {mode: " + m + ", oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r}}\n"
+		if _, err := load(t, body, map[string]string{"SECRET": "s"}); err != nil {
+			t.Errorf("mode %s: %v", m, err)
+		}
+	}
+	// Where the provider is used, its values are required.
+	if _, err := load(t, "auth: {mode: both, oidc: {issuer: i}}\n", nil); err == nil || !strings.Contains(err.Error(), "required") {
+		t.Errorf("partial block in both mode: %v", err)
+	}
+	if _, err := load(t, "auth: {mode: local, oidc: {issuer: i}}\n", nil); err != nil {
+		t.Errorf("partial block in local mode: %v", err)
 	}
 }

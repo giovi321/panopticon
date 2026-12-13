@@ -30,7 +30,7 @@ func storeIDs(t *testing.T, s *Store) []string {
 func TestDataStoresListed(t *testing.T) {
 	s := openTemp(t)
 	got := storeIDs(t, s)
-	want := []string{"issues", "history", "notices", "mcp_audit", "spend", "settings_audit", "snapshots"}
+	want := []string{"issues", "history", "notices", "mcp_audit", "spend", "settings_audit", "auth_events", "sessions", "snapshots"}
 	if len(got) != len(want) {
 		t.Fatalf("stores %v, want %v", got, want)
 	}

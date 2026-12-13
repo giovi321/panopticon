@@ -41,7 +41,7 @@ type Key struct {
 
 // Sections, in the order of the Settings screen.
 var Sections = []string{
-	"general", "maintenance", "data", "channels", "vault", "probes",
+	"general", "sign-in", "maintenance", "data", "channels", "vault", "probes",
 	"history", "integrations", "ai-targets", "ai-tasks", "network",
 }
 
@@ -129,19 +129,25 @@ var keys = []Key{
 	k("mqtt.server_status.discovery_prefix", "general", "Home Assistant discovery prefix", "string", Restart, def("homeassistant")),
 	k("mqtt.server_status.shutdown_grace", "general", "Shutdown grace", "duration", Restart, def("10m"), atLeast(0)),
 
-	k("auth.mode", "general", "Auth mode", "enum", Bootstrap, enum("none"), env("PANOPTICON_AUTH_MODE")),
-	// The sign-in keys are file or environment only until sign-in has its own
-	// administrator check: they take effect at the next start and any signed-in
-	// user can write the database.
-	k("auth.session_key_env", "general", "Session key", "secret", Bootstrap, secret),
-	k("auth.session_ttl", "general", "Session lifetime", "duration", Restart, def("12h"), atLeast(1)),
 	k("auth.basic.users", "general", "Basic auth users", "list", Restart),
-	k("auth.oidc.issuer", "general", "OIDC issuer", "string", Bootstrap, pat(hurl), env("PANOPTICON_OIDC_ISSUER")),
-	k("auth.oidc.client_id", "general", "OIDC client id", "string", Bootstrap, env("PANOPTICON_OIDC_CLIENT_ID")),
-	k("auth.oidc.client_secret_env", "general", "OIDC client secret", "secret", Bootstrap, secret, env("PANOPTICON_OIDC_CLIENT_SECRET")),
-	k("auth.oidc.redirect_url", "general", "OIDC redirect URL", "string", Bootstrap, pat(hurl)),
-	k("auth.oidc.scopes", "general", "OIDC scopes", "strings", Bootstrap),
-	k("auth.oidc.allowed_groups", "general", "OIDC allowed groups", "strings", Bootstrap),
+
+	// sign-in. auth.mode none is accepted from the file or the environment
+	// only (it switches sign-in off, and only on a loopback address); every
+	// other value and every other key here is hot: the authenticator reads
+	// them again when the section changes. auth.session_key_env is not a
+	// setting: the file may still name it, and it is ignored.
+	k("auth.mode", "sign-in", "Sign-in method", "enum", Hot, enum("local", "oidc", "both", "none"), env("PANOPTICON_AUTH_MODE")),
+	k("auth.oidc.issuer", "sign-in", "OIDC issuer", "string", Hot, pat(hurl), env("PANOPTICON_OIDC_ISSUER")),
+	k("auth.oidc.client_id", "sign-in", "OIDC client id", "string", Hot, env("PANOPTICON_OIDC_CLIENT_ID")),
+	k("auth.oidc.client_secret_env", "sign-in", "OIDC client secret", "secret", Hot, secret, env("PANOPTICON_OIDC_CLIENT_SECRET")),
+	k("auth.oidc.redirect_url", "sign-in", "OIDC redirect URL", "string", Hot, pat(hurl)),
+	k("auth.oidc.scopes", "sign-in", "OIDC scopes", "strings", Hot),
+	k("auth.oidc.allowed_groups", "sign-in", "OIDC allowed groups", "strings", Hot),
+	k("auth.oidc.admin_groups", "sign-in", "OIDC administrator groups", "strings", Hot),
+	k("auth.oidc.name", "sign-in", "Provider name on the sign-in page", "string", Hot),
+	k("auth.session_ttl", "sign-in", "Session idle lifetime", "duration", Hot, def("12h"), atLeast(60)),
+	k("auth.session_max", "sign-in", "Session absolute lifetime", "duration", Hot, def("720h"), atLeast(60)),
+	k("auth.trusted_proxies", "sign-in", "Trusted proxies", "strings", Hot),
 
 	k("ingest.senders", "general", "Ingest senders", "list", Hot),
 
@@ -156,6 +162,8 @@ var keys = []Key{
 	k("storage.retention.mcp_audit_days", "data", "Keep MCP activity for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.retention.spend_days", "data", "Keep AI spend for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.retention.settings_audit_days", "data", "Keep settings activity for (days)", "int", Hot, def(0), atLeast(0)),
+	k("storage.retention.auth_events_days", "data", "Keep sign-in events for (days)", "int", Hot, def(365), atLeast(0)),
+	k("storage.retention.sessions_days", "data", "Keep ended sessions for (days)", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.keep", "data", "Snapshots to keep", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.at", "data", "Snapshot and retention time", "string", Hot, def("03:30"), pat(hhmm)),
 	k("storage.snapshot.dir", "data", "Snapshot folder", "string", Hot),

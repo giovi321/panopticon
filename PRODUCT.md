@@ -10,7 +10,7 @@ web
 
 ## Users
 
-One technical user: the lab owner. They read the console at a desk, and sometimes on a phone over a VPN. Their jobs:
+One technical user: the lab owner. They read the console at a desk, and sometimes on a phone over a VPN. A few other people may read it as viewers, who see everything and change nothing. The owner's jobs:
 
 - see at a glance which hosts are up, down or stale
 - see the open issues and their threads
@@ -28,7 +28,7 @@ A monitoring core built for one estate and one operator. Issues are threads with
 ## Operating Context
 
 - Reached through a reverse proxy, from a VPN or the local network only
-- Sign-in by OIDC or basic auth; `GET /api/me` says which
+- Sign-in by local accounts, OIDC or both, with administrator and viewer roles; environment users (basic auth) work for scripts and as the way in when everything else fails. `GET /api/me` says who and which role
 - Live: the browser holds an EventSource on `/api/events` and refetches on "change" events, at most once a second, plus every 30 s
 - Issues are mirrored as issues in a tracker thread; alerts go to Telegram
 - Host names come from the agents; casing is not meaningful

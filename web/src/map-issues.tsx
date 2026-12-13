@@ -6,6 +6,7 @@ import { useJSON } from "@/lib/data"
 import { endHold, HOLD_QUICK, HOLD_WORDS, latestPerChannel, nodeIssues, setHold, type Hold } from "@/lib/holds"
 import { errorText, type MapNode } from "@/lib/map"
 import { activeUntil, untilText } from "@/lib/mute"
+import { useCanWrite } from "@/lib/role"
 import { ago, clock, issueHref, openFor, refPath, stateOf, useDecide, type Delivery, type Issue } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 
@@ -27,6 +28,8 @@ export function NodeOps({ node, tick, onChanged, onNotice }: { node: MapNode; ti
   const all = useJSON<Issue[]>("/api/issues", tick)
   const holds = useJSON<Hold[]>("/api/holds", tick)
   const [ending, setEnding] = useState(false)
+  // A viewer reads the hold: no way to put one or end it.
+  const canWrite = useCanWrite()
   const now = new Date()
   const heldEnd = activeUntil(node.heldUntil, now)
   const heldHold = heldEnd ? holds.data?.find((h) => h.node === node.id) : undefined
@@ -59,10 +62,14 @@ export function NodeOps({ node, tick, onChanged, onNotice }: { node: MapNode; ti
               {note ? <span className="text-ink-2"> · {note}</span> : null}
               {heldHold && heldHold.source !== "web" ? <span className="text-ink-2"> · by {heldHold.setBy}</span> : null}
             </p>
-            <Button type="button" variant="outline" size="sm" disabled={ending} onClick={() => release()}>
-              End hold
-            </Button>
+            {canWrite && (
+              <Button type="button" variant="outline" size="sm" disabled={ending} onClick={() => release()}>
+                End hold
+              </Button>
+            )}
           </div>
+        ) : !canWrite ? (
+          <p className="text-[0.8125rem] text-ink-3">Not on hold</p>
         ) : (
           <MuteUntil subject={`node ${node.name}`} words={HOLD_WORDS} quick={HOLD_QUICK} note={{ label: "Note (optional)", max: 500 }} onMute={(at, n) => hold(at, n)} onUnmute={release} />
         )}
@@ -111,6 +118,7 @@ function IssueRow({ p, tick, onChanged }: { p: Issue; tick: number; onChanged: (
 
 function IssueBody({ p, tick, onChanged }: { p: Issue; tick: number; onChanged: () => void }) {
   const { decide, busy, error } = useDecide(p.ref, onChanged)
+  const canWrite = useCanWrite()
   const ds = useJSON<Delivery[]>(`/api/issues/${refPath(p.ref)}/deliveries`, tick)
   const s = stateOf(p)
   const sent = latestPerChannel((ds.data ?? []).filter((d) => d.status === "sent"))
@@ -132,18 +140,22 @@ function IssueBody({ p, tick, onChanged }: { p: Issue; tick: number; onChanged: 
       </p>
       {children.length > 0 && <p className="mt-0.5 text-[0.75rem] text-ink-3">folded in: {children.join(", ")}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <MuteUntil
-          until={s === "snoozed" ? p.snoozedUntil : null}
-          subject={`issue ${p.title}`}
-          words={SNOOZE_WORDS}
-          quick={HOLD_QUICK}
-          busy={busy}
-          onMute={async (at) => (await decide({ kind: "snooze", until: at.toISOString() })) !== false}
-          onUnmute={async () => (await decide({ kind: "unsnooze" })) !== false}
-        />
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => decide({ kind: "ignore" })}>
-          <EyeOff aria-hidden /> Ignore
-        </Button>
+        {canWrite && (
+          <>
+            <MuteUntil
+              until={s === "snoozed" ? p.snoozedUntil : null}
+              subject={`issue ${p.title}`}
+              words={SNOOZE_WORDS}
+              quick={HOLD_QUICK}
+              busy={busy}
+              onMute={async (at) => (await decide({ kind: "snooze", until: at.toISOString() })) !== false}
+              onUnmute={async () => (await decide({ kind: "unsnooze" })) !== false}
+            />
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => decide({ kind: "ignore" })}>
+              <EyeOff aria-hidden /> Ignore
+            </Button>
+          </>
+        )}
         <a href={issueHref(p.ref)} className="text-[0.8125rem] font-semibold underline underline-offset-2">
           Open thread
         </a>

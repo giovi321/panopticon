@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Plus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Select } from "@/components/ui/input"
@@ -13,6 +13,8 @@ import { activeUntil, untilText } from "@/lib/mute"
 import { useJSON } from "@/lib/data"
 import { rfc3339 } from "@/lib/maintenance"
 import { ago, type Issue } from "@/lib/issues"
+import { useCanWrite } from "@/lib/role"
+import { ReadOnlyNote, ReadOnlyProvider, ReadValue, useReadOnly } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import {
   dur,
@@ -187,12 +189,16 @@ function ChipPicker({
   chosen: string[]
   onToggle: (v: string) => void
 }) {
+  const ro = useReadOnly()
   return (
     <div className="mt-3" role="group" aria-labelledby={`${id}-l`} aria-describedby={error ? `${id}-err` : `${id}-hint`} id={id} tabIndex={-1}>
       <span id={`${id}-l`} className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
         {label}
       </span>
-      {choices.length > 0 && (
+      {ro ? (
+        <ReadValue id={`${id}-v`} value={chosen.join(", ")} />
+      ) : (
+        choices.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {choices.map((c) => (
             <button key={c} type="button" aria-pressed={chosen.includes(c)} onClick={() => onToggle(c)} className={pick}>
@@ -200,6 +206,7 @@ function ChipPicker({
             </button>
           ))}
         </div>
+        )
       )}
       {error ? (
         <p id={`${id}-err`} className="mt-1 text-[0.8125rem] font-semibold text-blaze">
@@ -217,6 +224,7 @@ function ChipPicker({
 type Notice = { kind: "ok" | "error"; text: string } | null
 
 export function RulesScreen({ tick }: { tick: number }) {
+  const canWrite = useCanWrite()
   const [local, setLocal] = useState(0)
   const refresh = useCallback(() => setLocal((n) => n + 1), [])
   const rules = useJSON<Rule[]>("/api/rules", tick + local)
@@ -280,17 +288,19 @@ export function RulesScreen({ tick }: { tick: number }) {
                 <span className="tabular font-semibold text-ink">{on}</span> on
               </p>
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={() => {
-                setNotice(null)
-                setEditing("new")
-              }}
-            >
-              <Plus aria-hidden /> New rule
-            </Button>
+            {canWrite && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                onClick={() => {
+                  setNotice(null)
+                  setEditing("new")
+                }}
+              >
+                <Plus aria-hidden /> New rule
+              </Button>
+            )}
           </div>
 
           <p
@@ -356,6 +366,7 @@ export function RulesScreen({ tick }: { tick: number }) {
                       matches={matchCount(r, nodeList, itemList)}
                       matchesKnown={!!nodes.data && !!items.data}
                       busy={busy === r.id}
+                      canWrite={canWrite}
                       onEdit={() => {
                         setNotice(null)
                         setEditing(r.id)
@@ -371,8 +382,8 @@ export function RulesScreen({ tick }: { tick: number }) {
           )}
         </section>
 
-        {editing !== null && (editing === "new" || current) && (
-          <Editor
+        {editing !== null && (canWrite ? editing === "new" || current : current) && (
+          <RuleEditor
             key={editing === "new" ? "new" : current!.id}
             rule={current}
             autoTest={!!deep?.test && current?.id === deep.id}
@@ -405,12 +416,22 @@ function matchCount(r: Rule, nodes: RuleNode[], items: RuleItem[]): number {
   return r.type === "availability" ? matchNodes(r.selector, nodes).length : matchItems(r.selector, nodes, items).length
 }
 
+// Opener opens the editor of a rule; for a viewer it is the rule read only.
+function Opener({ onClick, label, selected, children }: { onClick: () => void; label: string; selected: boolean; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} aria-pressed={selected} className="block w-full min-w-0 py-0.5 text-left hover:underline">
+      {children}
+    </button>
+  )
+}
+
 function RuleRow({
   r,
   selected,
   matches,
   matchesKnown,
   busy,
+  canWrite,
   onEdit,
   onToggle,
   onMute,
@@ -421,6 +442,7 @@ function RuleRow({
   matches: number
   matchesKnown: boolean
   busy: boolean
+  canWrite: boolean
   onEdit: () => void
   onToggle: (v: boolean) => void
   onMute: (until: Date | null) => Promise<boolean>
@@ -444,13 +466,7 @@ function RuleRow({
   return (
     <TableRow className={cn("min-h-12", selected && "bg-sunk", !r.enabled && "text-ink-3")}>
       <TableCell className={cn("border-l-[3px]", selected ? "border-ink" : "border-transparent")}>
-        <button
-          type="button"
-          onClick={onEdit}
-          aria-label={`Edit rule ${r.name}`}
-          aria-pressed={selected}
-          className="block w-full min-w-0 py-0.5 text-left hover:underline"
-        >
+        <Opener onClick={onEdit} label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`} selected={selected}>
           <span className={cn("block font-semibold", !r.enabled && "font-normal")}>{r.name}</span>
           <span className="block break-words text-[0.8125rem] text-ink-2">
             {avail ? "Reachability" : <span className="font-mono text-[0.75rem]">{w.what}</span>}
@@ -469,7 +485,7 @@ function RuleRow({
               </>
             )}
           </span>
-        </button>
+        </Opener>
         {overrideCount(r) && <span className="mt-0.5 block text-[0.75rem] text-ink-2">{overrideCount(r)}</span>}
         {activeMuted(r) && (
           <span className="mt-0.5 block text-[0.75rem] text-ink-2">
@@ -504,22 +520,23 @@ function RuleRow({
         )}
       </TableCell>
       <TableCell className="w-12 text-right">
-        <MuteUntil
-          until={r.mutedUntil}
-          subject={`rule ${r.name}`}
-          iconOnly
-          error={muteError}
-          onMute={(at) => onMute(at)}
-          onUnmute={() => onMute(null)}
-        />
+        {canWrite && (
+          <MuteUntil
+            until={r.mutedUntil}
+            subject={`rule ${r.name}`}
+            iconOnly
+            error={muteError}
+            onMute={(at) => onMute(at)}
+            onUnmute={() => onMute(null)}
+          />
+        )}
       </TableCell>
       <TableCell className="text-right">
-        <Switch
-          checked={r.enabled}
-          disabled={busy}
-          onCheckedChange={onToggle}
-          aria-label={`Enable ${r.name}`}
-        />
+        {canWrite ? (
+          <Switch checked={r.enabled} disabled={busy} onCheckedChange={onToggle} aria-label={`Enable ${r.name}`} />
+        ) : (
+          <span className="text-[0.8125rem] font-semibold">{r.enabled ? "on" : "off"}</span>
+        )}
       </TableCell>
     </TableRow>
   )
@@ -547,11 +564,13 @@ function OverrideList({
   onNotice,
   onSaved,
   sectionH,
+  canWrite,
 }: {
   rule: Rule
   onNotice: (n: Notice) => void
   onSaved: (r: Rule) => void
   sectionH: string
+  canWrite: boolean
 }) {
   const issues = useJSON<Issue[]>("/api/issues", 0)
   const [editing, setEditing] = useState<string | null>(null)
@@ -674,7 +693,7 @@ function OverrideList({
                     Keep it
                   </Button>
                 </div>
-              ) : (
+              ) : !canWrite ? null : (
                 <div className="mt-2 flex gap-2">
                   {issue ? (
                     <Button asChild variant="outline" size="sm">
@@ -707,7 +726,7 @@ function OverrideList({
   )
 }
 
-function Editor({
+export function RuleEditor({
   rule,
   autoTest,
   nodes,
@@ -730,6 +749,8 @@ function Editor({
   onSaved: (r: Rule) => void
   onDeleted: () => void
 }) {
+  // A viewer reads the whole rule as text and nothing saves.
+  const ro = !useCanWrite()
   const [d, setD] = useState<Draft>(rule ? toDraft(rule) : BLANK)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [general, setGeneral] = useState("")
@@ -813,7 +834,10 @@ function Editor({
           </Button>
         </header>
 
+        <ReadOnlyProvider value={ro}>
+        <fieldset className="m-0 min-w-0 border-0 p-0">
         <div className="space-y-5 px-4 py-4">
+          {ro && <ReadOnlyNote />}
           {general && (
             <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
               {general}
@@ -934,6 +958,7 @@ function Editor({
             <p className="mt-2 text-[0.75rem] text-ink-3">Durations are written 30s, 5m or 1h30m. Conditions read [VALUE] &gt; 90; operators &gt; &gt;= &lt; &lt;= == !=</p>
           </fieldset>
 
+          {!ro && (
           <RuleTest
             ruleId={isNew ? null : rule.id}
             autoRun={autoTest}
@@ -944,6 +969,7 @@ function Editor({
             worse={d.worse}
             severity={d.severity}
           />
+          )}
 
           <Hysteresis
             type={d.type}
@@ -980,7 +1006,7 @@ function Editor({
             </div>
           </fieldset>
 
-          {!isNew && rule && (
+          {!isNew && rule && !ro && (
             <fieldset>
               <legend className={sectionH}>Mute</legend>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -999,9 +1025,15 @@ function Editor({
             </fieldset>
           )}
         </div>
+        </fieldset>
+        </ReadOnlyProvider>
 
         <footer className="border-t border-rule px-4 py-3">
-          {confirming ? (
+          {ro ? (
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              Close
+            </Button>
+          ) : confirming ? (
             <div role="alertdialog" aria-labelledby="del-h" className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <p id="del-h" className="min-w-0 flex-1 text-sm">
                 <span className="font-semibold">Delete {rule?.name}?</span> <span className="text-ink-2">This cannot be undone.</span>
@@ -1032,7 +1064,7 @@ function Editor({
       </form>
       {!isNew && rule && (rule.overrides?.length ?? 0) > 0 && (
         <div className="border border-t-0 border-rule-strong bg-surface px-4 py-4">
-          <OverrideList rule={rule} onNotice={onNotice} onSaved={onSaved} sectionH={sectionH} />
+          <OverrideList rule={rule} onNotice={onNotice} onSaved={onSaved} sectionH={sectionH} canWrite={!ro} />
         </div>
       )}
     </section>

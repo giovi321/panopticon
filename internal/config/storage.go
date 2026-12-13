@@ -32,6 +32,11 @@ type Retention struct {
 	MCPAuditDays      *int `yaml:"mcp_audit_days"`
 	SpendDays         *int `yaml:"spend_days"`
 	SettingsAuditDays *int `yaml:"settings_audit_days"`
+	// AuthEventsDays deletes sign-in events older than this many days;
+	// default 365. SessionsDays deletes expired and revoked sessions this
+	// many days after they ended; default 7. 0 keeps everything.
+	AuthEventsDays *int `yaml:"auth_events_days"`
+	SessionsDays   *int `yaml:"sessions_days"`
 }
 
 // newRetention lists the keys of Retention that default to 0, by yaml name.
@@ -41,6 +46,21 @@ func (r *Retention) newRetention() map[string]**int {
 		"mcp_audit_days":      &r.MCPAuditDays,
 		"spend_days":          &r.SpendDays,
 		"settings_audit_days": &r.SettingsAuditDays,
+	}
+}
+
+// accountRetention lists the keys of Retention for the account tables, with
+// their default in days.
+func (r *Retention) accountRetention() map[string]struct {
+	p   **int
+	def int
+} {
+	return map[string]struct {
+		p   **int
+		def int
+	}{
+		"auth_events_days": {&r.AuthEventsDays, 365},
+		"sessions_days":    {&r.SessionsDays, 7},
 	}
 }
 
@@ -62,6 +82,12 @@ func (s *Storage) applyDefaults() {
 			*p = &v
 		}
 	}
+	for _, a := range s.Retention.accountRetention() {
+		if *a.p == nil {
+			v := a.def
+			*a.p = &v
+		}
+	}
 }
 
 func (s *Storage) validate() error {
@@ -76,6 +102,11 @@ func (s *Storage) validate() error {
 	}
 	for name, p := range s.Retention.newRetention() {
 		if **p < 0 {
+			return fmt.Errorf("storage.retention.%s: must not be negative; 0 keeps everything", name)
+		}
+	}
+	for name, a := range s.Retention.accountRetention() {
+		if **a.p < 0 {
 			return fmt.Errorf("storage.retention.%s: must not be negative; 0 keeps everything", name)
 		}
 	}

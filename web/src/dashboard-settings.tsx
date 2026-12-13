@@ -1,3 +1,4 @@
+import { useCanWrite } from "@/lib/role"
 import { useEffect, useRef, useState } from "react"
 import { History, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -18,6 +19,8 @@ const HM = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digi
 // mode (decision 50), the dashboard-wide CSS and the reset to the default
 // layout.
 export function DashboardSection({ tick }: { tick: number }) {
+  // A viewer reads the settings: switches disabled, no save, reset or roll back.
+  const canWrite = useCanWrite()
   const [reload, setReload] = useState(0)
   const pages = useJSON<DashboardPage[]>("/api/dashboards", tick)
   const [pageId, setPageId] = useState<string | null>(null)
@@ -147,7 +150,7 @@ export function DashboardSection({ tick }: { tick: number }) {
               keeps the saved CSS but does not apply it.
             </p>
           </div>
-          <Switch id="dash-advanced" checked={!!advanced} disabled={advanced === null} onCheckedChange={toggle} />
+          <Switch id="dash-advanced" checked={!!advanced} disabled={advanced === null || !canWrite} onCheckedChange={toggle} />
         </div>
       </section>
 
@@ -182,6 +185,7 @@ export function DashboardSection({ tick }: { tick: number }) {
             id="dash-css"
             value={css ?? ""}
             onChange={(e) => setCSS(e.target.value)}
+            readOnly={!canWrite}
             spellCheck={false}
             rows={8}
             placeholder={":scope { --rule-strong: var(--ink-3); }\nh2 { letter-spacing: 0; }"}
@@ -193,6 +197,7 @@ export function DashboardSection({ tick }: { tick: number }) {
             {cssError ??
               `Applies to the ${page?.name ?? "Home"} page only and nothing outside it; :scope is the page. url() may point only at this server or a data:image. @import is refused.`}
           </p>
+          {canWrite && (
           <div className="mt-3 flex gap-2">
             <Button type="button" size="sm" disabled={busy || !!cssError || css === d?.layout.css} onClick={saveCSS}>
               Save CSS
@@ -201,9 +206,11 @@ export function DashboardSection({ tick }: { tick: number }) {
               Clear
             </Button>
           </div>
+          )}
         </section>
       )}
 
+      {canWrite && (
       <section aria-labelledby="dash-reset-h" className="border border-rule-strong bg-surface p-4">
         <h3 id="dash-reset-h" className="font-bold">
           Reset the dashboard
@@ -238,8 +245,9 @@ export function DashboardSection({ tick }: { tick: number }) {
           )}
         </div>
       </section>
+      )}
 
-      <VersionsSection key={id ?? HOME_ID} id={id ?? HOME_ID} stamp={tick + reload * 1e6} busy={busy} onRoll={setRollTo} />
+      <VersionsSection key={id ?? HOME_ID} id={id ?? HOME_ID} stamp={tick + reload * 1e6} busy={busy} onRoll={canWrite ? setRollTo : undefined} />
 
       <Dialog
         open={rollTo !== null}
@@ -267,7 +275,7 @@ export function DashboardSection({ tick }: { tick: number }) {
 
 // VersionsSection is keyed by page, so a page change never shows (or rolls
 // back to) the versions of the page before.
-function VersionsSection({ id, stamp, busy, onRoll }: { id: string; stamp: number; busy: boolean; onRoll: (v: LayoutVersion) => void }) {
+function VersionsSection({ id, stamp, busy, onRoll }: { id: string; stamp: number; busy: boolean; onRoll?: (v: LayoutVersion) => void }) {
   const versions = useJSON<VersionList>(`/api/dashboards/${encodeURIComponent(id)}/versions`, stamp)
   return (
     <section aria-labelledby="dash-versions-h" className="border border-rule-strong bg-surface">
@@ -303,10 +311,12 @@ function VersionsSection({ id, stamp, busy, onRoll }: { id: string; stamp: numbe
                   {v.note ? `, ${v.note}` : ""}
                 </span>
               </span>
-              <Button type="button" variant="outline" size="sm" disabled={busy || i === 0} onClick={() => onRoll(v)}>
-                <History aria-hidden />
-                Roll back
-              </Button>
+              {onRoll && (
+                <Button type="button" variant="outline" size="sm" disabled={busy || i === 0} onClick={() => onRoll(v)}>
+                  <History aria-hidden />
+                  Roll back
+                </Button>
+              )}
             </li>
           ))}
         </ul>

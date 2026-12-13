@@ -146,7 +146,7 @@ func TestIntegrationsAPI(t *testing.T) {
 
 func TestIntegrationsBehindAuth(t *testing.T) {
 	h, _ := bcrypt.GenerateFromPassword([]byte("correct horse battery"), bcrypt.MinCost)
-	authn, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(h)}}}}, nil)
+	authn, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(h)}}}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +156,7 @@ func TestIntegrationsBehindAuth(t *testing.T) {
 		{"POST", "/api/integrations/test"}, {"GET", "/api/integrations/export"}, {"DELETE", "/api/integrations/filed"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		w := httptest.NewRecorder()
 		r.h.ServeHTTP(w, req)

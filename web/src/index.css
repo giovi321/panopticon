@@ -474,6 +474,9 @@ button:hover > .finger .finger-face { background: var(--sunk); }
   .react-flow__handle.map-handle { opacity: 1; width: 16px; height: 10px; }
 }
 
+/* A viewer cannot connect nodes: no handles, on touch screens too. */
+.map-readonly .react-flow__handle.map-handle { display: none; }
+
 /* Links: the pattern says the type, the weight whether a failure passes. */
 .map-link { fill: none; stroke: var(--ink-3); stroke-width: 1; }
 .map-link[data-passes="true"] { stroke: var(--ink-2); stroke-width: 2; }
