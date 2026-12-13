@@ -1,13 +1,17 @@
 package stacklight
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/state"
 )
@@ -299,4 +303,124 @@ func (s *syncPub) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.n
+}
+
+// namedPub is a fake connection with a name, to tell brokers apart.
+type namedPub struct {
+	fakePub
+	name string
+}
+
+func newPublisherRig(t *testing.T) (*Service, *state.State) {
+	t.Helper()
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return t0 }
+	st := state.New(clock, 5*time.Minute)
+	st.Load([]state.Node{{ID: "orion", Name: "ORION", Kind: "host", Origin: state.OriginReported, Availability: "online", LastSeen: t0}}, nil)
+	sv := &Service{Issues: &fakeIssues{}, Nodes: hostsOf(st), Now: clock}
+	if err := sv.Load(); err != nil {
+		t.Fatal(err)
+	}
+	return sv, st
+}
+
+// The towers go to the broker the stack light settings name, asked for at
+// every tick; a changed choice publishes everything again on the new broker.
+func TestPublisherFollowsTheBrokerSetting(t *testing.T) {
+	sv, _ := newPublisherRig(t)
+	def, edge := &namedPub{name: "default"}, &namedPub{name: "edge"}
+	var asked []string
+	p := &Publisher{Service: sv, Prefix: "homelab", PubFor: func(id string) Pub {
+		asked = append(asked, id)
+		switch id {
+		case "edge":
+			return edge
+		case "":
+			return def
+		}
+		return nil
+	}}
+	if err := p.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	if len(def.take()) != 2 || len(edge.take()) != 0 {
+		t.Fatal("an empty broker setting publishes on the default broker")
+	}
+	s := sv.Settings()
+	s.Broker = "edge"
+	if _, err := sv.Put(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	if len(edge.take()) != 2 || len(def.take()) != 0 {
+		t.Fatal("the towers did not move to the chosen broker")
+	}
+	if asked[len(asked)-1] != "edge" {
+		t.Fatalf("asked %v", asked)
+	}
+	// Unchanged towers are not sent again.
+	p.Tick()
+	if len(edge.take()) != 0 {
+		t.Fatal("unchanged towers were published again")
+	}
+	// A broker that is gone is an error, not a silent skip.
+	s.Broker = "gone"
+	sv.settings = s
+	if err := p.Tick(); err == nil {
+		t.Fatal("a missing broker did not fail the tick")
+	}
+}
+
+func TestSettingsBrokerIsStoredAndChecked(t *testing.T) {
+	s, err := Parse([]byte(`{"broker":"edge"}`))
+	if err != nil || s.Broker != "edge" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	brokerref.SetCheck(func(id string) bool { return id == "edge" })
+	defer brokerref.SetCheck(nil)
+	if _, err := Parse([]byte(`{"broker":"edge"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse([]byte(`{"broker":"nope"}`)); err == nil || !strings.Contains(err.Error(), `broker "nope" is not an MQTT broker integration`) {
+		t.Fatalf("got %v", err)
+	}
+	if got := Default().Broker; got != "" {
+		t.Fatalf("default broker %q", got)
+	}
+}
+
+// A publish that keeps failing is logged when it starts and when its reason
+// changes, not at every tick, and the recovery is logged once.
+func TestPublisherLogsAFailureOncePerChange(t *testing.T) {
+	sv, _ := newPublisherRig(t)
+	var logs bytes.Buffer
+	sv.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	var mu sync.Mutex
+	var pub Pub
+	p := &Publisher{Service: sv, Prefix: "homelab", PubFor: func(string) Pub { mu.Lock(); defer mu.Unlock(); return pub }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tick := make(chan struct{})
+	done := make(chan struct{})
+	go func() { p.Run(ctx, time.Hour, tick); close(done) }()
+	// Run ticks at start, then after each signal (debounced by a second).
+	for i := 0; i < 3; i++ {
+		tick <- struct{}{}
+		time.Sleep(1100 * time.Millisecond)
+	}
+	if n := strings.Count(logs.String(), "stack light publish"); n != 1 {
+		t.Fatalf("%d warnings for one lasting failure:\n%s", n, logs.String())
+	}
+	mu.Lock()
+	pub = &fakePub{}
+	mu.Unlock()
+	tick <- struct{}{}
+	time.Sleep(1100 * time.Millisecond)
+	cancel()
+	<-done
+	if n := strings.Count(logs.String(), "publishing again"); n != 1 {
+		t.Fatalf("recovery logged %d times:\n%s", n, logs.String())
+	}
 }
