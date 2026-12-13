@@ -212,7 +212,10 @@ func TestRestPollsMapsAndForgets(t *testing.T) {
 	if it.Value != "71.5" || it.Unit != "%" || it.Name != "Pool used" || !it.Seen.Equal(inttest.T0) {
 		t.Fatalf("item %+v", it)
 	}
-	if n, _ := r.State.Node("pool-scratch"); n.Kind != "device" || n.Availability != "offline" {
+	// One poll writes both pools, one after the other: wait for the second
+	// as well instead of reading it the moment the first appears.
+	r.Eventually("the scratch pool offline", func() bool { n, _ := r.State.Node("pool-scratch"); return n.Availability == "offline" })
+	if n, _ := r.State.Node("pool-scratch"); n.Kind != "device" {
 		t.Fatalf("scratch %+v", n)
 	}
 	r.Poll(time.Minute, func() int { return int(r.calls.Load()) })
@@ -582,11 +585,15 @@ func TestMQTTJSONWatchesItsBroker(t *testing.T) {
 		}
 		return def
 	})
-	for id, cfg := range map[string]integrations.Config{
-		"onedge":    {"broker": "edge", "topic": "edge/+", "nodes": mqttNodes()},
-		"ondefault": {"topic": "main/+", "nodes": mqttNodes()},
+	// A fixed order: a map's random order made the runs differ.
+	for _, in := range []struct {
+		id  string
+		cfg integrations.Config
+	}{
+		{"onedge", integrations.Config{"broker": "edge", "topic": "edge/+", "nodes": mqttNodes()}},
+		{"ondefault", integrations.Config{"topic": "main/+", "nodes": mqttNodes()}},
 	} {
-		if _, err := r.M.Create(integrations.Input{ID: id, Type: declarative.MQTTID, Config: cfg}, "tester"); err != nil {
+		if _, err := r.M.Create(integrations.Input{ID: in.id, Type: declarative.MQTTID, Config: in.cfg}, "tester"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -600,8 +607,14 @@ func TestMQTTJSONWatchesItsBroker(t *testing.T) {
 	if len(gotEdge) != 1 || gotEdge[0] != "edge/+" || len(gotDef) != 1 || gotDef[0] != "main/+" {
 		t.Fatalf("edge filters %v, default filters %v", gotEdge, gotDef)
 	}
-	edge.publish("edge/porch", `{"temperature": 4.5}`)
-	r.Eventually("the node from the edge broker", func() bool { _, ok := r.Item("porch", "mqtt/temperature"); return ok })
+	// The watch counted above can belong to an instance that is being
+	// restarted, which drops a single message: publish until it lands. Only
+	// the edge broker carries edge/+, so the routing is still what is tested.
+	r.Eventually("the node from the edge broker", func() bool {
+		edge.publish("edge/porch", `{"temperature": 4.5}`)
+		_, ok := r.Item("porch", "mqtt/temperature")
+		return ok
+	})
 }
 
 func TestMQTTJSONRefusesAMissingBroker(t *testing.T) {
