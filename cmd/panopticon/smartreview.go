@@ -129,7 +129,7 @@ func (g *smartInputs) Gather(node, component string) smartreview.Inputs {
 // startSmartReview runs the SMART review service beside triage, with the
 // router the triage tasks use, and hooks it to the disk health score.
 func startSmartReview(ctx context.Context, live *settings.Live, db *store.Store, router *ai.Router, st *state.State,
-	layout *disklayout.Tracker, eng *engine.Engine, scores *disks.Service, now func() time.Time, log *slog.Logger) {
+	layout *disklayout.Tracker, eng *engine.Engine, scores *disks.Service, now func() time.Time, log *slog.Logger) *smartreview.Service {
 	g := &smartInputs{st: st, db: db, layout: layout, now: now, log: log, history: db.History}
 	items := &smartreview.Items{State: st, Store: db, Now: now, Log: log}
 	if layout != nil {
@@ -167,4 +167,5 @@ func startSmartReview(ctx context.Context, live *settings.Live, db *store.Store,
 			scores.SetOnScore(nil)
 		}
 	}()
+	return svc
 }

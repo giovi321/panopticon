@@ -509,6 +509,10 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			topic := ss.CommandTopic(node, "refresh")
 			return topic, m.Publish(topic, []byte("1"), false)
 		}
+		srv.SmartRun = func(node string, payload []byte) (string, error) {
+			topic := ss.CommandTopic(node, "smart-test-run")
+			return topic, m.Publish(topic, payload, false)
+		}
 		mq = m
 		im.SetMQTT(m)
 	} else {

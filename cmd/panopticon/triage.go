@@ -45,7 +45,8 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		Dashboards: srv.DashboardService(), Rules: srv.RuleOps(), Engine: eng, State: srv.State, Bindings: srv.Bindings,
 		Audit: db, AfterDecision: srv.AckOnDecision, Reserve: srv.Reserve, Now: now, Log: log,
 	}
-	srv.MCP = &mcp.Server{Tools: tools, Version: version, Write: write}
+	srv.Smart = db
+	srv.MCP = &mcp.Server{Tools: tools, Version: version, Write: write, Smart: db}
 
 	deps := aiDeps{Tools: triage.APITools{Box: tools, Extra: write}, MQ: mq, Open: open, Log: log}
 	if srv.Integrations != nil {
@@ -93,6 +94,6 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		return buildRouting(c, db, deps)
 	}, log)
 	go svc.Run(ctx)
-	startSmartReview(ctx, live, db, router, st, srv.Storage, eng, scores, now, log)
+	srv.SmartReviewer = startSmartReview(ctx, live, db, router, st, srv.Storage, eng, scores, now, log)
 	return nil
 }
