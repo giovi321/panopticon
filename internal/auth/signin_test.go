@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,11 +87,6 @@ var userValue = regexp.MustCompile(`name="username" type="text" value="[^"]*"`)
 
 func normBody(s string) string { return userValue.ReplaceAllString(s, `name="username"`) }
 
-func median(d []time.Duration) time.Duration {
-	sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
-	return d[len(d)/2]
-}
-
 func TestSameMessageAllFailures(t *testing.T) {
 	envHash, _ := bcrypt.GenerateFromPassword([]byte(goodPW), bcrypt.MinCost)
 	a, st, h := formApp(t, func(c *config.Auth) {
@@ -110,17 +104,22 @@ func TestSameMessageAllFailures(t *testing.T) {
 		{"env", "admin1", "not the password at all"},
 	}
 	signInForm(h, "192.0.2.200", "nobody", "warm up") // builds the dummy hash once
-	const runs = 5
-	times := make([][]time.Duration, len(cases))
+	// Every failure kind must run exactly one argon2id check. Counting the
+	// runs is exact; wall-clock comparisons are noisy on shared machines.
+	var argons atomic.Int32
+	argonHook = func() { argons.Add(1) }
+	t.Cleanup(func() { argonHook = nil })
 	var bodies []string
-	for run := 0; run < runs; run++ {
-		for i, c := range cases {
-			addr := "192.0.2." + string(rune('1'+i)) + "0" // one address per case: no address block
-			start := time.Now()
+	for i, c := range cases {
+		addr := "192.0.2." + string(rune('1'+i)) + "0" // one address per case: no address block
+		for run := 0; run < 3; run++ {
+			argons.Store(0)
 			w := signInForm(h, addr, c.user, c.pw)
-			times[i] = append(times[i], time.Since(start))
 			if w.Code != http.StatusUnauthorized {
 				t.Fatalf("%s: status %d", c.name, w.Code)
+			}
+			if n := argons.Load(); n != 1 {
+				t.Fatalf("%s: %d argon2id checks, want 1", c.name, n)
 			}
 			if run == 0 {
 				bodies = append(bodies, normBody(w.Body.String()))
@@ -134,23 +133,6 @@ func TestSameMessageAllFailures(t *testing.T) {
 	}
 	if !strings.Contains(bodies[0], "Wrong username or password") {
 		t.Fatal("message missing")
-	}
-	// Medians over interleaved runs, so a loaded machine slows every case alike.
-	var meds []time.Duration
-	for i := range cases {
-		meds = append(meds, median(times[i]))
-	}
-	lo, hi := meds[0], meds[0]
-	for _, m := range meds {
-		if m < lo {
-			lo = m
-		}
-		if m > hi {
-			hi = m
-		}
-	}
-	if float64(hi-lo) > 0.2*float64(hi) {
-		t.Fatalf("medians differ by more than 20%%: %v", meds)
 	}
 }
 
