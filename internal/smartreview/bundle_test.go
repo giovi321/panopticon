@@ -1,6 +1,7 @@
 package smartreview
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func TestBundleSectionsOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := -1
-	for _, h := range []string{"## Drive", "## This test", "## SMART report", "## History", "## Array", "## Health score", "## Instructions"} {
+	for _, h := range []string{"## Drive", "## This test", "## SMART report", "## History", "## Array", "## Health score"} {
 		i := strings.Index(out, h+"\n")
 		if i < 0 {
 			t.Fatalf("section %q missing", h)
@@ -68,7 +69,7 @@ func TestBundleSectionsOrder(t *testing.T) {
 		}
 		last = i
 	}
-	for _, want := range []string{"Current_Pending_Sector", "pending sectors", "DEF456", "replace_now"} {
+	for _, want := range []string{"Current_Pending_Sector", "pending sectors", "DEF456"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("bundle lacks %q", want)
 		}
@@ -98,11 +99,14 @@ func TestBundleCapped(t *testing.T) {
 	if len(out) > 6000 {
 		t.Fatalf("bundle is %d bytes, cap 6000", len(out))
 	}
-	if !strings.Contains(out, "## Instructions") || !strings.Contains(out, "## Array") {
+	if !strings.Contains(out, "## Array") || !strings.Contains(out, "## Health score") {
 		t.Error("cap must cut the report, not the other sections")
 	}
 	if !strings.Contains(out, "truncated") {
 		t.Error("a cut must be marked")
+	}
+	if strings.Count(out, "```")%2 != 0 {
+		t.Error("the cut report left a code fence open")
 	}
 }
 
@@ -123,21 +127,69 @@ func TestBundleNameDriveBySerial(t *testing.T) {
 }
 
 func TestBundleHistoryReduced(t *testing.T) {
-	out, err := BuildBundle(sampleInput(t))
+	in := sampleInput(t)
+	old := in.Now.AddDate(-1, 0, -7)
+	oy, ow := old.ISOWeek()
+	in.Series[0].Points = append([]HistoryPoint{{At: old, V: 99}}, in.Series[0].Points...)
+	out, err := BuildBundle(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 300 daily points of a changing counter reduce to at most ~44 weekly ones.
-	if n := strings.Count(out, "disk_pending_sectors"); n > 1 {
-		t.Errorf("series named %d times", n)
+	weeks := map[string]bool{}
+	for _, p := range in.Series[0].Points {
+		if p.At.Before(in.Now.AddDate(0, -HistoryMonths, 0)) {
+			continue
+		}
+		y, w := p.At.ISOWeek()
+		weeks[fmt.Sprintf("%d-W%02d", y, w)] = true
+	}
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "- disk_pending_sectors") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatal("changed series missing")
+	}
+	if n := len(strings.Split(strings.SplitN(line, ": ", 2)[1], "; ")); n != len(weeks) {
+		t.Errorf("weekly entries: got %d, want %d", n, len(weeks))
+	}
+	if strings.Contains(line, fmt.Sprintf("%d-W%02d", oy, ow)) {
+		t.Error("a point older than 12 months was kept")
 	}
 	i := strings.Index(out, "disk_reallocated")
 	if i < 0 {
 		t.Fatal("unchanged series missing")
 	}
-	line := out[i:]
-	line = line[:strings.Index(line, "\n")]
-	if strings.Count(line, "=") != 2 {
-		t.Errorf("unchanged counter should show first and last only: %q", line)
+	l2 := out[i:]
+	l2 = l2[:strings.Index(l2, "\n")]
+	if strings.Count(l2, "=") != 2 {
+		t.Errorf("unchanged counter should show first and last only: %q", l2)
+	}
+}
+
+func TestBundleExcludesInstructions(t *testing.T) {
+	out, err := BuildBundle(sampleInput(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Reply with exactly one JSON object") {
+		t.Error("the instructions must not be in the bundle")
+	}
+	if !strings.Contains(Instructions(), "replace_now") || !strings.Contains(Instructions(), "Reply with exactly one JSON object") {
+		t.Error("Instructions lacks the verdicts or the reply format")
+	}
+}
+
+func TestBundleTinyCapClips(t *testing.T) {
+	in := sampleInput(t)
+	in.MaxBytes = 300
+	out, err := BuildBundle(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > 300 {
+		t.Fatalf("bundle is %d bytes, cap 300", len(out))
 	}
 }

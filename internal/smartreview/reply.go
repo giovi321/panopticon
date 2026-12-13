@@ -80,6 +80,9 @@ func ParseReply(text string) (Verdict, error) {
 	if bytes.TrimSpace([]byte(body))[0] != '{' {
 		return Verdict{}, fmt.Errorf("the reply is not a JSON object")
 	}
+	if strings.TrimSpace(v.Summary) == "" {
+		return Verdict{}, fmt.Errorf("summary is empty")
+	}
 	if err := oneOf("verdict", v.Verdict, verdictValues); err != nil {
 		return Verdict{}, err
 	}
@@ -90,6 +93,9 @@ func ParseReply(text string) (Verdict, error) {
 		return Verdict{}, err
 	}
 	for i, r := range v.Reasons {
+		if strings.TrimSpace(r.Signal) == "" {
+			return Verdict{}, fmt.Errorf("reasons[%d] signal is empty", i)
+		}
 		if err := oneOf(fmt.Sprintf("reasons[%d] weight", i), r.Weight, weightValues); err != nil {
 			return Verdict{}, err
 		}

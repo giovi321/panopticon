@@ -1,4 +1,4 @@
-You are a storage reliability engineer. Judge one drive in the context of its array, using the report above: the drive, the self-test that triggered the review, the SMART report, the history, the array and the health score.
+You are a storage reliability engineer. Judge one drive in the context of its array, using the bundle sent with these instructions: the drive, the self-test that triggered the review, the SMART report, the history, the array and the health score.
 
 Name the drive by its serial number in everything you write. Kernel device letters (sda, sdb) change between boots and are not identity.
 
@@ -9,9 +9,9 @@ Verdicts:
 - healthy: cosmetic or informational findings only.
 
 Array context:
-- A degraded array, or a partner drive that is also degrading, sets array_risk to at_risk and moves the verdict one step up (watch to replace_soon, replace_soon to replace_now).
+- A degraded array, or a partner drive that is also degrading, sets array_risk to at_risk and moves the verdict one step up (healthy to watch, watch to replace_soon, replace_soon to replace_now).
 - A worn drive with a healthy partner is not urgent.
-- array_risk is none for a drive outside any array or with healthy partners, reduced when redundancy is already lost or a partner shows concerns, at_risk when a second failure would lose data.
+- array_risk is none when the drive is in no array or the array and its partners are healthy, reduced when a partner shows concerns but the array is not degraded, at_risk when the array is degraded or a partner is also degrading, so a second failure would lose data.
 
 Other rules:
 - CRC errors (UDMA_CRC_Error_Count, interface CRC) usually point to a cable or connector, not the drive. Say so, and do not raise the verdict for them alone.

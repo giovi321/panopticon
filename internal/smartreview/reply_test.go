@@ -31,6 +31,7 @@ func TestParseRejectsUnknownVerdict(t *testing.T) {
 		"weight":     strings.Replace(goodReply, `"major"`, `"huge"`, 1),
 		"two":        goodReply + goodReply,
 		"none":       "no json here",
+		"summary":    strings.Replace(goodReply, "Pending sectors grew.", "", 1),
 	}
 	for name, in := range cases {
 		_, err := ParseReply(in)

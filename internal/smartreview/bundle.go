@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/store"
 )
@@ -16,12 +17,12 @@ import (
 //go:embed prompt.md
 var prompt string
 
-// Instructions is the review prompt: what the reviewer is asked to do and the
-// reply it must give.
+// Instructions is the review prompt: what the target is asked to do and the
+// reply it must give. It is sent in the payload field instructions, not in the bundle.
 func Instructions() string { return strings.TrimSpace(prompt) }
 
 // PayloadKind is the kind of the payload sent to targets that serialise it.
-const PayloadKind = "panopticon.smart-review"
+const PayloadKind = ai.KindSmartReview
 
 // Limits of a bundle.
 const (
@@ -107,6 +108,7 @@ type BundleInput struct {
 type section struct {
 	title string
 	body  string
+	json  bool // body is JSON text, written inside a code fence
 }
 
 func stamp(t time.Time) string {
@@ -219,7 +221,7 @@ func reportText(in BundleInput) string {
 	if err != nil {
 		return "The stored report is not readable.\n"
 	}
-	return "```json\n" + string(out) + "\n```\n"
+	return string(out)
 }
 
 func num(v float64) string { return fmt.Sprintf("%g", v) }
@@ -354,12 +356,23 @@ func scoreSection(in BundleInput) string {
 	return b.String()
 }
 
+func fenced(s string) string {
+	if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
+		return "```json\n" + s + "\n```\n"
+	}
+	return s
+}
+
 func render(secs []section) string {
 	var b strings.Builder
 	b.WriteString("# SMART review\n\n")
 	for _, s := range secs {
 		b.WriteString("## " + s.title + "\n")
-		b.WriteString(s.body)
+		body := s.body
+		if s.json {
+			body = fenced(body)
+		}
+		b.WriteString(body)
 		if !strings.HasSuffix(s.body, "\n") {
 			b.WriteString("\n")
 		}
@@ -370,20 +383,20 @@ func render(secs []section) string {
 
 // BuildBundle writes the review bundle as markdown within the size cap. When
 // the whole is too large the SMART report is cut first, then the history; the
-// drive, the array, the score and the instructions are kept.
+// drive, the array and the score are kept. The instructions are not part of the
+// bundle.
 func BuildBundle(in BundleInput) (string, error) {
 	max := in.MaxBytes
 	if max <= 0 {
 		max = DefaultMaxBytes
 	}
 	secs := []section{
-		{"Drive", driveSection(in)},
-		{"This test", testSection(in)},
-		{"SMART report", reportText(in)},
-		{"History", historySection(in)},
-		{"Array", arraySection(in)},
-		{"Health score", scoreSection(in)},
-		{"Instructions", Instructions() + "\n"},
+		{title: "Drive", body: driveSection(in)},
+		{title: "This test", body: testSection(in)},
+		{title: "SMART report", body: reportText(in), json: true},
+		{title: "History", body: historySection(in)},
+		{title: "Array", body: arraySection(in)},
+		{title: "Health score", body: scoreSection(in)},
 	}
 	const reportIdx, historyIdx = 2, 3
 	out := render(secs)
@@ -407,7 +420,7 @@ func BuildBundle(in BundleInput) (string, error) {
 	}
 	out = render(secs)
 	if len(out) > max {
-		return "", fmt.Errorf("the bundle needs %d bytes at least, the cap is %d", len(out), max)
+		out = clip(out, max)
 	}
 	return out, nil
 }
