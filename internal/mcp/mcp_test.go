@@ -255,12 +255,20 @@ func (smartFake) SmartTests(f store.SmartTestFilter) ([]store.SmartTest, error) 
 		EndedAt: time.Unix(100, 0), Payload: []byte(`{"smartctl":{"big":true}}`)}}, nil
 }
 
-func (smartFake) LatestReview(c string) (store.SmartReview, bool, error) {
-	if c != "disk-abc123" {
-		return store.SmartReview{}, false, nil
+func (smartFake) SmartReviews(c string, _ int) ([]store.SmartReview, error) {
+	switch c {
+	case "disk-abc123":
+		return []store.SmartReview{{ID: 3, Component: c, State: "done", Verdict: "watch", Confidence: "medium", Summary: "one pending sector",
+			Reasons: json.RawMessage(`["pending sectors 1"]`), RawText: "raw reply"}}, nil
+	case "disk-newer":
+		return []store.SmartReview{
+			{ID: 9, Component: c, State: "deferred", CreatedAt: time.Unix(300, 0)},
+			{ID: 8, Component: c, State: "done", Verdict: "replace_soon", Summary: "reallocated sectors", CreatedAt: time.Unix(200, 0)},
+		}, nil
+	case "disk-pending":
+		return []store.SmartReview{{ID: 5, Component: c, State: "pending", CreatedAt: time.Unix(100, 0)}}, nil
 	}
-	return store.SmartReview{ID: 3, Component: c, State: "done", Verdict: "watch", Confidence: "medium", Summary: "one pending sector",
-		Reasons: json.RawMessage(`["pending sectors 1"]`), RawText: "raw reply"}, true, nil
+	return nil, nil
 }
 
 func TestSmartReadToolsOnly(t *testing.T) {
@@ -295,7 +303,21 @@ func TestSmartReadToolsOnly(t *testing.T) {
 	if bad || !strings.Contains(s, "pending sectors 1") || !strings.Contains(s, `"watch"`) || strings.Contains(s, "raw reply") {
 		t.Errorf("get_smart_review: %s", s)
 	}
+	if strings.Contains(s, "newer") {
+		t.Errorf("newer field without a later review: %s", s)
+	}
 	if s, bad = toolText(t, srv.URL, "get_smart_review", `{"component":"disk-none"}`); !bad {
 		t.Errorf("no review: %s", s)
+	}
+	// A later review that has no verdict does not hide the verdict of the
+	// newest done one; it is reported next to it.
+	s, bad = toolText(t, srv.URL, "get_smart_review", `{"component":"disk-newer"}`)
+	if bad || !strings.Contains(s, `"replace_soon"`) || !strings.Contains(s, `"newer"`) || !strings.Contains(s, `"deferred"`) {
+		t.Errorf("newer review: %s", s)
+	}
+	// With no done review the newest one is returned as it is.
+	s, bad = toolText(t, srv.URL, "get_smart_review", `{"component":"disk-pending"}`)
+	if bad || !strings.Contains(s, `"pending"`) || strings.Contains(s, `"newer"`) {
+		t.Errorf("only pending: %s", s)
 	}
 }

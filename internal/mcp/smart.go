@@ -15,12 +15,15 @@ import (
 // reviews. Nothing here changes anything.
 type SmartSource interface {
 	SmartTests(store.SmartTestFilter) ([]store.SmartTest, error)
-	LatestReview(component string) (store.SmartReview, bool, error)
+	SmartReviews(component string, limit int) ([]store.SmartReview, error)
 }
 
 const (
 	defaultSmartTests = 20
 	maxSmartTests     = 100
+	// smartReviewLookback is how many of a disk's newest reviews are read to
+	// find the newest done one.
+	smartReviewLookback = 20
 )
 
 type smartTools struct{ src SmartSource }
@@ -40,7 +43,7 @@ func (t smartTools) Tools() []triage.Tool {
 		},
 		{
 			Name:        "get_smart_review",
-			Description: "The latest SMART review of a disk (component, for example disk-abc123): state, verdict (healthy, watch, replace_soon, replace_now), confidence, summary, reasons, array risk and actions. Read only.",
+			Description: "The latest finished SMART review of a disk (component, for example disk-abc123), with a newer field (state, createdAt) when a later review is queued, deferred or failed: state, verdict (healthy, watch, replace_soon, replace_now), confidence, summary, reasons, array risk and actions. Read only.",
 			Properties:  map[string]any{"component": str("Disk component, as get_items gives it")},
 			Required:    []string{"component"},
 			Run:         t.getReview,
@@ -124,6 +127,14 @@ type smartReviewOut struct {
 	Actions    json.RawMessage `json:"actions,omitempty"`
 	CreatedAt  time.Time       `json:"createdAt,omitzero"`
 	FinishedAt time.Time       `json:"finishedAt,omitzero"`
+	// Newer is set when a later review exists than the one shown, for
+	// example one that is queued or deferred.
+	Newer *smartNewerOut `json:"newer,omitempty"`
+}
+
+type smartNewerOut struct {
+	State     string    `json:"state"`
+	CreatedAt time.Time `json:"createdAt,omitzero"`
 }
 
 func (t smartTools) getReview(_ context.Context, in json.RawMessage) (string, error) {
@@ -136,15 +147,28 @@ func (t smartTools) getReview(_ context.Context, in json.RawMessage) (string, er
 	if a.Component == "" {
 		return "", fmt.Errorf("pass component")
 	}
-	r, ok, err := t.src.LatestReview(a.Component)
+	all, err := t.src.SmartReviews(a.Component, smartReviewLookback)
 	if err != nil {
 		return "", err
 	}
-	if !ok {
+	if len(all) == 0 {
 		return "", fmt.Errorf("no review of %q", a.Component)
+	}
+	// The newest done review carries the drive's verdict; a later review
+	// that is queued, deferred or failed is reported next to it.
+	r := all[0]
+	var newer *smartNewerOut
+	for i, x := range all {
+		if x.State == "done" {
+			r = x
+			if i > 0 {
+				newer = &smartNewerOut{State: all[0].State, CreatedAt: all[0].CreatedAt}
+			}
+			break
+		}
 	}
 	b, err := json.MarshalIndent(smartReviewOut{ID: r.ID, Component: r.Component, Trigger: r.Trigger, State: r.State,
 		Verdict: r.Verdict, Confidence: r.Confidence, Summary: r.Summary, Reasons: r.Reasons, ArrayRisk: r.ArrayRisk,
-		Actions: r.Actions, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt}, "", " ")
+		Actions: r.Actions, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt, Newer: newer}, "", " ")
 	return string(b), err
 }

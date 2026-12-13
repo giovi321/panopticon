@@ -110,6 +110,7 @@ type BundleInput struct {
 
 type section struct {
 	title string
+	lead  string // text before the body, outside any code fence
 	body  string
 	json  bool // body is JSON text, written inside a code fence
 }
@@ -225,6 +226,45 @@ func reportText(in BundleInput) string {
 		return "The stored report is not readable.\n"
 	}
 	return string(out)
+}
+
+// exitBitNames are the smartctl exit status bits the agent keeps (bits 2 to 7).
+var exitBitNames = []struct {
+	bit  int
+	text string
+}{
+	{4, "a SMART command failed"},
+	{8, "disk failing"},
+	{16, "prefail attributes at or below threshold"},
+	{32, "attributes at or below threshold in the past"},
+	{64, "error log holds errors"},
+	{128, "self-test log holds errors"},
+}
+
+// exitBitsLine states the smartctl exit status of the report in words; empty
+// when the agent sent none.
+func exitBitsLine(in BundleInput) string {
+	raw := in.Report
+	if len(raw) == 0 && in.Test != nil {
+		raw = in.Test.Payload
+	}
+	var top struct {
+		Bits int `json:"smartctl_exit_bits"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &top) != nil || top.Bits <= 0 {
+		return ""
+	}
+	var words []string
+	for _, n := range exitBitNames {
+		if top.Bits&n.bit != 0 {
+			words = append(words, n.text)
+		}
+	}
+	line := fmt.Sprintf("smartctl exit status: %d", top.Bits)
+	if len(words) > 0 {
+		line += " (" + strings.Join(words, "; ") + ")"
+	}
+	return line + "\n\n"
 }
 
 func num(v float64) string { return fmt.Sprintf("%g", v) }
@@ -371,6 +411,7 @@ func render(secs []section) string {
 	b.WriteString("# SMART review\n\n")
 	for _, s := range secs {
 		b.WriteString("## " + s.title + "\n")
+		b.WriteString(s.lead)
 		body := s.body
 		if s.json {
 			body = fenced(body)
@@ -396,7 +437,7 @@ func BuildBundle(in BundleInput) (string, error) {
 	secs := []section{
 		{title: "Drive", body: driveSection(in)},
 		{title: "This test", body: testSection(in)},
-		{title: "SMART report", body: reportText(in), json: true},
+		{title: "SMART report", lead: exitBitsLine(in), body: reportText(in), json: true},
 		{title: "History", body: historySection(in)},
 		{title: "Array", body: arraySection(in)},
 		{title: "Health score", body: scoreSection(in)},

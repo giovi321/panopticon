@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -270,5 +271,35 @@ func TestReviewQueuedByReplayAfterFailedEnqueue(t *testing.T) {
 	}
 	if got, _ := db.SmartTests(store.SmartTestFilter{}); len(got) != 1 {
 		t.Errorf("%d tests", len(got))
+	}
+}
+
+// The agent's smartctl exit bits are kept in the stored payload; a result
+// without them stores none.
+func TestResultKeepsExitBits(t *testing.T) {
+	c, db := smartSS(t)
+	c.Handle(smartBase+"result/disk-abc123", []byte(resultPayload("disk-abc123", "long", "2026-12-15T01:00:30Z", "failed", `,"smartctl_exit_bits":24`)), true)
+	c.Handle(smartBase+"result/disk-def456", []byte(resultPayload("disk-def456", "long", "2026-12-15T01:00:30Z", "passed", "")), true)
+	var withBits, without int
+	for _, comp := range []string{"disk-abc123", "disk-def456"} {
+		ts, err := db.SmartTests(store.SmartTestFilter{Component: comp, Limit: 5})
+		if err != nil || len(ts) != 1 {
+			t.Fatalf("%s: %v %d", comp, err, len(ts))
+		}
+		var m map[string]any
+		if err := json.Unmarshal(ts[0].Payload, &m); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := m["smartctl_exit_bits"]; ok {
+			if v != float64(24) {
+				t.Errorf("exit bits %v", v)
+			}
+			withBits++
+		} else {
+			without++
+		}
+	}
+	if withBits != 1 || without != 1 {
+		t.Errorf("with %d without %d", withBits, without)
 	}
 }

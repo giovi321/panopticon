@@ -193,3 +193,22 @@ func TestBundleTinyCapClips(t *testing.T) {
 		t.Fatalf("bundle is %d bytes, cap 300", len(out))
 	}
 }
+
+func TestBundleShowsExitBits(t *testing.T) {
+	in := sampleInput(t)
+	in.Test.Payload = []byte(`{"smartctl":{"model_name":"Example HDD"},"smartctl_exit_bits":24}`)
+	out, err := BuildBundle(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"smartctl exit status: 24", "disk failing", "prefail"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	in.Test.Payload = []byte(`{"smartctl":{"model_name":"Example HDD"}}`)
+	out, _ = BuildBundle(in)
+	if strings.Contains(out, "exit status") {
+		t.Error("exit status shown without bits")
+	}
+}

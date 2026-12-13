@@ -39,6 +39,7 @@ type wireSmartResult struct {
 	PowerOnHours int64           `json:"power_on_hours"`
 	Retries      int             `json:"retries"`
 	ReportLost   bool            `json:"report_lost"`
+	ExitBits     int             `json:"smartctl_exit_bits"`
 	Smartctl     json.RawMessage `json:"smartctl"`
 	Arrays       json.RawMessage `json:"arrays"`
 }
@@ -152,7 +153,11 @@ func (s *ServerStatus) smartResult(node, component string, payload []byte) {
 	}
 	var kept []byte
 	if !r.ReportLost {
-		kept, _ = json.Marshal(map[string]json.RawMessage{"smartctl": orNull(r.Smartctl), "arrays": orNull(r.Arrays)})
+		m := map[string]any{"smartctl": orNull(r.Smartctl), "arrays": orNull(r.Arrays)}
+		if r.ExitBits > 0 {
+			m["smartctl_exit_bits"] = r.ExitBits
+		}
+		kept, _ = json.Marshal(m)
 	}
 	t := store.SmartTest{
 		Node: node, Component: r.Component, Serial: r.Serial, Device: r.Device, Groups: r.Groups, Type: r.Type, RunID: r.Run,
