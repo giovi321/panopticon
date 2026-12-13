@@ -35,13 +35,13 @@ export type SettingSpec = {
 
 export const SETTINGS: Record<string, SettingSpec[]> = {
   telegram: [
-    { name: "chat_id", label: "Chat id", kind: "text", required: "always", hint: "The chat, group or channel the bot writes to, such as -1001234567890", placeholder: "-1001234567890" },
+    { name: "chat_id", label: "Chat id", kind: "text", required: "on", hint: "The chat, group or channel the bot writes to, such as -1001234567890", placeholder: "-1001234567890" },
     { name: "token_env", label: "Bot token", kind: "ref", required: "on" },
     { name: "message_thread_id", label: "Topic id", kind: "int", hint: "The topic of a forum group. Leave empty for the main chat" },
     { name: "api_url", label: "Bot API address", kind: "url", advanced: true, hint: "Only for a self-hosted Bot API server. Empty uses api.telegram.org", placeholder: "https://api.telegram.org" },
   ],
   webhook: [
-    { name: "url", label: "Address", kind: "url", required: "always", hint: "Panopticon sends each event as a JSON POST to this http or https address", placeholder: "https://example.net/hooks/panopticon" },
+    { name: "url", label: "Address", kind: "url", required: "on", hint: "Panopticon sends each event as a JSON POST to this http or https address", placeholder: "https://example.net/hooks/panopticon" },
     { name: "secret_env", label: "Signing secret", kind: "ref", required: "on", hint: "Signs each request (HMAC-SHA256) so the receiver can check it came from Panopticon" },
   ],
   mqtt: [
@@ -223,7 +223,7 @@ export function checkForm(f: ChannelForm, ctx: { isNew: boolean; others: { id: s
         break
       }
       case "text":
-        if (s.name === "prefix" && /[+#]/.test(t)) e[path] = "cannot hold the MQTT wildcards + or #"
+        if (s.name === "prefix" && /[+#\0]/.test(t)) e[path] = "cannot hold the MQTT wildcards + or #, or a NUL character"
         break
     }
   }
@@ -263,7 +263,11 @@ export function fieldOfForm(field: string | undefined, f: ChannelForm): string |
   if (field === "events" || /^events\[\d+\]$/.test(field)) return "events"
   if (field === "id" || field === "type" || field === "enabled") return field
   const m = /^settings\.([a-z_]+)$/.exec(field)
-  if (m && (SETTINGS[f.type] ?? []).some((s) => s.name === m[1])) return field
+  const names = (SETTINGS[f.type] ?? []).map((s) => s.name)
+  if (m && names.includes(m[1])) return field
+  // A secret typed into the row itself (settings.token) belongs to its
+  // reference field (settings.token_env).
+  if (m && names.includes(`${m[1]}_env`)) return `settings.${m[1]}_env`
   return null
 }
 

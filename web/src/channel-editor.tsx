@@ -46,12 +46,12 @@ import { cn } from "@/lib/utils"
 const label = "mb-1 block text-[0.75rem] font-semibold text-ink-2"
 const sectionH = "mb-2 text-[0.75rem] font-semibold uppercase tracking-[0.04em] text-ink-2"
 
-function Field({ id, title, required, error, hint, children }: { id: string; title: string; required?: boolean; error?: string; hint?: string; children: ReactNode }) {
+function Field({ id, title, required, error, hint, children }: { id: string; title: string; required?: boolean | "always" | "on"; error?: string; hint?: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <label htmlFor={id} className={label}>
         {title}
-        {required && <span className="font-normal text-ink-3"> (required)</span>}
+        {required && <span className="font-normal text-ink-3">{required === "on" ? " (required while on)" : " (required)"}</span>}
       </label>
       {children}
       {error ? (
@@ -177,7 +177,7 @@ function SettingField({
       </Field>
     )
   return (
-    <Field id={id} title={s.label} required={s.required === "always"} error={error} hint={s.hint}>
+    <Field id={id} title={s.label} required={s.required} error={error} hint={s.hint}>
       <Input
         id={id}
         type="text"
