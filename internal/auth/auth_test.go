@@ -178,7 +178,7 @@ func oidcAppWith(t *testing.T, idp *fakeIdP, mut func(*config.Auth)) (*httptest.
 		t.Fatal(err)
 	}
 	app = httptest.NewServer(serve(a))
-	a.oidc.RedirectURL = app.URL + "/auth/callback"
+	a.oidcCfg().RedirectURL = app.URL + "/auth/callback"
 	t.Cleanup(app.Close)
 	return app, a
 }

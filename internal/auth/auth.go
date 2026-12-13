@@ -15,16 +15,17 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -66,11 +67,8 @@ func WithUser(ctx context.Context, u *User) context.Context {
 type Authenticator struct {
 	enabled bool
 	basic   map[string][]byte
-	oidc    *config.OIDC
+	cur     atomic.Pointer[signIn] // the sign-in settings; Reload replaces them
 	store   *store.Store
-	ttl     time.Duration
-	max     time.Duration
-	trusted []netip.Prefix
 	log     *slog.Logger
 	Now     func() time.Time
 	// AnonymousName is the user name reported when auth is off; empty means
@@ -79,12 +77,12 @@ type Authenticator struct {
 
 	mu       sync.Mutex
 	provider *oidc.Provider
+	provFor  string // the issuer provider was discovered for
 	endURL   string
 	okCache  map[[32]byte]time.Time // successful basic checks, so bcrypt runs once per 5 min
 	dummy    []byte
 	flows    map[string]flowData // OIDC sign-ins in progress, by state; lost on restart
 
-	mode   string // auth.mode as configured: local, oidc, both or empty
 	addrs  addrLimiter
 	fails  failWindow
 	acctMu sync.Mutex // serialises account count updates
@@ -97,32 +95,22 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	trusted, err := config.ParseProxies(c.TrustedProxies)
+	snap, err := newSignIn(c)
 	if err != nil {
 		return nil, err
 	}
 	a := &Authenticator{
 		enabled: c.Mode != "none",
 		basic:   map[string][]byte{},
-		oidc:    c.OIDC,
 		store:   st,
-		ttl:     c.SessionTTL.Duration,
-		max:     c.SessionMax.Duration,
-		trusted: trusted,
 		log:     log,
 		Now:     time.Now,
 		okCache: map[[32]byte]time.Time{},
 		flows:   map[string]flowData{},
-		mode:    c.Mode,
 	}
+	a.cur.Store(snap)
 	a.addrs.init()
 	a.fails.init()
-	if a.ttl <= 0 {
-		a.ttl = 12 * time.Hour
-	}
-	if a.max <= 0 {
-		a.max = 30 * 24 * time.Hour
-	}
 	if c.SessionKeyEnv != "" || os.Getenv("PANOPTICON_SESSION_KEY") != "" {
 		log.Info("session key ignored: sessions are kept in the database; people sign in once more after the upgrade")
 	}
@@ -142,11 +130,11 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 		}
 		a.dummy = d
 	}
-	if a.oidc != nil {
+	if o := a.oidcCfg(); o != nil {
 		// Reaching the provider at start is only a check: a provider that is
 		// down must not stop Panopticon, and the login retries on its own.
 		if _, err := a.getProvider(ctx); err != nil {
-			log.Warn("oidc provider not reachable yet; sign-in retries on first use", "issuer", a.oidc.Issuer, "err", err)
+			log.Warn("oidc provider not reachable yet; sign-in retries on first use", "issuer", o.Issuer, "err", err)
 		}
 	}
 	a.IssueSetupToken()
@@ -163,21 +151,25 @@ func (a *Authenticator) Describe() string {
 	if len(a.basic) > 0 {
 		m = append(m, "basic")
 	}
-	if a.oidc != nil {
+	if a.oidcCfg() != nil {
 		m = append(m, "oidc")
 	}
 	return strings.Join(m, "+")
 }
 
 func (a *Authenticator) getProvider(ctx context.Context) (*oidc.Provider, error) {
+	o := a.oidcCfg()
+	if o == nil {
+		return nil, errors.New("oidc is not configured")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.provider != nil {
+	if a.provider != nil && a.provFor == o.Issuer {
 		return a.provider, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	p, err := oidc.NewProvider(ctx, a.oidc.Issuer)
+	p, err := oidc.NewProvider(ctx, o.Issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -185,19 +177,19 @@ func (a *Authenticator) getProvider(ctx context.Context) (*oidc.Provider, error)
 		EndSession string `json:"end_session_endpoint"`
 	}
 	_ = p.Claims(&extra)
-	a.provider, a.endURL = p, extra.EndSession
+	a.provider, a.provFor, a.endURL = p, o.Issuer, extra.EndSession
 	return p, nil
 }
 
-func (a *Authenticator) oauthConfig(p *oidc.Provider) *oauth2.Config {
-	scopes := a.oidc.Scopes
+func oauthConfig(p *oidc.Provider, o *config.OIDC) *oauth2.Config {
+	scopes := o.Scopes
 	if len(scopes) == 0 {
 		scopes = []string{oidc.ScopeOpenID, "profile", "email"}
 	}
 	return &oauth2.Config{
-		ClientID:     a.oidc.ClientID,
-		ClientSecret: a.oidc.ClientSecret,
-		RedirectURL:  a.oidc.RedirectURL,
+		ClientID:     o.ClientID,
+		ClientSecret: o.ClientSecret,
+		RedirectURL:  o.RedirectURL,
 		Endpoint:     p.Endpoint(),
 		Scopes:       scopes,
 	}
@@ -239,7 +231,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
-			a.log.Warn("basic auth failed", "user", name, "remote", ClientAddr(r, a.trusted).String())
+			a.log.Warn("basic auth failed", "user", name, "remote", ClientAddr(r, a.trustedNets()).String())
 			a.deny(w, r)
 			return
 		}
@@ -266,7 +258,7 @@ func (a *Authenticator) deny(w http.ResponseWriter, r *http.Request) {
 	if browser {
 		switch a.effMode() {
 		case "oidc":
-			if a.oidc != nil {
+			if a.oidcCfg() != nil {
 				http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 				return
 			}
@@ -277,7 +269,7 @@ func (a *Authenticator) deny(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if a.oidc == nil {
+	if a.oidcCfg() == nil {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Panopticon", charset="UTF-8"`)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -352,14 +344,15 @@ func safeNext(n string) string {
 }
 
 func (a *Authenticator) login(w http.ResponseWriter, r *http.Request) {
-	if a.oidc == nil {
+	o := a.oidcCfg()
+	if o == nil {
 		http.NotFound(w, r)
 		return
 	}
 	p, err := a.getProvider(r.Context())
 	if err != nil {
 		a.log.Error("oidc provider", "err", err)
-		http.Error(w, "The identity provider at "+a.oidc.Issuer+" cannot be reached. Basic auth still works for the API.", http.StatusBadGateway)
+		http.Error(w, "The identity provider at "+o.Issuer+" cannot be reached. Basic auth still works for the API.", http.StatusBadGateway)
 		return
 	}
 	now := a.Now()
@@ -381,7 +374,7 @@ func (a *Authenticator) login(w http.ResponseWriter, r *http.Request) {
 	// The cookie ties the flow to this browser; the rest stays on the server.
 	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: state, Path: "/", MaxAge: int(flowTTL.Seconds()),
 		HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, a.oauthConfig(p).AuthCodeURL(state, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
+	http.Redirect(w, r, oauthConfig(p, o).AuthCodeURL(state, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
 }
 
 // oidcRole is the role of an OIDC user: an administrator when a group is in
@@ -394,7 +387,8 @@ func oidcRole(o *config.OIDC, groups []string) string {
 }
 
 func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
-	if a.oidc == nil {
+	o := a.oidcCfg()
+	if o == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -423,13 +417,13 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadGateway, "identity provider unreachable", err)
 		return
 	}
-	tok, err := a.oauthConfig(p).Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(f.Verifier))
+	tok, err := oauthConfig(p, o).Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
 		fail(http.StatusBadGateway, "code exchange failed", err)
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
-	idt, err := p.Verifier(&oidc.Config{ClientID: a.oidc.ClientID}).Verify(r.Context(), raw)
+	idt, err := p.Verifier(&oidc.Config{ClientID: o.ClientID}).Verify(r.Context(), raw)
 	if err != nil {
 		fail(http.StatusForbidden, "id token invalid", err)
 		return
@@ -451,7 +445,7 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = idt.Subject
 	}
-	if len(a.oidc.AllowedGroups) > 0 && !slices.ContainsFunc(cl.Groups, func(g string) bool { return slices.Contains(a.oidc.AllowedGroups, g) }) {
+	if len(o.AllowedGroups) > 0 && !slices.ContainsFunc(cl.Groups, func(g string) bool { return slices.Contains(o.AllowedGroups, g) }) {
 		fail(http.StatusForbidden, "user "+name+" is not in an allowed group", nil)
 		return
 	}
@@ -459,7 +453,7 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusInternalServerError, "sessions are not available", nil)
 		return
 	}
-	role := oidcRole(a.oidc, cl.Groups)
+	role := oidcRole(o, cl.Groups)
 	u, found, err := a.store.UserByName(name)
 	if err != nil {
 		fail(http.StatusInternalServerError, "user lookup failed", err)

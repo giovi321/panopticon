@@ -404,6 +404,15 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 			return config.Config{}, nil, nil, err
 		}
 	}
+	// With no mode in the environment, the file or the database, the install
+	// starts in oidc when the file has an auth.oidc block, else in local. A
+	// config without a file keeps the mode none it was given.
+	if vals["auth.mode"].Source == "default" && cfg.Auth.Mode == "" {
+		cfg.Auth.Mode = "local"
+		if src.InFile("auth.oidc") {
+			cfg.Auth.Mode = "oidc"
+		}
+	}
 	// The saved list items join the file's before the loader reads the
 	// config; the secrets their references name are read the same way.
 	env := newRowEnv(open, getenv, cfg.Integrations.SecretsDir, storedSecret)

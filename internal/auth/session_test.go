@@ -186,7 +186,7 @@ func TestCallbackAfterRestart(t *testing.T) {
 	callback := resp.Header.Get("Location")
 
 	// A new process with the same database and no memory of the flow.
-	a2, err := New(t.Context(), config.Auth{SessionTTL: config.Duration{Duration: time.Hour}, OIDC: a.oidc}, a.store, quiet)
+	a2, err := New(t.Context(), config.Auth{SessionTTL: config.Duration{Duration: time.Hour}, OIDC: a.oidcCfg()}, a.store, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}

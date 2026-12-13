@@ -391,6 +391,7 @@ var hotAppliers = []struct {
 	{"ai.targets", triageSections, "followTriage: router.Set (targets rebuilt)"},
 	{"ai.tasks.", triageSections, "followTriage: router.Set, SetMinInterval, SetMaxBytes"},
 	{"network.allow", networkSections, "followNetwork: SetAllow"},
+	{"auth.", signInSections, "followSignIn: Authenticator.Reload"},
 }
 
 func applierFor(path string) int {
@@ -632,5 +633,39 @@ func TestNewRetentionKeysAreHot(t *testing.T) {
 	k.RunOnce()
 	if ns, _ := db.Notices(); len(ns) != 1 {
 		t.Errorf("retention 0 deleted notices: %d left", len(ns))
+	}
+}
+
+type fakeSignIn struct {
+	mu  sync.Mutex
+	got config.Auth
+	n   int
+}
+
+func (f *fakeSignIn) Reload(_ context.Context, c config.Auth) error {
+	f.mu.Lock()
+	f.got, f.n = c, f.n+1
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeSignIn) get() (config.Auth, int) { f.mu.Lock(); defer f.mu.Unlock(); return f.got, f.n }
+
+// The sign-in values reach the authenticator without a restart, and the
+// mode none of the file stays out of the database's reach.
+func TestSignInHotReload(t *testing.T) {
+	live, _ := liveFrom(t, "")
+	f := &fakeSignIn{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	followSignIn(ctx, live, f, quietLog)
+	save(t, live, "sign-in", map[string]string{"auth.session_ttl": `"2h"`, "auth.trusted_proxies": `["192.0.2.1"]`,
+		"auth.oidc.name": `"Example"`})
+	waitUntil(t, "the sign-in values", func() bool { _, n := f.get(); return n > 0 })
+	a, _ := f.get()
+	if a.SessionTTL.Duration != 2*time.Hour || len(a.TrustedProxies) != 1 || a.OIDC == nil || a.OIDC.Name != "Example" {
+		t.Errorf("%+v", a)
+	}
+	if a.Mode != "none" {
+		t.Errorf("mode %q: the file's none must stay", a.Mode)
 	}
 }

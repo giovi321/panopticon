@@ -414,19 +414,27 @@ func TestSecretWrite412WithoutKey(t *testing.T) {
 	}
 }
 
-func TestSecretWriteRefusedForFileOnlyKeys(t *testing.T) {
+// The sign-in values are settings like the others: the client secret is
+// stored sealed and never read back, the issuer is saved on the sign-in page.
+func TestSignInSettingsAreEditable(t *testing.T) {
 	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
-	for _, name := range []string{"auth.session_key_env", "auth.oidc.client_secret_env"} {
-		w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`)
-		if w.Code != 400 || strings.Contains(w.Body.String(), secretVal) {
-			t.Errorf("%s: put = %d %s", name, w.Code, w.Body)
-		}
-		if _, ok, _ := r.db.Secret(name); ok {
-			t.Errorf("%s stored", name)
-		}
+	const name = "auth.oidc.client_secret_env"
+	w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`)
+	if w.Code != 204 || strings.Contains(w.Body.String(), secretVal) {
+		t.Fatalf("secret put = %d %s", w.Code, w.Body)
 	}
-	if w := r.do("PUT", "/api/config/general", `{"auth.oidc.issuer": "https://id.example.net"}`); w.Code != 409 && w.Code != 400 {
+	if _, ok, _ := r.db.Secret(name); !ok {
+		t.Error("secret not stored")
+	}
+	if w := r.do("PUT", "/api/config/sign-in", `{"auth.oidc.issuer": "https://id.example.net"}`); w.Code != 200 {
 		t.Errorf("issuer save = %d %s", w.Code, w.Body)
+	}
+	g := r.do("GET", "/api/config", "")
+	if strings.Contains(g.Body.String(), secretVal) || !strings.Contains(g.Body.String(), "https://id.example.net") {
+		t.Errorf("config read: %s", g.Body)
+	}
+	if w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "none"}`); w.Code < 400 {
+		t.Errorf("mode none saved = %d %s", w.Code, w.Body)
 	}
 }
 

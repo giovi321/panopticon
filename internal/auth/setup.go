@@ -28,7 +28,7 @@ type setupState struct {
 // setupOpen reports whether first-run setup is available: sign-in is on and
 // nobody can sign in (no environment user, no OIDC, no enabled local admin).
 func (a *Authenticator) setupOpen() bool {
-	if !a.enabled || a.store == nil || len(a.basic) > 0 || a.oidc != nil {
+	if !a.enabled || a.store == nil || len(a.basic) > 0 || a.oidcCfg() != nil {
 		return false
 	}
 	users, err := a.store.Users()
@@ -96,7 +96,7 @@ func (a *Authenticator) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	if !a.parseForm(w, r) {
 		return
 	}
-	addr := ClientAddr(r, a.trusted)
+	addr := ClientAddr(r, a.trustedNets())
 	now := a.Now()
 	d := pageData{View: "setup", Title: "First run", Heading: "Create the administrator"}
 	d.Username = strings.TrimSpace(r.PostForm.Get("username"))
@@ -206,7 +206,7 @@ func (a *Authenticator) changeSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeNext(r.PostForm.Get("next"))
 	d := pageData{View: "change", Title: "Change password", Heading: "Change password", Next: next}
-	addr := ClientAddr(r, a.trusted)
+	addr := ClientAddr(r, a.trustedNets())
 	now := a.Now()
 	refuse := func(code int, msg string) {
 		d.Error = msg

@@ -83,7 +83,7 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 		return Principal{}, false
 	}
 	now := a.Now()
-	if !found || s.Revoked() || !now.Before(s.ExpiresAt) || now.Sub(s.LastSeenAt) > a.ttl {
+	if !found || s.Revoked() || !now.Before(s.ExpiresAt) || now.Sub(s.LastSeenAt) > a.sessionTTL() {
 		return Principal{}, false
 	}
 	p := Principal{Name: s.User, Method: s.Method, SessionHash: h}
@@ -110,7 +110,8 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 // secure reports whether cookies get the Secure attribute: the request came
 // over HTTPS, here or at a trusted proxy, or the OIDC redirect URL is HTTPS.
 func (a *Authenticator) secure(r *http.Request) bool {
-	return isHTTPS(r, a.trusted) || (a.oidc != nil && strings.HasPrefix(a.oidc.RedirectURL, "https://"))
+	s := a.snap()
+	return isHTTPS(r, s.trusted) || (s.oidc != nil && strings.HasPrefix(s.oidc.RedirectURL, "https://"))
 }
 
 func (a *Authenticator) setSessionCookie(w http.ResponseWriter, r *http.Request, id string, maxAge int) {
@@ -150,13 +151,13 @@ func (a *Authenticator) StartSession(w http.ResponseWriter, r *http.Request, use
 	}
 	err := a.store.CreateSession(store.Session{
 		IDHash: hashID(id), User: user, Method: method,
-		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(a.max),
-		Remote: ClientAddr(r, a.trusted).String(), UserAgent: ua,
+		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(a.sessionMax()),
+		Remote: ClientAddr(r, a.trustedNets()).String(), UserAgent: ua,
 	})
 	if err != nil {
 		return fmt.Errorf("create session: %w", err)
 	}
-	a.setSessionCookie(w, r, id, int(a.max.Seconds()))
+	a.setSessionCookie(w, r, id, int(a.sessionMax().Seconds()))
 	return nil
 }
 
@@ -198,7 +199,7 @@ func (a *Authenticator) sameSite(r *http.Request) bool {
 	if strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
-	return viaTrustedProxy(r, a.trusted) && strings.EqualFold(u.Host, r.Header.Get("X-Forwarded-Host"))
+	return viaTrustedProxy(r, a.trustedNets()) && strings.EqualFold(u.Host, r.Header.Get("X-Forwarded-Host"))
 }
 
 func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +217,7 @@ func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
 				if _, err := a.store.RevokeSession(h); err != nil {
 					a.log.Error("revoke session", "err", err)
 				}
-				if s.Method == "oidc" && a.oidc != nil {
+				if s.Method == "oidc" && a.oidcCfg() != nil {
 					a.mu.Lock()
 					if a.endURL != "" {
 						end = a.endURL

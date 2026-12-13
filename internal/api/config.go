@@ -314,6 +314,9 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	// Seam for a section's own pre-save checks: cur is the running settings,
+	// next the candidate, draft what the page sent, and nothing is written
+	// yet. A check that refuses answers with configError and returns.
 	names := make([]string, 0, len(draft))
 	for name := range draft {
 		names = append(names, name)

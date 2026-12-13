@@ -435,6 +435,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	srv.Integrations = im
 	followNetwork(ctx, live, im.Guard(), log)
+	followSignIn(ctx, live, authn, log)
 
 	bsvc, err := startBindings(db, st, im, demoMode, now, log)
 	if err != nil {

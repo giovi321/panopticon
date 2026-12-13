@@ -67,11 +67,12 @@ const (
 // effMode is the sign-in mode: the configured one, else oidc when a provider
 // is configured, else local.
 func (a *Authenticator) effMode() string {
-	switch a.mode {
+	s := a.snap()
+	switch s.mode {
 	case "local", "oidc", "both":
-		return a.mode
+		return s.mode
 	}
-	if a.oidc != nil {
+	if s.oidc != nil {
 		return "oidc"
 	}
 	return "local"
@@ -87,7 +88,7 @@ func (a *Authenticator) formRoutes(mux *http.ServeMux) {
 }
 
 func (a *Authenticator) render(w http.ResponseWriter, r *http.Request, code int, d pageData) {
-	d.Insecure = !isHTTPS(r, a.trusted) && !ClientAddr(r, a.trusted).IsLoopback()
+	d.Insecure = !isHTTPS(r, a.trustedNets()) && !ClientAddr(r, a.trustedNets()).IsLoopback()
 	var b bytes.Buffer
 	if err := pageTmpl.Execute(&b, d); err != nil {
 		a.log.Error("render page", "err", err)
@@ -107,9 +108,9 @@ func (a *Authenticator) signInData(r *http.Request, next string, local bool) pag
 	m := a.effMode()
 	d := pageData{View: "signin", Title: "Sign in", Heading: "Sign in", Next: next, Local: local}
 	d.Form = m == "local" || m == "both" || local
-	if (m == "oidc" || m == "both") && a.oidc != nil {
+	if o := a.oidcCfg(); (m == "oidc" || m == "both") && o != nil {
 		d.SSO = true
-		d.SSOName = a.oidc.Name
+		d.SSOName = o.Name
 		if d.SSOName == "" {
 			d.SSOName = "single sign-on"
 		}
@@ -135,7 +136,7 @@ func (a *Authenticator) signInPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	local := r.URL.Query().Get("local") == "1"
-	if a.effMode() == "oidc" && !local && a.oidc != nil {
+	if a.effMode() == "oidc" && !local && a.oidcCfg() != nil {
 		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
 		return
 	}
@@ -211,7 +212,7 @@ func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.PostForm.Get("next"))
 	local := r.PostForm.Get("local") == "1"
 	d := a.signInData(r, next, local)
-	addr := ClientAddr(r, a.trusted)
+	addr := ClientAddr(r, a.trustedNets())
 	now := a.Now()
 	// The attempt is counted against the address before anything is checked.
 	// A blocked address gets the answer at once: no hash work, so a blocked

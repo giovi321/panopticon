@@ -403,6 +403,18 @@ func (c *Config) resolveParity() error {
 	return nil
 }
 
+// EffectiveMode is the sign-in mode the config means: the configured one, else
+// oidc when an auth.oidc block exists, else local.
+func (a *Auth) EffectiveMode() string {
+	if a.Mode != "" {
+		return a.Mode
+	}
+	if a.OIDC != nil {
+		return "oidc"
+	}
+	return "local"
+}
+
 func (a *Auth) resolve(getenv func(string) string) error {
 	if _, err := ParseProxies(a.TrustedProxies); err != nil {
 		return err
@@ -410,12 +422,9 @@ func (a *Auth) resolve(getenv func(string) string) error {
 	switch a.Mode {
 	case "none":
 		return nil
-	case "":
+	case "", "local", "oidc", "both":
 	default:
-		return fmt.Errorf("auth.mode: %q is not valid; leave it out, or set none", a.Mode)
-	}
-	if len(a.Basic.Users) == 0 && a.OIDC == nil {
-		return fmt.Errorf("auth: configure auth.basic or auth.oidc, or set auth.mode: none")
+		return fmt.Errorf("auth.mode: %q is not valid; use local, oidc, both or none, or leave it out", a.Mode)
 	}
 	seen := map[string]bool{}
 	for i := range a.Basic.Users {
@@ -432,11 +441,16 @@ func (a *Auth) resolve(getenv func(string) string) error {
 			return fmt.Errorf("auth user %q: environment variable %s must hold a bcrypt hash from panopticon hash-password", u.Name, u.PasswordHashEnv)
 		}
 	}
-	if o := a.OIDC; o != nil {
-		if o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" || o.ClientSecretEnv == "" {
+	o := a.OIDC
+	if o != nil && o.ClientSecretEnv != "" {
+		o.ClientSecret = getenv(o.ClientSecretEnv)
+	}
+	// The values are needed only where the provider is used; a partial block
+	// in local mode is a draft and is not an error.
+	if m := a.EffectiveMode(); m == "oidc" || m == "both" {
+		if o == nil || o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" || o.ClientSecretEnv == "" {
 			return fmt.Errorf("auth.oidc: issuer, client_id, client_secret_env and redirect_url are required")
 		}
-		o.ClientSecret = getenv(o.ClientSecretEnv)
 		if o.ClientSecret == "" {
 			return fmt.Errorf("auth.oidc: environment variable %s is empty", o.ClientSecretEnv)
 		}
