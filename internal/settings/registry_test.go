@@ -13,6 +13,10 @@ import (
 // notRegistered lists config paths that are not settings, with the reason.
 var notRegistered = map[string]string{
 	"integrations.allow_networks": "old name of network.allow; the loader moves it (config.LoadFile)",
+	"auth.session_max":            "sign-in key, file only until the sign-in settings register it",
+	"auth.trusted_proxies":        "sign-in key, file only until the sign-in settings register it",
+	"auth.oidc.admin_groups":      "sign-in key, file only until the sign-in settings register it",
+	"auth.oidc.name":              "sign-in key, file only until the sign-in settings register it",
 }
 
 // registryOnly are keys the registry carries before the config struct has a

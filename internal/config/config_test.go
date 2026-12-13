@@ -59,7 +59,7 @@ auth:
 		{"no auth", "listen: ':8080'\n", "configure auth.basic or auth.oidc"},
 		{"bad mode", "auth: {mode: off}\n", "not valid"},
 		{"hash missing", "auth:\n  basic:\n    users: [{name: alex, password_hash_env: NOPE}]\n", "bcrypt hash"},
-		{"short key", "auth:\n  session_key_env: SHORT\n  oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r}\n", "shorter than 32"},
+		{"bad proxy", "auth:\n  trusted_proxies: [nope]\n  oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r}\n", "trusted_proxies"},
 		{"mqtt pw missing", "auth: {mode: none}\nmqtt: {broker: tcp://x:1, username: u, password_env: NOPE}\n", "NOPE is empty"},
 		{"short token", "auth: {mode: none}\ningest: {senders: [{name: a, token_env: SHORTTOK}]}\n", "shorter than 16"},
 	}
@@ -68,6 +68,20 @@ auth:
 		if _, err := load(t, b.body, env); err == nil || !strings.Contains(err.Error(), b.want) {
 			t.Errorf("%s: %v, want %q", b.name, err, b.want)
 		}
+	}
+}
+
+func TestSessionKeyIgnoredAndNewKeys(t *testing.T) {
+	body := "auth:\n  session_key_env: NOPE\n  session_max: 48h\n  trusted_proxies: [192.0.2.1, 198.51.100.0/24]\n  oidc: {issuer: i, client_id: c, client_secret_env: SECRET, redirect_url: r, admin_groups: [ops], name: Example}\n"
+	c, err := load(t, body, map[string]string{"SECRET": "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Auth.SessionMax.Hours() != 48 || len(c.Auth.TrustedProxies) != 2 || c.Auth.OIDC.AdminGroups[0] != "ops" || c.Auth.OIDC.Name != "Example" {
+		t.Fatalf("%+v", c.Auth)
+	}
+	if c, _ = load(t, "auth: {mode: none}\n", nil); c.Auth.SessionMax.Hours() != 720 {
+		t.Errorf("session_max default %v", c.Auth.SessionMax)
 	}
 }
 

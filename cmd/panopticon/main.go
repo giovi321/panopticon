@@ -244,7 +244,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		log.Warn("stored or environment settings not used; the next source or the default applies", "keys", bad, "errors", msgs)
 	}
 
-	authn, err := auth.New(ctx, cfg.Auth, log)
+	authn, err := auth.New(ctx, cfg.Auth, db, log)
 	if err != nil {
 		return fmt.Errorf("auth: %w", err)
 	}

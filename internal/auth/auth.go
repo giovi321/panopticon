@@ -3,7 +3,7 @@
 //   - Basic: users with bcrypt hashes, checked on every request. For scripts
 //     and as a way in when the identity provider is down
 //   - OIDC: authorization code flow with PKCE against an identity provider
-//     such as authentik, then a signed session cookie
+//     such as authentik, then a server-side session (see session.go)
 //
 // /api/health and /api/ingest stay outside: the watchdog reads the first,
 // and ingest checks its own per-sender bearer tokens.
@@ -15,12 +15,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -31,12 +32,14 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 const (
 	sessionCookie = "panopticon_session"
 	flowCookie    = "panopticon_oidc"
 	flowTTL       = 10 * time.Minute
+	maxFlows      = 5000
 	basicCacheTTL = 5 * time.Minute
 )
 
@@ -64,8 +67,10 @@ type Authenticator struct {
 	enabled bool
 	basic   map[string][]byte
 	oidc    *config.OIDC
-	key     []byte
+	store   *store.Store
 	ttl     time.Duration
+	max     time.Duration
+	trusted []netip.Prefix
 	log     *slog.Logger
 	Now     func() time.Time
 	// AnonymousName is the user name reported when auth is off; empty means
@@ -77,18 +82,40 @@ type Authenticator struct {
 	endURL   string
 	okCache  map[[32]byte]time.Time // successful basic checks, so bcrypt runs once per 5 min
 	dummy    []byte
+	flows    map[string]flowData // OIDC sign-ins in progress, by state; lost on restart
 }
 
-func New(ctx context.Context, c config.Auth, log *slog.Logger) (*Authenticator, error) {
+// New builds the authenticator. st holds the sessions and users; it may be
+// nil only when auth is off or for basic-only use without sessions.
+func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) (*Authenticator, error) {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	trusted, err := config.ParseProxies(c.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
 	a := &Authenticator{
 		enabled: c.Mode != "none",
 		basic:   map[string][]byte{},
 		oidc:    c.OIDC,
-		key:     []byte(c.SessionKey),
+		store:   st,
 		ttl:     c.SessionTTL.Duration,
+		max:     c.SessionMax.Duration,
+		trusted: trusted,
 		log:     log,
 		Now:     time.Now,
 		okCache: map[[32]byte]time.Time{},
+		flows:   map[string]flowData{},
+	}
+	if a.ttl <= 0 {
+		a.ttl = 12 * time.Hour
+	}
+	if a.max <= 0 {
+		a.max = 30 * 24 * time.Hour
+	}
+	if c.SessionKeyEnv != "" || os.Getenv("PANOPTICON_SESSION_KEY") != "" {
+		log.Info("session key ignored: sessions are kept in the database; people sign in once more after the upgrade")
 	}
 	for _, u := range c.Basic.Users {
 		a.basic[u.Name] = []byte(u.PasswordHash)
@@ -160,11 +187,13 @@ func (a *Authenticator) oauthConfig(p *oidc.Provider) *oauth2.Config {
 	}
 }
 
-// Routes adds /auth/login, /auth/callback and /auth/logout.
+// Routes adds /auth/login, /auth/callback and /auth/logout. GET on logout
+// only shows a button; the sign-out is the POST.
 func (a *Authenticator) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", a.login)
 	mux.HandleFunc("GET /auth/callback", a.callback)
-	mux.HandleFunc("GET /auth/logout", a.logout)
+	mux.HandleFunc("GET /auth/logout", a.logoutPage)
+	mux.HandleFunc("POST /auth/logout", a.logout)
 }
 
 func public(path string) bool {
@@ -188,15 +217,19 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		}
 		if name, pw, ok := r.BasicAuth(); ok && len(a.basic) > 0 {
 			if a.checkBasic(name, pw) {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, &User{Name: name, Method: "basic"})))
+				ctx := context.WithValue(r.Context(), ctxKey{}, &User{Name: name, Method: "basic"})
+				ctx = context.WithValue(ctx, principalKey{}, Principal{Name: name, Role: "admin", Method: "env"})
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
-			a.log.Warn("basic auth failed", "user", name, "remote", r.RemoteAddr)
+			a.log.Warn("basic auth failed", "user", name, "remote", ClientAddr(r, a.trusted).String())
 			a.deny(w, r)
 			return
 		}
-		if u := a.session(r); u != nil {
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+		if p, ok := a.sessionPrincipal(r); ok {
+			ctx := context.WithValue(r.Context(), ctxKey{}, &User{Name: p.Name, Method: p.Method})
+			ctx = context.WithValue(ctx, principalKey{}, p)
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		a.deny(w, r)
@@ -247,75 +280,11 @@ func (a *Authenticator) checkBasic(name, pw string) bool {
 	return true
 }
 
-// Signed values: base64url(json) "." base64url(hmac-sha256).
-
-func (a *Authenticator) sign(v any) (string, error) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	m := hmac.New(sha256.New, a.key)
-	m.Write(body)
-	enc := base64.RawURLEncoding
-	return enc.EncodeToString(body) + "." + enc.EncodeToString(m.Sum(nil)), nil
-}
-
-func (a *Authenticator) verify(s string, v any) error {
-	b64, sig, ok := strings.Cut(s, ".")
-	if !ok {
-		return errors.New("malformed")
-	}
-	enc := base64.RawURLEncoding
-	body, err := enc.DecodeString(b64)
-	if err != nil {
-		return err
-	}
-	got, err := enc.DecodeString(sig)
-	if err != nil {
-		return err
-	}
-	m := hmac.New(sha256.New, a.key)
-	m.Write(body)
-	if !hmac.Equal(got, m.Sum(nil)) {
-		return errors.New("bad signature")
-	}
-	return json.Unmarshal(body, v)
-}
-
-type sessionData struct {
-	User   string   `json:"u"`
-	Groups []string `json:"g,omitempty"`
-	Exp    int64    `json:"e"`
-}
-
 type flowData struct {
-	State    string `json:"s"`
-	Nonce    string `json:"n"`
-	Verifier string `json:"v"`
-	Next     string `json:"x"`
-	Exp      int64  `json:"e"`
-}
-
-func (a *Authenticator) session(r *http.Request) *User {
-	if a.oidc == nil {
-		return nil
-	}
-	c, err := r.Cookie(sessionCookie)
-	if err != nil {
-		return nil
-	}
-	var s sessionData
-	if a.verify(c.Value, &s) != nil || a.Now().Unix() > s.Exp {
-		return nil
-	}
-	return &User{Name: s.User, Method: "oidc", Groups: s.Groups}
-}
-
-func (a *Authenticator) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{
-		Name: name, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: strings.HasPrefix(a.oidc.RedirectURL, "https://"), SameSite: http.SameSiteLaxMode,
-	})
+	Nonce    string
+	Verifier string
+	Next     string
+	Exp      time.Time
 }
 
 func random() string {
@@ -343,15 +312,35 @@ func (a *Authenticator) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The identity provider at "+a.oidc.Issuer+" cannot be reached. Basic auth still works for the API.", http.StatusBadGateway)
 		return
 	}
-	f := flowData{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(),
-		Next: safeNext(r.URL.Query().Get("next")), Exp: a.Now().Add(flowTTL).Unix()}
-	v, err := a.sign(f)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	now := a.Now()
+	state := random()
+	f := flowData{Nonce: random(), Verifier: oauth2.GenerateVerifier(), Next: safeNext(r.URL.Query().Get("next")), Exp: now.Add(flowTTL)}
+	a.mu.Lock()
+	for k, v := range a.flows {
+		if now.After(v.Exp) {
+			delete(a.flows, k)
+		}
+	}
+	if len(a.flows) >= maxFlows {
+		a.mu.Unlock()
+		http.Error(w, "Too many sign-ins in progress. Try again in a few minutes.", http.StatusServiceUnavailable)
 		return
 	}
-	a.setCookie(w, flowCookie, v, int(flowTTL.Seconds()))
-	http.Redirect(w, r, a.oauthConfig(p).AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
+	a.flows[state] = f
+	a.mu.Unlock()
+	// The cookie ties the flow to this browser; the rest stays on the server.
+	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: state, Path: "/", MaxAge: int(flowTTL.Seconds()),
+		HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, a.oauthConfig(p).AuthCodeURL(state, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
+}
+
+// oidcRole is the role of an OIDC user: an administrator when a group is in
+// admin_groups, or when admin_groups is not set; otherwise a viewer.
+func oidcRole(o *config.OIDC, groups []string) string {
+	if len(o.AdminGroups) == 0 || slices.ContainsFunc(groups, func(g string) bool { return slices.Contains(o.AdminGroups, g) }) {
+		return "admin"
+	}
+	return "viewer"
 }
 
 func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
@@ -361,26 +350,22 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(code int, msg string, err error) {
 		a.log.Warn("oidc callback", "reason", msg, "err", err)
-		http.Error(w, msg+". Start again at /auth/login", code)
-	}
-	c, err := r.Cookie(flowCookie)
-	if err != nil {
-		fail(http.StatusBadRequest, "sign-in state missing or expired", err)
-		return
-	}
-	a.setCookie(w, flowCookie, "", -1)
-	var f flowData
-	if err := a.verify(c.Value, &f); err != nil || a.Now().Unix() > f.Exp {
-		fail(http.StatusBadRequest, "sign-in state invalid or expired", err)
-		return
+		a.page(w, code, "Sign-in failed", msg, `<p><a href="/auth/login">Start again</a></p>`)
 	}
 	q := r.URL.Query()
-	if e := q.Get("error"); e != "" {
-		fail(http.StatusForbidden, "the identity provider refused: "+e, nil)
+	state := q.Get("state")
+	a.mu.Lock()
+	f, known := a.flows[state]
+	delete(a.flows, state) // one use
+	a.mu.Unlock()
+	c, cerr := r.Cookie(flowCookie)
+	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
+	if state == "" || !known || a.Now().After(f.Exp) || cerr != nil || subtleNe(c.Value, state) {
+		fail(http.StatusBadRequest, "Sign-in expired, start again", nil)
 		return
 	}
-	if subtleNe(q.Get("state"), f.State) {
-		fail(http.StatusBadRequest, "state mismatch", nil)
+	if e := q.Get("error"); e != "" {
+		fail(http.StatusForbidden, "the identity provider refused: "+e, nil)
 		return
 	}
 	p, err := a.getProvider(r.Context())
@@ -420,29 +405,45 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusForbidden, "user "+name+" is not in an allowed group", nil)
 		return
 	}
-	v, err := a.sign(sessionData{User: name, Groups: cl.Groups, Exp: a.Now().Add(a.ttl).Unix()})
+	if a.store == nil {
+		fail(http.StatusInternalServerError, "sessions are not available", nil)
+		return
+	}
+	role := oidcRole(a.oidc, cl.Groups)
+	u, found, err := a.store.UserByName(name)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		fail(http.StatusInternalServerError, "user lookup failed", err)
 		return
 	}
-	a.setCookie(w, sessionCookie, v, int(a.ttl.Seconds()))
-	a.log.Info("signed in", "user", name, "method", "oidc")
+	switch {
+	case !found:
+		if _, err := a.store.CreateUser(store.User{Username: name, Source: "oidc", Role: role, CreatedBy: "oidc"}); err != nil {
+			fail(http.StatusInternalServerError, "user could not be created", err)
+			return
+		}
+		u, _, _ = a.store.UserByName(name)
+	case u.Source != "oidc":
+		// A local account is never taken over by a provider user of the same name.
+		fail(http.StatusForbidden, "user "+name+" is a local account", nil)
+		return
+	case u.Disabled:
+		fail(http.StatusForbidden, "user "+name+" is disabled", nil)
+		return
+	case u.Role != role:
+		if err := a.store.UpdateUser(u.ID, store.UserPatch{Role: &role}); err != nil {
+			fail(http.StatusInternalServerError, "role could not be updated", err)
+			return
+		}
+	}
+	now := a.Now()
+	method := "oidc"
+	_ = a.store.UpdateUser(u.ID, store.UserPatch{LastSignInAt: &now, LastSignInMethod: &method})
+	if err := a.StartSession(w, r, u.Username, "oidc"); err != nil {
+		fail(http.StatusInternalServerError, "session could not be started", err)
+		return
+	}
+	a.log.Info("signed in", "user", u.Username, "method", "oidc")
 	http.Redirect(w, r, f.Next, http.StatusFound)
-}
-
-func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
-	if a.oidc == nil {
-		http.NotFound(w, r)
-		return
-	}
-	a.setCookie(w, sessionCookie, "", -1)
-	a.mu.Lock()
-	end := a.endURL
-	a.mu.Unlock()
-	if end == "" {
-		end = "/"
-	}
-	http.Redirect(w, r, end, http.StatusFound)
 }
 
 func subtleNe(a, b string) bool { return a == "" || !hmac.Equal([]byte(a), []byte(b)) }
