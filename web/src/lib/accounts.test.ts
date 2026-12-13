@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { deleteLabel, lockedLine, menuActions, sessionLine, stateWord, sourceWord, type AccountUser } from "@/lib/accounts"
+import { deleteLabel, lockedLine, menuActions, sessionLine, stateWord, sourceWord, withHead, type AccountUser, type AuthEvent } from "@/lib/accounts"
 
 const alex: AccountUser = { id: "7", username: "alex", source: "local", role: "viewer", disabled: false, mustChangePassword: false, locked: false, readOnly: false, hasPassword: true }
 const env: AccountUser = { id: "env:ops", username: "ops", source: "environment", role: "admin", disabled: false, mustChangePassword: false, locked: false, readOnly: true, hasPassword: false }
@@ -40,5 +40,16 @@ describe("sessionLine", () => {
   it("says the browser and the address, when known", () => {
     expect(sessionLine({ id: "a", method: "local", current: false, createdAt: "", lastSeenAt: "", expiresAt: "", remote: "192.0.2.4", userAgent: "Firefox on Linux" })).toBe("Firefox on Linux from 192.0.2.4")
     expect(sessionLine({ id: "a", method: "local", current: false, createdAt: "", lastSeenAt: "", expiresAt: "" })).toBe("Unknown browser")
+  })
+})
+
+describe("withHead", () => {
+  const e = (id: number): AuthEvent => ({ id, at: "", event: "sign_in", outcome: "ok" })
+  it("keeps the older pages that are open when the first page is refreshed", () => {
+    const open = [e(9), e(8), e(7), e(6), e(5)]
+    expect(withHead(open, [e(10), e(9), e(8)]).map((x) => x.id)).toEqual([10, 9, 8, 7, 6, 5])
+  })
+  it("leaves the list as it is for an empty page", () => {
+    expect(withHead([e(2)], [])).toEqual([e(2)])
   })
 })

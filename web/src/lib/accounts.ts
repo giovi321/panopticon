@@ -130,6 +130,15 @@ export function sessionLine(s: MySession): string {
   return s.remote ? `${s.userAgent} from ${s.remote}` : s.userAgent
 }
 
+// withHead puts a fresh first page of events on top of the pages already
+// open: the events newer than the oldest of the fresh page replace their own
+// copies, older pages stay as they are.
+export function withHead(open: AuthEvent[], head: AuthEvent[]): AuthEvent[] {
+  if (head.length === 0) return open
+  const oldest = head[head.length - 1].id
+  return [...head, ...open.filter((e) => e.id < oldest)]
+}
+
 // ---- calls ----
 
 export type Answer<T> = { ok: true; data: T } | { ok: false; status: number; message: string }

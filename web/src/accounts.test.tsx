@@ -30,6 +30,9 @@ describe("UsersView", () => {
     const html = view({ shown: { username: "alex", password: "Gen-Erated-Pass-1234" } })
     expect(html).toContain("Gen-Erated-Pass-1234")
     expect(html).toContain("Copy password")
+    // A generated password is not announced aloud as an alert.
+    expect(html).not.toMatch(/role="alert"[^>]*>\s*<p[^>]*>New password/)
+    expect(html).toContain('role="status"')
   })
 })
 

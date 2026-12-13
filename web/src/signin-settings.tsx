@@ -27,6 +27,8 @@ import {
   needsTest as needsTestFor,
   pollTest,
   saveSignIn,
+  secretStamp,
+  testBody,
   startTest,
   type OidcDraft,
   type TestRun,
@@ -71,8 +73,12 @@ export type SignInViewProps = {
   onTest: () => void
   testLink?: string | null
   askPassword: boolean
+  // The password is needed to save (default: whenever it is asked for).
+  passwordRequired?: boolean
   password: string
   onPassword: (v: string) => void
+  // Name of an administrator who signed in through the provider.
+  self?: string | null
   dirty: boolean
   saving: boolean
   onSave: () => void
@@ -97,7 +103,7 @@ function Segments({ mode, editable, onMode }: { mode: string; editable: boolean;
   )
 }
 
-function verdict(t: TestRun | null, fp: string, now: number): { tone: "ok" | "warn" | "wait"; text: string } | null {
+function verdict(t: TestRun | null, fp: string, now: number, self?: string | null): { tone: "ok" | "warn" | "wait"; text: string } | null {
   if (!t) return null
   const r = t.result
   if (!r.done) return { tone: "wait", text: "Waiting for you to sign in at the provider, in the other tab." }
@@ -105,15 +111,17 @@ function verdict(t: TestRun | null, fp: string, now: number): { tone: "ok" | "wa
   const who = `Signed in as ${r.username || "unknown"}. Groups: ${r.groups && r.groups.length ? r.groups.join(", ") : "none"}. Allowed by the allowed groups: ${r.allowed ? "yes" : "no"}. Role: ${r.role || "none"}.`
   if (t.fingerprint !== fp) return { tone: "warn", text: `${who} The values changed since this test. Test again.` }
   if (now - t.at > TEST_VALID_MS) return { tone: "warn", text: `${who} The test is older than 10 minutes. Test again.` }
+  if (self && (r.username ?? "").toLowerCase() !== self.toLowerCase()) return { tone: "warn", text: `${who} You are signed in as ${self}: test with your own account. Save stays off.` }
   if (!r.allowed) return { tone: "warn", text: `${who} The allowed groups would refuse this user. Save stays off.` }
   if (r.role !== "admin") return { tone: "warn", text: `${who} This user would be a viewer: switching would lock you out of these settings. Save stays off.` }
   return { tone: "ok", text: `${who} Save is on for 10 minutes.` }
 }
 
 export function SignInView(p: SignInViewProps) {
-  const ok = acceptedTest(p.test, p.fingerprint, p.now)
-  const canSave = p.dirty && !p.saving && (!p.needsTest || ok) && (!p.askPassword || p.password !== "")
-  const v = verdict(p.test, p.fingerprint, p.now)
+  const ok = acceptedTest(p.test, p.fingerprint, p.now, p.self)
+  const passwordNeeded = p.askPassword && (p.passwordRequired ?? true)
+  const canSave = p.dirty && !p.saving && (!p.needsTest || ok) && (!passwordNeeded || p.password !== "")
+  const v = verdict(p.test, p.fingerprint, p.now, p.self)
   const usesProvider = p.mode === "oidc" || p.mode === "both"
   return (
     <section aria-labelledby="signin-h" className="min-w-0 max-w-[60rem]">
@@ -159,8 +167,8 @@ export function SignInView(p: SignInViewProps) {
             Opens the provider in a new tab with these values and signs nobody in. Saving a change that turns the provider on needs a test of the same values by an administrator, within the last 10 minutes.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button type="button" variant="outline" size="sm" disabled={p.testing} onClick={p.onTest}>
-              {p.testing ? "Waiting for the provider" : "Test sign-in"}
+            <Button type="button" variant="outline" size="sm" onClick={p.onTest}>
+              {p.testing ? "Test again" : "Test sign-in"}
             </Button>
             {p.testLink && (
               <a href={p.testLink} target="_blank" rel="noreferrer" className="text-[0.8125rem] font-semibold underline decoration-rule-strong underline-offset-[0.2em] hover:decoration-ink">
@@ -214,6 +222,7 @@ export function SignInView(p: SignInViewProps) {
 
 const OIDC_FIELDS = ["auth.oidc.issuer", "auth.oidc.client_id", "auth.oidc.redirect_url", "auth.oidc.scopes", "auth.oidc.allowed_groups", "auth.oidc.admin_groups", "auth.oidc.name"]
 const SECRET = "auth.oidc.client_secret_env"
+const usesOidc = (m: string) => m === "oidc" || m === "both"
 
 function textOf(keys: SchemaKey[], doc: ConfigDoc, draft: Draft, path: string): string {
   const k = keys.find((x) => x.path === path)
@@ -222,7 +231,7 @@ function textOf(keys: SchemaKey[], doc: ConfigDoc, draft: Draft, path: string): 
   return String(path in draft ? draft[path] : fromWire(k, v.value))
 }
 
-function oidcDraft(keys: SchemaKey[], doc: ConfigDoc, draft: Draft): OidcDraft {
+function oidcDraft(keys: SchemaKey[], doc: ConfigDoc, draft: Draft, typedSecret: string | null): OidcDraft {
   const t = (p: string) => textOf(keys, doc, draft, p)
   const s = doc.secrets[SECRET]
   return {
@@ -232,7 +241,7 @@ function oidcDraft(keys: SchemaKey[], doc: ConfigDoc, draft: Draft): OidcDraft {
     scopes: t("auth.oidc.scopes"),
     allowedGroups: t("auth.oidc.allowed_groups"),
     adminGroups: t("auth.oidc.admin_groups"),
-    secretStamp: s?.set ? (s.updatedAt ?? s.source) : "",
+    secretStamp: secretStamp(s?.set ? (s.updatedAt ?? s.source) : "", typedSecret),
   }
 }
 
@@ -248,6 +257,8 @@ export function SignInSection({ tick }: { tick: number }) {
   const [notice, setNotice] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [password, setPassword] = useState("")
+  // A secret typed on this page is held here until Save, so a test can use it.
+  const [secretDraft, setSecretDraft] = useState<string | null>(null)
   const [test, setTest] = useState<TestRun | null>(null)
   const [testing, setTesting] = useState(false)
   const [link, setLink] = useState<string | null>(null)
@@ -293,9 +304,9 @@ export function SignInSection({ tick }: { tick: number }) {
         : null
   const changed = changedKeys(fieldKeys, draft, doc)
   const modeChanged = modeEditable && modeDraft !== null && modeDraft !== saved
-  const dirty = changed.length > 0 || modeChanged
-  const draftFp = fingerprint(oidcDraft(keys, doc, draft))
-  const savedFp = fingerprint(oidcDraft(keys, doc, {}))
+  const dirty = changed.length > 0 || modeChanged || secretDraft !== null
+  const draftFp = fingerprint(oidcDraft(keys, doc, draft, secretDraft))
+  const savedFp = fingerprint(oidcDraft(keys, doc, {}, null))
   const mustTest = needsTestFor(saved, mode, savedFp, draftFp)
 
   const body = (): Record<string, unknown> => {
@@ -304,7 +315,6 @@ export function SignInSection({ tick }: { tick: number }) {
     if (modeChanged) b["auth.mode"] = mode
     return b
   }
-
   const runTest = async () => {
     setProblem(null)
     setLink(null)
@@ -312,9 +322,8 @@ export function SignInSection({ tick }: { tick: number }) {
     const w = window.open("", "_blank")
     if (w) w.opener = null
     const fp = draftFp
-    const b = body()
-    delete b["auth.mode"]
-    const s = await startTest(fetch, b)
+    // The typed secret is only for the test: Save stores it first.
+    const s = await startTest(fetch, testBody(body(), secretDraft))
     if (!s.ok) {
       w?.close()
       setProblem(s.message)
@@ -334,7 +343,11 @@ export function SignInSection({ tick }: { tick: number }) {
       if (!live) return
       const r = await pollTest(fetch, s.id)
       if (!live) return
-      if (r === null || Date.now() - started > TEST_VALID_MS) {
+      if (r === "retry" && Date.now() - started <= TEST_VALID_MS) {
+        window.setTimeout(tickPoll, 4000)
+        return
+      }
+      if (r === null || r === "retry" || Date.now() - started > TEST_VALID_MS) {
         setTesting(false)
         setTest(null)
         setProblem("The test expired. Start it again.")
@@ -350,31 +363,9 @@ export function SignInSection({ tick }: { tick: number }) {
     window.setTimeout(tickPoll, 2000)
   }
 
-  const save = async () => {
-    setSaving(true)
-    setNotice(null)
-    setProblem(null)
-    const r = await saveSignIn(fetch, body(), password)
-    setSaving(false)
-    if (r.kind === "saved") {
-      if (r.signedOut) {
-        location.assign("/auth/sign-in")
-        return
-      }
-      setDraft({})
-      setModeDraft(null)
-      setErrors({})
-      setPassword("")
-      setTest(null)
-      setNotice("Saved.")
-      reload()
-      return
-    }
-    setProblem(r.message)
-    setErrors(fieldErrors(r.message, keys))
-  }
-
-  const putSecret = async (value: string | null) => {
+  // sendSecret stores or clears the client secret. It answers the server's
+  // message when the change is refused, else null.
+  const sendSecret = async (value: string | null): Promise<string | null> => {
     const headers: Record<string, string> = { "Content-Type": "application/json" }
     if (password) headers["X-Current-Password"] = password
     const res = await fetch(`/api/config/secrets/${encodeURIComponent(SECRET)}`, {
@@ -382,17 +373,78 @@ export function SignInSection({ tick }: { tick: number }) {
       headers,
       body: value === null ? undefined : JSON.stringify({ value }),
     }).catch(() => null)
-    if (res && res.ok) {
-      setErrors((e) => ({ ...e, [SECRET]: "" }))
-      setTest(null)
-      reload()
-      // A delete answers 204 and says nothing about the sessions it ended.
-      const me = await fetch("/api/me", { headers: { Accept: "application/json" } }).catch(() => null)
-      if (me && me.status === 401) location.assign("/auth/sign-in")
+    if (res && res.ok) return null
+    const msg = res ? ((await res.json().catch(() => ({}))) as { error?: string }).error : "Panopticon could not be reached"
+    return msg || `the change answered ${res?.status}`
+  }
+  // A delete answers 204 and says nothing about the sessions it ended.
+  const checkSignedIn = async () => {
+    const me = await fetch("/api/me", { headers: { Accept: "application/json" } }).catch(() => null)
+    if (me && me.status === 401) {
+      location.assign("/auth/sign-in")
+      return false
+    }
+    return true
+  }
+
+  // Save stores a typed secret first (the server binds the test to the stored
+  // value), then the other values.
+  const save = async () => {
+    setSaving(true)
+    setNotice(null)
+    setProblem(null)
+    if (secretDraft !== null) {
+      const err = await sendSecret(secretDraft)
+      if (err) {
+        setSaving(false)
+        setProblem(err)
+        setErrors((e) => ({ ...e, [SECRET]: err }))
+        return
+      }
+      setSecretDraft(null)
+    }
+    const b = body()
+    if (Object.keys(b).length === 0) {
+      setSaving(false)
+      if (!(await checkSignedIn())) return
+      finish()
       return
     }
-    const msg = res ? ((await res.json().catch(() => ({}))) as { error?: string }).error : "Panopticon could not be reached"
-    setErrors((e) => ({ ...e, [SECRET]: msg || `the change answered ${res?.status}` }))
+    const r = await saveSignIn(fetch, b, password)
+    setSaving(false)
+    if (r.kind === "saved") {
+      if (r.signedOut) {
+        location.assign("/auth/sign-in")
+        return
+      }
+      finish()
+      return
+    }
+    setProblem(r.message)
+    setErrors(fieldErrors(r.message, keys))
+    reload()
+  }
+  const finish = () => {
+    setDraft({})
+    setModeDraft(null)
+    setErrors({})
+    setPassword("")
+    setTest(null)
+    setNotice("Saved.")
+    reload()
+  }
+
+  // Clear acts at once; the server asks for a test first when the secret is in use.
+  const clearSecret = async () => {
+    const err = await sendSecret(null)
+    if (err) {
+      setErrors((e) => ({ ...e, [SECRET]: err }))
+      return
+    }
+    setErrors((e) => ({ ...e, [SECRET]: "" }))
+    setTest(null)
+    reload()
+    await checkSignedIn()
   }
 
   return (
@@ -424,15 +476,29 @@ export function SignInSection({ tick }: { tick: number }) {
       )}
       secret={
         secretKey ? (
-          <SecretRow
-            k={secretKey}
-            s={doc.secrets[SECRET] ?? { set: false, source: "default", unreadable: false, restartPending: false }}
-            available={doc.secretsAvailable}
-            reason={doc.secretsReason}
-            onSave={(v) => void putSecret(v)}
-            onClear={() => void putSecret(null)}
-            error={errors[SECRET]}
-          />
+          <>
+            <SecretRow
+              k={secretKey}
+              s={doc.secrets[SECRET] ?? { set: false, source: "default", unreadable: false, restartPending: false }}
+              available={doc.secretsAvailable}
+              reason={doc.secretsReason}
+              onSave={(v) => {
+                setSecretDraft(v)
+                setErrors((e) => ({ ...e, [SECRET]: "" }))
+                setProblem(null)
+              }}
+              onClear={() => void clearSecret()}
+              error={errors[SECRET]}
+            />
+            {secretDraft !== null && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule bg-ochre-wash px-4 py-2 text-[0.8125rem]">
+                <p className="min-w-0 flex-1 font-semibold">A new client secret is waiting. It is stored with Save{mustTest ? ", after a test sign-in with it" : ""}.</p>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setSecretDraft(null)}>
+                  Discard the new secret
+                </Button>
+              </div>
+            )}
+          </>
         ) : null
       }
       keyLine={doc.secretsKey?.set ? "Secrets are encrypted with PANOPTICON_SECRETS_KEY" : null}
@@ -443,6 +509,8 @@ export function SignInSection({ tick }: { tick: number }) {
       testLink={link}
       onTest={() => void runTest()}
       askPassword={needsPassword(me?.method)}
+      passwordRequired={modeChanged || mustTest || usesOidc(saved)}
+      self={me?.method === "oidc" ? me.name : null}
       password={password}
       onPassword={setPassword}
       dirty={dirty}
@@ -454,6 +522,7 @@ export function SignInSection({ tick }: { tick: number }) {
         setErrors({})
         setProblem(null)
         setTest(null)
+        setSecretDraft(null)
       }}
       problem={problem}
       notice={notice}

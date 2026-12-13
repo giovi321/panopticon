@@ -322,9 +322,12 @@ function actorName(who: string) {
 
 // RowMute is an issue's "Mute until..." control. The mute is the issue's
 // snooze: it uses the same decision, so the thread and the vault note follow.
-function IssueMute({ p, refresh, iconOnly }: { p: Issue; refresh: () => void; iconOnly?: boolean }) {
+export function IssueMute({ p, refresh, iconOnly }: { p: Issue; refresh: () => void; iconOnly?: boolean }) {
   const { decide, busy, error } = useDecide(localRef(p), refresh)
+  const canWrite = useCanWrite()
   const s = stateOf(p)
+  // A viewer reads the list: no snooze on a row.
+  if (!canWrite) return null
   return (
     <MuteUntil
       until={s === "snoozed" ? p.snoozedUntil : null}

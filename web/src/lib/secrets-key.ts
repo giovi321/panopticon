@@ -50,6 +50,8 @@ export async function downloadKeyBackup(f: typeof fetch, save: (blob: Blob, file
     if (res.status === 429) {
       const wait = Number(res.headers.get("Retry-After"))
       const mins = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait / 60) : 0
+      // A locked account or address answers 429 with its own words; the rate limit gets the wait.
+      if (data.error && !/too often/i.test(data.error)) return { kind: "failed", message: data.error }
       return { kind: "failed", message: `The key was downloaded too often. Try again${mins ? ` in ${mins} min` : " later"}` }
     }
     return { kind: "failed", message: data.error || `The download answered ${res.status}` }

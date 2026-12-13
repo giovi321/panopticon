@@ -65,7 +65,7 @@ describe("downloadKeyBackup", () => {
   })
   it("saves nothing on a refusal and words the limit", async () => {
     const save = vi.fn()
-    const limited = async () => new Response(JSON.stringify({ error: "x" }), { status: 429, headers: { "Retry-After": "1800" } })
+    const limited = async () => new Response(JSON.stringify({ error: "the key was exported too often; try again later" }), { status: 429, headers: { "Retry-After": "1800" } })
     const r = await downloadKeyBackup(limited as unknown as typeof fetch, save, "f.txt")
     expect(r).toEqual({ kind: "failed", message: "The key was downloaded too often. Try again in 30 min" })
     const nokey = async () => new Response(JSON.stringify({ error: "Secrets cannot be stored: PANOPTICON_SECRETS_KEY is not set. Set it in the environment, or name a variable here" }), { status: 412 })
@@ -121,5 +121,14 @@ describe("key export password", () => {
     const f = vi.fn(async () => new Response("k", { status: 200 }))
     await downloadKeyBackup(f as unknown as typeof fetch, vi.fn(), "x.txt", "a long current password")
     expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].body).toBe(JSON.stringify({ confirm: true, currentPassword: "a long current password" }))
+  })
+})
+
+describe("key export refused with 429", () => {
+  it("uses the server's words for a lockout and its own for the rate limit", async () => {
+    const locked = async () => new Response(JSON.stringify({ error: "This account is locked until 14:20" }), { status: 429, headers: { "Retry-After": "900" } })
+    expect(await downloadKeyBackup(locked as unknown as typeof fetch, vi.fn(), "x.txt", "a password")).toEqual({ kind: "failed", message: "This account is locked until 14:20" })
+    const limited = async () => new Response(JSON.stringify({ error: "the key was exported too often; try again later" }), { status: 429, headers: { "Retry-After": "1800" } })
+    expect(await downloadKeyBackup(limited as unknown as typeof fetch, vi.fn(), "x.txt")).toEqual({ kind: "failed", message: "The key was downloaded too often. Try again in 30 min" })
   })
 })

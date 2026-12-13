@@ -21,8 +21,9 @@ import { cn } from "@/lib/utils"
 
 // Settings sections, in menu order. A new section is one entry here: its
 // slug opens at #/settings/<slug>.
-// admin sections are for administrators only; viewers keep the ones marked
-// viewer, because the others read what only an administrator may read.
+// viewer sections read only paths a viewer may read; they render without
+// their edit controls. The others read /api/config, /api/ai, /api/data and
+// the like, which only an administrator may.
 type Section = { slug: string; label: string; render: (tick: number) => ReactNode; admin?: boolean; viewer?: boolean }
 
 // Sections that hold configuration, the only ones Import YAML applies to.
@@ -47,7 +48,7 @@ const SECTIONS: Section[] = [
     render: (tick) => <ConfigSection section="maintenance" title="Maintenance and digest" intro="Maintenance mode and the daily digest." tick={tick} />,
   },
   { slug: "data", label: "Data and retention", render: (tick) => <DataRetentionSection tick={tick} /> },
-  { slug: "channels", label: "Channels", render: (tick) => <ChannelsSection tick={tick} /> },
+  { slug: "channels", label: "Channels", viewer: true, render: (tick) => <ChannelsSection tick={tick} /> },
   {
     slug: "vault",
     label: "Vault and outbox",
@@ -87,18 +88,19 @@ const SECTIONS: Section[] = [
   {
     slug: "agents",
     label: "Agents",
+    viewer: true,
     render: (tick) => <AgentsSection tick={tick} />,
   },
-  { slug: "dashboard", label: "Dashboard", render: (tick) => <DashboardSection tick={tick} /> },
-  { slug: "status-light", label: "Status light", render: (tick) => <StackLightSection tick={tick} /> },
+  { slug: "dashboard", label: "Dashboard", viewer: true, render: (tick) => <DashboardSection tick={tick} /> },
+  { slug: "status-light", label: "Status light", viewer: true, render: (tick) => <StackLightSection tick={tick} /> },
   { slug: "mcp", label: "MCP", render: (tick) => <McpSection tick={tick} /> },
-  { slug: "mcp-activity", label: "MCP activity", render: (tick) => <McpActivitySection tick={tick} /> },
+  { slug: "mcp-activity", label: "MCP activity", viewer: true, render: (tick) => <McpActivitySection tick={tick} /> },
   { slug: "settings-activity", label: "Settings activity", render: (tick) => <SettingsActivitySection tick={tick} /> },
   { slug: "about", label: "About", viewer: true, render: (tick) => <AboutSection tick={tick} /> },
 ]
 
 // visibleSections is the menu of a role: an administrator sees every section,
-// a viewer only Your account and About.
+// a viewer the ones whose reads are open to a viewer, without edit controls.
 export function visibleSections(role: "admin" | "viewer" | undefined): Section[] {
   return role === "viewer" ? SECTIONS.filter((s) => s.viewer) : SECTIONS
 }

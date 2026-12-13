@@ -48,11 +48,24 @@ export type TestRun = { result: TestResult; fingerprint: string; at: number }
 // A test counts for 10 minutes.
 export const TEST_VALID_MS = 10 * 60 * 1000
 
-export function acceptedTest(t: TestRun | null, fp: string, now: number): boolean {
+// self is the name of an administrator who signed in through the provider:
+// the server counts only a test made by that same person.
+export function acceptedTest(t: TestRun | null, fp: string, now: number, self?: string | null): boolean {
   if (!t || t.fingerprint !== fp) return false
   if (now - t.at > TEST_VALID_MS) return false
   const r = t.result
+  if (self && (r.username ?? "").toLowerCase() !== self.toLowerCase()) return false
   return r.done && !r.error && r.allowed === true && r.role === "admin"
+}
+
+// secretStamp stands for the client secret in the fingerprint: the time the
+// stored one was set, or a short hash of a typed one that is not saved yet.
+// The typed value itself is never kept in the fingerprint.
+export function secretStamp(stored: string, typed: string | null): string {
+  if (typed === null) return stored
+  let h = 0x811c9dc5
+  for (let i = 0; i < typed.length; i++) h = Math.imul(h ^ typed.charCodeAt(i), 0x01000193) >>> 0
+  return `typed:${h.toString(16)}:${typed.length}`
 }
 
 // needsPassword: a local or environment session proves itself with the
@@ -84,6 +97,21 @@ export async function saveSignIn(f: typeof fetch, body: Record<string, unknown>,
   return { kind: "failed", message }
 }
 
+// testBody is the body of a test: the changed provider values, and a client
+// secret typed but not saved yet. The mode is not part of a test.
+export function testBody(changes: Record<string, unknown>, typedSecret: string | null): Record<string, unknown> {
+  const b = { ...changes }
+  delete b["auth.mode"]
+  if (typedSecret !== null) b["auth.oidc.client_secret"] = typedSecret
+  return b
+}
+
+// wantsPassword: the server's answer to a sign-in change that needs the
+// current password of a local or environment administrator.
+export function wantsPassword(status: number, message: string | undefined): boolean {
+  return status === 403 && /current password/i.test(message ?? "")
+}
+
 export type TestStart = { ok: true; id: string; url: string } | { ok: false; message: string }
 
 export async function startTest(f: typeof fetch, body: Record<string, unknown>): Promise<TestStart> {
@@ -98,13 +126,15 @@ export async function startTest(f: typeof fetch, body: Record<string, unknown>):
   return { ok: true, id: data.id, url: data.url }
 }
 
-// pollTest reads one test; null when it is unknown or older than 10 minutes.
-export async function pollTest(f: typeof fetch, id: string): Promise<TestResult | null> {
+// pollTest reads one test: null when it is unknown or older than 10 minutes,
+// "retry" when the answer did not come (a network error or a server error).
+export async function pollTest(f: typeof fetch, id: string): Promise<TestResult | null | "retry"> {
   try {
     const res = await f(`/api/auth/oidc/test/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } })
-    if (!res.ok) return null
+    if (res.status === 404) return null
+    if (!res.ok) return "retry"
     return (await res.json()) as TestResult
   } catch {
-    return null
+    return "retry"
   }
 }

@@ -27,6 +27,8 @@ export type YourAccountProps = {
   me: NonNullable<Me>
   // null while the list loads
   sessions: MySession[] | null
+  // Why the list did not load.
+  sessionsError?: string | null
   password: ReactNode
   everywhere: "idle" | "confirm" | "busy"
   onEnd: (s: MySession) => void
@@ -64,7 +66,7 @@ export function YourAccountView(p: YourAccountProps) {
           <h3 id="sess-h" className="text-base font-bold">
             Sessions
           </h3>
-          {p.sessions && p.sessions.length > 0 && p.everywhere === "idle" && (
+          {!p.sessionsError && p.sessions && p.sessions.length > 0 && p.everywhere === "idle" && (
             <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={p.onEverywhere}>
               Sign out everywhere
             </Button>
@@ -87,7 +89,11 @@ export function YourAccountView(p: YourAccountProps) {
             {p.error}
           </p>
         )}
-        {p.sessions === null ? (
+        {p.sessionsError ? (
+          <p role="alert" className="border border-blaze bg-blaze-wash px-4 py-3 text-[0.875rem] font-semibold text-blaze">
+            Could not load the sessions: {p.sessionsError}
+          </p>
+        ) : p.sessions === null ? (
           <span aria-hidden className="skeleton h-12!" />
         ) : p.sessions.length === 0 ? (
           <p className="border border-rule-strong bg-surface px-4 py-3 text-[0.875rem] text-ink-2">This sign-in has no session list: it uses HTTP basic or the environment.</p>
@@ -104,9 +110,18 @@ export function YourAccountView(p: YourAccountProps) {
                     Signed in <span className="tabular font-mono">{dayTime(s.createdAt)}</span>, last seen <span className="tabular font-mono">{dayTime(s.lastSeenAt)}</span>
                   </p>
                 </div>
-                <Button type="button" variant="outline" size="sm" onClick={() => p.onEnd(s)}>
-                  Sign out
-                </Button>
+                {s.current ? (
+                  // Through the same form as the menu, so an identity provider session also leaves the provider.
+                  <form method="post" action="/auth/logout">
+                    <Button type="submit" variant="outline" size="sm">
+                      Sign out
+                    </Button>
+                  </form>
+                ) : (
+                  <Button type="button" variant="outline" size="sm" onClick={() => p.onEnd(s)}>
+                    Sign out
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -116,7 +131,7 @@ export function YourAccountView(p: YourAccountProps) {
   )
 }
 
-export function ChangePasswordForm() {
+export function ChangePasswordForm({ onChanged }: { onChanged?: () => void }) {
   const id = useId()
   const [cur, setCur] = useState("")
   const [next, setNext] = useState("")
@@ -144,6 +159,7 @@ export function ChangePasswordForm() {
         setNext("")
         setAgain("")
         setDone(true)
+        onChanged?.()
       }}
     >
       {(
@@ -192,7 +208,8 @@ export function YourAccountSection({ tick }: { tick: number }) {
     <YourAccountView
       me={me}
       sessions={list}
-      password={<ChangePasswordForm />}
+      sessionsError={sessions.error}
+      password={<ChangePasswordForm onChanged={() => setVersion((v) => v + 1)} />}
       everywhere={everywhere}
       error={error}
       onEnd={async (s) => {
@@ -202,8 +219,7 @@ export function YourAccountSection({ tick }: { tick: number }) {
           setError(r.message)
           return
         }
-        if (s.current) location.assign("/auth/sign-in")
-        else setVersion((v) => v + 1)
+        setVersion((v) => v + 1)
       }}
       onEverywhere={() => setEverywhere("confirm")}
       onCancelEverywhere={() => setEverywhere("idle")}

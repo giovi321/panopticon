@@ -1,3 +1,4 @@
+import type { Me } from "@/lib/role"
 import type { ReactNode } from "react"
 import { ExternalLink } from "lucide-react"
 import { CopyButton } from "@/components/copy-button"
@@ -5,7 +6,6 @@ import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
 import { bytes, commitURL, uptime, versionLabel, when, type About } from "@/lib/about"
 
-type Me = { name: string; method: "basic" | "oidc" | "none" | "token" } | null
 
 const METHOD: Record<string, string> = {
   oidc: "signed in through the identity provider (OIDC)",

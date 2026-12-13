@@ -293,7 +293,7 @@ export function MaintenanceScreen({ tick }: { tick: number }) {
           )}
         </section>
 
-        {canWrite && open === "new" && (
+        {open === "new" && canWrite && (
           <Editor
             key="new"
             win={null}
@@ -308,7 +308,7 @@ export function MaintenanceScreen({ tick }: { tick: number }) {
             onEnd={() => {}}
           />
         )}
-        {canWrite && current && (
+        {current && (
           <Editor
             key={current.id}
             win={current}
@@ -355,9 +355,8 @@ function When({ w, state, now }: { w: MaintWindow; state: WindowState; now: Date
   )
 }
 
-// Opener opens the editor of a window; a viewer has no editor, so the row is text.
-function Opener({ canWrite, onClick, selected, className, children }: { canWrite: boolean; onClick: () => void; selected: boolean; className: string; children: React.ReactNode }) {
-  if (!canWrite) return <div className={className}>{children}</div>
+// Opener opens the editor of a window; for a viewer it is the window read only.
+function Opener({ onClick, selected, className, children }: { onClick: () => void; selected: boolean; className: string; children: React.ReactNode }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={selected} className={cn(className, "hover:underline")}>
       {children}
@@ -396,7 +395,6 @@ function WindowRow({
     <TableRow className={cn(selected && "bg-sunk", ended && "text-ink-2")}>
       <TableCell className={cn("border-l-[3px] py-2", selected ? "border-ink" : "border-transparent")}>
         <Opener
-          canWrite={canWrite}
           onClick={onOpen}
           selected={selected}
           className="flex w-full min-w-0 items-start gap-2.5 py-0.5 text-left"
@@ -614,6 +612,8 @@ function Editor({
   )
   const [reason, setReason] = useState(win?.reason ?? "")
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // A viewer reads the whole window: every input is disabled and nothing saves.
+  const ro = !useCanWrite()
   const [general, setGeneral] = useState("")
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -762,6 +762,7 @@ function Editor({
           </Button>
         </header>
 
+        <fieldset disabled={ro} className="m-0 min-w-0 border-0 p-0">
         <div className="space-y-5 px-4 py-4">
           {general && (
             <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
@@ -904,9 +905,14 @@ function Editor({
             </>
           )}
         </div>
+        </fieldset>
 
         <footer className="border-t border-rule px-4 py-3">
-          {confirming && win ? (
+          {ro ? (
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              Close
+            </Button>
+          ) : confirming && win ? (
             <div role="alertdialog" aria-labelledby="m-end-h" className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <p id="m-end-h" className="min-w-0 flex-1 text-sm">
                 {state === "scheduled" ? (

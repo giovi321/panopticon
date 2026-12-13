@@ -20,6 +20,7 @@ import {
   methodWord,
   sourceWord,
   stateWord,
+  withHead,
   type AccountUser,
   type AuthEvent,
   type UserAction,
@@ -99,7 +100,7 @@ function Confirm({ u, action, busy, onConfirm, onCancel }: { u: AccountUser; act
 // OneTime shows a password the one time the server sends it.
 export function OneTime({ shown, onDismiss }: { shown: Shown; onDismiss: () => void }) {
   return (
-    <div role="alert" className="mb-4 max-w-[40rem] border border-ochre bg-ochre-wash p-4 text-[0.875rem]">
+    <div role="status" className="mb-4 max-w-[40rem] border border-ochre bg-ochre-wash p-4 text-[0.875rem]">
       <p className="font-semibold">
         New password for <span className="font-mono">{shown.username}</span>
       </p>
@@ -381,6 +382,7 @@ function ActivityLog({ tick }: { tick: number }) {
   const [next, setNext] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const paged = useRef(false)
   const load = useCallback(async (before?: number) => {
     setLoading(true)
     const r = await accountsApi.events(fetch, before)
@@ -390,8 +392,17 @@ function ActivityLog({ tick }: { tick: number }) {
       return
     }
     setError(null)
-    setEvents((old) => (before ? [...old, ...r.data.events] : r.data.events))
-    setNext(r.data.next)
+    if (before) {
+      paged.current = true
+      setEvents((old) => [...old, ...r.data.events])
+      setNext(r.data.next)
+    } else if (paged.current) {
+      // A refresh while older pages are open: new events join the top, the pages stay.
+      setEvents((old) => withHead(old, r.data.events))
+    } else {
+      setEvents(r.data.events)
+      setNext(r.data.next)
+    }
   }, [])
   useEffect(() => {
     void load()

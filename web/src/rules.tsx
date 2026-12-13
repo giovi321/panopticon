@@ -376,8 +376,8 @@ export function RulesScreen({ tick }: { tick: number }) {
           )}
         </section>
 
-        {canWrite && editing !== null && (editing === "new" || current) && (
-          <Editor
+        {editing !== null && (canWrite ? editing === "new" || current : current) && (
+          <RuleEditor
             key={editing === "new" ? "new" : current!.id}
             rule={current}
             autoTest={!!deep?.test && current?.id === deep.id}
@@ -410,9 +410,8 @@ function matchCount(r: Rule, nodes: RuleNode[], items: RuleItem[]): number {
   return r.type === "availability" ? matchNodes(r.selector, nodes).length : matchItems(r.selector, nodes, items).length
 }
 
-// Opener opens the editor of a rule; a viewer has none, so the row is text.
-function Opener({ canWrite, onClick, label, selected, children }: { canWrite: boolean; onClick: () => void; label: string; selected: boolean; children: ReactNode }) {
-  if (!canWrite) return <div className="block w-full min-w-0 py-0.5 text-left">{children}</div>
+// Opener opens the editor of a rule; for a viewer it is the rule read only.
+function Opener({ onClick, label, selected, children }: { onClick: () => void; label: string; selected: boolean; children: ReactNode }) {
   return (
     <button type="button" onClick={onClick} aria-label={label} aria-pressed={selected} className="block w-full min-w-0 py-0.5 text-left hover:underline">
       {children}
@@ -461,7 +460,7 @@ function RuleRow({
   return (
     <TableRow className={cn("min-h-12", selected && "bg-sunk", !r.enabled && "text-ink-3")}>
       <TableCell className={cn("border-l-[3px]", selected ? "border-ink" : "border-transparent")}>
-        <Opener canWrite={canWrite} onClick={onEdit} label={`Edit rule ${r.name}`} selected={selected}>
+        <Opener onClick={onEdit} label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`} selected={selected}>
           <span className={cn("block font-semibold", !r.enabled && "font-normal")}>{r.name}</span>
           <span className="block break-words text-[0.8125rem] text-ink-2">
             {avail ? "Reachability" : <span className="font-mono text-[0.75rem]">{w.what}</span>}
@@ -559,11 +558,13 @@ function OverrideList({
   onNotice,
   onSaved,
   sectionH,
+  canWrite,
 }: {
   rule: Rule
   onNotice: (n: Notice) => void
   onSaved: (r: Rule) => void
   sectionH: string
+  canWrite: boolean
 }) {
   const issues = useJSON<Issue[]>("/api/issues", 0)
   const [editing, setEditing] = useState<string | null>(null)
@@ -686,7 +687,7 @@ function OverrideList({
                     Keep it
                   </Button>
                 </div>
-              ) : (
+              ) : !canWrite ? null : (
                 <div className="mt-2 flex gap-2">
                   {issue ? (
                     <Button asChild variant="outline" size="sm">
@@ -719,7 +720,7 @@ function OverrideList({
   )
 }
 
-function Editor({
+export function RuleEditor({
   rule,
   autoTest,
   nodes,
@@ -742,6 +743,8 @@ function Editor({
   onSaved: (r: Rule) => void
   onDeleted: () => void
 }) {
+  // A viewer reads the whole rule: every input is disabled and nothing saves.
+  const ro = !useCanWrite()
   const [d, setD] = useState<Draft>(rule ? toDraft(rule) : BLANK)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [general, setGeneral] = useState("")
@@ -825,6 +828,7 @@ function Editor({
           </Button>
         </header>
 
+        <fieldset disabled={ro} className="m-0 min-w-0 border-0 p-0">
         <div className="space-y-5 px-4 py-4">
           {general && (
             <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
@@ -946,6 +950,7 @@ function Editor({
             <p className="mt-2 text-[0.75rem] text-ink-3">Durations are written 30s, 5m or 1h30m. Conditions read [VALUE] &gt; 90; operators &gt; &gt;= &lt; &lt;= == !=</p>
           </fieldset>
 
+          {!ro && (
           <RuleTest
             ruleId={isNew ? null : rule.id}
             autoRun={autoTest}
@@ -956,6 +961,7 @@ function Editor({
             worse={d.worse}
             severity={d.severity}
           />
+          )}
 
           <Hysteresis
             type={d.type}
@@ -992,7 +998,7 @@ function Editor({
             </div>
           </fieldset>
 
-          {!isNew && rule && (
+          {!isNew && rule && !ro && (
             <fieldset>
               <legend className={sectionH}>Mute</legend>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -1011,9 +1017,14 @@ function Editor({
             </fieldset>
           )}
         </div>
+        </fieldset>
 
         <footer className="border-t border-rule px-4 py-3">
-          {confirming ? (
+          {ro ? (
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              Close
+            </Button>
+          ) : confirming ? (
             <div role="alertdialog" aria-labelledby="del-h" className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <p id="del-h" className="min-w-0 flex-1 text-sm">
                 <span className="font-semibold">Delete {rule?.name}?</span> <span className="text-ink-2">This cannot be undone.</span>
@@ -1044,7 +1055,7 @@ function Editor({
       </form>
       {!isNew && rule && (rule.overrides?.length ?? 0) > 0 && (
         <div className="border border-t-0 border-rule-strong bg-surface px-4 py-4">
-          <OverrideList rule={rule} onNotice={onNotice} onSaved={onSaved} sectionH={sectionH} />
+          <OverrideList rule={rule} onNotice={onNotice} onSaved={onSaved} sectionH={sectionH} canWrite={!ro} />
         </div>
       )}
     </section>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { acceptedTest, fingerprint, needsPassword, needsTest, saveSignIn, TEST_VALID_MS, type OidcDraft, type TestResult } from "@/lib/signin"
+import { acceptedTest, fingerprint, needsPassword, needsTest, pollTest, saveSignIn, secretStamp, testBody, TEST_VALID_MS, wantsPassword, type OidcDraft, type TestResult } from "@/lib/signin"
 
 const d: OidcDraft = { issuer: "https://id.example.net", clientId: "panopticon", redirectUrl: "", scopes: "openid, profile", allowedGroups: "", adminGroups: "ops", secretStamp: "2026-12-11T10:00:00Z" }
 const ok: TestResult = { done: true, username: "admin1", groups: ["ops"], allowed: true, role: "admin" }
@@ -66,5 +66,57 @@ describe("saveSignIn", () => {
     const f = vi.fn(async () => new Response("{}", { status: 200 }))
     await saveSignIn(f as unknown as typeof fetch, {}, "")
     expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].headers).not.toHaveProperty("X-Current-Password")
+  })
+})
+
+describe("a typed client secret", () => {
+  it("is part of the draft: another secret is another fingerprint, the same secret the same", () => {
+    const a = fingerprint({ ...d, secretStamp: secretStamp("2026-12-11T10:00:00Z", "first secret value") })
+    const b = fingerprint({ ...d, secretStamp: secretStamp("2026-12-11T10:00:00Z", "second secret value") })
+    expect(a).not.toBe(b)
+    expect(a).not.toBe(fingerprint(d))
+    expect(a).toBe(fingerprint({ ...d, secretStamp: secretStamp("2026-12-11T10:00:00Z", "first secret value") }))
+    expect(secretStamp("2026-12-11T10:00:00Z", null)).toBe("2026-12-11T10:00:00Z")
+  })
+  it("keeps the value itself out of the fingerprint", () => {
+    expect(fingerprint({ ...d, secretStamp: secretStamp("", "hunter2-hunter2-hunter2") })).not.toContain("hunter2")
+  })
+  it("needs a test when the provider is in use and the secret changes", () => {
+    const typed = fingerprint({ ...d, secretStamp: secretStamp(d.secretStamp, "a new secret value") })
+    expect(needsTest("oidc", "oidc", fingerprint(d), typed)).toBe(true)
+    expect(needsTest("local", "local", fingerprint(d), typed)).toBe(false)
+  })
+  it("goes into the test body without the mode, and only when typed", () => {
+    expect(testBody({ "auth.mode": "oidc", "auth.oidc.issuer": "https://id.example.net" }, "a new secret value")).toEqual({
+      "auth.oidc.issuer": "https://id.example.net",
+      "auth.oidc.client_secret": "a new secret value",
+    })
+    expect(testBody({ "auth.oidc.issuer": "x" }, null)).toEqual({ "auth.oidc.issuer": "x" })
+  })
+})
+
+describe("acceptedTest by a provider administrator", () => {
+  const now = 1_000_000
+  const t = { result: ok, fingerprint: fingerprint(d), at: now - 1000 }
+  it("counts only a test made by the same person", () => {
+    expect(acceptedTest(t, fingerprint(d), now, "Admin1")).toBe(true)
+    expect(acceptedTest(t, fingerprint(d), now, "someone-else")).toBe(false)
+  })
+})
+
+describe("pollTest", () => {
+  it("tells an expired test from an answer that did not come", async () => {
+    expect(await pollTest((async () => new Response("{}", { status: 404 })) as unknown as typeof fetch, "x")).toBeNull()
+    expect(await pollTest((async () => new Response("{}", { status: 502 })) as unknown as typeof fetch, "x")).toBe("retry")
+    expect(await pollTest((async () => { throw new TypeError("offline") }) as unknown as typeof fetch, "x")).toBe("retry")
+    expect(await pollTest((async () => new Response(JSON.stringify({ done: false }), { status: 200 })) as unknown as typeof fetch, "x")).toEqual({ done: false })
+  })
+})
+
+describe("wantsPassword", () => {
+  it("recognises the server asking for the current password", () => {
+    expect(wantsPassword(403, "Enter your current password to confirm this change")).toBe(true)
+    expect(wantsPassword(403, "Sign in again first: this change needs a sign-in within the last 15 minutes")).toBe(false)
+    expect(wantsPassword(409, "Enter your current password")).toBe(false)
   })
 })

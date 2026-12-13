@@ -30,6 +30,17 @@ describe("YourAccountView", () => {
     expect(html.match(/>Sign out</g)?.length).toBe(2)
     expect(html).toContain("This browser")
   })
+  it("signs the current session out through the form, so a provider session leaves the provider", () => {
+    const html = view()
+    expect(html).toContain('action="/auth/logout"')
+    expect(html.match(/<form[^>]*action="\/auth\/logout"/g)?.length).toBe(1)
+  })
+  it("says why the session list is missing instead of claiming there is none", () => {
+    const html = view({ sessions: [], sessionsError: "accounts are off" })
+    expect(html).toContain("Could not load the sessions: accounts are off")
+    expect(html).not.toContain("has no session list")
+    expect(html).not.toContain("Sign out everywhere")
+  })
   it("shows the password form for local users only", () => {
     expect(view()).toContain("password form")
     expect(view({ me: { ...base.me, canChangePassword: false, method: "oidc" } })).not.toContain("password form")
