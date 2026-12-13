@@ -39,6 +39,15 @@ func insertAudit(x interface {
 	return err
 }
 
+// AddSettingsAudit writes one audit row that changes nothing else, for a
+// field-level change note. note is a short word, never a value.
+func (s *Store) AddSettingsAudit(key, actor, via, note string) error {
+	if err := checkVia(via); err != nil {
+		return err
+	}
+	return insertAudit(s.db, time.Now().UTC(), actor, via, key, nil, &note)
+}
+
 // SettingsAudit returns up to limit audit rows, newest first. A positive
 // before returns only rows with a smaller id, for paging.
 func (s *Store) SettingsAudit(limit int, before int64) ([]AuditRow, error) {

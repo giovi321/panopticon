@@ -14,6 +14,7 @@ var listTables = map[string]string{
 	"probes.checks":  "probe_checks",
 	"probes.groups":  "probe_groups",
 	"ingest.senders": "ingest_senders",
+	"ai.targets":     "ai_targets",
 }
 
 // ListRow is one item of a list setting saved in the UI. Config is the item

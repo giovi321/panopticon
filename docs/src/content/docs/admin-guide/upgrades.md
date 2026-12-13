@@ -43,6 +43,7 @@ An older image fails on a database that a newer migration changed, so copy the d
 | 0027 | Storage layouts (`storage_layouts`). Hosts publish the topic only from server-status v1.5.0 | Restore the copy |
 | 0028 | Issues rename, see above | Restore the copy |
 | 0029 | Issue numbers: a reservation table, an index on vault note numbers and the status the notes were last written with | Restore the copy |
+| 0034 | AI targets, the task lists, the daily spend per target and task (replacing `triage_spend`) and the agent configs | Restore the copy taken before the upgrade; an older binary needs `triage_spend` |
 
 ## Vault numbers on the first start
 

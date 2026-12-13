@@ -111,6 +111,8 @@ func stripSecrets(v any, path string, k listKind, id, label string, refs *[]stri
 					*refs = append(*refs, fmt.Sprintf("# %s.%s: set %s", label, p, ref))
 				case kind == "file":
 					*refs = append(*refs, fmt.Sprintf("# %s.%s: file:%s", label, p, ref))
+				case targetSecretName("list:"+k.path+"/"+id+"/", p, ref):
+					*refs = append(*refs, targetSecretComment(label, p, id))
 				default:
 					*refs = append(*refs, fmt.Sprintf("# %s.%s: set %s", label, p, rowEnvName(k, id, name)))
 				}
@@ -126,6 +128,25 @@ func stripSecrets(v any, path string, k listKind, id, label string, refs *[]stri
 			stripSecrets(x[i], fmt.Sprintf("%s[%d]", path, i), k, id, label, refs)
 		}
 	}
+}
+
+// targetSecretComment names the variable to set for the stored key of an AI
+// target when the target moves to the config file: ai.targets[<id>].api_key
+// is PANOPTICON_AI_<ID>_KEY and its ssh_key PANOPTICON_AI_<ID>_SSH_KEY.
+func targetSecretComment(label, field, id string) string {
+	clean := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z':
+			return r - 'a' + 'A'
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		}
+		return '_'
+	}, id)
+	if field == "ssh.key_env" {
+		return fmt.Sprintf("# %s.ssh_key: set PANOPTICON_AI_%s_SSH_KEY", label, clean)
+	}
+	return fmt.Sprintf("# %s.api_key: set PANOPTICON_AI_%s_KEY", label, clean)
 }
 
 // rowEnvName is the variable to set for a stored secret of an item when the
@@ -332,7 +353,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 	// the loader does not use, stay as they are.
 	// A replaced item keeps its saved position; a new one goes after every
 	// saved item, so positions stay unique.
-	put := store.ListPut{List: list, Keep: true, Redact: RedactRow}
+	put := store.ListPut{List: list, Keep: true, Redact: RedactListRow(list)}
 	for _, r := range out {
 		if _, ok := replaced[r.ID]; ok {
 			r.Position = existing[r.ID].Position

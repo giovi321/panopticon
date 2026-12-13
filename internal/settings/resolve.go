@@ -140,6 +140,7 @@ func Resolve(file config.Config, src config.Sources, getenv func(string) string,
 // show their new value with RestartPending, while Config keeps the value the
 // process runs on.
 func Candidate(cur Effective, section string, draft map[string]json.RawMessage) (Effective, error) {
+	draft = mirrorAlias(cur, draft)
 	names := make([]string, 0, len(draft))
 	for name := range draft {
 		names = append(names, name)
@@ -410,6 +411,8 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 	if err != nil {
 		return config.Config{}, nil, nil, err
 	}
+	aliasTriageLimits(&cfg, vals)
+	nFileTargets := len(file.AI.Targets)
 	read := func(name string) string {
 		if v, ok := storedSecret[name]; ok {
 			return v
@@ -419,6 +422,7 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 	if err := cfg.Resolve(read); err != nil {
 		return config.Config{}, nil, nil, env.rewrite(hideStandIns(err, standIn))
 	}
+	mergeLegacyTargets(&cfg, nFileTargets, view)
 	if err := checkSavedChannels(cfg, view); err != nil {
 		return config.Config{}, nil, nil, err
 	}

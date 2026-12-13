@@ -35,23 +35,6 @@ func (s *Store) SetTriageCursor(id int64) error {
 	return err
 }
 
-// AddSpend adds one run and its cost to a target's day.
-func (s *Store) AddSpend(day, target string, usd float64) error {
-	_, err := s.db.Exec(`INSERT INTO triage_spend (day, target, usd, runs) VALUES (?, ?, ?, 1)
-		ON CONFLICT (day, target) DO UPDATE SET usd = usd + excluded.usd, runs = runs + 1`, day, target, usd)
-	return err
-}
-
-// Spend is a target's spend on a day in USD.
-func (s *Store) Spend(day, target string) (float64, error) {
-	var usd float64
-	err := s.db.QueryRow(`SELECT usd FROM triage_spend WHERE day = ? AND target = ?`, day, target).Scan(&usd)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return usd, err
-}
-
 // ThinkingIssues lists issues whose latest triage event is a start: a
 // run that a restart cut off.
 func (s *Store) ThinkingIssues() ([]int64, error) {

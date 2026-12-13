@@ -8,6 +8,19 @@ export function focusBack(el: { isConnected?: boolean; focus?: () => void } | nu
   if (el && el.isConnected && typeof el.focus === "function") el.focus()
 }
 
+type ModalLike = { open: boolean; showModal: () => void; close: () => void; querySelector: (selector: string) => { focus: () => void } | null }
+
+// syncModal opens or closes the native dialog to match open. showModal focuses
+// the first control, the close button; a control marked data-autofocus takes
+// the focus instead (the safe button of a confirmation).
+export function syncModal(d: ModalLike, open: boolean) {
+  if (open && !d.open) {
+    d.showModal()
+    d.querySelector("[data-autofocus]")?.focus()
+  }
+  if (!open && d.open) d.close()
+}
+
 // Dialog on the native <dialog> element opened with showModal(): the
 // browser traps focus, makes the page behind inert and closes on Escape.
 // side "center" is a dialog, "right" a sheet from the right edge; on a
@@ -39,7 +52,7 @@ export function Dialog({
     // Remember what had focus before the dialog took it, and give it back
     // when the dialog closes (Cancel, the action, Escape, or unmount).
     const opener = document.activeElement
-    if (!d.open) d.showModal()
+    syncModal(d, true)
     return () => {
       if (d.open) d.close()
       focusBack(opener)

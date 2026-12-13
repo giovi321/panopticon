@@ -77,7 +77,7 @@ func TestAskTheAgent(t *testing.T) {
 	if last.Kind != engine.EvAgentNote || last.Who != "claudecode" || last.Text != "known #212" {
 		t.Errorf("agent note %+v", last)
 	}
-	if spent, _ := r.db.Spend("2026-12-07", "claudecode"); spent != 0.1 {
+	if spent, _, _ := r.db.SpendDay("2026-12-07", "claudecode"); spent != 0.1 {
 		t.Errorf("spend %f", spent)
 	}
 

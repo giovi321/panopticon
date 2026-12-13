@@ -207,3 +207,13 @@ func TestLastIngestByPath(t *testing.T) {
 		t.Fatalf("by path = %v", got)
 	}
 }
+
+func TestForgetDropsTheAgentConfig(t *testing.T) {
+	st := New(time.Now, time.Minute)
+	st.EnsureNode("host1", "host", "server-status")
+	st.SetAgentConfig("host1", []byte(`{}`), time.Now())
+	st.Forget("host1")
+	if _, ok := st.AgentConfigOf("host1"); ok {
+		t.Fatal("config kept after Forget")
+	}
+}

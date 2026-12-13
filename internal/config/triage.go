@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,6 +29,11 @@ type Triage struct {
 	MinInterval Duration `yaml:"min_interval"`
 	// MaxBundleBytes caps the context bundle. Default 120000.
 	MaxBundleBytes int `yaml:"max_bundle_bytes"`
+
+	// Present lists the old blocks the config file declares (claudecode,
+	// claudeapi, webhook, mqtt, and order), recorded before defaults fill
+	// them in. A block present in the file becomes an AI target with its id.
+	Present []string `yaml:"-"`
 
 	ClaudeCode ClaudeCodeTarget `yaml:"claudecode"`
 	ClaudeAPI  ClaudeAPITarget  `yaml:"claudeapi"`
@@ -99,6 +105,38 @@ type MQTTTarget struct {
 	// <prefix>/replies/<session>. Default homelab/triage.
 	Prefix  string   `yaml:"prefix"`
 	Timeout Duration `yaml:"timeout"`
+}
+
+// markLegacy records which old blocks the file declares, before the defaults
+// fill them in, and returns the deprecation lines: one naming the new form,
+// and one for the options that have no equivalent in it. It returns nil when
+// the file declares none.
+func (t *Triage) markLegacy(inFile func(string) bool) []string {
+	var present []string
+	for _, n := range []string{"order", "claudecode", "claudeapi", "webhook", "mqtt"} {
+		if inFile("triage." + n) {
+			present = append(present, n)
+		}
+	}
+	t.Present = present
+	if len(present) == 0 {
+		return nil
+	}
+	names := make([]string, len(present))
+	for i, n := range present {
+		names[i] = "triage." + n
+	}
+	notes := []string{strings.Join(names, ", ") + " is the old form of the AI targets: declare them under ai.targets (one entry per target, with the same id) and the order of the triage task under ai.tasks.triage; the old keys still work"}
+	if inFile("triage.claudeapi.fallbacks") {
+		notes = append(notes, "triage.claudeapi.fallbacks has no equivalent in ai.targets and is ignored there")
+	}
+	return notes
+}
+
+// Has reports whether the old block name is declared in the file or switched
+// on.
+func (t Triage) Has(name string) bool {
+	return slices.Contains(t.Present, name) || t.Enabled(name)
 }
 
 // TargetNames are the triage targets Panopticon has.

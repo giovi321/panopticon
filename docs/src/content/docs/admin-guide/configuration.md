@@ -91,7 +91,7 @@ A `secret:` reference to any other stored secret is refused. `auth.basic.users` 
 
 ### Data and retention
 
-Settings > Data and retention lists seven stores: issues and events, history samples, notices, MCP activity, triage spend, settings activity and snapshots. Each has a retention key in days (snapshots: a count to keep). The new keys default to `0`, which keeps everything, so an upgrade deletes nothing. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
+Settings > Data and retention lists seven stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity and snapshots. Each has a retention key in days (snapshots: a count to keep). The new keys default to `0`, which keeps everything, so an upgrade deletes nothing. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
 
 "Compact the database" runs `VACUUM`. It needs free disk space in the database folder of twice the database plus its write-ahead log, and it blocks all reads and writes until it ends. SQLite's temporary files go to a `tmp` folder next to the database.
 
@@ -215,12 +215,56 @@ See [Probes](../probes/).
 | `storage.retention.resolved_days` | `400` | Resolved issues, with their events, deliveries and note links, are deleted this many days after they resolved. `0` keeps everything. Negative values are rejected. Open issues are never deleted |
 | `storage.retention.notices_days` | `0` | Notices that are sent or failed are deleted this many days after they were created. A notice still waiting to be sent stays. `0` keeps everything |
 | `storage.retention.mcp_audit_days` | `0` | MCP activity rows older than this many days are deleted. `0` keeps everything. Independently of this key, the table holds at most the newest 5000 rows |
-| `storage.retention.spend_days` | `0` | Triage spend rows older than this many days are deleted. `0` keeps everything |
+| `storage.retention.spend_days` | `0` | AI spend rows older than this many days are deleted. `0` keeps everything |
 | `storage.retention.settings_audit_days` | `0` | Settings activity rows older than this many days are deleted. `0` keeps everything |
 
 Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. The retention keys `storage.retention.notices_days`, `storage.retention.mcp_audit_days`, `storage.retention.spend_days` and `storage.retention.settings_audit_days` apply at the next run after they are saved; the upgrade deletes nothing because they start at `0`. See [Backups](../backups/).
 
+## ai
+
+AI targets are where AI tasks (triage, smart review) run. They are set in the file (`ai.targets`, read only in Settings) or saved in Settings > AI targets (stored in the database). A file target wins over a saved one with the same id. The old `triage:` block below still works: it is read as `ai.targets` entries and the start logs one deprecation line.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ai.targets` | none | List of targets. Each has `id` (required), `name`, `type` (`ssh-agent`, `anthropic`, `openai`, `openrouter`, `ollama`, `openai-compatible`, `webhook`, `mqtt`), `enabled`, `timeout`, `daily_cap_usd`, `notes` and the section of its type |
+| `ai.targets[].ssh` | | `host`, `port` (22), `user`, `command`, `agent_label`, `model_hint`, `key_env`, `known_hosts_env`, `pinned_host` (one known_hosts line) |
+| `ai.targets[].api` | | `endpoint`, `model`, `key_env`, `effort`, `tokens_per_run`, `in_usd_per_mtok`, `out_usd_per_mtok`, `tools` (`off`, `read` default, `read-write`) |
+| `ai.targets[].webhook` | | `url`, `secret_env` (HMAC-SHA256 signing secret) |
+| `ai.targets[].mqtt` | | `prefix` |
+| `ai.tasks.triage.min_interval` | `5m` | Shortest time between two runs for one issue. Alias of `triage.min_interval`; the new key wins when both are set |
+| `ai.tasks.triage.max_bundle_bytes` | `120000` | Cap of the context bundle, at least `8000`. Alias of `triage.max_bundle_bytes` |
+
+A `*_env` field holds a reference (`env:NAME`, `file:NAME`, or `secret:NAME` for a key stored in the database), never a value. Targets saved in Settings may only use `env:` names that start with `PANOPTICON_INT_`. A paid target (`anthropic`, `openai`, `openrouter`, `openai-compatible` with prices) needs `daily_cap_usd` above 0, `tokens_per_run` above 0 and prices unless the provider reports cost or the model has a built-in price (`claude-opus-5-5`: USD 4 in, 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: no cap is needed. A cap set on one is enforced only for a runner that reports its cost (an `ssh-agent` runner with `total_cost_usd`); for the others it is not. A stored API key stays with the endpoint it was stored for: changing scheme, host or port clears it. The order each task tries its targets in is saved in Settings > AI tasks, not in the file; without a saved list, triage uses `triage.order`, then the other enabled targets in file order.
+
+Every target connection must pass `network.allow` (see below): add the provider host (`api.anthropic.com`) or the webhook receiver. A file target whose host is not listed logs one warning at start. The SSH connection of an `ssh-agent` target is not checked against `network.allow`.
+
+```yaml
+ai:
+  targets:
+    - id: runner
+      type: ssh-agent
+      enabled: true
+      daily_cap_usd: 20
+      ssh:
+        host: 192.0.2.50
+        user: triage
+        command: /home/triage/bin/triage-run.sh --panopticon
+        key_env: file:triage_ed25519
+        known_hosts_env: file:triage_known_hosts
+    - id: api
+      type: anthropic
+      daily_cap_usd: 5
+      api: {model: claude-opus-5-5, key_env: env:PANOPTICON_INT_ANTHROPIC_KEY}
+  tasks:
+    triage:
+      min_interval: 5m
+network:
+  allow: [api.anthropic.com]
+```
+
 ## triage
+
+**Deprecated:** use `ai.targets` above. The keys below are read as targets and still work.
 
 Agent triage runs only for the targets you enable. See [Issues](../../user-guide/issues/) for how a run is asked for.
 
@@ -309,7 +353,7 @@ Rows are about 23 bytes each on disk (measured: 1.41 million rows of 140 items o
 
 | Key | Default | Meaning |
 |---|---|---|
-| `network.allow` | `[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7]` | CIDRs Panopticon may connect to for integrations. Loopback, link-local, this host's addresses and its default gateway need an entry in the instance's own `allow_networks`. A change saved in Settings applies at once to new connections. The old name `integrations.allow_networks` is still read from the file and logs one deprecation line; when the file sets both, `network.allow` wins |
+| `network.allow` | `[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7]` | CIDRs, single addresses and host names Panopticon may connect to, for integrations and AI targets. Host names only keep the private ranges and add the names (provider API hosts, a webhook receiver); a CIDR or single address replaces them. For AI targets, loopback and this host's addresses are reachable only through a single-address entry such as `127.0.0.1`, never a range or a host name. Loopback, link-local, this host's addresses and its default gateway need an entry in the instance's own `allow_networks`. A change saved in Settings applies at once to new connections. The old name `integrations.allow_networks` is still read from the file and logs one deprecation line; when the file sets both, `network.allow` wins |
 
 ```yaml
 network:

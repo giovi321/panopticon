@@ -1,11 +1,14 @@
 package ingest
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 // The server-status agent contract (docs/PLAN.md A3, "server-status
@@ -18,6 +21,7 @@ import (
 //	<base>/<node>/panopticon/maintenance  retained  planned-maintenance request
 //	<base>/<node>/panopticon/containers   retained  container inventory (docker.Tracker)
 //	<base>/<node>/panopticon/storage      retained  disk and pool layout (disklayout.Tracker)
+//	<base>/<node>/panopticon/config       retained  effective config, secrets removed
 //	<base>/<node>/cmd/refresh             to agent  collect and publish now
 //
 // Every payload carries "v"; unknown fields are ignored and a payload with a
@@ -50,6 +54,41 @@ type wireManifest struct {
 	Commands []string `json:"commands"`
 	Features []string `json:"features"`
 	At       string   `json:"at"`
+}
+
+// wireConfig reads the part of the config topic Panopticon needs to store
+// it; the rest of the payload is kept as received.
+type wireConfig struct {
+	V       int    `json:"v"`
+	Version string `json:"version"`
+}
+
+// MaxConfigPayload is the largest config payload kept: the real one is a few
+// KiB, so 256 KiB leaves room without letting a broken publisher fill the
+// database.
+const MaxConfigPayload = 256 << 10
+
+// ConfigStore keeps the configuration an agent published.
+type ConfigStore interface {
+	PutAgentConfig(node, version string, payload []byte, at time.Time) error
+}
+
+// ConfigSource lists the stored configurations.
+type ConfigSource interface {
+	AgentConfigs() ([]store.AgentConfigRow, error)
+}
+
+// LoadAgentConfigs fills the state with the stored agent configurations, so
+// the Agents page has them before the agents publish again.
+func LoadAgentConfigs(st *state.State, src ConfigSource) error {
+	rows, err := src.AgentConfigs()
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		st.SetAgentConfig(r.Node, r.Payload, r.ReceivedAt)
+	}
+	return nil
 }
 
 type wireEvent struct {
@@ -135,6 +174,36 @@ func (s *ServerStatus) handleAgent(node, topic string, payload []byte, retained 
 			s.State.EnsureNode(node, "host", SourceServerStatus)
 			s.State.AgentShutdown(node, at, e.System != nil && *e.System)
 		}
+	case "config":
+		// The agent's effective config, secrets removed by the agent. Kept
+		// as received except for URL credentials; an empty payload clears
+		// nothing.
+		var c wireConfig
+		if len(payload) == 0 || !decodeV(payload, &c, func() int { return c.V }) {
+			return
+		}
+		if len(payload) > MaxConfigPayload {
+			if s.Log != nil {
+				s.Log.Warn("agent config dropped: too large", "node", node, "bytes", len(payload), "limit", MaxConfigPayload)
+			}
+			return
+		}
+		// The agent strips its secrets; a URL that still carries user
+		// information or a query is cleaned here before it is stored.
+		payload = stripConfigURLs(payload)
+		// A retained copy comes back on every reconnect and refresh: an
+		// identical payload changes nothing, receivedAt included.
+		if old, ok := s.State.AgentConfigOf(node); ok && bytes.Equal(old.Payload, payload) {
+			return
+		}
+		at := s.Now()
+		s.State.EnsureNode(node, "host", SourceServerStatus)
+		s.State.SetAgentConfig(node, payload, at)
+		if s.Configs != nil {
+			if err := s.Configs.PutAgentConfig(node, c.Version, payload, at); err != nil && s.Log != nil {
+				s.Log.Warn("agent config not stored", "node", node, "err", err)
+			}
+		}
 	case "containers":
 		// The container inventory (server-status #14): preferred over the
 		// docker_containers attributes for the host while it arrives.
@@ -189,4 +258,53 @@ func truncate(s string, n int) string {
 // payload "1", not retained.
 func (s *ServerStatus) CommandTopic(node, name string) string {
 	return s.Base + "/" + node + "/cmd/" + name
+}
+
+// stripConfigURLs removes user information and the query from every string of
+// the payload that is a URL, so a sink address such as
+// mqtt://user:pw@broker.example.net:1883?token=x is stored as
+// mqtt://broker.example.net:1883. A payload with nothing to strip is returned
+// as received.
+func stripConfigURLs(payload []byte) []byte {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return payload
+	}
+	changed := false
+	v = stripURLValues(v, &changed)
+	if !changed {
+		return payload
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return payload
+	}
+	return out
+}
+
+func stripURLValues(v any, changed *bool) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			x[k] = stripURLValues(val, changed)
+		}
+	case []any:
+		for i := range x {
+			x[i] = stripURLValues(x[i], changed)
+		}
+	case string:
+		if !strings.Contains(x, "://") {
+			return x
+		}
+		u, err := url.Parse(x)
+		if err != nil || u.Host == "" || (u.User == nil && u.RawQuery == "" && !u.ForceQuery) {
+			return x
+		}
+		u.User, u.RawQuery, u.ForceQuery = nil, "", false
+		*changed = true
+		return u.String()
+	}
+	return v
 }

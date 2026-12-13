@@ -178,7 +178,67 @@ storage:
   retention:
     resolved_days: 400       # delete resolved issues and their events after this many days; 0 keeps everything
 
-# Agent triage (PLAN A8). Requests come from "Ask the agent", an @agent line in
+# AI targets: where AI tasks (triage, smart review) run. A target here is
+# managed by the file and read-only in Settings > AI targets; targets saved in
+# the UI live in the database. A file target wins over a saved one with the
+# same id. Secrets are references only (env:NAME, file:NAME), never values.
+# Every target connection must be allowed by network.allow below.
+network:
+  # Empty or host names only: the private ranges stay allowed and the names
+  # are added (provider API hosts, a webhook receiver). A list with a CIDR or a
+  # single address replaces the private ranges, so list them too then.
+  # Loopback and this host need their own single-address entry, e.g. 127.0.0.1;
+  # a range or a host name never reaches them.
+  allow: [api.anthropic.com]
+
+ai:
+  targets:
+    - id: runner
+      name: Coding agent on host1
+      type: ssh-agent
+      enabled: true
+      timeout: 330s
+      daily_cap_usd: 20           # counted only when the runner reports total_cost_usd
+      ssh:
+        host: 192.0.2.50
+        port: 22
+        user: triage
+        command: /home/triage/bin/triage-run.sh --panopticon   # the session id is appended
+        key_env: file:triage_ed25519          # read from <secrets_dir>/triage_ed25519
+        known_hosts_env: file:triage_known_hosts   # or pinned_host: "<one known_hosts line>"
+    - id: api
+      type: anthropic
+      enabled: false              # needs a key and a cap
+      daily_cap_usd: 5            # required for a paid target
+      api:
+        model: claude-opus-5-5
+        key_env: env:PANOPTICON_INT_ANTHROPIC_KEY
+        effort: high              # low, medium, high, xhigh, max
+        tools: read               # off, read, read-write
+    # - id: local
+    #   type: ollama                # unmetered: no cap needed, runs are counted
+    #   enabled: true
+    #   api: {endpoint: "http://192.0.2.60:11434", model: llama3}
+    # - id: hook
+    #   type: webhook
+    #   webhook: {url: "https://agent.example.net/triage", secret_env: env:PANOPTICON_INT_HOOK_SECRET}
+    # - id: bus
+    #   type: mqtt
+    #   mqtt: {prefix: harbour/triage}
+  tasks:
+    triage:
+      min_interval: 5m          # one run per issue at most this often
+      max_bundle_bytes: 120000  # context bundle cap; notes beyond it are truncated or left out
+  # The order each task tries its targets in is saved in Settings > AI tasks.
+
+# DEPRECATED: the triage block below still works. Its targets are read as
+# ai.targets entries (claudecode, claudeapi, webhook, mqtt) and the start logs
+# one deprecation line. Use ai.targets above for new setups; "Move to database"
+# in Settings > AI targets moves a file target into the database. The keys
+# triage.min_interval and triage.max_bundle_bytes are aliases of
+# ai.tasks.triage.min_interval and .max_bundle_bytes.
+#
+# Agent triage. Requests come from "Ask the agent", an @agent line in
 # a vault issue note, or a rule with "triage": "on_open". The targets are tried
 # in order; the first answer becomes an agent note in the thread. When all
 # fail, the issue records "triage failed" and nothing else changes.
@@ -204,8 +264,9 @@ triage:
     daily_cap_usd: 20         # from the cost Claude Code reports; 0 = no cap
 
   # Fallback: the Claude API, run by Panopticon itself. Off until a key
-  # and a cap are set. It gets the read tools and the MCP write tools; its
-  # writes are recorded as the actor "triage".
+  # and a cap are set. It gets the read tools only; set tools: read-write on
+  # its ai.targets row to give it the MCP write tools (writes are recorded as
+  # the actor "triage").
   claudeapi:
     enabled: false
     api_key_env: ANTHROPIC_API_KEY   # in .env

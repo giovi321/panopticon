@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
@@ -218,8 +219,12 @@ type fakeAllow struct {
 	list []netip.Prefix
 }
 
-func (f *fakeAllow) SetAllow(p []netip.Prefix) { f.mu.Lock(); f.list = p; f.mu.Unlock() }
-func (f *fakeAllow) get() []netip.Prefix       { f.mu.Lock(); defer f.mu.Unlock(); return f.list }
+func (f *fakeAllow) SetAllowList(p []netip.Prefix, _ []string) {
+	f.mu.Lock()
+	f.list = p
+	f.mu.Unlock()
+}
+func (f *fakeAllow) get() []netip.Prefix { f.mu.Lock(); defer f.mu.Unlock(); return f.list }
 
 // network.allow reaches the guard; an empty list means the private ranges.
 func TestNetworkAllowHotReload(t *testing.T) {
@@ -237,6 +242,25 @@ func TestNetworkAllowHotReload(t *testing.T) {
 	waitUntil(t, "the default list", func() bool { return len(g.get()) == len(integrations.DefaultAllowNetworks) })
 }
 
+// Host names alone add to the private ranges; a list with a range replaces them.
+func TestAllowHostsKeepPrivateDefaults(t *testing.T) {
+	cfg := config.Config{Network: config.Network{Allow: []string{"api.example.net"}}}
+	p, h, err := allowPrefixes(cfg)
+	if err != nil || len(p) != len(integrations.DefaultAllowNetworks) || len(h) != 1 || h[0] != "api.example.net" {
+		t.Fatalf("hosts only: %v %v %v", p, h, err)
+	}
+	g := &integrations.Guard{}
+	g.SetAllowList(p, h)
+	if err := g.Check(netip.MustParseAddr("10.1.2.3"), nil); err != nil {
+		t.Errorf("private range lost: %v", err)
+	}
+	cfg.Network.Allow = []string{"198.51.100.0/24", "api.example.net"}
+	p, h, _ = allowPrefixes(cfg)
+	if len(p) != 1 || len(h) != 1 {
+		t.Errorf("a range list replaces the defaults: %v %v", p, h)
+	}
+}
+
 // The old name in the file is reported once, naming network.allow, and is the
 // effective list with source file.
 func TestAllowNetworksAlias(t *testing.T) {
@@ -251,7 +275,7 @@ func TestAllowNetworksAlias(t *testing.T) {
 	if eff.Values["network.allow"].Source != "file" {
 		t.Errorf("source %q", eff.Values["network.allow"].Source)
 	}
-	allow, err := allowPrefixes(eff.Config)
+	allow, _, err := allowPrefixes(eff.Config)
 	if err != nil || len(allow) != 1 || allow[0] != netip.MustParsePrefix("198.51.100.0/24") {
 		t.Errorf("allow %v %v", allow, err)
 	}
@@ -259,31 +283,35 @@ func TestAllowNetworksAlias(t *testing.T) {
 
 type namedTarget struct{ name string }
 
-func (n namedTarget) Name() string { return n.name }
-func (n namedTarget) Run(context.Context, triage.Request) (triage.Answer, error) {
-	return triage.Answer{}, nil
+func (n namedTarget) ID() string          { return n.name }
+func (n namedTarget) Type() string        { return ai.TypeWebhook }
+func (n namedTarget) AnswersInCall() bool { return true }
+func (n namedTarget) Run(context.Context, ai.Request) (ai.Answer, error) {
+	return ai.Answer{Status: ai.StatusOK, Text: "x"}, nil
 }
 
 // Targets, the interval and the bundle size follow Settings; a set that
 // cannot be built leaves the running one.
 func TestTriageHotReload(t *testing.T) {
 	live, _ := liveFrom(t, "")
-	svc := &triage.Service{}
+	router := ai.NewRouter(nil)
+	svc := &triage.Service{Router: router}
 	b := &triage.Builder{MaxBytes: 120000}
 	var fail bool
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	followTriage(ctx, live, svc, b, func(tc config.Triage) ([]triage.TargetSpec, error) {
+	followTriage(ctx, live, svc, b, router, func(cfg config.Config) (ai.Routing, error) {
 		if fail {
-			return nil, context.Canceled
+			return ai.Routing{}, context.Canceled
 		}
-		var out []triage.TargetSpec
-		for _, n := range tc.Order {
-			if tc.Enabled(n) {
-				out = append(out, triage.TargetSpec{Target: namedTarget{n}})
+		rt := ai.Routing{Tasks: map[string][]string{}}
+		for _, tc := range cfg.AI.Targets {
+			if tc.Enabled {
+				rt.Targets = append(rt.Targets, ai.Entry{Target: namedTarget{tc.ID}, Cfg: ai.FromFile(tc, "")})
+				rt.Tasks[ai.TaskTriage] = append(rt.Tasks[ai.TaskTriage], tc.ID)
 			}
 		}
-		return out, nil
+		return rt, nil
 	}, quietLog)
 	save(t, live, "ai-targets", map[string]string{"triage.webhook.enabled": "false", "triage.mqtt.enabled": "true"})
 	waitUntil(t, "targets", func() bool { return strings.Join(svc.TargetNames(), ",") == "mqtt" })
@@ -357,7 +385,9 @@ var hotAppliers = []struct {
 	{"outbox.", outboxSections, "followOutbox: SetBackoff"},
 	{"probes.", probeSections, "probe Service SetConfig (main)"},
 	{"history.", historySections, "followHistory: SetLimits, SetSources"},
-	{"triage.", triageSections, "followTriage: SetTargets, SetMaxBytes"},
+	{"triage.", triageSections, "followTriage: router.Set, SetMinInterval, SetMaxBytes"},
+	{"ai.targets", triageSections, "followTriage: router.Set (targets rebuilt)"},
+	{"ai.tasks.", triageSections, "followTriage: router.Set, SetMinInterval, SetMaxBytes"},
 	{"network.allow", networkSections, "followNetwork: SetAllow"},
 }
 

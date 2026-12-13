@@ -68,7 +68,7 @@ func seedOld(t *testing.T, s *store.Store, now time.Time) {
 	if err := s.PutMCPAudit(store.MCPAuditRow{At: old, Actor: "a", Tool: "t", Outcome: "ok"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddSpend(old.Format("2006-01-02"), "t", 0.5); err != nil {
+	if err := s.AddSpend(old.Format("2006-01-02"), "t", "triage", 0.5, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	// The audit row takes the real time, so it is not old, but it is seeded.

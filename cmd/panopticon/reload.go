@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/history"
@@ -194,43 +195,55 @@ func followHistory(ctx context.Context, live *settings.Live, rec *history.Record
 }
 
 // allowSetter is the outbound allowlist of the integrations guard.
-type allowSetter interface{ SetAllow([]netip.Prefix) }
+type allowSetter interface {
+	SetAllowList([]netip.Prefix, []string)
+}
 
 // allowPrefixes reads network.allow; empty means the private ranges.
-func allowPrefixes(cfg config.Config) ([]netip.Prefix, error) {
+func allowPrefixes(cfg config.Config) ([]netip.Prefix, []string, error) {
 	list := cfg.Network.Allow
 	if len(list) == 0 {
 		list = integrations.DefaultAllowNetworks
 	}
-	return integrations.ParsePrefixes(list)
+	prefixes, hosts, err := integrations.ParseAllow(list)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(prefixes) == 0 {
+		// Host names alone add to the private ranges; a list with an address
+		// range or an address replaces them.
+		prefixes, _, err = integrations.ParseAllow(integrations.DefaultAllowNetworks)
+	}
+	return prefixes, hosts, err
 }
 
 // followNetwork applies network.allow to the guard every outgoing connection
 // of an integration goes through; connections already open stay.
 func followNetwork(ctx context.Context, live *settings.Live, g allowSetter, log *slog.Logger) {
 	onChange(ctx, live, func(cfg config.Config) {
-		allow, err := allowPrefixes(cfg)
+		allow, hosts, err := allowPrefixes(cfg)
 		if err != nil {
 			log.Error("network.allow not applied; the running list stays", "err", err)
 			return
 		}
-		g.SetAllow(allow)
+		g.SetAllowList(allow, hosts)
 	}, networkSections...)
 }
 
-// followTriage applies the targets and their limits, the shortest time
-// between runs and the bundle size. A set of targets that cannot be built
-// (the MQTT target without a broker) is logged and the running one stays.
-func followTriage(ctx context.Context, live *settings.Live, svc *triage.Service, b *triage.Builder,
-	build func(config.Triage) ([]triage.TargetSpec, error), log *slog.Logger) {
+// followTriage applies the AI targets and task lists, the shortest time
+// between runs and the bundle size. A set of targets that cannot be built is
+// logged and the running one stays.
+func followTriage(ctx context.Context, live *settings.Live, svc *triage.Service, b *triage.Builder, router *ai.Router,
+	build func(config.Config) (ai.Routing, error), log *slog.Logger) {
 	onChange(ctx, live, func(cfg config.Config) {
-		specs, err := build(cfg.Triage)
+		rt, err := build(cfg)
 		if err != nil {
 			log.Error("triage settings not applied; the running ones stay", "err", err)
 			return
 		}
-		svc.SetTargets(specs, cfg.Triage.MinInterval.Duration)
-		b.SetMaxBytes(cfg.Triage.MaxBundleBytes)
+		router.Set(rt)
+		svc.SetMinInterval(cfg.AI.Tasks.Triage.MinInterval.Duration)
+		b.SetMaxBytes(cfg.AI.Tasks.Triage.MaxBundleBytes)
 	}, triageSections...)
 }
 

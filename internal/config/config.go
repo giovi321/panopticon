@@ -50,6 +50,7 @@ type Config struct {
 	Auth        Auth        `yaml:"auth"`
 	Probes      Probes      `yaml:"probes"`
 	Triage      Triage      `yaml:"triage"`
+	AI          AI          `yaml:"ai"`
 	Storage     Storage     `yaml:"storage"`
 	History     History     `yaml:"history"`
 	// Integrations are the integration instances and their limits.
@@ -246,6 +247,7 @@ func LoadFile(path string) (Config, Sources, error) {
 		}
 	}
 	src.moveAllowNetworks(&c)
+	src.deprecated = append(src.deprecated, c.Triage.markLegacy(src.InFile)...)
 	c.applyDefaults()
 	return c, src, nil
 }
@@ -316,7 +318,20 @@ func (c *Config) Resolve(getenv func(string) string) error {
 	if err := c.resolveParity(); err != nil {
 		return err
 	}
+	// The new task keys and the old ones are the same setting: a value in
+	// the new one wins, and both read the same afterwards.
+	if v := c.AI.Tasks.Triage.MinInterval; v.Duration != 0 {
+		c.Triage.MinInterval = v
+	}
+	if v := c.AI.Tasks.Triage.MaxBundleBytes; v != 0 {
+		c.Triage.MaxBundleBytes = v
+	}
 	if err := c.Triage.resolve(c.Vault.IssuesDir, getenv); err != nil {
+		return err
+	}
+	c.AI.Tasks.Triage.MinInterval = c.Triage.MinInterval
+	c.AI.Tasks.Triage.MaxBundleBytes = c.Triage.MaxBundleBytes
+	if err := c.AI.validate(); err != nil {
 		return err
 	}
 	return nil

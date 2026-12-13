@@ -83,9 +83,19 @@ func TestNetworkAllowStored(t *testing.T) {
 	if v := e.Values["network.allow"]; v.Source != "db" || !reflect.DeepEqual(e.Config.Network.Allow, []string{"198.51.100.0/24"}) {
 		t.Errorf("%+v %v", v, e.Config.Network.Allow)
 	}
-	if _, err := Candidate(e, "network", map[string]json.RawMessage{"network.allow": json.RawMessage(`["not-a-cidr"]`)}); err == nil ||
+	if _, err := Candidate(e, "network", map[string]json.RawMessage{"network.allow": json.RawMessage(`["10.0.0.0/99"]`)}); err == nil ||
 		!strings.Contains(err.Error(), "network.allow") {
 		t.Errorf("bad CIDR: %v", err)
+	}
+	for _, bad := range []string{"bad_host!", "-x.example.net", "https://api.example.net"} {
+		if _, err := Candidate(e, "network", map[string]json.RawMessage{"network.allow": json.RawMessage(`["` + bad + `"]`)}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	for _, ok := range []string{"api.example.net", "192.0.2.7"} {
+		if _, err := Candidate(e, "network", map[string]json.RawMessage{"network.allow": json.RawMessage(`["` + ok + `"]`)}); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
 	}
 }
 

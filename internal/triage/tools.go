@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/disklayout"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/topo"
@@ -454,4 +455,53 @@ func (tb *Toolbox) searchDocs(ctx context.Context, in json.RawMessage) (string, 
 		return "no matches", nil
 	}
 	return strings.Join(hits, "\n"), nil
+}
+
+// APITools offers the tools of Panopticon to an AI target of an API type: the
+// read toolbox, and, when extra is set, the MCP write toolset. Every tool of
+// extra is marked as a write tool, so the target's tool mode decides: off
+// sends none, read only the toolbox, read-write both. A name already taken
+// by a toolbox tool is not offered twice.
+type APITools struct {
+	Box   *Toolbox
+	Extra ToolSource
+}
+
+func (a APITools) all() []Tool {
+	var out []Tool
+	seen := map[string]bool{}
+	if a.Box != nil {
+		for _, t := range a.Box.Tools() {
+			seen[t.Name] = true
+			out = append(out, t)
+		}
+	}
+	if a.Extra != nil {
+		for _, t := range a.Extra.Tools() {
+			if !seen[t.Name] {
+				t.Write = true
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// Tools implements ai.ToolSet.
+func (a APITools) Tools() []ai.ToolDef {
+	var out []ai.ToolDef
+	for _, t := range a.all() {
+		out = append(out, ai.ToolDef{Name: t.Name, Description: t.Description, Schema: t.Schema(), Write: t.Write})
+	}
+	return out
+}
+
+// Call implements ai.ToolSet.
+func (a APITools) Call(ctx context.Context, name string, input json.RawMessage) (string, error) {
+	for _, t := range a.all() {
+		if t.Name == name {
+			return t.Run(ctx, input)
+		}
+	}
+	return "", fmt.Errorf("unknown tool %s", name)
 }
