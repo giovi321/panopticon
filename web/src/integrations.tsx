@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch"
 import { Picker } from "@/components/picker"
 import { AllowDialog } from "@/components/allow-dialog"
 import { BrokerPicker } from "@/components/broker-picker"
+import { KeyMapEditor } from "@/components/key-map-editor"
 import { DurationField } from "@/components/setting-controls"
 import { ReadOnlyProvider } from "@/components/read-only"
 import { SignInAgain } from "@/components/sign-in-again"
@@ -16,8 +17,12 @@ import {
   apiError,
   buildConfig,
   countsLine,
+  entryErrors,
   fieldErrors,
   healthLine,
+  mapRows,
+  mapText,
+  MAP_WIDGET,
   hostOf,
   initialValues,
   fieldGroups,
@@ -911,6 +916,7 @@ function ConfigForm({
       value={values[f.key]}
       onChange={(v) => onChange(f.key, v)}
       error={errors[f.key]}
+      errors={f.widget === MAP_WIDGET ? errors : undefined}
       refs={refs}
       readOnly={readOnly}
       reselect={reselect.includes(f.key) ? host : undefined}
@@ -1069,6 +1075,7 @@ function FieldControl({
   value,
   onChange,
   error,
+  errors,
   refs,
   readOnly,
   reselect,
@@ -1080,6 +1087,8 @@ function FieldControl({
   value: string | boolean | undefined
   onChange: (v: string | boolean) => void
   error?: string
+  // errors are all the field errors, for a widget that shows per-entry messages.
+  errors?: Record<string, string>
   refs: SecretRefs | null
   readOnly?: boolean
   reselect?: string
@@ -1182,6 +1191,14 @@ function FieldControl({
             ))}
           </Select>
         )}
+      </FormField>
+    )
+  }
+  const rows = f.widget === MAP_WIDGET && typeof value === "string" ? mapRows(value) : null
+  if (rows) {
+    return (
+      <FormField id={id} label={label} hint={f.help} error={error}>
+        {() => <KeyMapEditor id={id} rows={rows} onChange={(r) => onChange(mapText(r))} errors={entryErrors(errors ?? {}, f.key)} readOnly={readOnly} />}
       </FormField>
     )
   }
