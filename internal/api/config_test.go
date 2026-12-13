@@ -19,6 +19,7 @@ import (
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/brokers"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
@@ -102,6 +103,13 @@ func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 // one when db is nil.
 func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store.Store) *cfgRig {
 	t.Helper()
+	return newCfgRigFull(t, yaml, env, db, nil)
+}
+
+// newCfgRigFull is newCfgRigWithDB with a broker manager, when mk is set;
+// mk gets the rig's live settings to read the default broker from.
+func newCfgRigFull(t *testing.T, yaml string, env map[string]string, db *store.Store, mk func(*settings.Live) *brokers.Manager) *cfgRig {
+	t.Helper()
 	r := &cfgRig{t: t, env: env, exit: make(chan int, 4), user: "alex"}
 	if r.env == nil {
 		r.env = map[string]string{}
@@ -147,6 +155,9 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		Stop:   func() { r.mu.Lock(); r.stop++; r.mu.Unlock() },
 		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },
+	}
+	if mk != nil {
+		srv.Brokers = mk(r.live)
 	}
 	inner := srv.Handler()
 	// The requests below carry their user directly, so the handler is built
