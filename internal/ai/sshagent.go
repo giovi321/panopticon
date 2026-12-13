@@ -158,6 +158,25 @@ func CheckPinned(text string) error {
 	return err
 }
 
+// IsKnownHostsText reports whether every line of text, blank lines and #
+// comments aside, is a known_hosts line with a host field (markers allowed),
+// so the file can be checked with its host names.
+func IsKnownHostsText(text string) bool {
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		_, hosts, _, _, _, err := ssh.ParseKnownHosts([]byte(line))
+		if err != nil || len(hosts) == 0 {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
 // parsePinnedSet reads every key of a pinned value: one known_hosts line or
 // public key per line, blank lines and # comments skipped. A file of the
 // target's own holds the keys of one host, so every key in it is trusted.

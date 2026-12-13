@@ -231,3 +231,34 @@ func TestPinnedHostFromFile(t *testing.T) {
 		t.Errorf("a saved target read a path outside the integrations folder: %v", err)
 	}
 }
+
+// A known_hosts file of the old block is checked with its host names, as the
+// old code did: the host's key listed under another name is refused, and the
+// command never reaches the host.
+func TestOldBlockKnownHostsFileChecksHostNames(t *testing.T) {
+	f, keyPath, _ := legacyGate(t)
+	other := filepath.Join(t.TempDir(), "triage_known_hosts")
+	line := "host2 " + strings.SplitN(f.KnownHostsLine, " ", 2)[1]
+	if err := os.WriteFile(other, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`triage:
+  claudecode:
+    enabled: true
+    host: %s
+    port: %d
+    user: triage
+    key_file: %s
+    known_hosts: %s
+`, f.Host, f.Port, keyPath, filepath.ToSlash(other))
+	e, ok := entryOf(routingFrom(t, body, nil), "claudecode")
+	if !ok {
+		t.Fatal("claudecode target not built")
+	}
+	if _, err := e.Target.Run(context.Background(), ai.Request{Kind: ai.KindTriage, Session: "s3"}); err == nil {
+		t.Fatal("ran on a host whose key the file lists under another name")
+	}
+	if cmds := f.Gate.Commands(); len(cmds) != 0 {
+		t.Errorf("the host received %q", cmds)
+	}
+}

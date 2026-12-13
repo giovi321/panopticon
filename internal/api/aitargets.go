@@ -743,6 +743,13 @@ func (s *Server) aiTargetPin(w http.ResponseWriter, r *http.Request) {
 	was := ""
 	if pin := str(sshm, "pinned_host"); pin != "" {
 		was, _ = ai.Fingerprint(pin)
+		switch {
+		case was != "":
+		case ai.PinnedIsPath(pin):
+			was = strings.TrimSpace(pin)
+		default:
+			was = "a pin that could not be read"
+		}
 	}
 	sshm["pinned_host"] = seen.key.Line
 	if _, code, err := s.commitRows(r, cur, rowChange{id: id, row: row}); err != nil {

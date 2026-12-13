@@ -404,3 +404,19 @@ func TestPinnedIsPath(t *testing.T) {
 		}
 	}
 }
+
+func TestIsKnownHostsText(t *testing.T) {
+	f := aitest.Start(t)
+	bare := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(f.HostKey)))
+	for text, want := range map[string]bool{
+		"# c\n\n" + f.KnownHostsLine + "\n":                true,
+		"@revoked host2 " + bare + "\n" + f.KnownHostsLine: true,
+		bare:                           false,
+		f.KnownHostsLine + "\n" + bare: false,
+		"# only a comment\n":           false,
+	} {
+		if got := IsKnownHostsText(text); got != want {
+			t.Errorf("IsKnownHostsText(%q) = %v", text, got)
+		}
+	}
+}
