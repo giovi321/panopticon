@@ -7,6 +7,7 @@ import { MuteUntil } from "@/components/mute-until"
 import { IssueActions } from "@/issue-actions"
 import { StackLight } from "@/components/stack-light"
 import { acknowledge } from "@/lib/stacklight"
+import { useCanWrite } from "@/lib/role"
 import { useJSON } from "@/lib/data"
 import {
   ago,
@@ -506,13 +507,16 @@ export function IssuePage({ issueRef: ref, tick }: { issueRef: string; tick: num
 
   // Opening the page acknowledges the issue: its lamps stop blinking. An
   // explicit call once per opened issue, not a side effect of the GET.
+  // A viewer cannot acknowledge: it only reads.
+  const canAck = useCanWrite()
   useEffect(() => {
+    if (!canAck) return
     let live = true
     acknowledge(ref).then((ok) => ok && live && refresh())
     return () => {
       live = false
     }
-  }, [ref, refresh])
+  }, [ref, refresh, canAck])
 
   const back = (
     <a href="#/issues" className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ink hover:underline">

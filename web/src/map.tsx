@@ -26,6 +26,7 @@ import { Field, Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
+import { useCanWrite } from "@/lib/role"
 import { cn } from "@/lib/utils"
 import { classify, parseScope, scopeNodes, type MaintWindow } from "@/lib/maintenance"
 import {
@@ -358,6 +359,7 @@ function Graph({
   open: ReadonlySet<string>
   onToggle: (id: string, open: boolean) => void
 }) {
+  const canWrite = useCanWrite()
   const flow = useReactFlow()
   const [auto, setAuto] = useState<Record<string, { x: number; y: number }> | null>(null)
   const [layoutError, setLayoutError] = useState("")
@@ -529,7 +531,10 @@ function Graph({
         onPaneClick={() => {
           if (sel?.kind === "node" || sel?.kind === "link") onSelect(null)
         }}
+        nodesDraggable={canWrite}
+        nodesConnectable={canWrite}
         onConnectEnd={(ev, c) => {
+          if (!canWrite) return
           // The node the drag started on depends on the node it ends on,
           // whichever handle was used and wherever on the node it was let go.
           const from = c.fromNode?.id
@@ -665,6 +670,7 @@ function selFromHash(): Sel {
 }
 
 export default function MapScreen({ tick }: { tick: number }) {
+  const canWrite = useCanWrite()
   const [local, setLocal] = useState(0)
   const refresh = useCallback(() => setLocal((n) => n + 1), [])
   const map = useJSON<MapData>("/api/map", tick + local)
@@ -902,6 +908,7 @@ export default function MapScreen({ tick }: { tick: number }) {
                 </div>
               )}
             </div>
+            {canWrite && (
             <span
               className={cn(
                 "pointer-events-auto flex flex-wrap items-center gap-2",
@@ -935,13 +942,14 @@ export default function MapScreen({ tick }: { tick: number }) {
                 <Plus aria-hidden /> New node
               </Button>
             </span>
+            )}
           </div>
 
           {data && nodes.length > 0 && <Legend narrow={panelOpen} />}
 
           {panelOpen && (
             <div className="pointer-events-auto absolute inset-x-3 bottom-3 max-h-[60%] overflow-y-auto lg:inset-x-auto lg:right-3 lg:top-[4.25rem] lg:max-h-none lg:w-[25rem]">
-          {data && sel?.kind === "new-node" && (
+          {data && canWrite && sel?.kind === "new-node" && (
             <NodePanel
               key="new"
               node={null}
@@ -973,7 +981,7 @@ export default function MapScreen({ tick }: { tick: number }) {
               }}
             />
           )}
-          {data && (selectedLink || sel?.kind === "new-link") && (
+          {data && canWrite && (selectedLink || sel?.kind === "new-link") && (
             <LinkPanel
               key={selectedLink ? selectedLink.id : `new-${sel?.kind === "new-link" ? sel.from + ">" + sel.to : ""}`}
               link={selectedLink}
@@ -1107,6 +1115,7 @@ function NodePanel({
   const [general, setGeneral] = useState("")
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const canWrite = useCanWrite()
   const [editOpen, setEditOpen] = useState(() => !node || (node.issues === 0 && node.foldedInto === null))
   const set = <K extends keyof NodeDraft>(k: K, v: NodeDraft[K]) => setD((x) => ({ ...x, [k]: v }))
   const isNew = node === null
@@ -1177,6 +1186,18 @@ function NodePanel({
   const neededBy = node ? links.filter((l) => l.to === node.id) : []
   const e = errors
 
+  const deps = node ? (
+    <div>
+      <h3 className={sectionH}>Dependencies</h3>
+      <LinkList title="Depends on" empty="Nothing: this node is a root" links={dependsOn} other={(l) => nameOf(l.to)} onSelect={onSelect} />
+      <LinkList title="Needed by" empty="Nothing depends on it" links={neededBy} other={(l) => nameOf(l.from)} onSelect={onSelect} reverse />
+      {canWrite && (
+        <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => onSelect({ kind: "new-link", from: node.id, to: "" })}>
+          <Link2 aria-hidden /> Add dependency
+        </Button>
+      )}
+    </div>
+  ) : null
   return (
     <PanelShell
       label="node panel"
@@ -1221,7 +1242,7 @@ function NodePanel({
       onClose={onClose}
       onSubmit={save}
       footer={
-        node && !editOpen ? (
+        node && (!editOpen || !canWrite) ? (
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Close
           </Button>
@@ -1252,10 +1273,11 @@ function NodePanel({
           {general}
         </p>
       )}
-      {node && <NodeOps node={node} tick={tick} onChanged={() => onRefresh?.()} onNotice={onNotice} />}
+      {node && canWrite && <NodeOps node={node} tick={tick} onChanged={() => onRefresh?.()} onNotice={onNotice} />}
       {node && <StorageLine node={node.id} tick={tick} />}
-      {node && <BoundTo node={node} onNotice={onNotice} onChanged={() => onRefresh?.()} />}
-      {node && (
+      {node && canWrite && <BoundTo node={node} onNotice={onNotice} onChanged={() => onRefresh?.()} />}
+      {node && !canWrite && deps}
+      {node && canWrite && (
         <button
           type="button"
           aria-expanded={editOpen}
@@ -1267,6 +1289,7 @@ function NodePanel({
           Edit node
         </button>
       )}
+      {canWrite && (
       <div id="node-editor" hidden={!editOpen} className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         {isNew && (
@@ -1333,24 +1356,9 @@ function NodePanel({
         {(a) => <Input {...a} value={d.tags} onChange={(ev) => set("tags", ev.target.value)} autoComplete="off" spellCheck={false} />}
       </Field>
 
-      {node && (
-        <div>
-          <h3 className={sectionH}>Dependencies</h3>
-          <LinkList title="Depends on" empty="Nothing: this node is a root" links={dependsOn} other={(l) => nameOf(l.to)} onSelect={onSelect} />
-          <LinkList
-            title="Needed by"
-            empty="Nothing depends on it"
-            links={neededBy}
-            other={(l) => nameOf(l.from)}
-            onSelect={onSelect}
-            reverse
-          />
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => onSelect({ kind: "new-link", from: node.id, to: "" })}>
-            <Link2 aria-hidden /> Add dependency
-          </Button>
-        </div>
-      )}
+      {node && deps}
       </div>
+      )}
     </PanelShell>
   )
 }

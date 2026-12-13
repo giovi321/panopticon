@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react"
-import { Check, ChevronDown, Copy, Info, LogOut, RefreshCw, SlidersHorizontal } from "lucide-react"
+import { Check, ChevronDown, Copy, Info, LogOut, RefreshCw, SlidersHorizontal, UserRound } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { copyText } from "@/components/copy-button"
 import { cn } from "@/lib/utils"
+import { MeContext, type Me } from "@/lib/role"
 import { liveMonitor, useFreshness, useJSON, useLive } from "@/lib/data"
 import { ageText, freshLabel } from "@/lib/freshness"
 import { versionLabel, type About } from "@/lib/about"
@@ -27,8 +28,6 @@ import { StorageScreen } from "@/storage"
 
 // The map pulls in xyflow and elkjs; load them only when the Map tab opens.
 const MapScreen = lazy(() => import("@/map"))
-
-type Me = { name: string; method: "basic" | "oidc" | "none" | "token" } | null
 
 const TABS = ["Status", "Map", "Storage", "Rules", "Issues", "Maintenance", "Settings"] as const
 type Route = "status" | "map" | "storage" | "rules" | "issues" | "maintenance" | "settings"
@@ -124,6 +123,8 @@ function OfflineStrip() {
 
 const SIGNED_IN_HOW: Record<string, string> = {
   oidc: "through the identity provider",
+  local: "with a password",
+  env: "with a password",
   basic: "with a password",
   token: "with a sender token",
 }
@@ -140,6 +141,7 @@ function AccountMenu({ me, version, buildDate }: { me: NonNullable<Me>; version?
     <DropdownMenu onOpenChange={(open) => !open && setCopied(false)}>
       <DropdownMenuTrigger className="inline-flex h-8 max-w-[10rem] items-center gap-1 rounded-sm px-1.5 font-semibold text-shell-ink hover:bg-shell-ink/8 data-[state=open]:bg-shell-ink/12 sm:max-w-[14rem]">
         <span className="truncate">{name}</span>
+        {me.role && <span className="hidden shrink-0 font-normal sm:inline">({me.role})</span>}
         <ChevronDown className="size-3.5 shrink-0" aria-hidden />
         <span className="sr-only">, account menu</span>
       </DropdownMenuTrigger>
@@ -150,11 +152,20 @@ function AccountMenu({ me, version, buildDate }: { me: NonNullable<Me>; version?
           ) : (
             <>
               Signed in as <b className="font-semibold text-ink">{me.name}</b>
+              {me.role ? `, ${me.role}` : ""}
               {SIGNED_IN_HOW[me.method] ? ` ${SIGNED_IN_HOW[me.method]}` : ""}
             </>
           )}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {me.method !== "none" && me.method !== "token" && (
+          <DropdownMenuItem asChild>
+            <a href="#/settings/account">
+              <UserRound aria-hidden />
+              Your account
+            </a>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <a href="#/settings">
             <SlidersHorizontal aria-hidden />
@@ -184,15 +195,18 @@ function AccountMenu({ me, version, buildDate }: { me: NonNullable<Me>; version?
             </DropdownMenuItem>
           </>
         )}
-        {me.method === "oidc" && (
+        {(me.method === "oidc" || me.method === "local" || me.method === "env") && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <a href="/auth/logout">
-                <LogOut aria-hidden />
-                Sign out
-              </a>
-            </DropdownMenuItem>
+            {/* A form POST, so it signs out without script; the menu stays open until the page leaves. */}
+            <form method="post" action="/auth/logout">
+              <DropdownMenuItem asChild onSelect={(e) => e.preventDefault()}>
+                <button type="submit" className="w-full">
+                  <LogOut aria-hidden />
+                  Sign out
+                </button>
+              </DropdownMenuItem>
+            </form>
           </>
         )}
         {me.method === "basic" && (
@@ -329,6 +343,7 @@ export default function App() {
   const about = useJSON<About>("/api/about", 0)
 
   return (
+    <MeContext.Provider value={me.data}>
     <div className={route === "map" ? "flex h-dvh flex-col overflow-hidden" : "min-h-dvh"}>
       <Header
         me={me.data}
@@ -359,6 +374,7 @@ export default function App() {
         <StatusScreen tick={live.tick} page={statusPage} />
       )}
     </div>
+    </MeContext.Provider>
   )
 }
 

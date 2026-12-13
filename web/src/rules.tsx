@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Plus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Select } from "@/components/ui/input"
@@ -13,6 +13,7 @@ import { activeUntil, untilText } from "@/lib/mute"
 import { useJSON } from "@/lib/data"
 import { rfc3339 } from "@/lib/maintenance"
 import { ago, type Issue } from "@/lib/issues"
+import { useCanWrite } from "@/lib/role"
 import { cn } from "@/lib/utils"
 import {
   dur,
@@ -217,6 +218,7 @@ function ChipPicker({
 type Notice = { kind: "ok" | "error"; text: string } | null
 
 export function RulesScreen({ tick }: { tick: number }) {
+  const canWrite = useCanWrite()
   const [local, setLocal] = useState(0)
   const refresh = useCallback(() => setLocal((n) => n + 1), [])
   const rules = useJSON<Rule[]>("/api/rules", tick + local)
@@ -280,17 +282,19 @@ export function RulesScreen({ tick }: { tick: number }) {
                 <span className="tabular font-semibold text-ink">{on}</span> on
               </p>
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={() => {
-                setNotice(null)
-                setEditing("new")
-              }}
-            >
-              <Plus aria-hidden /> New rule
-            </Button>
+            {canWrite && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                onClick={() => {
+                  setNotice(null)
+                  setEditing("new")
+                }}
+              >
+                <Plus aria-hidden /> New rule
+              </Button>
+            )}
           </div>
 
           <p
@@ -356,6 +360,7 @@ export function RulesScreen({ tick }: { tick: number }) {
                       matches={matchCount(r, nodeList, itemList)}
                       matchesKnown={!!nodes.data && !!items.data}
                       busy={busy === r.id}
+                      canWrite={canWrite}
                       onEdit={() => {
                         setNotice(null)
                         setEditing(r.id)
@@ -371,7 +376,7 @@ export function RulesScreen({ tick }: { tick: number }) {
           )}
         </section>
 
-        {editing !== null && (editing === "new" || current) && (
+        {canWrite && editing !== null && (editing === "new" || current) && (
           <Editor
             key={editing === "new" ? "new" : current!.id}
             rule={current}
@@ -405,12 +410,23 @@ function matchCount(r: Rule, nodes: RuleNode[], items: RuleItem[]): number {
   return r.type === "availability" ? matchNodes(r.selector, nodes).length : matchItems(r.selector, nodes, items).length
 }
 
+// Opener opens the editor of a rule; a viewer has none, so the row is text.
+function Opener({ canWrite, onClick, label, selected, children }: { canWrite: boolean; onClick: () => void; label: string; selected: boolean; children: ReactNode }) {
+  if (!canWrite) return <div className="block w-full min-w-0 py-0.5 text-left">{children}</div>
+  return (
+    <button type="button" onClick={onClick} aria-label={label} aria-pressed={selected} className="block w-full min-w-0 py-0.5 text-left hover:underline">
+      {children}
+    </button>
+  )
+}
+
 function RuleRow({
   r,
   selected,
   matches,
   matchesKnown,
   busy,
+  canWrite,
   onEdit,
   onToggle,
   onMute,
@@ -421,6 +437,7 @@ function RuleRow({
   matches: number
   matchesKnown: boolean
   busy: boolean
+  canWrite: boolean
   onEdit: () => void
   onToggle: (v: boolean) => void
   onMute: (until: Date | null) => Promise<boolean>
@@ -444,13 +461,7 @@ function RuleRow({
   return (
     <TableRow className={cn("min-h-12", selected && "bg-sunk", !r.enabled && "text-ink-3")}>
       <TableCell className={cn("border-l-[3px]", selected ? "border-ink" : "border-transparent")}>
-        <button
-          type="button"
-          onClick={onEdit}
-          aria-label={`Edit rule ${r.name}`}
-          aria-pressed={selected}
-          className="block w-full min-w-0 py-0.5 text-left hover:underline"
-        >
+        <Opener canWrite={canWrite} onClick={onEdit} label={`Edit rule ${r.name}`} selected={selected}>
           <span className={cn("block font-semibold", !r.enabled && "font-normal")}>{r.name}</span>
           <span className="block break-words text-[0.8125rem] text-ink-2">
             {avail ? "Reachability" : <span className="font-mono text-[0.75rem]">{w.what}</span>}
@@ -469,7 +480,7 @@ function RuleRow({
               </>
             )}
           </span>
-        </button>
+        </Opener>
         {overrideCount(r) && <span className="mt-0.5 block text-[0.75rem] text-ink-2">{overrideCount(r)}</span>}
         {activeMuted(r) && (
           <span className="mt-0.5 block text-[0.75rem] text-ink-2">
@@ -504,22 +515,23 @@ function RuleRow({
         )}
       </TableCell>
       <TableCell className="w-12 text-right">
-        <MuteUntil
-          until={r.mutedUntil}
-          subject={`rule ${r.name}`}
-          iconOnly
-          error={muteError}
-          onMute={(at) => onMute(at)}
-          onUnmute={() => onMute(null)}
-        />
+        {canWrite && (
+          <MuteUntil
+            until={r.mutedUntil}
+            subject={`rule ${r.name}`}
+            iconOnly
+            error={muteError}
+            onMute={(at) => onMute(at)}
+            onUnmute={() => onMute(null)}
+          />
+        )}
       </TableCell>
       <TableCell className="text-right">
-        <Switch
-          checked={r.enabled}
-          disabled={busy}
-          onCheckedChange={onToggle}
-          aria-label={`Enable ${r.name}`}
-        />
+        {canWrite ? (
+          <Switch checked={r.enabled} disabled={busy} onCheckedChange={onToggle} aria-label={`Enable ${r.name}`} />
+        ) : (
+          <span className="text-[0.8125rem] font-semibold">{r.enabled ? "on" : "off"}</span>
+        )}
       </TableCell>
     </TableRow>
   )

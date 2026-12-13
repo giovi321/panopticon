@@ -35,12 +35,13 @@ export function needsBackupWarning(s: SecretsKeyState | undefined): boolean {
 
 export type Download = { kind: "done"; fileName: string } | { kind: "failed"; message: string }
 
-// downloadKeyBackup asks for the export with the confirmation flag and hands
+// downloadKeyBackup asks for the export with the confirmation flag (and the
+// current password, which a local or environment session must give) and hands
 // the answer to save as a file. It is only called after the confirmation.
-export async function downloadKeyBackup(f: typeof fetch, save: (blob: Blob, fileName: string) => void, fallbackName: string): Promise<Download> {
+export async function downloadKeyBackup(f: typeof fetch, save: (blob: Blob, fileName: string) => void, fallbackName: string, currentPassword = ""): Promise<Download> {
   let res: Response
   try {
-    res = await f(EXPORT_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }) })
+    res = await f(EXPORT_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(currentPassword ? { confirm: true, currentPassword } : { confirm: true }) })
   } catch {
     return { kind: "failed", message: "Panopticon could not be reached" }
   }

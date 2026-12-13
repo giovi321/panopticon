@@ -10,6 +10,8 @@ type Me = { name: string; method: "basic" | "oidc" | "none" | "token" } | null
 const METHOD: Record<string, string> = {
   oidc: "signed in through the identity provider (OIDC)",
   basic: "signed in with a password",
+  local: "signed in with a local account password",
+  env: "signed in with an environment account password",
   none: "sign-in off, loopback only",
   token: "signed in with a sender token",
 }

@@ -13,11 +13,17 @@ import { SettingsActivitySection } from "@/settings-activity"
 import { AiTargetsSection } from "@/ai-targets"
 import { AiTasksSection } from "@/ai-tasks"
 import { SettingsImport } from "@/settings-import"
+import { SignInSection, ProxyWarning } from "@/signin-settings"
+import { AccountsSection } from "@/accounts"
+import { YourAccountSection } from "@/your-account"
+import { useMe, canWrite } from "@/lib/role"
 import { cn } from "@/lib/utils"
 
 // Settings sections, in menu order. A new section is one entry here: its
 // slug opens at #/settings/<slug>.
-type Section = { slug: string; label: string; render: (tick: number) => ReactNode }
+// admin sections are for administrators only; viewers keep the ones marked
+// viewer, because the others read what only an administrator may read.
+type Section = { slug: string; label: string; render: (tick: number) => ReactNode; admin?: boolean; viewer?: boolean }
 
 // Sections that hold configuration, the only ones Import YAML applies to.
 const CONFIG_SLUGS = ["general", "maintenance", "data", "vault", "probes", "history", "integrations"]
@@ -32,6 +38,8 @@ const SECTIONS: Section[] = [
     label: "General",
     render: (tick) => <ConfigSection section="general" title="General" intro="Timing, the public address, the broker and sign-in." tick={tick} />,
   },
+  { slug: "sign-in", label: "Sign-in", admin: true, render: (tick) => <SignInSection tick={tick} /> },
+  { slug: "accounts", label: "Accounts", admin: true, render: (tick) => <AccountsSection tick={tick} /> },
   {
     slug: "maintenance",
     label: "Maintenance and digest",
@@ -85,17 +93,28 @@ const SECTIONS: Section[] = [
   { slug: "mcp", label: "MCP", render: (tick) => <McpSection tick={tick} /> },
   { slug: "mcp-activity", label: "MCP activity", render: (tick) => <McpActivitySection tick={tick} /> },
   { slug: "settings-activity", label: "Settings activity", render: (tick) => <SettingsActivitySection tick={tick} /> },
-  { slug: "about", label: "About", render: (tick) => <AboutSection tick={tick} /> },
+  { slug: "account", label: "Your account", viewer: true, render: (tick) => <YourAccountSection tick={tick} /> },
+  { slug: "about", label: "About", viewer: true, render: (tick) => <AboutSection tick={tick} /> },
 ]
 
+// visibleSections is the menu of a role: an administrator sees every section,
+// a viewer only Your account and About.
+export function visibleSections(role: "admin" | "viewer" | undefined): Section[] {
+  return role === "viewer" ? SECTIONS.filter((s) => s.viewer) : SECTIONS
+}
+
 // sectionFromHash is the section of #/settings/<slug>/..., or the first one.
-export function sectionFromHash(hash: string): Section {
+export function sectionFromHash(hash: string, role?: "admin" | "viewer"): Section {
   const slug = /^#\/settings\/([^/]+)/.exec(hash)?.[1]
-  return SECTIONS.find((s) => s.slug === slug) ?? SECTIONS[0]
+  const list = visibleSections(role)
+  return list.find((s) => s.slug === slug) ?? list[0]
 }
 
 export function SettingsScreen({ tick }: { tick: number }) {
-  const current = sectionFromHash(location.hash)
+  const me = useMe()
+  const role = me?.role
+  const sections = visibleSections(role)
+  const current = sectionFromHash(location.hash, role)
   // An import changes any page, so the open one loads again afterwards.
   const [version, setVersion] = useState(0)
   const here = useRef<HTMLAnchorElement>(null)
@@ -112,7 +131,7 @@ export function SettingsScreen({ tick }: { tick: number }) {
       <div className="grid gap-x-8 gap-y-4 lg:grid-cols-[11rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="min-w-0">
           <ul className="flex gap-1 overflow-x-auto whitespace-nowrap lg:flex-col lg:gap-0.5 lg:overflow-visible lg:whitespace-normal">
-            {SECTIONS.map((s) => {
+            {sections.map((s) => {
               const on = s.slug === current.slug
               return (
                 <li key={s.slug}>
@@ -133,7 +152,8 @@ export function SettingsScreen({ tick }: { tick: number }) {
           </ul>
         </nav>
         <div className="min-w-0">
-          {holdsConfig(current.slug) && <SettingsImport onApplied={() => setVersion((v) => v + 1)} />}
+          <ProxyWarning />
+          {holdsConfig(current.slug) && canWrite(me) && <SettingsImport onApplied={() => setVersion((v) => v + 1)} />}
           <div key={version}>{current.render(tick)}</div>
         </div>
       </div>

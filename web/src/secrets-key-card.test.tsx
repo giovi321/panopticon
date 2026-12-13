@@ -106,3 +106,20 @@ describe("BackupBanner without sign-in", () => {
     expect(renderToStaticMarkup(<BackupBanner state={never} />)).toContain("Back up the key")
   })
 })
+
+describe("key export password", () => {
+  it("asks for the current password in the confirmation of a local or environment admin", () => {
+    const html = card(never, { confirming: true, askPassword: true, password: "" })
+    expect(html).toContain("Your current password")
+    expect(/<button[^>]*>Download key<\/button>/.exec(html)?.[0]).toMatch(/\sdisabled=""/)
+    expect(/<button[^>]*>Download key<\/button>/.exec(card(never, { confirming: true, askPassword: true, password: "x" }))?.[0]).not.toMatch(/\sdisabled=""/)
+  })
+  it("does not ask a provider admin", () => {
+    expect(card(never, { confirming: true })).not.toContain("Your current password")
+  })
+  it("sends currentPassword in the body only when given", async () => {
+    const f = vi.fn(async () => new Response("k", { status: 200 }))
+    await downloadKeyBackup(f as unknown as typeof fetch, vi.fn(), "x.txt", "a long current password")
+    expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].body).toBe(JSON.stringify({ confirm: true, currentPassword: "a long current password" }))
+  })
+})
