@@ -51,6 +51,8 @@ var routeDecisions = map[string]routeClass{
 	"/mcp":                                            mcpRoute,
 	"DELETE /api/ai/targets/{id}":                     admin,
 	"DELETE /api/config/secrets/{name}":               admin,
+	"GET /api/auth/oidc/test/{id}":                    admin,
+	"POST /api/auth/oidc/test":                        admin,
 	"DELETE /api/config/{key}":                        admin,
 	"DELETE /api/dashboards/{id}":                     write,
 	"DELETE /api/holds/{node}":                        write,

@@ -79,6 +79,7 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/config/secrets-key/export", s.secretsKeyExport)
 	mux.HandleFunc("PUT /api/config/{section}", s.configPut)
 	mux.HandleFunc("DELETE /api/config/{key}", s.configDelete)
+	s.authRoutes(mux)
 }
 
 func configError(w http.ResponseWriter, code int, msg string, keys []string) {
@@ -321,6 +322,10 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 	// Seam for a section's own pre-save checks: cur is the running settings,
 	// next the candidate, draft what the page sent, and nothing is written
 	// yet. A check that refuses answers with configError and returns.
+	plan, ok := s.gateSwitch(w, r, cur.Config.Auth, next.Config.Auth, dry)
+	if !ok {
+		return
+	}
 	names := make([]string, 0, len(draft))
 	for name := range draft {
 		names = append(names, name)
@@ -353,7 +358,21 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		next = next.WithActor(who, names...)
 		s.Config.Swap(&next, []string{section})
 	}
-	writeJSON(w, map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)})
+	out := map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)}
+	if !dry {
+		s.switchResult(out, plan)
+	}
+	writeJSON(w, out)
+}
+
+// switchResult ends the sessions a saved mode change refuses and adds what it
+// did to the answer: how many sessions ended, and whether the caller's own is
+// one of them (the page then goes to the sign-in page).
+func (s *Server) switchResult(out map[string]any, plan switchPlan) {
+	revoked, signedOut := s.finishSwitch(plan)
+	if plan.active && plan.cur.Mode != plan.draft.Mode {
+		out["revokedSessions"], out["signedOut"] = revoked, signedOut
+	}
 }
 
 // listBody reads the body of a list save: rows, and list when the page has
@@ -536,8 +555,13 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var pending []string
+	var swPlan switchPlan
 	who := actor.From(r.Context())
 	if next, ok := plan.After(who); ok {
+		swPlan, ok = s.gateSwitch(w, r, s.Config.Get().Config.Auth, next.Config.Auth, dry)
+		if !ok {
+			return
+		}
 		for path, v := range next.Values {
 			if v.RestartPending {
 				pending = append(pending, path)
@@ -571,8 +595,12 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 			s.Config.Swap(&next, sections)
 		}
 	}
-	writeJSON(w, map[string]any{"dryRun": dry, "added": nonNil(plan.Added), "changed": nonNil(plan.Changed),
-		"unchanged": nonNil(plan.Unchanged), "skipped": nonNil(plan.Skipped), "skippedWhy": nonNilMap(plan.SkippedWhy), "restartPending": nonNil(pending)})
+	out := map[string]any{"dryRun": dry, "added": nonNil(plan.Added), "changed": nonNil(plan.Changed),
+		"unchanged": nonNil(plan.Unchanged), "skipped": nonNil(plan.Skipped), "skippedWhy": nonNilMap(plan.SkippedWhy), "restartPending": nonNil(pending)}
+	if !dry {
+		s.switchResult(out, swPlan)
+	}
+	writeJSON(w, out)
 }
 
 func nonNilMap(m map[string]string) map[string]string {
@@ -624,11 +652,16 @@ func (s *Server) configDelete(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	plan, ok := s.gateSwitch(w, r, s.Config.Get().Config.Auth, next.Config.Auth, false)
+	if !ok {
+		return
+	}
 	if err := s.ConfigStore.PutSettings([]store.SettingRow{{Key: key, Delete: true}}, actor.From(r.Context()), configVia); err != nil {
 		configError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
 	s.Config.Swap(&next, []string{k.Section})
+	s.finishSwitch(plan)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -673,6 +706,11 @@ func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Config.Lock()
 	defer s.Config.Unlock()
+	if draft, ok := secretDraft(s.Config.Get(), name, in.Value); ok {
+		if _, ok := s.gateSwitch(w, r, s.Config.Get().Config.Auth, draft, false); !ok {
+			return
+		}
+	}
 	if err := s.ConfigStore.PutSecret(name, sealed, actor.From(r.Context()), configVia); err != nil {
 		configError(w, http.StatusInternalServerError, "could not store the secret", nil)
 		return
@@ -695,6 +733,11 @@ func (s *Server) secretDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Config.Lock()
 	defer s.Config.Unlock()
+	if draft, ok := secretDraft(s.Config.Get(), name, ""); ok {
+		if _, ok := s.gateSwitch(w, r, s.Config.Get().Config.Auth, draft, false); !ok {
+			return
+		}
+	}
 	if err := s.ConfigStore.DeleteSecret(name, actor.From(r.Context()), configVia); err != nil {
 		configError(w, http.StatusInternalServerError, err.Error(), nil)
 		return

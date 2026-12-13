@@ -74,6 +74,11 @@ type cfgRig struct {
 	stop       int
 	exits      int
 	user       string
+	// principal, when set, is the signed-in identity the requests carry, as
+	// the authenticator's middleware would set it; authn is the running
+	// authenticator.
+	principal *auth.Principal
+	authn     *auth.Authenticator
 }
 
 func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
@@ -138,11 +143,14 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 		t.Fatal(err)
 	}
 	srv.Auth = authn
+	r.authn = authn
 	r.h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
-		name := r.user
+		name, pr := r.user, r.principal
 		r.mu.Unlock()
-		if name != "" {
+		if pr != nil {
+			req = req.WithContext(auth.WithPrincipal(auth.WithUser(req.Context(), &auth.User{Name: pr.Name, Method: pr.Method}), *pr))
+		} else if name != "" {
 			req = req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: name, Method: "basic"}))
 		}
 		inner.ServeHTTP(w, req)
@@ -186,6 +194,13 @@ type cfgDoc struct {
 	Secrets          map[string]cfgSecret `json:"secrets"`
 	SecretsAvailable bool                 `json:"secretsAvailable"`
 	SecretsReason    string               `json:"secretsReason"`
+}
+
+// signInAs makes the requests carry p, a signed-in session user.
+func (r *cfgRig) signInAs(p auth.Principal) {
+	r.mu.Lock()
+	r.principal = &p
+	r.mu.Unlock()
 }
 
 func (r *cfgRig) setUser(name string) {

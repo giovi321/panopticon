@@ -131,11 +131,11 @@ func refuse(rule, format string, args ...any) error {
 	return &SwitchError{Rule: rule, Msg: fmt.Sprintf(format, args...)}
 }
 
-// validate is the part of the draft check that needs no network: the
+// Validate is the part of the draft check that needs no network: the
 // provider values are complete and the redirect URL is on the public URL.
 // That the issuer is reachable and publishes a discovery document is shown by
 // the test of the draft, which reads it.
-func (e Effective) validate() error {
+func (e Effective) Validate() error {
 	if e.OIDC == nil {
 		return refuse("draft", "Provider sign-in needs an issuer, a client id, a client secret and a redirect URL; none are set")
 	}
@@ -174,13 +174,13 @@ func (e Effective) validate() error {
 // run that saves nothing. A change that leaves the mode and, where the
 // provider is used, its values as they are needs none of this.
 func CheckSwitch(cur, draft Effective, actor Principal, tests TestResults, admins AdminCounts, reauth func() error) error {
-	newOIDC := draft.UsesOIDC() && (!cur.UsesOIDC() || cur.Fingerprint() != draft.Fingerprint())
-	if cur.Mode == draft.Mode && !newOIDC {
+	if !NeedsCheck(cur, draft) {
 		return nil
 	}
+	newOIDC := turnsOIDCOn(cur, draft)
 	// 1. The draft is complete.
 	if draft.UsesOIDC() {
-		if err := draft.validate(); err != nil {
+		if err := draft.Validate(); err != nil {
 			return err
 		}
 	}
@@ -204,6 +204,18 @@ func CheckSwitch(cur, draft Effective, actor Principal, tests TestResults, admin
 		return reauth()
 	}
 	return nil
+}
+
+// NeedsCheck reports whether a change from cur to draft is one CheckSwitch
+// judges: the mode changes, or the provider is used and its values change.
+func NeedsCheck(cur, draft Effective) bool {
+	return cur.Mode != draft.Mode || turnsOIDCOn(cur, draft)
+}
+
+// turnsOIDCOn is true when the draft uses the provider and either the current
+// settings did not or the values differ.
+func turnsOIDCOn(cur, draft Effective) bool {
+	return draft.UsesOIDC() && (!cur.UsesOIDC() || cur.Fingerprint() != draft.Fingerprint())
 }
 
 func checkTested(draft Effective, actor Principal, tests TestResults) error {

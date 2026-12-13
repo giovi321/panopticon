@@ -165,7 +165,9 @@ func (s *Server) instanceURL(r *http.Request) string {
 
 // POST /api/config/secrets-key/export answers the secrets key as a text file
 // to download. It needs {"confirm": true} and a request from a page of this
-// host, writes an audit row and the durable backup state (neither holds the
+// host, the re-authentication of the person asking (a local account's current
+// password in currentPassword, a provider administrator's sign-in within 15
+// minutes), writes an audit row and the durable backup state (neither holds the
 // key), is limited to three an hour and is never cached or logged.
 func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -186,12 +188,27 @@ func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Confirm bool `json:"confirm"`
+		// CurrentPassword is the password of a local or environment account
+		// signed in with a session; an HTTP basic request and a provider
+		// administrator need none (see Authenticator.Reauth).
+		CurrentPassword string `json:"currentPassword"`
 	}
 	if !decodeConfigBody(w, r, &in) {
 		return
 	}
 	if !in.Confirm {
 		configError(w, http.StatusBadRequest, `confirm must be true`, nil)
+		return
+	}
+	// The key unlocks every stored secret: the person asking proves who they
+	// are again, whatever the session says.
+	who, ok := principalOf(r)
+	if !ok {
+		configError(w, http.StatusForbidden, noExportWithoutSignIn, nil)
+		return
+	}
+	if err := s.Auth.Reauth(r, who, in.CurrentPassword); err != nil {
+		configError(w, switchStatus(err), err.Error(), nil)
 		return
 	}
 	sealer, err := s.sealer()

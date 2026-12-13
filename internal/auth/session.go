@@ -36,6 +36,12 @@ type Principal struct {
 
 type principalKey struct{}
 
+// WithPrincipal returns ctx carrying p, for handlers and tests that stand in
+// for the middleware.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
 // PrincipalFrom returns the principal the middleware stored, if any.
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(principalKey{}).(Principal)

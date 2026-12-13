@@ -75,7 +75,7 @@ func (a *Authenticator) testEntry(id string) *oidcTest {
 // provider sends the browser back to /auth/callback, which records the result
 // and creates no session. by names the administrator who started it.
 func (a *Authenticator) StartOIDCTest(w http.ResponseWriter, r *http.Request, draft config.OIDC, by string) (id, authURL string, err error) {
-	if err := (Effective{Mode: "oidc", OIDC: &draft}).validate(); err != nil {
+	if err := (Effective{Mode: "oidc", OIDC: &draft}).Validate(); err != nil {
 		return "", "", err
 	}
 	dctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
