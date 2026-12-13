@@ -8,6 +8,10 @@ import { visibleSections } from "@/settings"
 import { IssueMute } from "@/issues"
 import { RuleEditor } from "@/rules"
 import { Detail } from "@/channels"
+import { NodeOps } from "@/map-issues"
+import { BindingRow } from "@/map-bindings"
+import type { MapNode } from "@/lib/map"
+import type { Binding } from "@/lib/bindings"
 import type { Rule } from "@/lib/rules"
 import type { Channel } from "@/lib/channels"
 import type { Issue } from "@/lib/issues"
@@ -63,6 +67,18 @@ describe("viewer", () => {
     expect(view).toContain("ops")
     expect(view).not.toContain("Send a test message")
     expect(as("admin", <Detail c={c} tick={0} rules={[]} onTest={() => {}} />)).toContain("Send a test message")
+  })
+  it("reads a node's hold and bindings on the map without the buttons that change them", () => {
+    const node = { id: "host1", name: "host1", kind: "host", state: "up", heldUntil: new Date(Date.now() + 3600_000).toISOString(), foldedInto: null, issues: 0 } as unknown as MapNode
+    const ops = (role: "admin" | "viewer") => as(role, <NodeOps node={node} tick={0} onChanged={() => {}} onNotice={() => {}} />)
+    expect(ops("viewer")).toContain("Held until")
+    expect(ops("viewer")).not.toContain("End hold")
+    expect(ops("admin")).toContain("End hold")
+    const b = { ref: "host:host1", label: "host1", provider: "host", state: "up", items: [], providerLabel: "Host", missing: false, stored: "node" } as unknown as Binding
+    const row = (role: "admin" | "viewer") => as(role, <BindingRow b={b} busy={false} canWrite={role === "admin"} onUnbind={() => {}} />)
+    expect(row("viewer")).toContain("host1")
+    expect(row("viewer")).not.toContain("Unbind")
+    expect(row("admin")).toContain("Unbind")
   })
   it("reads Settings as the sections whose reads a viewer may make", () => {
     const slugs = visibleSections("viewer").map((s) => s.slug)

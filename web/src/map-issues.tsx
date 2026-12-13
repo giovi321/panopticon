@@ -28,6 +28,8 @@ export function NodeOps({ node, tick, onChanged, onNotice }: { node: MapNode; ti
   const all = useJSON<Issue[]>("/api/issues", tick)
   const holds = useJSON<Hold[]>("/api/holds", tick)
   const [ending, setEnding] = useState(false)
+  // A viewer reads the hold: no way to put one or end it.
+  const canWrite = useCanWrite()
   const now = new Date()
   const heldEnd = activeUntil(node.heldUntil, now)
   const heldHold = heldEnd ? holds.data?.find((h) => h.node === node.id) : undefined
@@ -60,10 +62,14 @@ export function NodeOps({ node, tick, onChanged, onNotice }: { node: MapNode; ti
               {note ? <span className="text-ink-2"> · {note}</span> : null}
               {heldHold && heldHold.source !== "web" ? <span className="text-ink-2"> · by {heldHold.setBy}</span> : null}
             </p>
-            <Button type="button" variant="outline" size="sm" disabled={ending} onClick={() => release()}>
-              End hold
-            </Button>
+            {canWrite && (
+              <Button type="button" variant="outline" size="sm" disabled={ending} onClick={() => release()}>
+                End hold
+              </Button>
+            )}
           </div>
+        ) : !canWrite ? (
+          <p className="text-[0.8125rem] text-ink-3">Not on hold</p>
         ) : (
           <MuteUntil subject={`node ${node.name}`} words={HOLD_WORDS} quick={HOLD_QUICK} note={{ label: "Note (optional)", max: 500 }} onMute={(at, n) => hold(at, n)} onUnmute={release} />
         )}

@@ -143,7 +143,14 @@ func (e *swEnv) runTest(body string) string {
 
 func newSwitchEnv(t *testing.T, groups []string) *swEnv {
 	t.Helper()
-	r := newCfgRig(t, signedIn, signedInEnv(map[string]string{"PANOPTICON_OIDC_CLIENT_SECRET": swSecret, sealing.KeyEnv: secretKeyVal}))
+	return newSwitchEnvWith(t, groups, map[string]string{"PANOPTICON_OIDC_CLIENT_SECRET": swSecret, sealing.KeyEnv: secretKeyVal})
+}
+
+// newSwitchEnvWith is newSwitchEnv with its own environment: without the
+// client secret variable the secret is the one stored in the database.
+func newSwitchEnvWith(t *testing.T, groups []string, env map[string]string) *swEnv {
+	t.Helper()
+	r := newCfgRig(t, signedIn, signedInEnv(env))
 	h, err := auth.Hash(swPassword)
 	if err != nil {
 		t.Fatal(err)
@@ -509,5 +516,70 @@ func TestStoredSecretBehindAnEmptyFileVariableIsGated(t *testing.T) {
 	r2 := newCfgRigWithDB(t, yaml, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal, "IDP_SECRET": swSecret}), db)
 	if w := r2.do("DELETE", "/api/config/secrets/auth.oidc.client_secret_env", ""); w.Code != 204 {
 		t.Fatalf("shadowed secret delete = %d %s", w.Code, w.Body)
+	}
+}
+
+// A client secret that comes with the provider values is judged with them:
+// the test of the same values and secret lets the one save store both.
+func TestSaveStoresTheClientSecretWithTheProviderValues(t *testing.T) {
+	const fresh = "a-brand-new-client-secret"
+	e := newSwitchEnvWith(t, []string{"monitoring-users", "ops"}, map[string]string{sealing.KeyEnv: secretKeyVal})
+	body := func(secret string) string {
+		var m map[string]any
+		json.Unmarshal([]byte(e.draft("ops", false)), &m)
+		m["auth.oidc.client_secret"] = secret
+		b, _ := json.Marshal(m)
+		return string(b)
+	}
+	withMode := func(secret string) string {
+		var m map[string]any
+		json.Unmarshal([]byte(body(secret)), &m)
+		m["auth.mode"] = "oidc"
+		b, _ := json.Marshal(m)
+		return string(b)
+	}
+	e.runTest(body(fresh))
+
+	// A test of another secret does not count.
+	if w := e.put(withMode("some-other-secret"), swPassword); w.Code != 409 || !strings.Contains(errorOf(w), "Test sign-in") {
+		t.Fatalf("mismatched secret = %d %s", w.Code, w.Body)
+	}
+	if metas, _ := e.db.SecretsMeta(); len(metas) != 0 {
+		t.Fatalf("a refused save stored a secret: %+v", metas)
+	}
+	// The same values and secret pass, and the secret is stored in the same save.
+	w := e.put(withMode(fresh), swPassword)
+	if w.Code != 200 {
+		t.Fatalf("combined save = %d %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), fresh) {
+		t.Fatalf("the answer carries the client secret: %s", w.Body)
+	}
+	if metas, _ := e.db.SecretsMeta(); len(metas) != 1 || metas[0].Name != "auth.oidc.client_secret_env" {
+		t.Fatalf("stored secrets: %+v", metas)
+	}
+	if v := e.get().Values["auth.mode"]; v.Value != "oidc" || v.Source != "db" {
+		t.Fatalf("mode = %+v", v)
+	}
+	if s := e.get().Secrets["auth.oidc.client_secret_env"]; !s.Set || s.Source != "db" {
+		t.Fatalf("secret state = %+v", s)
+	}
+	if a := e.do("GET", "/api/config/audit", "").Body.String(); !strings.Contains(a, "secret:auth.oidc.client_secret_env") || strings.Contains(a, fresh) {
+		t.Fatalf("settings audit: %s", a)
+	}
+}
+
+func TestSaveWithAClientSecretNeedsTheSecretsKey(t *testing.T) {
+	e := newSwitchEnvWith(t, []string{"monitoring-users", "ops"}, map[string]string{})
+	var m map[string]any
+	json.Unmarshal([]byte(e.draft("ops", false)), &m)
+	m["auth.oidc.client_secret"] = "a-brand-new-client-secret"
+	b, _ := json.Marshal(m)
+	w := e.put(string(b), swPassword)
+	if w.Code != 412 || strings.Contains(w.Body.String(), "a-brand-new-client-secret") {
+		t.Fatalf("no key = %d %s", w.Code, w.Body)
+	}
+	if v := e.get().Values["auth.oidc.issuer"]; v.Source == "db" {
+		t.Fatalf("a refused save was written: %+v", v)
 	}
 }

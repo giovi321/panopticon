@@ -1117,7 +1117,11 @@ function NodePanel({
   const [confirming, setConfirming] = useState(false)
   const canWrite = useCanWrite()
   // A viewer reads every field: the editor is always open and disabled.
-  const [editOpen, setEditOpen] = useState(() => !canWrite || !node || (node.issues === 0 && node.foldedInto === null))
+  // The editor is open for a new node or one with nothing to look at first, until the
+  // person toggles it. It is computed from the role as it is now, so it does not
+  // depend on whether /api/me had answered when the panel opened.
+  const [toggled, setToggled] = useState<boolean | null>(null)
+  const editOpen = !canWrite || (toggled ?? (!node || (node.issues === 0 && node.foldedInto === null)))
   const set = <K extends keyof NodeDraft>(k: K, v: NodeDraft[K]) => setD((x) => ({ ...x, [k]: v }))
   const isNew = node === null
   const reported = node?.origin === "reported"
@@ -1274,15 +1278,15 @@ function NodePanel({
           {general}
         </p>
       )}
-      {node && canWrite && <NodeOps node={node} tick={tick} onChanged={() => onRefresh?.()} onNotice={onNotice} />}
+      {node && <NodeOps node={node} tick={tick} onChanged={() => onRefresh?.()} onNotice={onNotice} />}
       {node && <StorageLine node={node.id} tick={tick} />}
-      {node && canWrite && <BoundTo node={node} onNotice={onNotice} onChanged={() => onRefresh?.()} />}
+      {node && <BoundTo node={node} onNotice={onNotice} onChanged={() => onRefresh?.()} />}
       {node && canWrite && (
         <button
           type="button"
           aria-expanded={editOpen}
           aria-controls="node-editor"
-          onClick={() => setEditOpen((o) => !o)}
+          onClick={() => setToggled(!editOpen)}
           className="flex w-full items-center gap-1.5 border-y border-rule py-2 text-left text-[0.8125rem] font-semibold hover:bg-sunk"
         >
           {editOpen ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}

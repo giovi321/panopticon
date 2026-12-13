@@ -27,6 +27,7 @@ import {
   needsTest as needsTestFor,
   pollTest,
   saveSignIn,
+  saveBody,
   secretStamp,
   testBody,
   startTest,
@@ -387,36 +388,20 @@ export function SignInSection({ tick }: { tick: number }) {
     return true
   }
 
-  // Save stores a typed secret first (the server binds the test to the stored
-  // value), then the other values.
+  // Save is one request: the changed values and a typed client secret, judged
+  // together against the test that was made with both.
   const save = async () => {
     setSaving(true)
     setNotice(null)
     setProblem(null)
-    if (secretDraft !== null) {
-      const err = await sendSecret(secretDraft)
-      if (err) {
-        setSaving(false)
-        setProblem(err)
-        setErrors((e) => ({ ...e, [SECRET]: err }))
-        return
-      }
-      setSecretDraft(null)
-    }
-    const b = body()
-    if (Object.keys(b).length === 0) {
-      setSaving(false)
-      if (!(await checkSignedIn())) return
-      finish()
-      return
-    }
-    const r = await saveSignIn(fetch, b, password)
+    const r = await saveSignIn(fetch, saveBody(body(), secretDraft), password)
     setSaving(false)
     if (r.kind === "saved") {
       if (r.signedOut) {
         location.assign("/auth/sign-in")
         return
       }
+      setSecretDraft(null)
       finish()
       return
     }
@@ -492,7 +477,7 @@ export function SignInSection({ tick }: { tick: number }) {
             />
             {secretDraft !== null && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule bg-ochre-wash px-4 py-2 text-[0.8125rem]">
-                <p className="min-w-0 flex-1 font-semibold">A new client secret is waiting. It is stored with Save{mustTest ? ", after a test sign-in with it" : ""}.</p>
+                <p className="min-w-0 flex-1 font-semibold">A new client secret is waiting. It is stored with Save, together with the other values{mustTest ? ", after a test sign-in with them" : ""}.</p>
                 <Button type="button" size="sm" variant="ghost" onClick={() => setSecretDraft(null)}>
                   Discard the new secret
                 </Button>

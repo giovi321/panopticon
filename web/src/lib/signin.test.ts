@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { acceptedTest, fingerprint, needsPassword, needsTest, pollTest, saveSignIn, secretStamp, testBody, TEST_VALID_MS, wantsPassword, type OidcDraft, type TestResult } from "@/lib/signin"
+import { acceptedTest, saveBody, fingerprint, needsPassword, needsTest, pollTest, saveSignIn, secretStamp, testBody, TEST_VALID_MS, wantsPassword, type OidcDraft, type TestResult } from "@/lib/signin"
 
 const d: OidcDraft = { issuer: "https://id.example.net", clientId: "panopticon", redirectUrl: "", scopes: "openid, profile", allowedGroups: "", adminGroups: "ops", secretStamp: "2026-12-11T10:00:00Z" }
 const ok: TestResult = { done: true, username: "admin1", groups: ["ops"], allowed: true, role: "admin" }
@@ -118,5 +118,16 @@ describe("wantsPassword", () => {
     expect(wantsPassword(403, "Enter your current password to confirm this change")).toBe(true)
     expect(wantsPassword(403, "Sign in again first: this change needs a sign-in within the last 15 minutes")).toBe(false)
     expect(wantsPassword(409, "Enter your current password")).toBe(false)
+  })
+})
+
+describe("saveBody", () => {
+  it("sends a typed secret with the changed values in one body, and nothing when none was typed", () => {
+    expect(saveBody({ "auth.oidc.client_id": "other", "auth.mode": "oidc" }, "a new secret value")).toEqual({
+      "auth.oidc.client_id": "other",
+      "auth.mode": "oidc",
+      "auth.oidc.client_secret": "a new secret value",
+    })
+    expect(saveBody({ "auth.mode": "oidc" }, null)).toEqual({ "auth.mode": "oidc" })
   })
 })

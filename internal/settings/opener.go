@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"encoding/json"
+
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/store"
 )
@@ -39,3 +41,27 @@ func StoreOpener(s *sealing.Sealer, rows SecretRows) Opener {
 // secretPrefix starts the name of a variable that stands for a stored secret
 // while the loader reads the config.
 const secretPrefix = "panopticon-stored-secret:"
+
+// CandidateWithSecret is Candidate for a save that brings the stored secret
+// name with it: the candidate is checked, and read, with value as the stored
+// secret, which is not written yet. The returned settings read their secrets
+// from the same opener as cur, so a later rebuild reads what the store holds.
+func CandidateWithSecret(cur Effective, section string, draft map[string]json.RawMessage, name, value string) (Effective, error) {
+	pending := cur
+	open := cur.open
+	pending.open = func(n string) (string, bool, error) {
+		if n == name {
+			return value, true, nil
+		}
+		if open == nil {
+			return "", false, nil
+		}
+		return open(n)
+	}
+	next, err := Candidate(pending, section, draft)
+	if err != nil {
+		return Effective{}, err
+	}
+	next.open = open
+	return next, nil
+}

@@ -302,6 +302,10 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	secret, sealed, hasSecret, ok := s.signInSecret(w, section, draft)
+	if !ok {
+		return
+	}
 	if v, ok := draft["auth.mode"]; ok && v != nil && s.authOff() {
 		configError(w, http.StatusConflict, modeWhileOff, []string{"auth.mode"})
 		return
@@ -309,7 +313,13 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 	s.Config.Lock()
 	defer s.Config.Unlock()
 	cur := s.Config.Get()
-	next, err := settings.Candidate(*cur, section, draft)
+	var next settings.Effective
+	if hasSecret {
+		// Checked with the secret that comes with the values, not stored yet.
+		next, err = settings.CandidateWithSecret(*cur, section, draft, oidcSecretKey, secret)
+	} else {
+		next, err = settings.Candidate(*cur, section, draft)
+	}
 	var blocked settings.ErrNotEditable
 	switch {
 	case errors.As(err, &blocked):
@@ -322,7 +332,15 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 	// Seam for a section's own pre-save checks: cur is the running settings,
 	// next the candidate, draft what the page sent, and nothing is written
 	// yet. A check that refuses answers with configError and returns.
-	plan, ok := s.gateSwitch(w, r, cur.Config.Auth, next.Config.Auth, dry)
+	// The gate judges the whole change: the provider values and the client
+	// secret that comes with them, as one draft.
+	gated := next.Config.Auth
+	if hasSecret {
+		if d, ok := s.secretDraft(&next, oidcSecretKey, secret); ok {
+			gated = d
+		}
+	}
+	plan, ok := s.gateSwitch(w, r, cur.Config.Auth, gated, dry)
 	if !ok {
 		return
 	}
@@ -343,26 +361,77 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Strings(pending)
+	if hasSecret {
+		changed = append(changed, oidcSecretKey)
+	}
 	if !dry {
 		rows := make([]store.SettingRow, 0, len(names))
 		for _, name := range names {
 			rows = append(rows, store.SettingRow{Key: name, Value: draft[name]})
 		}
 		who := actor.From(r.Context())
-		if err := s.ConfigStore.PutSettings(rows, who, configVia); err != nil {
-			configError(w, http.StatusInternalServerError, err.Error(), nil)
-			return
+		// The secret goes in under the same lock, before the values that
+		// were tested with it.
+		if hasSecret {
+			if err := s.ConfigStore.PutSecret(oidcSecretKey, sealed, who, configVia); err != nil {
+				configError(w, http.StatusInternalServerError, "could not store the secret", nil)
+				return
+			}
+		}
+		if len(rows) > 0 {
+			if err := s.ConfigStore.PutSettings(rows, who, configVia); err != nil {
+				configError(w, http.StatusInternalServerError, err.Error(), nil)
+				return
+			}
 		}
 		// The actor goes into the rows the next save builds on, so it
 		// outlives later saves of other keys.
 		next = next.WithActor(who, names...)
 		s.Config.Swap(&next, []string{section})
+		if hasSecret && !s.secretChanged(w, oidcSecretKey) {
+			return
+		}
 	}
 	out := map[string]any{"dryRun": dry, "changed": nonNil(changed), "restartPending": nonNil(pending)}
 	if !dry {
 		s.switchResult(out, plan)
 	}
 	writeJSON(w, out)
+}
+
+// signInSecret takes the client secret typed on the sign-in page out of the
+// draft of a sign-in save and seals it, so the save can store it with the
+// provider values it was tested with. It answers false after writing an
+// error. The value is never part of any response.
+func (s *Server) signInSecret(w http.ResponseWriter, section string, draft map[string]json.RawMessage) (value string, sealed store.SealedSecret, found, ok bool) {
+	raw, present := draft[testSecretKey]
+	if !present || section != "sign-in" {
+		return "", store.SealedSecret{}, false, true
+	}
+	delete(draft, testSecretKey)
+	if err := json.Unmarshal(raw, &value); err != nil {
+		configError(w, http.StatusBadRequest, testSecretKey+" must be a string", nil)
+		return "", store.SealedSecret{}, false, false
+	}
+	if value == "" {
+		configError(w, http.StatusBadRequest, "value is empty", []string{testSecretKey})
+		return "", store.SealedSecret{}, false, false
+	}
+	sealer, err := s.sealer()
+	switch {
+	case errors.Is(err, sealing.ErrNoKey):
+		configError(w, http.StatusPreconditionFailed, noSecretsKey, nil)
+		return "", store.SealedSecret{}, false, false
+	case err != nil:
+		configError(w, http.StatusPreconditionFailed, badSecretsKey, nil)
+		return "", store.SealedSecret{}, false, false
+	}
+	sealed, err = sealer.Seal(oidcSecretKey, []byte(value))
+	if err != nil {
+		configError(w, http.StatusInternalServerError, "could not seal the secret", nil)
+		return "", store.SealedSecret{}, false, false
+	}
+	return value, sealed, true, true
 }
 
 // switchResult ends the sessions a saved mode change refuses and adds what it

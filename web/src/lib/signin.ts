@@ -106,6 +106,12 @@ export function testBody(changes: Record<string, unknown>, typedSecret: string |
   return b
 }
 
+// saveBody is the body of a save: the changed values and, when one was typed,
+// the client secret, which the server judges and stores with them.
+export function saveBody(changes: Record<string, unknown>, typedSecret: string | null): Record<string, unknown> {
+  return typedSecret === null ? { ...changes } : { ...changes, "auth.oidc.client_secret": typedSecret }
+}
+
 // wantsPassword: the server's answer to a sign-in change that needs the
 // current password of a local or environment administrator.
 export function wantsPassword(status: number, message: string | undefined): boolean {
