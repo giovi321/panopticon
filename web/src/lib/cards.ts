@@ -3,7 +3,7 @@
 // Each reader accepts {} and ignores keys it does not know, so a layout
 // saved by a newer version still draws.
 import type { CardSettings } from "@/lib/dashboard"
-import { RANGES, SOURCES, type RangeId, type SourceChoice } from "@/lib/series"
+import { RANGES, readSource, type RangeId, type SourceChoice } from "@/lib/series"
 import { decodeHl, encodeHl } from "@/lib/highlight"
 
 const str = (v: unknown, max = 200): string => (typeof v === "string" ? v.trim().slice(0, max) : "")
@@ -162,7 +162,7 @@ export function readSeries(raw: CardSettings, title?: string): SeriesSettings {
     nodes,
     ink: nodes.includes(ink) ? ink : (nodes[0] ?? ""),
     range: RANGES.some((r) => r.id === raw.range) ? (raw.range as RangeId) : "24h",
-    source: SOURCES.includes(raw.source as SourceChoice) ? (raw.source as SourceChoice) : "auto",
+    source: readSource(raw.source),
     limit: raw.limit !== false,
     ...fixedAxis(raw),
   }

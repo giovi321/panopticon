@@ -11,7 +11,7 @@ export type Series = {
   key: string
   name?: string
   unit?: string
-  source: "home_assistant" | "openobserve" | "own" | "none"
+  source: string
   ref?: string
   note?: string
   points: SeriesPoint[]
@@ -23,6 +23,7 @@ export type SeriesAnswer = {
   stepSeconds: number
   requested: string
   order: string[]
+  labels?: Record<string, string>
   series: Series[]
   notes: string[]
 }
@@ -36,8 +37,13 @@ export const RANGES: { id: RangeId; label: string; words: string; ms: number }[]
 ]
 export const rangeOf = (id: string) => RANGES.find((r) => r.id === id) ?? RANGES[2]
 
-export type SourceChoice = "auto" | "own" | "home_assistant" | "openobserve"
-export const SOURCES: SourceChoice[] = ["auto", "own", "home_assistant", "openobserve"]
+// A source choice is "auto" or a source name: an integration instance id or "own".
+export type SourceChoice = string
+
+// readSource keeps a stored choice that looks like a source name, else "auto".
+export function readSource(v: unknown): SourceChoice {
+  return typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(v) ? v : "auto"
+}
 
 // seriesURL builds the request; nodes and keys are crossed by the server.
 export function seriesURL(q: { nodes: string[]; keys: string[]; range: string; points: number; source?: string }): string {

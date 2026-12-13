@@ -45,6 +45,9 @@ describe("card settings defaults", () => {
     expect(gaugeCount({ gauges: [] }, () => "host", 0)).toBe("")
     expect(moveGauge(["a", "b", "c"] as never, 0, 2)).toEqual(["b", "c", "a"])
   })
+  it("time series: an integration instance id is a source", () => {
+    expect(readSeries({ source: "ha-main" }).source).toBe("ha-main")
+  })
   it("time series: 24 h from automatic sources with the limit line", () => {
     expect(readSeries({})).toEqual({ title: undefined, key: "", nodes: [], ink: "", range: "24h", source: "auto", limit: true, yMin: null, yMax: null })
   })
@@ -56,7 +59,7 @@ describe("card settings defaults", () => {
     expect(s.range).toBe("6h")
     expect(s.source).toBe("own")
     expect(s.limit).toBe(false)
-    expect(readSeries({ nodes: ["a", "b"], ink: "b", range: "1y", source: "prometheus" })).toMatchObject({ ink: "b", range: "24h", source: "auto" })
+    expect(readSeries({ nodes: ["a", "b"], ink: "b", range: "1y", source: "bad id!" })).toMatchObject({ ink: "b", range: "24h", source: "auto" })
   })
   it("mini map: whole estate, no highlight; the highlight is normalised", () => {
     expect(readMinimap({})).toEqual({ title: undefined, root: "", hl: "" })

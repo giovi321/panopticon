@@ -30,7 +30,7 @@ describe("rule test", () => {
   it("says where the values came from", () => {
     expect(sourceSentence(base)).toBe("Values from Home Assistant for 2 items and own history for 1 item.")
     expect(sourceSentence({ ...base, sources: { own: 1, none: 2, openobserve: 1 } })).toBe(
-      "Values from OpenObserve for 1 item, own history for 1 item and no history for 2 items.",
+      "Values from own history for 1 item, OpenObserve for 1 item and no history for 2 items.",
     )
     expect(sourceSentence({ ...base, sources: {} })).toBe("No item had history to replay.")
     expect(sourceOption("auto", base.order)).toBe("Automatic: Home Assistant, then own history")
