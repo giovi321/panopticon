@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,5 +109,23 @@ func TestGlobMatch(t *testing.T) {
 		if ok != c.ok || m != c.match {
 			t.Errorf("%s ~ %s: %q %v", c.p, c.s, m, ok)
 		}
+	}
+}
+
+func TestOpenObserveSeriesPingAndStatusError(t *testing.T) {
+	var queries []string
+	srv := fakeO2(t, &queries)
+	o, err := NewO2(O2Config{URL: srv.URL, Org: "homelab", User: "panopticon", Password: "wrong-" + o2pass,
+		Map: []O2Map{{Key: "*", Query: "up"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = o.Ping(context.Background())
+	var se *StatusError
+	if !errors.As(err, &se) || se.Code != http.StatusUnauthorized || strings.Contains(err.Error(), "wrong-") {
+		t.Fatalf("ping: %v", err)
+	}
+	if _, _, err := o.Series(context.Background(), ItemRef{ID: "a/b", Node: "a", Key: "b"}, t0.Add(-time.Hour), t0); !errors.As(err, &se) {
+		t.Fatalf("series: %v", err)
 	}
 }
