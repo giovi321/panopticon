@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { ImportButton } from "@/settings-import"
 import { Button } from "@/components/ui/button"
 import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import { SignInAgain } from "@/components/sign-in-again"
@@ -209,11 +210,14 @@ export function DataRetentionSection({ tick }: { tick: number }) {
     <div className="min-w-0 max-w-[60rem] space-y-8">
       <BackupBanner state={sk.state} />
       <section aria-labelledby="data-stores-h">
-        <div className="mb-4">
-          <h2 id="data-stores-h" className="text-xl font-bold tracking-[-0.01em]">
-            Data and retention
-          </h2>
-          <p className="mt-0.5 text-sm text-ink-2">What Panopticon keeps, how much space it takes, and for how long. A retention of 0 keeps everything.</p>
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0 flex-1 basis-[18rem]">
+            <h2 id="data-stores-h" className="text-xl font-bold tracking-[-0.01em]">
+              Data and retention
+            </h2>
+            <p className="mt-0.5 text-sm text-ink-2">What Panopticon keeps, how much space it takes, and for how long. A retention of 0 keeps everything.</p>
+          </div>
+          <ImportButton />
         </div>
         {stores.signedOut ? (
           <SignInAgain />

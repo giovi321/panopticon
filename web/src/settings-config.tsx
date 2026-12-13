@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react"
+import { ImportButton } from "@/settings-import"
 import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import { SettingRow, SecretRow } from "@/components/setting-row"
 import { CopyButton } from "@/components/copy-button"
@@ -259,7 +260,7 @@ export function ConfigForm(p: FormProps) {
   return (
     <section aria-labelledby={`${p.section}-h`} className="min-w-0 max-w-[60rem]">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-[18rem]">
           <Heading id={`${p.section}-h`} className={p.embedded ? "text-base font-bold" : "text-xl font-bold tracking-[-0.01em]"}>
             {p.title}
           </Heading>
@@ -272,6 +273,7 @@ export function ConfigForm(p: FormProps) {
         </div>
         <div className="flex flex-wrap items-start gap-2">
           <YamlButton section={p.section} />
+          {!p.embedded && <ImportButton />}
           {pending > 0 && <RestartNow />}
           <div className="sm:ml-2 sm:border-l sm:border-rule sm:pl-2">
             <ClearStored keys={stored} onDone={p.onReload ?? (() => {})} />
