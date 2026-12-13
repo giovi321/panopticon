@@ -43,9 +43,9 @@ The environment name of a scalar key is `PANOPTICON_` plus the path in upper cas
 
 | Class | Keys | What a save does |
 |---|---|---|
-| bootstrap | `listen`, `database`, `mqtt.broker`, `mqtt.username`, `mqtt.client_id`, `auth.mode` | Read from the file or the environment only; shown read only |
-| restart | timing keys such as `stale_after`, `settle_window`, `boot_grace`, `public_url`, `mqtt.server_status.*`, `auth.*`, `probes.concurrency`, `integrations.secrets_dir`, the vault folders | Saved in the database and read at the next start; the page shows "Restart needed" |
-| hot | everything else: retention, snapshots, maintenance, digest, outbox, vault grace and poll, history, probe defaults, channels, the outbound allowlist | Applied within 5 seconds of saving |
+| bootstrap | `listen`, `database`, `mqtt.broker`, `mqtt.username`, `mqtt.client_id` | Read from the file or the environment only; shown read only |
+| restart | timing keys such as `stale_after`, `settle_window`, `boot_grace`, `public_url`, `mqtt.server_status.*`, `auth.basic.users`, `probes.concurrency`, `integrations.secrets_dir`, the vault folders | Saved in the database and read at the next start; the page shows "Restart needed" |
+| hot | everything else: the sign-in settings (`auth.*` except the environment users), retention, snapshots, maintenance, digest, outbox, vault grace and poll, history, probe defaults, channels, the outbound allowlist | Applied within 5 seconds of saving |
 
 A key that cannot change safely while running is restart, never forced hot. A hot reload does not drop the MQTT connection or the outbox. "Restart now" in Settings stops Panopticon with exit code 75; the container needs a restart policy (`restart: unless-stopped` or `on-failure`), otherwise it stays stopped.
 
@@ -91,7 +91,7 @@ A `secret:` reference to any other stored secret is refused. `auth.basic.users` 
 
 ### Data and retention
 
-Settings > Data and retention lists seven stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity and snapshots. Each has a retention key in days (snapshots: a count to keep). The new keys default to `0`, which keeps everything, so an upgrade deletes nothing. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
+Settings > Data and retention lists nine stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity, sign-in events, sessions and snapshots. Each has a retention key in days (snapshots: a count to keep). The keys added with the notices store default to `0`, which keeps everything, so an upgrade deletes nothing from those; sign-in events are kept 365 days and ended sessions 7 days. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
 
 "Compact the database" runs `VACUUM`. It needs free disk space in the database folder of twice the database plus its write-ahead log, and it blocks all reads and writes until it ends. SQLite's temporary files go to a `tmp` folder next to the database.
 
@@ -137,19 +137,23 @@ Without senders, `POST /api/ingest` answers `404`. See [Webhook ingest](../webho
 
 | Key | Default | Meaning |
 |---|---|---|
-| `auth.mode` | unset | Leave it out to use basic and/or OIDC. `none` switches auth off, which is allowed only on a loopback listen address |
-| `auth.session_key_env` | none | Variable holding the key that signs session cookies, at least 32 characters. Required with OIDC |
-| `auth.session_ttl` | `12h` | Session lifetime |
-| `auth.basic.users[].name` | | User name, no colons, unique |
+| `auth.mode` | unset | `local`, `oidc`, `both` or `none`. Unset means `oidc` when an `auth.oidc` block exists, else `local`. `none` switches sign-in off, which is allowed only on a loopback listen address. Switching sign-in on or off needs a restart; changes among `local`, `oidc` and `both` apply at once. Environment: `PANOPTICON_AUTH_MODE` |
+| `auth.session_ttl` | `12h` | A session ends after this long without use. At least `60s` |
+| `auth.session_max` | `720h` | A session ends this long after sign-in. At least `60s` |
+| `auth.trusted_proxies` | none | Addresses and networks whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed. Set it to the reverse proxy's address, or every client looks like the proxy and shares one failure limit |
+| `auth.session_key_env` | none | Ignored. Sessions are kept in the database, so no signing key is needed |
+| `auth.basic.users[].name` | | Optional. Environment user: administrator, never locked, works for scripts. No colons, unique |
 | `auth.basic.users[].password_hash_env` | | Variable holding a bcrypt hash from `panopticon hash-password` |
-| `auth.oidc.issuer` | | Issuer URL of the identity provider |
-| `auth.oidc.client_id` | | Client id |
-| `auth.oidc.client_secret_env` | | Variable holding the client secret |
+| `auth.oidc.issuer` | | Issuer URL of the identity provider. Environment: `PANOPTICON_OIDC_ISSUER` |
+| `auth.oidc.client_id` | | Client id. Environment: `PANOPTICON_OIDC_CLIENT_ID` |
+| `auth.oidc.client_secret_env` | | Variable holding the client secret. Without a name in the file, `PANOPTICON_OIDC_CLIENT_SECRET`, or a secret stored sealed in Settings |
 | `auth.oidc.redirect_url` | | `<public address>/auth/callback` |
 | `auth.oidc.scopes` | `openid profile email` | Scopes to request |
 | `auth.oidc.allowed_groups` | none | When set, one of these must appear in the `groups` claim |
+| `auth.oidc.admin_groups` | none | When set, only these groups are administrators and the other allowed users are viewers. Unset: every allowed user is an administrator |
+| `auth.oidc.name` | `single sign-on` | Provider name on the sign-in page button |
 
-At least one of `auth.basic` and `auth.oidc` is required unless `auth.mode: none`. See [Authentication](../authentication/).
+No key here is required for an install that has none of them: the default is local accounts, and the first administrator is created at `/auth/setup` with the token from the log. Environment users are optional. All `auth.*` keys can be saved in Settings > Sign-in except where the file or the environment sets them. See [Authentication](../authentication/).
 
 ## probes
 

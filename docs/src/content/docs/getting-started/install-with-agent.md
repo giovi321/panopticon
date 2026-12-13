@@ -24,7 +24,7 @@ Ask all of them in one message and wait for the answers.
 
 1. MQTT broker URL (for example `tcp://192.0.2.10:1883`), username and password. Empty if no broker yet
 2. Public URL behind a reverse proxy with TLS (for example `https://panopticon.example.net`), or LAN-only on a private address and port?
-3. Auth mode: basic (a user name and a password) or OIDC (issuer URL, client id, client secret, redirect URL, allowed groups). Basic can be added next to OIDC as a fallback
+3. Sign-in: local accounts (the default; the first administrator is created at first sign-in with the setup token from the log, or with `panopticon user add`) or OIDC (issuer URL, client id, client secret, redirect URL, allowed groups). An environment user (a user name and a password hash in `.env`) can be added as a way in when everything else fails. If the install sits behind a reverse proxy, also ask for the proxy's address
 4. Install folder (default `/opt/panopticon`)
 5. Vault folder path, if issue notes should be written as Markdown files (for example an Obsidian vault). Empty keeps the default empty `./vault` folder
 6. Is automatic triage wanted (a coding agent that reads an issue and posts a diagnosis)? If yes, point the user to the Triage section of the documentation and set it up after the base install works. Do not configure it now
@@ -46,20 +46,22 @@ Ask all of them in one message and wait for the answers.
    mv panopticon.example.yaml panopticon.yaml
    ```
 
-   Edit `panopticon.yaml`: set `mqtt.broker` and `mqtt.username`, the `auth` block (remove `oidc` when basic only, remove `basic` when OIDC only), `public_url` when there is a reverse proxy, and `vault.issues_dir` when the user gave a vault folder. Every secret in the file is a variable name ending in `_env`, never a value
+   Edit `panopticon.yaml`: set `mqtt.broker` and `mqtt.username`, the `auth` block (leave it out for local accounts; add `oidc` for OIDC; add `basic` only for an environment user; set `trusted_proxies` to the reverse proxy's address when there is one), `public_url` when there is a reverse proxy, and `vault.issues_dir` when the user gave a vault folder. Every secret in the file is a variable name ending in `_env`, never a value
 
-3. Create a password hash. Use a password of at least 12 characters. Generate it for the user, show it once, and tell them to store it:
+3. Only when the user wants an environment user: create a password hash. Use a password of at least 12 characters. Generate it for the user, show it once, and tell them to store it:
 
    ```bash
    docker run --rm -i ghcr.io/giovi321/panopticon:main hash-password
    ```
 
-4. Write `.env` and set mode 600. Single quotes around the hash keep Compose from expanding the `$` signs. Replace the placeholders with real values; generate the session key with `openssl rand -hex 32`:
+   Skip this step for local accounts only
+
+4. Write `.env` and set mode 600. Replace the placeholders with real values; generate the secrets key with `openssl rand -hex 32`. It is recommended: it seals secrets saved in Settings, such as the OIDC client secret. Tell the user to keep a copy, because stored secrets cannot be read without it. A hash line is needed only for an environment user, and single quotes around it keep Compose from expanding the `$` signs:
 
    ```bash
    PANOPTICON_BIND=127.0.0.1:8080
+   PANOPTICON_SECRETS_KEY=replace-with-32-or-more-random-characters
    PANOPTICON_HASH_ALEX='$2a$12$replace-with-your-hash'
-   PANOPTICON_SESSION_KEY=replace-with-32-or-more-random-characters
    PANOPTICON_MQTT_PASSWORD=replace-me
    ```
 
@@ -98,12 +100,12 @@ Ask all of them in one message and wait for the answers.
    docker compose logs --tail 50 panopticon
    ```
 
-   A healthy start logs `state loaded`, then `listening` with the auth mode
+   A healthy start logs `state loaded`, then `listening` with the auth mode. With local accounts and no administrator yet, it also logs `no administrator: open /auth/setup and enter setup token <token>`. Give that token to the user, who pastes it on the setup page. Do not paste the token anywhere else
 
 ## Verify
 
 - `curl -fsS http://127.0.0.1:8080/api/health` answers 200. The container's own health status in `docker compose ps` uses the same endpoint
-- Open the console at the bind address (or the public URL) and sign in
+- Open the console at the bind address (or the public URL) and sign in. With local accounts the first visit shows the setup page: the user enters the setup token from the log and chooses the administrator's name and password (12 to 256 characters). With a reverse proxy in front, check that `auth.trusted_proxies` holds the proxy's address
 - With MQTT configured, server-status hosts appear on the Map within a minute. If none appear, check the broker URL and credentials in the log, and that the agents publish under `mqtt.server_status.base_topic`
 
 ## First steps for the user
@@ -121,7 +123,8 @@ Pin the image instead of `main`: use a release tag such as `v0.1.0`, a `sha-<sho
 - Do not expose Panopticon to the internet without auth and TLS. Do not set `auth.mode: none` on any address except loopback
 - Do not commit `.env`, `data/` or `panopticon.yaml` with real values to a repository
 - Do not put a secret value in `panopticon.yaml`; use the `*_env` keys
-- Do not print the password, hash or session key back into chat logs beyond the one-time display above
+- Do not print the password, hash or secrets key back into chat logs beyond the one-time display above
+- Do not paste the setup token anywhere but the setup page, and do not store it
 - Do not run the container as root or add capabilities
 
 Documentation: <https://giovi321.github.io/panopticon/>

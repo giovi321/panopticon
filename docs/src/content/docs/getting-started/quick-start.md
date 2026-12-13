@@ -3,7 +3,7 @@ title: Quick start
 description: Get the image, write a minimal config, and run Panopticon with Docker Compose.
 ---
 
-This page gets Panopticon running on one host with basic auth and, optionally, MQTT. Add OIDC, probes and channels afterwards from the [Admin guide](../../admin-guide/configuration/).
+This page gets Panopticon running on one host with local accounts and, optionally, MQTT. Add OIDC, probes and channels afterwards from the [Admin guide](../../admin-guide/configuration/).
 
 ## Prerequisites
 
@@ -41,7 +41,9 @@ sudo chown 65532:65532 data
 
 The container runs as the distroless `nonroot` user, uid 65532, with a read-only root file system. `data/` holds the SQLite database and must be writable by that uid.
 
-## 3. Hash a password
+## 3. Hash a password for an environment user (optional)
+
+An environment user is an administrator that lives in the file, works for scripts and is never locked. It is the way in when every other account is lost. Skip this step and the matching lines below if you want local accounts only.
 
 ```sh
 docker run --rm -i panopticon:latest hash-password
@@ -56,8 +58,10 @@ Create `.env` next to `compose.yaml`, mode 600. It holds the secrets that `panop
 ```sh
 # Address and port on the host. Keep it on a private or loopback address.
 PANOPTICON_BIND=127.0.0.1:8080
-# bcrypt hash from step 3. Single quotes, or Compose expands the $ signs.
-PANOPTICON_HASH_ADMIN='$2a$12$replace.with.the.hash.from.step.3'
+# Seals secrets saved in Settings. Recommended: openssl rand -hex 32, and keep a copy
+PANOPTICON_SECRETS_KEY=replace-with-32-or-more-random-characters
+# Optional: bcrypt hash from step 3. Single quotes, or Compose expands the $ signs.
+PANOPTICON_HASH_ADMIN1='$2a$12$replace.with.the.hash.from.step.3'
 # Only if MQTT is on and the broker needs a password
 PANOPTICON_MQTT_PASSWORD=change-me
 ```
@@ -79,17 +83,18 @@ mqtt:
   username: panopticon
   password_env: PANOPTICON_MQTT_PASSWORD
 
+# Optional environment user. Leave the auth block out for local accounts only.
 auth:
   basic:
     users:
-      - name: admin
-        password_hash_env: PANOPTICON_HASH_ADMIN
+      - name: admin1
+        password_hash_env: PANOPTICON_HASH_ADMIN1
 
 probes:
   from_map: true
 ```
 
-Every secret is a variable name ending in `_env`, never a value. Panopticon refuses to start when a named variable is empty, and refuses to start without auth on a non-loopback address.
+Every secret is a variable name ending in `_env`, never a value. Panopticon refuses to start when a named variable is empty, and refuses to start with sign-in off on a non-loopback address.
 
 ## 6. Start it
 
@@ -101,10 +106,10 @@ docker compose up -d
 docker compose logs -f panopticon
 ```
 
-A healthy start logs `state loaded`, then `listening` with `auth=basic`. With MQTT configured, server-status hosts appear within a minute.
+A healthy start logs `state loaded`, then `listening`. With MQTT configured, server-status hosts appear within a minute.
 
-Open `http://127.0.0.1:8080` and sign in. Continue with [First sign-in](../first-sign-in/).
+With no administrator yet, the log also holds a setup token (`no administrator: open /auth/setup and enter setup token ...`). Open `http://127.0.0.1:8080`, paste the token on the first-run page and create the administrator. When the config declares an environment user, there is no setup page: sign in with that user. Continue with [First sign-in](../first-sign-in/).
 
 ## Put it behind a reverse proxy
 
-Panopticon serves plain HTTP. To reach it from other machines, keep `PANOPTICON_BIND` on a private address and put a TLS reverse proxy in front of it, reachable from your LAN or VPN only. Set `public_url` to the proxy address (for example `https://panopticon.example.com`) so links in messages and notes point to it. No authentication is needed at the proxy: Panopticon signs people in itself.
+Panopticon serves plain HTTP. To reach it from other machines, keep `PANOPTICON_BIND` on a private address and put a TLS reverse proxy in front of it, reachable from your LAN or VPN only. Set `public_url` to the proxy address (for example `https://panopticon.example.com`) so links in messages and notes point to it. Set `auth.trusted_proxies` to the proxy's address, or every client looks like the proxy and shares one failure limit. No authentication is needed at the proxy: Panopticon signs people in itself.
