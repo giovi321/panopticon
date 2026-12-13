@@ -156,6 +156,8 @@ var keys = []Key{
 	k("storage.retention.mcp_audit_days", "data", "Keep MCP activity for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.retention.spend_days", "data", "Keep AI spend for (days)", "int", Hot, def(0), atLeast(0)),
 	k("storage.retention.settings_audit_days", "data", "Keep settings activity for (days)", "int", Hot, def(0), atLeast(0)),
+	k("storage.retention.auth_events_days", "data", "Keep sign-in events for (days)", "int", Hot, def(365), atLeast(0)),
+	k("storage.retention.sessions_days", "data", "Keep ended sessions for (days)", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.keep", "data", "Snapshots to keep", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.at", "data", "Snapshot and retention time", "string", Hot, def("03:30"), pat(hhmm)),
 	k("storage.snapshot.dir", "data", "Snapshot folder", "string", Hot),

@@ -379,6 +379,8 @@ var hotAppliers = []struct {
 	{"storage.retention.mcp_audit_days", storageSections, "followRetention: storage.PolicyFrom"},
 	{"storage.retention.spend_days", storageSections, "followRetention: storage.PolicyFrom"},
 	{"storage.retention.settings_audit_days", storageSections, "followRetention: storage.PolicyFrom"},
+	{"storage.retention.auth_events_days", storageSections, "followRetention: storage.PolicyFrom"},
+	{"storage.retention.sessions_days", storageSections, "followRetention: storage.PolicyFrom"},
 	{"storage.snapshot.", storageSections, "followStorage: SetOptions"},
 	{"channels", channelSections, "outbox.Reload (followChannels)"},
 	{"vault.", outboxSections, "followOutbox: SetGrace, SetPollEvery"},
