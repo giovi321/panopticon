@@ -264,8 +264,9 @@ triage:
     daily_cap_usd: 20         # from the cost Claude Code reports; 0 = no cap
 
   # Fallback: the Claude API, run by Panopticon itself. Off until a key
-  # and a cap are set. It gets the read tools and the MCP write tools; its
-  # writes are recorded as the actor "triage".
+  # and a cap are set. It gets the read tools only; set tools: read-write on
+  # its ai.targets row to give it the MCP write tools (writes are recorded as
+  # the actor "triage").
   claudeapi:
     enabled: false
     api_key_env: ANTHROPIC_API_KEY   # in .env
