@@ -356,3 +356,11 @@ Known limitations:
 ## 2026-12-13, dead session key
 
 206. **Dead session key removed from the examples and docs; the loader still accepts the key:** `auth.session_key_env` and `PANOPTICON_SESSION_KEY` have no effect, because sessions are kept in the database. They are no longer listed in the example config or the configuration reference. A file that still sets the key loads as before, with one log line saying it is ignored
+
+## 2026-12-13, channel editor and history sources as integrations
+
+204. **Settings > Channels gets a channel editor:** add, edit, switch on and off, delete and test a channel of every type (telegram, webhook, mqtt, vault). The mqtt channel picks its broker with the broker picker; empty means the default broker. Channels are saved in the database and take effect without a restart; channels from the config file stay read only
+205. **History sources reuse integrations:** the Home Assistant history source points at a Home Assistant integration instance, and OpenObserve becomes an integration type (address, organization, stream, user, password, token, step, timeout, key map). `history.sources` names integration instances, or `own`, in the order they are asked. The old `history.home_assistant.*` and `history.openobserve.*` keys are deprecated and moved into instances once at start
+
+- **Builder's calls (settings build 2):**
+
