@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
@@ -190,7 +191,7 @@ type smartHostRow struct {
 
 type smartHostsAnswer struct {
 	Hosts []smartHostRow `json:"hosts"`
-	// LeftOut counts the known nodes that report no disk and are not listed.
+	// LeftOut counts the host nodes (not gone) that report no disk and are not listed.
 	LeftOut int `json:"leftOut"`
 }
 
@@ -223,7 +224,7 @@ func (s *Server) smartHosts(w http.ResponseWriter, r *http.Request) {
 		out.Hosts = append(out.Hosts, row)
 	}
 	for _, n := range s.State.Nodes() {
-		if _, listed := byHost[n.ID]; !listed {
+		if _, listed := byHost[n.ID]; !listed && n.Kind == "host" && n.GoneSince.IsZero() {
 			out.LeftOut++
 		}
 	}
@@ -274,6 +275,10 @@ func (s *Server) smartHostRow(node string, rows []disks.Row, chains func(host, c
 func lastRun(tests []store.SmartTest) *smartLastRun {
 	if len(tests) == 0 {
 		return nil
+	}
+	if tests[0].RunID == "" {
+		// A test outside any run (manual, foreign) stands alone.
+		tests = tests[:1]
 	}
 	id := tests[0].RunID
 	out := &smartLastRun{RunID: id, Counts: map[string]int{}}
@@ -339,15 +344,22 @@ func (s *Server) cycleDone(node, comp string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	tested := slices.ContainsFunc(tests, func(t store.SmartTest) bool { return t.Result == "passed" || t.Result == "failed" })
-	if !tested {
+	judged := map[int64]bool{}
+	for _, t := range tests {
+		if t.Result == "passed" || t.Result == "failed" {
+			judged[t.ID] = true
+		}
+	}
+	if len(judged) == 0 {
 		return false, nil
 	}
 	revs, err := s.Smart.SmartReviews(comp, 50)
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(revs, func(r store.SmartReview) bool { return r.State == "done" }), nil
+	return slices.ContainsFunc(revs, func(r store.SmartReview) bool {
+		return r.State == "done" && r.TestID != nil && judged[*r.TestID]
+	}), nil
 }
 
 // smartSnippet is the config to add to a host that does not run tests yet:
@@ -510,6 +522,11 @@ func (s *Server) smartReviewPost(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "component must be a disk component such as disk-abc123")
 		return
 	}
+	known := slices.ContainsFunc(disks.Collect(s.State, ""), func(d disks.Row) bool { return d.ID == in.Component })
+	if !known {
+		writeJSONCode(w, http.StatusNotFound, map[string]string{"error": "no disk " + in.Component})
+		return
+	}
 	id, err := s.SmartReviewer.Manual(in.Component, who(r))
 	if err != nil {
 		writeJSONCode(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -594,7 +611,7 @@ func (s *Server) smartRun(w http.ResponseWriter, r *http.Request) {
 		}
 		devs = append(devs, dev)
 	}
-	if ag, ok := s.State.Agent(node); ok && len(ag.Commands) > 0 && !slices.Contains(ag.Commands, "smart-test-run") {
+	if ag, ok := s.State.Agent(node); !ok || !(ag.HasSmartTests() || slices.Contains(ag.Commands, "smart-test-run")) {
 		writeJSONCode(w, http.StatusConflict, map[string]string{"error": "the agent of " + node + " does not run SMART tests"})
 		return
 	}
@@ -612,4 +629,22 @@ func (s *Server) smartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONCode(w, http.StatusAccepted, map[string]string{"node": node, "command": "smart-test-run", "topic": topic})
+}
+
+// requireAdminRole refuses a request from a caller that may not change
+// things: an MCP bearer token, or whatever AdminOnly rejects. It answers 403
+// and returns false when it refuses.
+func (s *Server) requireAdminRole(w http.ResponseWriter, r *http.Request) bool {
+	if u := auth.UserFrom(r.Context()); u != nil && u.Method == "token" {
+		return forbidden(w, "an MCP token cannot do this; sign in as an administrator")
+	}
+	if s.AdminOnly != nil && !s.AdminOnly(r) {
+		return forbidden(w, "administrators only")
+	}
+	return true
+}
+
+func forbidden(w http.ResponseWriter, msg string) bool {
+	writeJSONCode(w, http.StatusForbidden, map[string]string{"error": msg})
+	return false
 }

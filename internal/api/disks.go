@@ -52,7 +52,7 @@ func (s *Server) disks(w http.ResponseWriter, r *http.Request) {
 // addVerdict fills the SMART fields of a disk; a store error leaves them
 // out rather than failing the list.
 func (s *Server) addVerdict(d *diskView) {
-	if revs, err := s.Smart.SmartReviews(d.ID, 10); err == nil {
+	if revs, err := s.Smart.SmartReviews(d.ID, 50); err == nil {
 		for _, rv := range revs {
 			if rv.State == "done" && rv.Verdict != "" {
 				d.Verdict, d.VerdictAt = rv.Verdict, optTime(rv.FinishedAt)

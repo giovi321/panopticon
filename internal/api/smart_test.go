@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/api"
+	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/disklayout"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
@@ -47,6 +48,8 @@ func newSmartRig(t *testing.T) *smartRig {
 		obs("host1", "disk-"+s+"/disk_serial", strings.ToUpper(s))
 	}
 	obs("host2", "cpu_usage", "4")
+	r.st.PutNode(state.Node{ID: "host2", Name: "host2", Kind: "host", Origin: state.OriginManual})
+	r.st.PutNode(state.Node{ID: "ctr1", Name: "ctr1", Kind: "container", Origin: state.OriginManual})
 	b, err := os.ReadFile("../disklayout/testdata/host1.json")
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +137,7 @@ func TestHostsScheduleFromAgentConfig(t *testing.T) {
 		t.Errorf("lastRun: %+v", h.LastRun)
 	}
 	if got.LeftOut != 1 {
-		t.Errorf("leftOut = %d, want 1 (host2 reports no disk)", got.LeftOut)
+		t.Errorf("leftOut = %d, want 1 (host2 reports no disk; the container is not a host)", got.LeftOut)
 	}
 }
 
@@ -188,17 +191,20 @@ func TestHostsFirstCycleDone(t *testing.T) {
 	if group() {
 		t.Fatal("done with no tests")
 	}
+	ids := map[string]int64{}
 	for _, c := range []string{"disk-ser0001", "disk-ser0002"} {
-		if _, _, err := r.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: c, Type: "long", Result: "passed",
-			StartedAt: r.now.Add(-2 * time.Hour), EndedAt: r.now.Add(-time.Hour)}); err != nil {
+		id, _, err := r.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: c, Type: "long", Result: "passed",
+			StartedAt: r.now.Add(-2 * time.Hour), EndedAt: r.now.Add(-time.Hour)})
+		if err != nil {
 			t.Fatal(err)
 		}
+		ids[c] = id
 	}
 	if group() {
 		t.Fatal("done without reviews")
 	}
-	for _, c := range []string{"disk-ser0001", "disk-ser0002"} {
-		id, err := r.db.EnqueueReview(store.SmartReview{Node: "host1", Component: c, Trigger: "manual", CreatedAt: r.now})
+	finish := func(c string, trigger string, testID *int64) {
+		id, err := r.db.EnqueueReview(store.SmartReview{Node: "host1", Component: c, TestID: testID, Trigger: trigger, CreatedAt: r.now})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,8 +212,18 @@ func TestHostsFirstCycleDone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// a manual review that judges no test does not close the cycle
+	finish("disk-ser0001", "manual", nil)
+	finish("disk-ser0002", "manual", nil)
+	if group() {
+		t.Fatal("done with reviews that judge no test")
+	}
+	for c, id := range ids {
+		id := id
+		finish(c, "test", &id)
+	}
 	if !group() {
-		t.Fatal("not done with every member tested and reviewed")
+		t.Fatal("not done with every member tested and its test reviewed")
 	}
 }
 
@@ -344,5 +360,52 @@ func TestDisksCarryVerdict(t *testing.T) {
 	}
 	if b := by["disk-ser0002"]; b.Verdict != "" || b.LastTest != nil {
 		t.Errorf("disk without tests: %+v", b)
+	}
+}
+
+func TestMCPTokenCannotWrite(t *testing.T) {
+	r := newSmartRig(t)
+	r.manifest("host1", "1.7.0", "smart-tests")
+	inner := r.h
+	r.h = http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		inner.ServeHTTP(w, q.WithContext(auth.WithUser(q.Context(), &auth.User{Name: "t", Method: "token"})))
+	})
+	r.want(r.do("POST", "/api/smart/hosts/host1/run", `{}`), 403)
+	r.want(r.do("POST", "/api/smart/reviews", `{"component":"disk-ser0001"}`), 403)
+	if len(r.sent) != 0 || r.reviewer.calls != 0 {
+		t.Errorf("a token started something: %q %d", r.sent, r.reviewer.calls)
+	}
+}
+
+func TestRunNeedsAgentWithTests(t *testing.T) {
+	r := newSmartRig(t)
+	r.want(r.do("POST", "/api/smart/hosts/host1/run", `{}`), 409) // no manifest
+	r.manifest("host1", "1.6.0")
+	r.want(r.do("POST", "/api/smart/hosts/host1/run", `{}`), 409) // agent without the feature
+	if len(r.sent) != 0 {
+		t.Errorf("sent %q", r.sent)
+	}
+}
+
+func TestManualReviewUnknownDisk(t *testing.T) {
+	r := newSmartRig(t)
+	r.want(r.do("POST", "/api/smart/reviews", `{"component":"disk-nope"}`), 404)
+	if r.reviewer.calls != 0 {
+		t.Error("reviewer called for an unknown disk")
+	}
+}
+
+func TestLastRunWithoutRunIDStandsAlone(t *testing.T) {
+	r := newSmartRig(t)
+	r.manifest("host1", "1.7.0", "smart-tests")
+	for i := 0; i < 3; i++ {
+		if _, _, err := r.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: "disk-ser0001", Type: "short", Result: "passed",
+			StartedAt: r.now.Add(-time.Duration(i+1) * 24 * time.Hour), EndedAt: r.now.Add(-time.Duration(i+1)*24*time.Hour + time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := decode[hostsAnswer](t, r.do("GET", "/api/smart/hosts", ""))
+	if lr := got.Hosts[0].LastRun; lr == nil || lr.Counts["passed"] != 1 {
+		t.Errorf("lastRun: %+v", lr)
 	}
 }
