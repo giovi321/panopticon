@@ -210,6 +210,7 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 		if err != nil || key == nil {
 			return nil, fmt.Errorf("key: %v", errOr(err, "no key is set"))
 		}
+		known := ""
 		if p := strings.TrimSpace(s.PinnedHostKey); ai.PinnedIsPath(p) {
 			// The pinned host key may name a file, as the known_hosts key of
 			// the old triage block did. It is read like a key file, with the
@@ -222,16 +223,29 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 			if err != nil {
 				return nil, fmt.Errorf("pinned host key: %w", err)
 			}
-			if err := ai.CheckPinned(kh.Reveal()); err != nil {
-				return nil, fmt.Errorf("pinned host key: %s holds neither known_hosts lines nor a public key", ref)
-			}
+			text := kh.Reveal()
 			s = &ai.SSHConfig{}
 			*s = *tc.SSH
-			s.PinnedHostKey = kh.Reveal()
 			tc.SSH = s
+			if path := strings.TrimPrefix(ref, "file:"); tc.ManagedBy == "file" && ai.IsKnownHostsText(text) {
+				// A known_hosts file of the operator's own is checked as the
+				// old block checked it: host names, [host]:port, hashed
+				// entries and @revoked.
+				if !filepath.IsAbs(path) && secretsDir != "" {
+					path = filepath.Join(secretsDir, path)
+				}
+				known, s.PinnedHostKey = path, ""
+			} else {
+				// A bare public key names no host, and a saved target's file
+				// is read only through the integrations folder: every key in
+				// it is trusted for this target.
+				if err := ai.CheckPinned(text); err != nil {
+					return nil, fmt.Errorf("pinned host key: %s holds neither known_hosts lines nor a public key", ref)
+				}
+				s.PinnedHostKey = text
+			}
 		}
-		known := ""
-		if ref := settings.ReadableRef(s.KnownHostsRef); ref != "" && s.PinnedHostKey == "" {
+		if ref := settings.ReadableRef(s.KnownHostsRef); ref != "" && s.PinnedHostKey == "" && known == "" {
 			if p, ok := strings.CutPrefix(ref, "file:"); ok {
 				if tc.ManagedBy == "file" {
 					if !filepath.IsAbs(p) {
