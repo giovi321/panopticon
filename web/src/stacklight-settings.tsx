@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { SignInAgain } from "@/components/sign-in-again"
 import { StackLight } from "@/components/stack-light"
+import { BrokerPicker } from "@/components/broker-picker"
 import { useJSON } from "@/lib/data"
 import { clock } from "@/lib/issues"
 import { useCanWrite } from "@/lib/role"
@@ -329,7 +330,7 @@ export function StackLightSection({ tick }: { tick: number }) {
         </h2>
         <p className="mt-0.5 max-w-[70ch] text-sm text-ink-2">
           A signal tower per issue, per host and for the estate. Red, yellow and green keep their IEC 60204-1 meaning; blue and white are yours to
-          assign. Changes are saved at once. With an MQTT channel set up, the towers are also published on its prefix under stacklight/.
+          assign. Changes are saved at once. With an MQTT broker set up, the towers are also published on it under stacklight/.
         </p>
         <p role="status" className={cn("mt-1 min-h-5 text-xs", save.phase === "failed" ? "font-semibold text-blaze" : "text-ink-2")}>
           {save.phase === "saving" && "Saving"}
@@ -410,6 +411,12 @@ export function StackLightSection({ tick }: { tick: number }) {
               </Row>
               <Row name="Reduced motion" hint="Follows the operating system">
                 <p className="text-sm text-ink-2">A blinking lamp stops and gets a ring of its own colour.</p>
+              </Row>
+            </Panel>
+
+            <Panel title="Publishing">
+              <Row name="MQTT broker" hint="The towers are published under stacklight/ on this broker">
+                <BrokerPicker id="stacklight-broker" label="MQTT broker" value={s.broker ?? ""} onChange={(v) => change({ ...s, broker: v })} />
               </Row>
             </Panel>
 
