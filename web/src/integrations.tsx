@@ -5,6 +5,10 @@ import { Button } from "@/components/ui/button"
 import { Field as FormField, Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Picker } from "@/components/picker"
+import { AllowDialog } from "@/components/allow-dialog"
+import { BrokerPicker } from "@/components/broker-picker"
+import { DurationField } from "@/components/setting-controls"
+import { ReadOnlyProvider } from "@/components/read-only"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
 import { ago, clock } from "@/lib/issues"
@@ -16,7 +20,10 @@ import {
   healthLine,
   hostOf,
   initialValues,
+  fieldGroups,
+  formField,
   matchType,
+  newToken,
   panelFromHash,
   panelHref,
   previewText,
@@ -24,6 +31,11 @@ import {
   receiptEffect,
   secretsToReselect,
   pasteKeyName,
+  refName,
+  sealedSecretName,
+  secretNoun,
+  secretStore,
+  secretUrl,
   storeSecret,
   sizeText,
   type Field,
@@ -34,10 +46,14 @@ import {
   type Receipt,
   type Schema,
   type SecretRefs,
+  type SecretStore,
   type TestAnswer,
   type Tone,
 } from "@/lib/integrations"
 import { cn } from "@/lib/utils"
+import { allowOf, allowProposal } from "@/lib/ai"
+import type { ConfigDoc } from "@/lib/config"
+import { BROKER_TYPE, BROKER_WIDGET, brokerNotices, brokerStatus, hostnameOf, lastMessageText, refusedByAllowlist, type BrokersAnswer, type BrokerView } from "@/lib/brokers"
 import { HAPicker, HAReview } from "@/ha-picker"
 import { emptySelection, hasPicker, selectionFromValues, selectionLine, selectionToValues, summarize, type CatalogAnswer, type Selection } from "@/lib/ha"
 
@@ -86,8 +102,11 @@ function usePanel(): [Panel, (p: Panel) => void] {
 }
 
 export function IntegrationsSection({ tick }: { tick: number }) {
+  const [brokersVersion, setBrokersVersion] = useState(0)
   const list = useJSON<Instance[]>("/api/integrations", tick)
   const types = useJSON<{ types: IntegrationType[] }>("/api/integrations/types", 0)
+  const brokers = useJSON<BrokersAnswer>("/api/brokers", tick + brokersVersion * 1000003)
+  const brokerOf = (id: string): BrokerView | undefined => brokers.data?.brokers.find((b) => b.id === id)
   const [panel, setPanel] = usePanel()
   const instances = useMemo(() => (Array.isArray(list.data) ? list.data : []), [list.data])
   const typeList = types.data?.types ?? []
@@ -142,6 +161,8 @@ export function IntegrationsSection({ tick }: { tick: number }) {
         </div>
       </header>
 
+      <BrokerNotice answer={brokers.data} />
+
       {list.signedOut ? (
         <SignInAgain />
       ) : list.error ? (
@@ -171,7 +192,7 @@ export function IntegrationsSection({ tick }: { tick: number }) {
             </li>
           )}
           {instances.map((i) => (
-            <Row key={i.id} i={i} icon={typeOf(i.type)?.icon} onOpen={() => setPanel({ kind: "edit", id: i.id })} />
+            <Row key={i.id} i={i} icon={typeOf(i.type)?.icon} broker={i.type === BROKER_TYPE ? brokerOf(i.id) : undefined} onOpen={() => setPanel({ kind: "edit", id: i.id })} />
           ))}
         </ul>
       )}
@@ -182,13 +203,45 @@ export function IntegrationsSection({ tick }: { tick: number }) {
       {panel.kind === "new" && types.data && (
         <AddDialog types={typeList} initialType={panel.type} onClose={close} onSaved={(id) => setPanel({ kind: "edit", id })} />
       )}
-      {panel.kind === "edit" && editing && <EditDialog key={editing.id} inst={editing} type={typeOf(editing.type)} onClose={close} />}
+      {panel.kind === "edit" && editing && (
+        <EditDialog key={editing.id} inst={editing} type={typeOf(editing.type)} broker={editing.type === BROKER_TYPE ? brokerOf(editing.id) : undefined} onBrokersChanged={() => setBrokersVersion((v) => v + 1)} onClose={close} />
+      )}
     </section>
   )
 }
 
-function Row({ i, icon, onOpen }: { i: Instance; icon?: string; onOpen: () => void }) {
-  const h = healthLine(i.health)
+// BrokerNotice tells the user what is left of the old MQTT settings: the
+// server's notice, and what to delete now the broker is an integration.
+export function BrokerNotice({ answer }: { answer: BrokersAnswer | null }) {
+  const { notice, legacy } = brokerNotices(answer)
+  if (!notice && legacy.length === 0) return null
+  return (
+    <div role="status" className="mb-3 grid gap-1 border border-ochre bg-surface px-3 py-2.5 text-sm">
+      <p className="font-semibold text-ochre">{legacy.length > 0 ? "MQTT broker settings moved to Integrations" : "MQTT broker setup"}</p>
+      {notice && <p className="text-ink-2">{notice}</p>}
+      {legacy.length > 0 && (
+        <>
+          <p className="text-ink-2">The old mqtt settings are ignored now that a broker is set up here.</p>
+          <ul className="text-ink-2">
+            {legacy.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
+
+// GeneralBrokerNotice is the notice on Settings > General, where the MQTT
+// group used to be. It is empty when nothing is left to delete.
+export function GeneralBrokerNotice({ tick }: { tick: number }) {
+  const brokers = useJSON<BrokersAnswer>("/api/brokers", tick)
+  return <BrokerNotice answer={brokers.data} />
+}
+
+function Row({ i, icon, broker, onOpen }: { i: Instance; icon?: string; broker?: BrokerView; onOpen: () => void }) {
+  const h = broker && i.enabled ? brokerStatus(broker) : healthLine(i.health)
   return (
     <li className={cn("grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-rule px-4 py-3 last:border-b-0", !i.enabled && "text-ink-2")}>
       <Logo icon={icon} muted={!i.enabled} />
@@ -196,11 +249,12 @@ function Row({ i, icon, onOpen }: { i: Instance; icon?: string; onOpen: () => vo
         <p className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-bold">{i.name}</span>
           <span className="font-mono text-[0.75rem] text-ink-3">{i.id}</span>
+          {broker?.default && <Stamp>default broker</Stamp>}
         </p>
         <p className="text-[0.8125rem] text-ink-2">
           {i.typeName}
           <span aria-hidden> · </span>
-          <span className="tabular">{countsLine(i.health)}</span>
+          {broker ? <span className="font-mono text-[0.75rem]">{broker.broker}</span> : <span className="tabular">{countsLine(i.health)}</span>}
         </p>
         <p className={cn("text-[0.8125rem]", TONE_CLASS[h.tone])}>
           {h.tone === "blaze" && <span className="sr-only">Failing: </span>}
@@ -416,7 +470,7 @@ type CatalogState = { phase: "idle" } | { phase: "loading" } | { phase: "done"; 
 
 // selConfig is the selection as config fields, left out when empty.
 function selConfig(type: IntegrationType, sel: Selection): Record<string, unknown> {
-  const { config } = buildConfig({ fields: type.schema.fields.filter((f) => f.widget) }, selectionToValues(sel))
+  const { config } = buildConfig({ fields: type.schema.fields.filter((f) => f.widget && f.widget !== BROKER_WIDGET) }, selectionToValues(sel))
   return config
 }
 
@@ -442,6 +496,7 @@ function ConnectStep({
   onStep: (n: number) => void
 }) {
   const refs = useSecretRefs()
+  const [token] = useState(() => newToken())
   const picker = hasPicker(type.schema.fields)
   const [sel, setSel] = useState<Selection>(emptySelection)
   const [cat, setCat] = useState<CatalogState>({ phase: "idle" })
@@ -571,8 +626,9 @@ function ConnectStep({
           errors={errors}
           refs={refs.data}
           typeId={type.id}
+          secretToken={token}
         />
-        <TestBlock state={test} onTest={runTest} />
+        <TestBlock state={test} onTest={runTest} host={testHost(type.schema, values)} />
         {!picker && type.capabilities?.includes("catalog") && <MappingPreview typeId={type.id} collect={collect} onInvalid={fail} />}
         {picker && cat.phase === "failed" && <ErrorBox lines={[cat.error]} />}
         {other.length > 0 && <ErrorBox lines={other} />}
@@ -739,7 +795,51 @@ function ErrorBox({ lines }: { lines: string[] }) {
   )
 }
 
-function TestBlock({ state, onTest, disabled }: { state: TestState; onTest: () => void; disabled?: boolean }) {
+// testHost is the host the form's address names, for the allow-list offer.
+function testHost(schema: Schema, values: FormValues): string {
+  const key = schema.urlField || (schema.fields.some((f) => f.key === "broker") ? "broker" : "")
+  return key ? hostnameOf(String(values[key] ?? "")) || hostOf(String(values[key] ?? "")).replace(/:\d+$/, "") : ""
+}
+
+// AllowOffer proposes adding the host a test was refused for to network.allow.
+// It loads the list only once a test has been refused.
+function AllowOffer({ host }: { host: string }) {
+  const [version, setVersion] = useState(0)
+  const [open, setOpen] = useState(false)
+  const [added, setAdded] = useState<string | null>(null)
+  const cfg = useJSON<ConfigDoc>("/api/config", version)
+  if (!cfg.data) return null
+  const allow = allowOf(cfg.data.values)
+  const proposal = allowProposal(host, allow.list)
+  if (added) {
+    return (
+      <p role="status" className="text-[0.8125rem] text-ink-2">
+        {added} added to network.allow. Test again.
+      </p>
+    )
+  }
+  if (!proposal?.entry) return null
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        Add {proposal.entry} to network.allow
+      </Button>
+      <AllowDialog
+        proposal={open ? proposal : null}
+        allow={allow}
+        subject="This broker"
+        onClose={() => setOpen(false)}
+        onAdded={() => {
+          setAdded(proposal.entry)
+          setOpen(false)
+          setVersion((v) => v + 1)
+        }}
+      />
+    </>
+  )
+}
+
+function TestBlock({ state, onTest, disabled, host }: { state: TestState; onTest: () => void; disabled?: boolean; host?: string }) {
   return (
     <div className="grid justify-items-start gap-2">
       <Button variant="outline" size="sm" onClick={onTest} disabled={disabled || state.phase === "testing"}>
@@ -758,6 +858,11 @@ function TestBlock({ state, onTest, disabled }: { state: TestState; onTest: () =
           </div>
         )}
         {state.phase === "failed" && <ErrorBox lines={[state.error]} />}
+        {state.phase === "done" && !state.answer.ok && host && refusedByAllowlist(state.answer.summary) && (
+          <div className="mt-2">
+            <AllowOffer host={host} />
+          </div>
+        )}
       </div>
     </div>
   )
@@ -777,6 +882,7 @@ function ConfigForm({
   extra,
   instanceId,
   typeId,
+  secretToken = "",
 }: {
   schema: Schema
   values: FormValues
@@ -789,9 +895,13 @@ function ConfigForm({
   extra?: ReactNode
   instanceId?: string
   typeId?: string
+  // secretToken is the random part of the sealed secret names of an instance that is not saved yet.
+  secretToken?: string
 }) {
-  const main = schema.fields.filter((f) => !f.advanced && !f.widget)
-  const advanced = schema.fields.filter((f) => f.advanced && !f.widget)
+  const drawn = schema.fields.filter(formField)
+  const main = drawn.filter((f) => !f.advanced)
+  const advanced = drawn.filter((f) => f.advanced)
+  const { plain, groups } = fieldGroups(main, values)
   const schemaId = typeId ?? "integration"
   const host = schema.urlField ? hostOf(String(values[schema.urlField] ?? "")) : ""
   const one = (f: Field) => (
@@ -806,11 +916,22 @@ function ConfigForm({
       reselect={reselect.includes(f.key) ? host : undefined}
       onReselect={onReselect ? () => onReselect(f.key) : undefined}
       keyBase={pasteKeyName(instanceId || schemaId, f.key)}
+      sealedName={sealedSecretName(instanceId, f.key, secretToken)}
     />
   )
   return (
     <div className="grid gap-4">
-      {main.map(one)}
+      {plain.map(one)}
+      {groups.map((g) => (
+        <div key={g.name} role="group" aria-label={g.name} className="grid gap-4 border border-rule-strong p-3">
+          <p className="text-[0.8125rem] font-bold">{g.name}</p>
+          {g.gate && one(g.gate)}
+          <fieldset disabled={g.off} className={cn("m-0 grid min-w-0 gap-4 border-0 p-0", g.off && "opacity-60")}>
+            {g.fields.map(one)}
+          </fieldset>
+          {g.off && <p className="-mt-2 text-[0.75rem] text-ink-3">Off: these settings are kept and not used</p>}
+        </div>
+      ))}
       {extra}
       {advanced.length > 0 && (
         <details className="group border-t border-rule pt-3" open={advanced.some((f) => errors[f.key])}>
@@ -822,19 +943,23 @@ function ConfigForm({
   )
 }
 
-// PasteKey writes a pasted key to a file in secrets_dir/integrations on the
-// Panopticon host and fills the field with its file: reference. The value
-// goes to the host once and is never shown again; pasting again replaces it.
+// PasteKey stores a typed secret on the Panopticon host and fills the field
+// with its reference. With a secrets key the value is sealed in the database
+// (reference secret:<name>); otherwise it goes to a file in
+// secrets_dir/integrations (reference file:<name>). The value goes to the host
+// once and is never shown again; entering it again replaces it.
 function PasteKey({
   id,
-  enabled,
+  store,
+  noun,
   defaultName,
   current,
   stored,
   onStored,
 }: {
   id: string
-  enabled: boolean
+  store: SecretStore | null
+  noun: string
   defaultName: string
   current: string
   stored: boolean
@@ -846,28 +971,33 @@ function PasteKey({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [exists, setExists] = useState<boolean | null>(null)
-  const fileName = current.startsWith("file:") ? current.slice(5) : ""
+  const held = refName(current)
+  const heldKey = held ? `${held.store}:${held.name}` : ""
   useEffect(() => {
-    if (!enabled || !fileName || stored) {
+    if (!held || stored || store === null) {
       setExists(null)
       return
     }
     let live = true
-    fetch(`/api/integration-secrets/${encodeURIComponent(fileName)}`, { headers: { Accept: "application/json" } })
+    fetch(secretUrl(held.name, held.store), { headers: { Accept: "application/json" } })
       .then((r) => (r.ok ? r.json() : null))
       .then((a: { stored?: boolean } | null) => live && setExists(a ? a.stored === true : null))
       .catch(() => live && setExists(null))
     return () => {
       live = false
     }
-  }, [enabled, fileName, stored])
-  if (!enabled) {
-    return <p className="mt-1 text-[0.75rem] text-ink-3">To paste a key here, set integrations.secrets_dir to a writable folder in the Panopticon config</p>
+    // held is derived from current; heldKey stands for it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, heldKey, stored])
+  if (store === null) {
+    return <p className="mt-1 text-[0.75rem] text-ink-3">To enter a {noun} here, set PANOPTICON_SECRETS_KEY or set integrations.secrets_dir to a writable folder in the Panopticon config</p>
   }
+  const sealed = store === "sealed"
+  const verb = sealed ? "Enter" : "Paste"
   const save = async () => {
     setBusy(true)
     setError("")
-    const r = await storeSecret(name.trim(), value)
+    const r = await storeSecret(sealed ? defaultName : name.trim(), value, store)
     setBusy(false)
     if (!r.ok) {
       setError(r.error)
@@ -885,30 +1015,38 @@ function PasteKey({
           variant="outline"
           size="sm"
           onClick={() => {
-            setName(fileName && fileName !== name ? fileName : defaultName)
+            if (!sealed) setName(held?.store === "file" && held.name !== name ? held.name : defaultName)
             setOpen(true)
           }}
         >
-          {isStored ? "Replace key" : "Paste key"}
+          {isStored ? `Replace ${noun}` : `${verb} ${noun}`}
         </Button>
-        {isStored && <span className="text-[0.75rem] text-ink-2">Key stored on the Panopticon host. It is not shown again</span>}
+        {isStored && (
+          <span className="text-[0.75rem] text-ink-2">{held?.store === "sealed" || (stored && sealed) ? `Stored sealed in the Panopticon database. It is not shown again` : `Stored on the Panopticon host. It is not shown again`}</span>
+        )}
       </div>
     )
   }
   return (
     <div className="mt-2 grid gap-2 rounded-sm border border-rule p-3">
       <label htmlFor={`${id}-paste`} className="text-[0.8125rem] font-semibold">
-        Paste key
+        {verb} {noun}
       </label>
-      <Input id={`${id}-paste`} type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} placeholder="Paste the key" />
-      <label htmlFor={`${id}-paste-name`} className="text-[0.75rem] text-ink-2">
-        Stored as the file secrets_dir/integrations/&lt;name&gt;
-      </label>
-      <Input id={`${id}-paste-name`} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
+      <Input id={`${id}-paste`} type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="new-password" spellCheck={false} placeholder={`${verb} the ${noun}`} />
+      {sealed ? (
+        <p className="text-[0.75rem] text-ink-2">Stored sealed in the Panopticon database with the secrets key</p>
+      ) : (
+        <>
+          <label htmlFor={`${id}-paste-name`} className="text-[0.75rem] text-ink-2">
+            Stored as the file secrets_dir/integrations/&lt;name&gt;
+          </label>
+          <Input id={`${id}-paste-name`} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
+        </>
+      )}
       {error && <p className="text-[0.8125rem] font-semibold text-blaze">{error}</p>}
       <div className="flex gap-2">
-        <Button size="sm" onClick={save} disabled={busy || !value || !name.trim()}>
-          {busy ? "Saving" : "Save key"}
+        <Button size="sm" onClick={save} disabled={busy || !value || (!sealed && !name.trim())}>
+          {busy ? "Saving" : `Save ${noun}`}
         </Button>
         <Button
           variant="outline"
@@ -936,6 +1074,7 @@ function FieldControl({
   reselect,
   onReselect,
   keyBase,
+  sealedName,
 }: {
   f: Field
   value: string | boolean | undefined
@@ -946,6 +1085,7 @@ function FieldControl({
   reselect?: string
   onReselect?: () => void
   keyBase?: string
+  sealedName?: string
 }) {
   const id = `f-${f.key}`
   const [storedRef, setStoredRef] = useState<string | null>(null)
@@ -972,7 +1112,8 @@ function FieldControl({
   if (f.type === "secret_ref") {
     const known = refs?.refs.find((r) => r.ref === text)
     const listId = `${id}-refs`
-    const hint = [f.help, `env:${refs?.envPrefix ?? "PANOPTICON_INT_"}<NAME>${refs?.secretsDir ? " or file:<name> in secrets_dir/integrations" : ""}`]
+    const store = secretStore(refs)
+    const hint = [f.help, `env:${refs?.envPrefix ?? "PANOPTICON_INT_"}<NAME>${refs?.secretsDir ? " or file:<name> in secrets_dir/integrations" : ""}${store === "sealed" ? ", or enter it below to store it sealed" : ""}`]
       .filter(Boolean)
       .join(". ")
     return (
@@ -1012,8 +1153,9 @@ function FieldControl({
             {!readOnly && refs && (
               <PasteKey
                 id={id}
-                enabled={refs.secretsDir}
-                defaultName={keyBase ?? ""}
+                store={store}
+                noun={secretNoun(f.key, store ?? "file")}
+                defaultName={store === "sealed" ? (sealedName ?? "") : (keyBase ?? "")}
                 current={text}
                 stored={storedRef === text}
                 onStored={(ref) => {
@@ -1063,6 +1205,24 @@ function FieldControl({
       </FormField>
     )
   }
+  if (f.widget === BROKER_WIDGET) {
+    return (
+      <FormField id={id} label={f.label} hint={f.help} error={error}>
+        {(a) => (
+          <ReadOnlyProvider value={!!readOnly}>
+            <BrokerPicker id={a.id} value={text} onChange={onChange} describedBy={a["aria-describedby"]} invalid={a["aria-invalid"]} />
+          </ReadOnlyProvider>
+        )}
+      </FormField>
+    )
+  }
+  if (f.type === "duration" && !readOnly) {
+    return (
+      <FormField id={id} label={label} hint={f.help} error={error}>
+        {(a) => <DurationField id={a.id} label={f.label} value={text} onChange={onChange} invalid={a["aria-invalid"]} describedBy={a["aria-describedby"]} />}
+      </FormField>
+    )
+  }
   if (f.type === "node" && !readOnly) {
     return (
       <FormField id={id} label={label} hint={f.help} error={error}>
@@ -1103,7 +1263,39 @@ function FieldControl({
   )
 }
 
-function EditDialog({ inst, type, onClose }: { inst: Instance; type?: IntegrationType; onClose: () => void }) {
+// DefaultBroker shows whether a broker is the default one and makes it so.
+function DefaultBroker({ broker, onChanged }: { broker: BrokerView; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const make = async () => {
+    setBusy(true)
+    setError("")
+    const r = await postJSON("/api/brokers/default", { id: broker.id }, "PUT")
+    setBusy(false)
+    if (r.ok) onChanged()
+    else setError(r.error)
+  }
+  return (
+    <div className="grid gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-semibold">Default broker</span>
+        {broker.default ? (
+          <Stamp>default</Stamp>
+        ) : (
+          <Button variant="outline" size="sm" onClick={make} disabled={busy}>
+            {busy ? "Saving" : "Make default"}
+          </Button>
+        )}
+      </div>
+      <p className="text-[0.75rem] text-ink-3">
+        {broker.default ? "Channels, the status light, mqtt_json instances and AI targets with no broker chosen use this one. Make another broker the default to change it." : "Consumers with no broker chosen use the default broker. This takes effect at once."}
+      </p>
+      {error && <p className="text-[0.8125rem] font-semibold text-blaze">{error}</p>}
+    </div>
+  )
+}
+
+function EditDialog({ inst, type, broker, onBrokersChanged, onClose }: { inst: Instance; type?: IntegrationType; broker?: BrokerView; onBrokersChanged: () => void; onClose: () => void }) {
   const refs = useSecretRefs()
   const ro = inst.managedBy === "file" || !type
   const schema = type?.schema ?? { fields: [] }
@@ -1226,7 +1418,7 @@ function EditDialog({ inst, type, onClose }: { inst: Instance; type?: Integratio
         {inst.managedBy === "file" && <Stamp>config file</Stamp>}
       </DialogHead>
       <div className="grid gap-5 overflow-y-auto p-4">
-        <HealthPanel inst={inst} />
+        <HealthPanel inst={inst} broker={broker} />
         {inst.type === "push" && <PushInbox inst={inst} />}
         {inst.managedBy === "file" && (
           <p className="text-sm text-ink-2">
@@ -1240,6 +1432,7 @@ function EditDialog({ inst, type, onClose }: { inst: Instance; type?: Integratio
               <FormField id="e-name" label="Name">
                 {(a) => <Input {...a} mono={false} value={name} onChange={(e) => setName(e.target.value)} className="text-[0.875rem]" />}
               </FormField>
+              {broker && <DefaultBroker broker={broker} onChanged={onBrokersChanged} />}
               <div className="flex items-center gap-2">
                 <Switch id="e-enabled" checked={enabled} onCheckedChange={setEnabled} className="-ml-1.5" />
                 <label htmlFor="e-enabled" className="text-sm font-semibold">
@@ -1290,7 +1483,7 @@ function EditDialog({ inst, type, onClose }: { inst: Instance; type?: Integratio
             }
           />
         </div>
-        {type && <TestBlock state={test} onTest={runTest} disabled={!ro && reselect.length > 0} />}
+        {type && <TestBlock state={test} onTest={runTest} disabled={!ro && reselect.length > 0} host={testHost(schema, values)} />}
         {other.length > 0 && <ErrorBox lines={other} />}
         {del && (
           <div role="alertdialog" aria-labelledby="del-int-h" className="border border-blaze p-3">
@@ -1347,19 +1540,46 @@ function EditDialog({ inst, type, onClose }: { inst: Instance; type?: Integratio
   )
 }
 
-function HealthPanel({ inst }: { inst: Instance }) {
+function HealthPanel({ inst, broker }: { inst: Instance; broker?: BrokerView }) {
   const h = inst.health
-  const line = healthLine(h)
+  const line = broker && inst.enabled ? brokerStatus(broker) : healthLine(h)
+  const lastMessage = broker?.lastMessageAt ?? h.lastMessageAt
   const errs = h.errors ?? []
   return (
     <div className="border border-rule-strong">
       <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-2.5 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
         <dt className="text-ink-2">Health</dt>
         <dd className={cn("[overflow-wrap:anywhere]", TONE_CLASS[line.tone])}>{line.text}</dd>
-        <dt className="text-ink-2">Brings in</dt>
-        <dd className="tabular">{countsLine(h)}</dd>
-        <dt className="text-ink-2">Last success</dt>
-        <dd className="tabular font-mono text-[0.8125rem]">{h.lastOkAt ? `${clock(h.lastOkAt)}, ${ago(h.lastOkAt)}${ago(h.lastOkAt) === "now" ? "" : " ago"}` : "never"}</dd>
+        {!broker && (
+          <>
+            <dt className="text-ink-2">Brings in</dt>
+            <dd className="tabular">{countsLine(h)}</dd>
+          </>
+        )}
+        {broker && (
+          <>
+            <dt className="text-ink-2">Connection</dt>
+            <dd className="tabular">{!inst.enabled ? "switched off" : broker.connected ? "connected" : "not connected"}</dd>
+          </>
+        )}
+        {(broker || lastMessage) && (
+          <>
+            <dt className="text-ink-2">Last message</dt>
+            <dd className="tabular font-mono text-[0.8125rem]">{lastMessage ? `${clock(lastMessage)}, ${lastMessageText(lastMessage).replace(/^last message /, "")}` : "none yet"}</dd>
+          </>
+        )}
+        {broker?.lastError && (
+          <>
+            <dt className="text-ink-2">Last error</dt>
+            <dd className="text-[0.8125rem] [overflow-wrap:anywhere]">{broker.lastError}</dd>
+          </>
+        )}
+        {!broker && (
+          <>
+            <dt className="text-ink-2">Last success</dt>
+            <dd className="tabular font-mono text-[0.8125rem]">{h.lastOkAt ? `${clock(h.lastOkAt)}, ${ago(h.lastOkAt)}${ago(h.lastOkAt) === "now" ? "" : " ago"}` : "never"}</dd>
+          </>
+        )}
         {h.lastRunMs > 0 && (
           <>
             <dt className="text-ink-2">Last poll took</dt>
