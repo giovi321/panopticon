@@ -131,6 +131,14 @@ func Resolve(file config.Config, src config.Sources, getenv func(string) string,
 	return e, nil
 }
 
+// Reread returns cur with the stored settings and lists read again, for a
+// change made by another process. It keeps what the running process was built
+// from, so a restart-class key still shows its pending value and the config
+// keeps the value in use.
+func Reread(cur Effective, rows []store.StoredSetting, lists map[string][]store.ListRow) (Effective, error) {
+	return rebuildWith(cur, rows, listSet(lists))
+}
+
 // Candidate returns the settings as they would be after saving draft, the
 // values of one page. It changes nothing. Keys the file or the environment
 // set are refused with ErrNotEditable. Every key is checked on its own, then

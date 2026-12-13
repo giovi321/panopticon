@@ -18,11 +18,11 @@ const storeWatchEvery = time.Second
 // followStore re-reads the stored settings when another process changes the
 // database, and tells the services whose sections changed, so a change made
 // with the command line (panopticon auth mode local) reaches a running server
-// within seconds. resolve builds the effective settings from the file, the
-// environment and the database as at start. The refresh runs under the live
-// settings lock, so a save from the UI is built on the refreshed values, never
-// on stale ones.
-func followStore(ctx context.Context, db *store.Store, live *settings.Live, resolve func() (settings.Effective, error),
+// within seconds. read returns the stored settings and lists. The refresh
+// keeps what the process runs on (settings.Reread), so a restart-class change
+// saved from the page stays pending, and runs under the live settings lock, so
+// a save from the page is built on the refreshed values.
+func followStore(ctx context.Context, db *store.Store, live *settings.Live, read storedReader,
 	every time.Duration, log *slog.Logger) {
 	last, err := db.DataVersion()
 	if err != nil {
@@ -43,15 +43,23 @@ func followStore(ctx context.Context, db *store.Store, live *settings.Live, reso
 				continue
 			}
 			last = v
-			refreshStored(live, resolve, log)
+			refreshStored(live, read, log)
 		}
 	}()
 }
 
-func refreshStored(live *settings.Live, resolve func() (settings.Effective, error), log *slog.Logger) {
+// storedReader reads the stored settings rows and list items.
+type storedReader func() ([]store.StoredSetting, map[string][]store.ListRow, error)
+
+func refreshStored(live *settings.Live, read storedReader, log *slog.Logger) {
 	live.Lock()
 	defer live.Unlock()
-	next, err := resolve()
+	rows, lists, err := read()
+	if err != nil {
+		log.Warn("stored settings not re-read after a change by another process", "err", err)
+		return
+	}
+	next, err := settings.Reread(*live.Get(), rows, lists)
 	if err != nil {
 		log.Warn("stored settings not re-read after a change by another process", "err", err)
 		return
