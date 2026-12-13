@@ -25,8 +25,9 @@ type AISmartReviewTask struct {
 	// cap the task may spend; 0 in the file means the default, 0.5. A target
 	// without a cap (an ssh-agent target) is not limited by it.
 	CapShare float64 `yaml:"cap_share"`
-	// Model is a model hint sent with each review; empty uses the target's own.
-	Model string `yaml:"model"`
+	// Model is a model hint sent with each review. Absent in the file it is
+	// "sonnet" after loading; an explicit empty string uses the target's own.
+	Model *string `yaml:"model"`
 }
 
 // AITriageTask is what a triage run sees and how often it runs.

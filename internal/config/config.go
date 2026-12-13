@@ -371,6 +371,10 @@ func (c *Config) Resolve(getenv func(string) string) error {
 	if err := c.AI.validate(); err != nil {
 		return err
 	}
+	if s := &c.AI.Tasks.SmartReview; s.Model == nil {
+		m := "sonnet"
+		s.Model = &m
+	}
 	if s := &c.AI.Tasks.SmartReview; s.CapShare == 0 {
 		s.CapShare = 0.5
 	} else if s.CapShare < 0 || s.CapShare > 1 {

@@ -318,7 +318,22 @@ func TestSmartReviewTaskKeys(t *testing.T) {
 		t.Errorf("cap_share = %+v", k)
 	}
 	m, ok := Lookup("ai.tasks.smart-review.model")
-	if !ok || m.Type != "string" || m.Class != Hot || m.Section != "ai-tasks" || m.Default != nil {
+	if !ok || m.Type != "string" || m.Class != Hot || m.Section != "ai-tasks" || m.Default != "sonnet" {
 		t.Errorf("model = %+v (%v)", m, ok)
+	}
+}
+
+// The loaded config and the registry agree: absent gives "sonnet", saved empty gives "".
+func TestSmartReviewModelDefaultVsEmpty(t *testing.T) {
+	k, _ := Lookup("ai.tasks.smart-review.model")
+	var cfg config.Config
+	if _, ok := readValue(&cfg, k); ok {
+		t.Fatal("an absent model reads as set; the registry default would be hidden")
+	}
+	if err := writeValue(&cfg, k, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := readValue(&cfg, k); !ok || v != "" {
+		t.Fatalf("explicit empty reads %v %v", v, ok)
 	}
 }

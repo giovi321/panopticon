@@ -258,7 +258,7 @@ var keys = []Key{
 	k("ai.tasks.triage.max_bundle_bytes", "ai-tasks", "Context bundle limit (bytes)", "int", Hot, def(120000), atLeast(8000)),
 	// Applies to metered targets only: an ssh-agent target has no cap to share.
 	k("ai.tasks.smart-review.cap_share", "ai-tasks", "Share of a target's daily cap (metered targets only)", "float", Hot, def(0.5), rng(0, 1)),
-	k("ai.tasks.smart-review.model", "ai-tasks", "Model hint (empty: the target's own)", "string", Hot),
+	k("ai.tasks.smart-review.model", "ai-tasks", "Model hint (empty: the target's own)", "string", Hot, def("sonnet")),
 	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),
 	k("triage.docs_dir", "ai-tasks", "Docs folder", "string", Restart),
 	k("triage.issues_dir", "ai-tasks", "Issue notes folder", "string", Restart),
