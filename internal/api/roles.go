@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"github.com/giovi321/panopticon/internal/auth"
 )
 
+	"encoding/json"
 // Principal methods that are not people: a token for /mcp and a sender token
 // for the maintenance switch, the metrics read and the integration push.
 const (
