@@ -14,7 +14,6 @@ import (
 
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
-	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/triage"
@@ -29,7 +28,7 @@ type taskLists interface {
 type aiDeps struct {
 	Guard *integrations.Guard
 	Tools ai.ToolSet
-	MQ    *ingest.MQTT
+	MQ    triage.PubSub
 	Open  settings.Opener
 	Log   *slog.Logger
 }

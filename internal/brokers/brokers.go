@@ -126,6 +126,13 @@ func New(o Options) *Manager {
 		conns: map[string]*conn{}, states: map[string]*state{}, watches: map[int]*mwatch{}, nodes: map[string]string{}}
 }
 
+// SetAgents sets the agent handler; call it before any broker starts.
+func (m *Manager) SetAgents(h AgentHandler) {
+	m.mu.Lock()
+	m.agents = h
+	m.mu.Unlock()
+}
+
 // SetLegacy serves a broker that is not an integration instance (the old
 // mqtt.* keys, without PANOPTICON_SECRETS_KEY) as instance in.ID. Its
 // connection is opened with ServeBroker like any other.
@@ -271,8 +278,11 @@ func (m *Manager) ServeBroker(ctx context.Context, id string, c integrations.Bro
 		OnMessage: func() { m.noteMessage(id) },
 	}
 	handle := func(string, []byte, bool) {}
-	if c.Agents && m.agents != nil {
-		topics, h := m.agents(id, c)
+	m.mu.Lock()
+	agents := m.agents
+	m.mu.Unlock()
+	if c.Agents && agents != nil {
+		topics, h := agents(id, c)
 		o.Topics, handle = topics, h
 	}
 	cn := &conn{id: id, cfg: c}

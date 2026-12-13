@@ -10,16 +10,24 @@ import (
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
-	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/tracker"
 )
 
+// brokerConn is the broker connection a consumer without a broker setting
+// of its own uses: the default broker, resolved at every use.
+type brokerConn interface {
+	Publish(topic string, payload []byte, retained bool) error
+	Connected() bool
+	WaitReplayed(ctx context.Context, quiet, max time.Duration) bool
+	Subscribe(topic string, fn func(payload []byte)) (func(), error)
+}
+
 // startChannels builds the configured channels, the vault issue notes and
 // the outbox, and runs them until ctx ends. Without channels nothing runs.
-func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mq *ingest.MQTT,
+func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mq brokerConn,
 	mm *maint.Manager, now func() time.Time, log *slog.Logger, srv *api.Server) error {
 	var pub channels.Publisher
 	if mq != nil {

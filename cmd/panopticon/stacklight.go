@@ -10,7 +10,6 @@ import (
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/demo"
 	"github.com/giovi321/panopticon/internal/engine"
-	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/stacklight"
 	"github.com/giovi321/panopticon/internal/state"
@@ -21,7 +20,7 @@ import (
 // API and, when an enabled mqtt channel exists, publishes them retained on
 // <prefix>/stacklight/<node> and <prefix>/stacklight/estate through the
 // broker connection Panopticon already holds.
-func startStackLight(ctx context.Context, cfg config.Config, db *store.Store, eng *engine.Engine, mq *ingest.MQTT,
+func startStackLight(ctx context.Context, cfg config.Config, db *store.Store, eng *engine.Engine, mq brokerConn,
 	mm *maint.Manager, st *state.State, demoMode bool, now func() time.Time, log *slog.Logger, srv *api.Server) error {
 	light := &stacklight.Service{Store: db, Issues: eng, Maint: mm, Rules: eng, Now: now, Log: log, Nodes: api.LiveNodes(st)}
 	if demoMode {

@@ -11,7 +11,6 @@ import (
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/engine"
-	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/mcp"
 	"github.com/giovi321/panopticon/internal/mcpwrite"
 	"github.com/giovi321/panopticon/internal/settings"
@@ -26,7 +25,7 @@ import (
 // MCP server, and runs the triage service until ctx ends. The MCP server
 // is always on: the read-only toolbox over the vault copy and the state,
 // and the write toolset (dashboards, rules, mutes, map bindings).
-func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mp *topo.Map, mq *ingest.MQTT,
+func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mp *topo.Map, mq brokerConn,
 	open settings.Opener, now func() time.Time, log *slog.Logger, srv *api.Server, st *state.State, scores *disks.Service) error {
 	tc := cfg.Triage
 	src := triage.Sources{Issues: eng, State: srv.State, Links: mp.Links}

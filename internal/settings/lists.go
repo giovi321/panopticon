@@ -991,7 +991,9 @@ func checkSavedChannels(cfg config.Config, view map[string][]ListItem) error {
 		if !saved[c.ID] {
 			continue
 		}
-		if err := channels.Check(c, cfg.MQTT.Broker != ""); err != nil {
+		// The broker is an integration resolved when the channel sends; a
+		// missing one is reported then, not refused here.
+		if err := channels.Check(c, true); err != nil {
 			return err
 		}
 	}

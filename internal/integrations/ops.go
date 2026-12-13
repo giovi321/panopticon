@@ -960,3 +960,26 @@ func (m *Manager) Objects() []Object {
 	})
 	return out
 }
+
+// RecordsOf lists the saved records of the instances of a type, by id,
+// without computing their health; for callers that ask often.
+func (m *Manager) RecordsOf(typeID string) []Record {
+	m.mu.Lock()
+	list := make([]*runner, 0, len(m.inst))
+	for _, r := range m.inst {
+		list = append(list, r)
+	}
+	m.mu.Unlock()
+	var out []Record
+	for _, r := range list {
+		r.mu.Lock()
+		rec := r.rec
+		r.mu.Unlock()
+		if rec.Type == typeID {
+			rec.Config = rec.Config.clone()
+			out = append(out, rec)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
