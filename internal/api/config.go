@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/actor"
@@ -158,6 +159,9 @@ func (s *Server) configSchema(w http.ResponseWriter, r *http.Request) {
 	reg := settings.Registry()
 	keys := make([]schemaKey, 0, len(reg))
 	for _, k := range reg {
+		if !settings.Shown(k) {
+			continue
+		}
 		keys = append(keys, schemaKey{Path: k.Path, Section: k.Section, Label: k.Label, Type: k.Type,
 			Class: classNames[k.Class], Secret: k.Secret, EnvName: settings.EnvName(k), Min: k.Min, Max: k.Max,
 			Pattern: k.Pattern, Default: k.Default, Enum: k.Enum})
@@ -242,6 +246,9 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		return out
 	}
 	for _, k := range settings.Registry() {
+		if !settings.Shown(k) {
+			continue
+		}
 		v := eff.Values[k.Path]
 		if k.Secret {
 			fileVar := ""
@@ -257,6 +264,13 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt: v.UpdatedAt, UpdatedBy: v.UpdatedBy, RestartPending: v.RestartPending, Overridden: v.Overridden}
 	}
 	for name := range stored {
+		if k, reg := settings.Lookup(name); reg && !settings.Shown(k) {
+			continue
+		}
+		if strings.HasPrefix(name, "int.") {
+			// Integration secrets belong to their instance, not to Settings.
+			continue
+		}
 		if _, ok := secrets[name]; !ok {
 			secrets[name] = secretState(name, "", "")
 		}

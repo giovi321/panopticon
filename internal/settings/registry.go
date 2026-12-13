@@ -37,6 +37,11 @@ type Key struct {
 	Pattern                    string
 	Default                    any
 	Enum                       []string
+	// Deprecated keys are read only to move their values elsewhere (the
+	// old mqtt.* keys, now MQTT broker integrations); Hidden keys are set
+	// through their own endpoint. Neither is served to the Settings screen
+	// or copied from the file into the database.
+	Deprecated, Hidden bool
 }
 
 // Sections, in the order of the Settings screen.
@@ -107,6 +112,12 @@ func enum(v ...string) func(*Key)   { return func(k *Key) { k.Enum = v } }
 // secret marks a *_env key. Its value is a variable name, never the secret.
 func secret(k *Key) { k.Secret = true }
 
+func deprecated(k *Key) { k.Deprecated = true }
+func hidden(k *Key)     { k.Hidden = true }
+
+// Shown reports whether the Settings screen offers k.
+func Shown(k Key) bool { return !k.Deprecated && !k.Hidden }
+
 const (
 	hhmm = `^([01][0-9]|2[0-3]):[0-5][0-9]$`
 	hurl = `^https?://[^/\s]+`
@@ -121,13 +132,17 @@ var keys = []Key{
 	k("boot_grace", "general", "Boot grace", "duration", Restart, def("5m"), atLeast(0)),
 	k("public_url", "general", "Public URL", "string", Restart, pat(hurl)),
 
-	k("mqtt.broker", "general", "MQTT broker", "string", Bootstrap),
-	k("mqtt.username", "general", "MQTT user name", "string", Bootstrap),
-	k("mqtt.password_env", "general", "MQTT password", "secret", Restart, secret),
-	k("mqtt.client_id", "general", "MQTT client id", "string", Bootstrap, def("panopticon")),
-	k("mqtt.server_status.base_topic", "general", "Agent base topic", "string", Restart, def("server-status")),
-	k("mqtt.server_status.discovery_prefix", "general", "Home Assistant discovery prefix", "string", Restart, def("homeassistant")),
-	k("mqtt.server_status.shutdown_grace", "general", "Shutdown grace", "duration", Restart, def("10m"), atLeast(0)),
+	// The old broker keys: read at start to create the first MQTT broker
+	// integration, ignored once one exists.
+	k("mqtt.broker", "general", "MQTT broker", "string", Bootstrap, deprecated),
+	k("mqtt.username", "general", "MQTT user name", "string", Bootstrap, deprecated),
+	k("mqtt.password_env", "general", "MQTT password", "secret", Restart, secret, deprecated),
+	k("mqtt.client_id", "general", "MQTT client id", "string", Bootstrap, def("panopticon"), deprecated),
+	k("mqtt.server_status.base_topic", "general", "Agent base topic", "string", Restart, def("server-status"), deprecated),
+	k("mqtt.server_status.discovery_prefix", "general", "Home Assistant discovery prefix", "string", Restart, def("homeassistant"), deprecated),
+	k("mqtt.server_status.shutdown_grace", "general", "Shutdown grace", "duration", Restart, def("10m"), atLeast(0), deprecated),
+	// The default MQTT broker integration, set with PUT /api/brokers/default.
+	k("mqtt.default_broker", "general", "Default MQTT broker", "string", Hot, def(""), hidden),
 
 	k("auth.basic.users", "general", "Basic auth users", "list", Restart),
 

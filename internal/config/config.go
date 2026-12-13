@@ -168,6 +168,9 @@ type MQTT struct {
 	Password     string       `yaml:"-"`
 	ClientID     string       `yaml:"client_id"`
 	ServerStatus ServerStatus `yaml:"server_status"`
+	// DefaultBroker is the id of the default MQTT broker integration;
+	// empty means the earliest created.
+	DefaultBroker string `yaml:"default_broker"`
 }
 
 type ServerStatus struct {

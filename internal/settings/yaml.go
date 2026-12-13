@@ -291,7 +291,7 @@ func adoptDoc(e Effective) ([]byte, []string, error) {
 		m[parts[len(parts)-1]] = v
 	}
 	for _, k := range Registry() {
-		if k.Type == "list" || k.Type == "map" || k.Secret || k.Class == Bootstrap {
+		if k.Type == "list" || k.Type == "map" || k.Secret || k.Class == Bootstrap || k.Deprecated {
 			continue
 		}
 		v, ok := e.Values[k.Path]
