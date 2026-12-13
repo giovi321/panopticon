@@ -44,7 +44,6 @@ import (
 	"github.com/giovi321/panopticon/internal/history"
 	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/integrations"
-	"github.com/giovi321/panopticon/internal/integrations/homeassistant"
 	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/mcptoken"
 	"github.com/giovi321/panopticon/internal/probe"
@@ -505,6 +504,22 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		}()
 		legacy.retire(eff, im, mgr, db, log)
 	}
+	// The old history source keys move into integrations once, before the
+	// history sources are built.
+	var histMig historyMigration
+	if !demoMode {
+		histMig = migrateHistory(eff, im, sealed, im.Guard(), db, db, log)
+		if histMig.Rewrote {
+			refreshStored(live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
+				rows, err := db.SettingRows("")
+				if err != nil {
+					return nil, nil, err
+				}
+				lists, err := settings.StoredLists(db)
+				return rows, lists, err
+			}, log)
+		}
+	}
 	applyShutdownGrace(st, im, mgr)
 	// The default broker setting is read at every use; a change moves the
 	// watches that follow it.
@@ -547,20 +562,14 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 
 	// The fetcher is always served: the history setting can add a source
 	// later, and until then the endpoints answer that none is configured.
-	buildSources := func(h config.History) ([]history.Source, error) {
-		f, err := historySources(h, h.Retention.Duration > 0, db, now, disc, im)
-		if err != nil {
-			return nil, err
-		}
-		return f.Sources, nil
-	}
-	first, err := buildSources(cfg.History)
-	if err != nil {
-		return err
-	}
+	// Instance sources look their instance up per request, so instances
+	// added or changed in Settings count without a rebuild.
+	hb := historyBuilder{db: db, now: now, disc: disc, im: im, mig: histMig, log: log}
+	buildSources := func(h config.History) ([]history.Source, error) { return hb.build(h), nil }
 	fetch := &history.Fetcher{}
-	fetch.SetSources(first)
+	fetch.SetSources(hb.build(live.Get().Config.History))
 	srv.History = fetch
+	srv.HistoryOverview = func() history.Overview { return historyOverview(live.Get(), im, fetch, histMig) }
 	srv.RuleTest = &ruletest.Tester{State: st, Fetch: fetch, StaleAfter: cfg.StaleAfter.Duration, Now: now}
 	followHistory(ctx, live, rec, fetch, buildSources, log)
 	log.Info("rule test history", "sources", fetch.Configured(), "retention", cfg.History.Retention.Duration.String())
@@ -650,61 +659,4 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	flush()
 	log.Info("stopped cleanly")
 	return rs.result(nil)
-}
-
-// historySources builds the history sources of the rule tests in the
-// configured order, skipping those that are not configured. The Home
-// Assistant source is a group: the running home_assistant integration
-// instances first (by id), then history.home_assistant when its url is
-// set; per item the first that covers it wins. disc is the MQTT discovery
-// index the ingest fills, which both map agent items with.
-func historySources(c config.History, own bool, db *store.Store, now func() time.Time, disc *history.Discovery,
-	im *integrations.Manager) (*history.Fetcher, error) {
-	f := &history.Fetcher{}
-	for _, name := range c.Sources {
-		switch name {
-		case history.SourceHA:
-			var legacy *history.HA
-			if h := c.HomeAssistant; h.URL != "" {
-				var err error
-				legacy, err = history.NewHA(history.HAConfig{URL: h.URL, Token: h.Token, Timeout: h.Timeout.Duration,
-					RegistryRefresh: h.RegistryRefresh.Duration, Discovery: disc}, now)
-				if err != nil {
-					return nil, err
-				}
-			}
-			f.Sources = append(f.Sources, &history.Group{SourceName: history.SourceHA, Parts: func() []history.Source {
-				var parts []history.Source
-				if im != nil {
-					for _, h := range im.Histories(homeassistant.ID) {
-						parts = append(parts, intHistory{h: h, disc: disc})
-					}
-				}
-				if legacy != nil {
-					parts = append(parts, legacy)
-				}
-				return parts
-			}})
-		case history.SourceO2:
-			o := c.OpenObserve
-			if o.URL == "" {
-				continue
-			}
-			m := make([]history.O2Map, len(o.Map))
-			for i, e := range o.Map {
-				m[i] = history.O2Map{Key: e.Key, Query: e.Query}
-			}
-			src, err := history.NewO2(history.O2Config{URL: o.URL, Org: o.Org, Stream: o.Stream, User: o.User,
-				Password: o.Password, Token: o.Token, Step: o.Step.Duration, Timeout: o.Timeout.Duration, Map: m})
-			if err != nil {
-				return nil, err
-			}
-			f.Sources = append(f.Sources, src)
-		case history.SourceOwn:
-			if own {
-				f.Sources = append(f.Sources, &history.Own{R: db, SampleEvery: c.SampleEvery.Duration})
-			}
-		}
-	}
-	return f, nil
 }

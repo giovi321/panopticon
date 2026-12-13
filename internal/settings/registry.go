@@ -38,7 +38,9 @@ type Key struct {
 	Default                    any
 	Enum                       []string
 	// Deprecated keys are read only to move their values elsewhere (the
-	// old mqtt.* keys, now MQTT broker integrations); Hidden keys are set
+	// old mqtt.* keys, now MQTT broker integrations, and the old
+	// history.home_assistant.* and history.openobserve.* keys, now history
+	// sources served by integrations); Hidden keys are set
 	// through their own endpoint. Neither is served to the Settings screen
 	// or copied from the file into the database.
 	Deprecated, Hidden bool
@@ -212,19 +214,19 @@ var keys = []Key{
 	k("history.retention", "history", "Own history retention", "duration", Hot, def("168h"), atLeast(0)),
 	k("history.sample_every", "history", "Sample at least every", "duration", Hot, def("5m"), atLeast(10)),
 	k("history.sources", "history", "Source order", "strings", Hot, def([]string{"home_assistant", "own"})),
-	k("history.home_assistant.url", "history", "Home Assistant URL", "string", Hot, pat(hurl)),
-	k("history.home_assistant.token_env", "history", "Home Assistant token", "secret", Hot, secret, env("PANOPTICON_HA_TOKEN")),
-	k("history.home_assistant.timeout", "history", "Home Assistant timeout", "duration", Hot, def("10s"), atLeast(1)),
-	k("history.home_assistant.registry_refresh", "history", "Home Assistant registry refresh", "duration", Hot, def("10m"), atLeast(60)),
-	k("history.openobserve.url", "history", "OpenObserve URL", "string", Hot, pat(hurl)),
-	k("history.openobserve.org", "history", "OpenObserve organisation", "string", Hot, def("default")),
-	k("history.openobserve.stream", "history", "OpenObserve stream", "string", Hot),
-	k("history.openobserve.user", "history", "OpenObserve user", "string", Hot),
-	k("history.openobserve.password_env", "history", "OpenObserve password", "secret", Hot, secret),
-	k("history.openobserve.token_env", "history", "OpenObserve token", "secret", Hot, secret),
-	k("history.openobserve.step", "history", "OpenObserve query step", "duration", Hot, def("1m"), atLeast(1)),
-	k("history.openobserve.timeout", "history", "OpenObserve timeout", "duration", Hot, def("15s"), atLeast(1)),
-	k("history.openobserve.map", "history", "OpenObserve key map", "list", Hot),
+	k("history.home_assistant.url", "history", "Home Assistant URL", "string", Hot, pat(hurl), deprecated),
+	k("history.home_assistant.token_env", "history", "Home Assistant token", "secret", Hot, secret, env("PANOPTICON_HA_TOKEN"), deprecated),
+	k("history.home_assistant.timeout", "history", "Home Assistant timeout", "duration", Hot, def("10s"), atLeast(1), deprecated),
+	k("history.home_assistant.registry_refresh", "history", "Home Assistant registry refresh", "duration", Hot, def("10m"), atLeast(60), deprecated),
+	k("history.openobserve.url", "history", "OpenObserve URL", "string", Hot, pat(hurl), deprecated),
+	k("history.openobserve.org", "history", "OpenObserve organisation", "string", Hot, def("default"), deprecated),
+	k("history.openobserve.stream", "history", "OpenObserve stream", "string", Hot, deprecated),
+	k("history.openobserve.user", "history", "OpenObserve user", "string", Hot, deprecated),
+	k("history.openobserve.password_env", "history", "OpenObserve password", "secret", Hot, secret, deprecated),
+	k("history.openobserve.token_env", "history", "OpenObserve token", "secret", Hot, secret, deprecated),
+	k("history.openobserve.step", "history", "OpenObserve query step", "duration", Hot, def("1m"), atLeast(1), deprecated),
+	k("history.openobserve.timeout", "history", "OpenObserve timeout", "duration", Hot, def("15s"), atLeast(1), deprecated),
+	k("history.openobserve.map", "history", "OpenObserve key map", "list", Hot, deprecated),
 
 	// integrations
 	k("integrations.secrets_dir", "integrations", "Secrets folder", "string", Restart),

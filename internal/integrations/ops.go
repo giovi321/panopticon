@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -722,6 +723,37 @@ func (m *Manager) Histories(typeID string) []HistorySource {
 		}
 	}
 	return out
+}
+
+// ServesHistory reports whether a type declares the history capability.
+func ServesHistory(t Type) bool {
+	return t != nil && slices.Contains(t.Manifest().Capabilities, CapHistory)
+}
+
+// HistoryOf returns the history source of the instance id, or why it
+// serves none now ("is switched off"). It is called per request, so an
+// instance added, changed or removed counts at once.
+func (m *Manager) HistoryOf(id string) (HistorySource, string) {
+	r, err := m.get(id)
+	if err != nil {
+		return nil, "is not an integration"
+	}
+	r.mu.Lock()
+	inst, enabled := r.inst, r.rec.Enabled
+	r.mu.Unlock()
+	switch {
+	case !r.known:
+		return nil, "has a type that is not built into this Panopticon"
+	case !ServesHistory(r.typ):
+		return nil, "does not serve history"
+	case !enabled:
+		return nil, "is switched off"
+	}
+	h, ok := inst.(HistorySource)
+	if !ok {
+		return nil, "is not running; see Settings > Integrations"
+	}
+	return h, ""
 }
 
 // TestSaved tests a saved instance as it is.
