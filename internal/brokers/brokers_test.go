@@ -1,12 +1,14 @@
 package brokers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,9 +243,7 @@ func TestDefaultResolutionAndFallback(t *testing.T) {
 	}
 	s.setDefault("late")
 	m.Changed()
-	if at := m.watchAttached("x/#"); at[0] != "late" {
-		t.Errorf("after the default changed attached to %v", at)
-	}
+	waitFor(t, "the watch on the new default", func() bool { return m.watchAttached("x/#")[0] == "late" })
 	ov := m.Overview()
 	if ov.Default != "late" || len(ov.Brokers) != 2 || ov.Brokers[0].ID != "early" || !ov.Brokers[1].Default {
 		t.Errorf("overview %+v", ov)
@@ -334,4 +334,138 @@ func TestProbe(t *testing.T) {
 	if p := Probe(ctx, integrations.BrokerConfig{Broker: "mqtt://host1:1883"}, 0); p.Accepted || !strings.Contains(p.Problem, "tcp or ssl") {
 		t.Errorf("bad scheme: %+v", p)
 	}
+}
+
+// gateHook is a broker hook for tests: it lets everyone in, refuses
+// subscriptions to deny while refuse is set, and holds the acknowledgement
+// of subscriptions to slow for delay.
+type gateHook struct {
+	mochi.HookBase
+	deny   string
+	refuse atomic.Bool
+	slow   string
+	delay  time.Duration
+}
+
+func (h *gateHook) ID() string { return "gate" }
+func (h *gateHook) Provides(b byte) bool {
+	return bytes.Contains([]byte{mochi.OnConnectAuthenticate, mochi.OnACLCheck, mochi.OnSubscribe}, []byte{b})
+}
+func (h *gateHook) OnConnectAuthenticate(*mochi.Client, packets.Packet) bool { return true }
+func (h *gateHook) OnACLCheck(_ *mochi.Client, topic string, write bool) bool {
+	return write || topic != h.deny || !h.refuse.Load()
+}
+func (h *gateHook) OnSubscribe(_ *mochi.Client, pk packets.Packet) packets.Packet {
+	for _, f := range pk.Filters {
+		if f.Filter == h.slow {
+			time.Sleep(h.delay)
+		}
+	}
+	return pk
+}
+
+func gateBroker(t *testing.T, h *gateHook) (*mochi.Server, string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	addr := ln.Addr().String()
+	ln.Close()
+	b := mochi.New(&mochi.Options{InlineClient: true})
+	must(t, b.AddHook(h, nil))
+	must(t, b.AddListener(listeners.NewTCP(listeners.Config{ID: "g", Address: addr})))
+	go b.Serve()
+	t.Cleanup(func() { b.Close() })
+	return b, addr
+}
+
+// A watch the broker refuses stays registered and is subscribed by a later
+// retry once the broker grants it, without any other change.
+func TestRefusedWatchIsRetried(t *testing.T) {
+	h := &gateHook{deny: "z2m/#"}
+	h.refuse.Store(true)
+	b, addr := gateBroker(t, h)
+	s := &instances{list: []Instance{{ID: "b1", Enabled: true, CreatedAt: t0}}}
+	m := newManager(s)
+	defer serve(m, "b1", integrations.BrokerConfig{Broker: "tcp://" + addr, ClientID: "r1"})()
+	waitFor(t, "connect", func() bool { return m.Connected("b1") })
+	var got inbox
+	stop, err := m.Watch("b1", "z2m/#", got.add)
+	must(t, err)
+	defer stop()
+	if at := m.watchAttached("z2m/#"); len(at) != 1 || at[0] != "" {
+		t.Fatalf("a refused watch reads attached: %v", at)
+	}
+	if st := m.BrokerState("b1"); !strings.Contains(st.LastError, "refused") {
+		t.Errorf("last error %q", st.LastError)
+	}
+	h.refuse.Store(false)
+	waitFor(t, "the retried watch", func() bool { return len(m.watchAttached("z2m/#")) == 1 && m.watchAttached("z2m/#")[0] == "b1" })
+	waitFor(t, "a delivered message", func() bool {
+		must(t, b.Publish("z2m/a", []byte("1"), false, 0))
+		time.Sleep(30 * time.Millisecond)
+		return got.has("z2m/a=1")
+	})
+}
+
+// The connection subscribes a watch again through the retry when the
+// broker refused it at the connect.
+func TestWatchRefusedAtReconnectIsRetried(t *testing.T) {
+	h := &gateHook{deny: "z2m/#"}
+	b, addr := gateBroker(t, h)
+	s := &instances{list: []Instance{{ID: "b1", Enabled: true, CreatedAt: t0}}}
+	m := newManager(s)
+	var got inbox
+	stop, err := m.Watch("b1", "z2m/#", got.add)
+	must(t, err)
+	defer stop()
+	// Refused when the connection subscribes its watches on connect.
+	h.refuse.Store(true)
+	defer serve(m, "b1", integrations.BrokerConfig{Broker: "tcp://" + addr, ClientID: "r2"})()
+	waitFor(t, "connect", func() bool { return m.Connected("b1") })
+	time.Sleep(200 * time.Millisecond)
+	h.refuse.Store(false)
+	waitFor(t, "a delivered message after the retry", func() bool {
+		must(t, b.Publish("z2m/b", []byte("2"), false, 0))
+		time.Sleep(30 * time.Millisecond)
+		return got.has("z2m/b=2")
+	})
+}
+
+// A broker slow to acknowledge a subscription holds up neither the watches
+// of another broker, nor a change of the default, nor the stop of a broker.
+func TestSlowBrokerDoesNotStallOthers(t *testing.T) {
+	slow := &gateHook{slow: "slow/#", delay: 3 * time.Second}
+	_, aSlow := gateBroker(t, slow)
+	_, aFast := testBroker(t, nil)
+	s := &instances{list: []Instance{{ID: "slow", Enabled: true, CreatedAt: t0}, {ID: "fast", Enabled: true, CreatedAt: t0.Add(time.Minute)}}}
+	m := New(Options{RetryInterval: 50 * time.Millisecond, SubscribeTimeout: 5 * time.Second, Instances: s.get})
+	defer serve(m, "slow", integrations.BrokerConfig{Broker: "tcp://" + aSlow, ClientID: "s1"})()
+	stopFast := serve(m, "fast", integrations.BrokerConfig{Broker: "tcp://" + aFast, ClientID: "f1"})
+	waitFor(t, "both connected", func() bool { return m.Connected("slow") && m.Connected("fast") })
+
+	pending := make(chan struct{})
+	go func() {
+		stop, _ := m.Watch("slow", "slow/#", func(string, []byte) {})
+		close(pending)
+		if stop != nil {
+			stop()
+		}
+	}()
+	time.Sleep(300 * time.Millisecond) // the slow subscribe is in flight
+
+	start := time.Now()
+	stop, err := m.Watch("fast", "fast/#", func(string, []byte) {})
+	must(t, err)
+	m.Changed()
+	stop()
+	stopFast()
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("the other broker waited %v for the slow one", d)
+	}
+	select {
+	case <-pending:
+		t.Error("the slow subscribe finished early; the test proves nothing")
+	default:
+	}
+	<-pending
 }

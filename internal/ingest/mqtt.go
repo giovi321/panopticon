@@ -37,6 +37,13 @@ type MQTTOptions struct {
 	// ProtocolVersion pins the MQTT version (4 for 3.1.1); zero lets the
 	// client fall back to 3.1.
 	ProtocolVersion uint
+	// SubscribeTimeout bounds the wait for a subscription's acknowledgement
+	// (Watch, resubscribe on connect). Zero means 10 seconds.
+	SubscribeTimeout time.Duration
+	// OnSubscribeFailed, when set, runs when a watch could not be
+	// subscribed again after a connect; RetryFailed retries it. It must not
+	// block.
+	OnSubscribeFailed func()
 }
 
 // OpenConn returns a paho connection opener that dials through dial and
@@ -90,23 +97,30 @@ type MQTT struct {
 	// PublishTimeout bounds how long Publish waits for the broker's
 	// acknowledgement. Zero means 10 seconds.
 	PublishTimeout time.Duration
+	// SubscribeTimeout bounds how long Watch waits for the broker's
+	// acknowledgement of a subscription. Zero means 10 seconds.
+	SubscribeTimeout time.Duration
 
 	mu          sync.Mutex
 	nextID      int
-	watches     map[int]watch
+	watches     map[int]*watch
 	q           *msgQueue
 	connectedAt time.Time
 	// now and sleep are the clock of WaitReplayed; tests replace them.
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration)
 
-	onMessage func()
-	closeOnce sync.Once
+	onMessage         func()
+	onSubscribeFailed func()
+	closeOnce         sync.Once
 }
 
 type watch struct {
 	filter string
 	h      mqtt.MessageHandler
+	// failed is set when the subscription made on the last connect was
+	// not granted; RetryFailed tries it again.
+	failed bool
 }
 
 func (o MQTTOptions) retryInterval() time.Duration {
@@ -117,7 +131,7 @@ func (o MQTTOptions) retryInterval() time.Duration {
 }
 
 func StartMQTT(ctx context.Context, o MQTTOptions, handle func(topic string, payload []byte, retained bool), log *slog.Logger) *MQTT {
-	m := &MQTT{watches: map[int]watch{}, onMessage: o.OnMessage}
+	m := &MQTT{watches: map[int]*watch{}, onMessage: o.OnMessage, SubscribeTimeout: o.SubscribeTimeout, onSubscribeFailed: o.OnSubscribeFailed}
 	opts := o.ClientOptions().
 		SetAutoReconnect(true).
 		SetConnectRetry(true).
@@ -373,7 +387,7 @@ func (m *MQTT) Watch(filter string, fn func(topic string, payload []byte)) (func
 	m.mu.Lock()
 	m.nextID++
 	id := m.nextID
-	m.watches[id] = watch{filter: filter, h: h}
+	m.watches[id] = &watch{filter: filter, h: h}
 	m.mu.Unlock()
 	stop := func() {
 		cancel()
@@ -392,30 +406,100 @@ func (m *MQTT) Watch(filter string, fn func(topic string, payload []byte)) (func
 	}
 	if m.Connected() {
 		tok := m.client.Subscribe(filter, 1, h)
-		if !tok.WaitTimeout(10*time.Second) || tok.Error() != nil {
+		if err := subscribeResult(tok, filter, m.subscribeTimeout()); err != nil {
 			cancel()
 			m.mu.Lock()
 			delete(m.watches, id)
 			m.mu.Unlock()
-			if tok.Error() != nil {
-				return nil, tok.Error()
-			}
-			return nil, fmt.Errorf("mqtt: subscribe to %s timed out", filter)
+			return nil, err
 		}
 	}
 	return stop, nil
 }
 
+// subAckFailure is the SUBACK return code of a refused subscription.
+const subAckFailure = 0x80
+
+// refused reports whether the broker answered the subscription to filter
+// with the failure code (for example an ACL that denies it).
+func refused(tok mqtt.Token, filter string) bool {
+	st, ok := tok.(*mqtt.SubscribeToken)
+	if !ok {
+		return false
+	}
+	code, ok := st.Result()[filter]
+	return ok && code == subAckFailure
+}
+
+// subscribeResult waits for a subscribe token: nil when the broker granted
+// the subscription, an error when it timed out, failed or was refused.
+func subscribeResult(tok mqtt.Token, filter string, timeout time.Duration) error {
+	if !tok.WaitTimeout(timeout) {
+		return fmt.Errorf("mqtt: subscribe to %s timed out", filter)
+	}
+	if err := tok.Error(); err != nil {
+		return err
+	}
+	if refused(tok, filter) {
+		return fmt.Errorf("mqtt: the broker refused the subscription to %s", filter)
+	}
+	return nil
+}
+
+func (m *MQTT) subscribeTimeout() time.Duration {
+	if m.SubscribeTimeout > 0 {
+		return m.SubscribeTimeout
+	}
+	return 10 * time.Second
+}
+
 func (m *MQTT) resubscribe(c mqtt.Client, log *slog.Logger) {
 	m.mu.Lock()
-	list := make([]watch, 0, len(m.watches))
+	list := make([]*watch, 0, len(m.watches))
 	for _, w := range m.watches {
 		list = append(list, w)
 	}
 	m.mu.Unlock()
+	failed := false
 	for _, w := range list {
-		if tok := c.Subscribe(w.filter, 1, w.h); tok.WaitTimeout(10*time.Second) && tok.Error() != nil {
-			log.Error("mqtt subscribe", "filter", w.filter, "err", tok.Error())
+		err := subscribeResult(c.Subscribe(w.filter, 1, w.h), w.filter, m.subscribeTimeout())
+		m.mu.Lock()
+		w.failed = err != nil
+		m.mu.Unlock()
+		if err != nil {
+			failed = true
+			log.Error("mqtt subscribe", "filter", w.filter, "err", err)
 		}
 	}
+	if failed && m.onSubscribeFailed != nil {
+		m.onSubscribeFailed()
+	}
+}
+
+// RetryFailed subscribes again the watches whose subscription was not
+// granted on the last connect, and returns how many are still not
+// subscribed. Not connected, it tries nothing.
+func (m *MQTT) RetryFailed() int {
+	m.mu.Lock()
+	var list []*watch
+	for _, w := range m.watches {
+		if w.failed {
+			list = append(list, w)
+		}
+	}
+	m.mu.Unlock()
+	if len(list) == 0 || !m.Connected() {
+		return len(list)
+	}
+	left := 0
+	for _, w := range list {
+		err := subscribeResult(m.client.Subscribe(w.filter, 1, w.h), w.filter, m.subscribeTimeout())
+		m.mu.Lock()
+		w.failed = err != nil
+		m.mu.Unlock()
+		if err != nil {
+			left++
+		}
+	}
+	return left
 }

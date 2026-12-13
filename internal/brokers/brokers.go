@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/ingest"
@@ -51,18 +52,25 @@ type Options struct {
 	Default func() string
 	// Agents, when set, serves the agent topics of brokers with agents on.
 	Agents AgentHandler
-	// RetryInterval is the pause between connect attempts; zero means the
-	// connection's default. Tests set it short.
+	// RetryInterval is the pause between connect attempts, and between
+	// attempts to subscribe a watch the broker did not grant; zero means
+	// the connection's default for connects and 30 seconds for watches.
+	// Tests set it short.
 	RetryInterval time.Duration
+	// SubscribeTimeout bounds the wait for a subscription's
+	// acknowledgement; zero means the connection's default. Tests set it
+	// short.
+	SubscribeTimeout time.Duration
 }
 
 // Manager owns the connections.
 type Manager struct {
-	log       *slog.Logger
-	instances func() []Instance
-	def       func() string
-	agents    AgentHandler
-	retry     time.Duration
+	log        *slog.Logger
+	instances  func() []Instance
+	def        func() string
+	agents     AgentHandler
+	retry      time.Duration
+	subTimeout time.Duration
 
 	mu      sync.Mutex
 	conns   map[string]*conn
@@ -73,8 +81,14 @@ type Manager struct {
 	nodes   map[string]string // node -> broker id its agent messages came on
 	extra   Extra
 
-	attachMu sync.Mutex // serialises reconcile
+	// retryArmed is set while a retry of the watches not subscribed is
+	// scheduled; there is at most one.
+	retryArmed atomic.Bool
 }
+
+// watchRetryDefault is the pause between attempts to subscribe a watch the
+// broker did not grant, when Options.RetryInterval is zero.
+const watchRetryDefault = 30 * time.Second
 
 // Extra is what the overview carries besides the brokers: old mqtt.* keys
 // still set, and a notice for the user.
@@ -101,14 +115,22 @@ type state struct {
 	lastErrorAt time.Time
 }
 
+// mwatch is one watch. Its moves are serialised by its own mu, never by a
+// lock shared with other watches, so a broker slow to acknowledge a
+// subscription holds up only the watches being moved onto it.
 type mwatch struct {
-	ref      string
-	filter   string
-	fn       func(topic string, payload []byte)
+	ref    string
+	filter string
+	fn     func(topic string, payload []byte)
+	closed atomic.Bool
+	// dirty asks the goroutine holding mu to look at the watch again.
+	dirty atomic.Bool
+
+	mu       sync.Mutex
 	attached string // broker id the watch is subscribed on, "" when none
 	conn     *conn
 	stop     func()
-	closed   bool
+	lastErr  string // last subscribe error, logged once per change
 }
 
 // New builds a Manager.
@@ -122,7 +144,7 @@ func New(o Options) *Manager {
 	if o.Default == nil {
 		o.Default = func() string { return "" }
 	}
-	return &Manager{log: o.Log, instances: o.Instances, def: o.Default, agents: o.Agents, retry: o.RetryInterval,
+	return &Manager{log: o.Log, instances: o.Instances, def: o.Default, agents: o.Agents, retry: o.RetryInterval, subTimeout: o.SubscribeTimeout,
 		conns: map[string]*conn{}, states: map[string]*state{}, watches: map[int]*mwatch{}, nodes: map[string]string{}}
 }
 
@@ -273,9 +295,10 @@ func (m *Manager) ServeBroker(ctx context.Context, id string, c integrations.Bro
 	cctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	o := ingest.MQTTOptions{Broker: c.Broker, Username: c.Username, Password: c.Password, ClientID: c.ClientID,
-		RetryInterval: m.retry, Dial: c.Dial,
-		OnError:   func(err error) { m.noteError(id, err) },
-		OnMessage: func() { m.noteMessage(id) },
+		RetryInterval: m.retry, Dial: c.Dial, SubscribeTimeout: m.subTimeout,
+		OnError:           func(err error) { m.noteError(id, err) },
+		OnMessage:         func() { m.noteMessage(id) },
+		OnSubscribeFailed: m.armRetry,
 	}
 	handle := func(string, []byte, bool) {}
 	m.mu.Lock()
@@ -291,6 +314,9 @@ func (m *Manager) ServeBroker(ctx context.Context, id string, c integrations.Bro
 		s := m.stateLocked(id)
 		s.lastError, s.lastErrorAt = "", time.Time{}
 		m.mu.Unlock()
+		// A watch whose subscribe failed while this broker was slow or
+		// away is tried again now.
+		m.reconcile()
 	}
 	cn.mq = ingest.StartMQTT(cctx, o, handle, m.log.With("broker", id))
 	m.mu.Lock()
@@ -306,9 +332,11 @@ func (m *Manager) ServeBroker(ctx context.Context, id string, c integrations.Bro
 		delete(m.conns, id)
 	}
 	m.mu.Unlock()
-	m.reconcile()
+	// Close first: the watches on this connection are then dropped without
+	// waiting for the broker to acknowledge an unsubscribe.
 	cancel()
 	cn.mq.Close()
+	m.reconcile()
 	m.log.Info("mqtt broker stopped", "broker", id)
 	return nil
 }
@@ -318,11 +346,11 @@ func (m *Manager) ServeBroker(ctx context.Context, id string, c integrations.Bro
 // setting or the instances changed.
 func (m *Manager) Changed() { m.reconcile() }
 
-// reconcile subscribes every watch on the connection its broker reference
-// resolves to now, and unsubscribes it from any other.
+// reconcile moves every watch to the connection its broker reference
+// resolves to now, each on its own goroutine, and returns without waiting:
+// one broker slow to acknowledge never holds up the watches of the others,
+// a save or a shutdown.
 func (m *Manager) reconcile() {
-	m.attachMu.Lock()
-	defer m.attachMu.Unlock()
 	m.mu.Lock()
 	list := make([]*mwatch, 0, len(m.watches))
 	for _, w := range m.watches {
@@ -330,11 +358,27 @@ func (m *Manager) reconcile() {
 	}
 	m.mu.Unlock()
 	for _, w := range list {
-		m.attach(w)
+		go m.kick(w)
 	}
 }
 
-// attach moves one watch; the caller holds attachMu.
+// kick moves w unless another goroutine is moving it; that one then looks
+// at w again when it is done, so no change is lost.
+func (m *Manager) kick(w *mwatch) {
+	w.dirty.Store(true)
+	for w.mu.TryLock() {
+		w.dirty.Store(false)
+		m.attach(w)
+		w.mu.Unlock()
+		if !w.dirty.Load() {
+			return
+		}
+	}
+}
+
+// attach moves one watch; the caller holds w.mu. A subscribe the broker
+// does not grant leaves the watch detached and schedules a retry; the next
+// connect of the broker tries it too.
 func (m *Manager) attach(w *mwatch) {
 	var target *conn
 	if id, err := m.Resolve(w.ref); err == nil {
@@ -342,7 +386,7 @@ func (m *Manager) attach(w *mwatch) {
 		target = m.conns[id]
 		m.mu.Unlock()
 	}
-	if w.closed {
+	if w.closed.Load() {
 		target = nil
 	}
 	if w.conn == target {
@@ -359,17 +403,56 @@ func (m *Manager) attach(w *mwatch) {
 	stop, err := target.mq.Watch(w.filter, w.fn)
 	if err != nil {
 		m.noteError(target.id, fmt.Errorf("subscribe %s: %w", w.filter, err))
-		m.log.Warn("mqtt watch not subscribed", "broker", target.id, "filter", w.filter, "err", err)
+		if msg := err.Error(); msg != w.lastErr {
+			w.lastErr = msg
+			m.log.Warn("mqtt watch not subscribed; retrying", "broker", target.id, "filter", w.filter, "err", err)
+		}
+		m.armRetry()
 		return
 	}
+	if w.lastErr != "" {
+		m.log.Info("mqtt watch subscribed", "broker", target.id, "filter", w.filter)
+		w.lastErr = ""
+	}
 	w.conn, w.attached, w.stop = target, target.id, stop
+}
+
+// armRetry schedules one more attempt for the watches not subscribed: the
+// detached ones and those a connection could not subscribe again after a
+// reconnect. At most one attempt is scheduled at a time.
+func (m *Manager) armRetry() {
+	if !m.retryArmed.CompareAndSwap(false, true) {
+		return
+	}
+	d := m.retry
+	if d <= 0 {
+		d = watchRetryDefault
+	}
+	time.AfterFunc(d, func() {
+		m.retryArmed.Store(false)
+		m.reconcile()
+		m.mu.Lock()
+		conns := make([]*conn, 0, len(m.conns))
+		for _, c := range m.conns {
+			conns = append(conns, c)
+		}
+		m.mu.Unlock()
+		for _, c := range conns {
+			go func() {
+				if c.mq.RetryFailed() > 0 {
+					m.armRetry()
+				}
+			}()
+		}
+	})
 }
 
 // Watch subscribes filter on broker ref ("" = default) and keeps the
 // subscription across reconnects, replaced connections and a change of the
 // default broker; fn gets every message in order. A watch on a broker
-// that does not exist yet attaches when it appears. It fails only for a
-// bad filter; the returned function unsubscribes.
+// that does not exist yet attaches when it appears, and one the broker did
+// not grant is retried. It fails only for a bad filter; the returned
+// function unsubscribes.
 func (m *Manager) Watch(ref, filter string, fn func(topic string, payload []byte)) (func(), error) {
 	if filter == "" {
 		return nil, errors.New("mqtt: empty topic filter")
@@ -380,17 +463,13 @@ func (m *Manager) Watch(ref, filter string, fn func(topic string, payload []byte
 	n := m.nextID
 	m.watches[n] = w
 	m.mu.Unlock()
-	m.attachMu.Lock()
-	m.attach(w)
-	m.attachMu.Unlock()
+	m.kick(w)
 	return func() {
 		m.mu.Lock()
 		delete(m.watches, n)
 		m.mu.Unlock()
-		m.attachMu.Lock()
-		w.closed = true
-		m.attach(w)
-		m.attachMu.Unlock()
+		w.closed.Store(true)
+		m.kick(w)
 	}, nil
 }
 
@@ -398,12 +477,18 @@ func (m *Manager) Watch(ref, filter string, fn func(topic string, payload []byte
 // to ("" for one not attached); for tests.
 func (m *Manager) watchAttached(filter string) []string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []string
+	var list []*mwatch
 	for _, w := range m.watches {
 		if w.filter == filter {
-			out = append(out, w.attached)
+			list = append(list, w)
 		}
+	}
+	m.mu.Unlock()
+	var out []string
+	for _, w := range list {
+		w.mu.Lock()
+		out = append(out, w.attached)
+		w.mu.Unlock()
 	}
 	sort.Strings(out)
 	return out
