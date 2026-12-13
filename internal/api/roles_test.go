@@ -149,6 +149,7 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/ai/targets/{id}/test":                  admin,
 	"POST /api/channels/{id}/test":                    write, // sends an outbound request; viewers are read only
 	"POST /api/config/import":                         admin,
+	"POST /api/config/adopt":                          admin,
 	"POST /api/config/restart":                        admin,
 	"POST /api/dashboards":                            write,
 	"POST /api/dashboards/{id}/reset":                 write,
