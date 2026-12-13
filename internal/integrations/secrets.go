@@ -28,7 +28,7 @@ const maxSecretBytes = 64 << 10
 
 // SecretRef is a parsed secret reference.
 type SecretRef struct {
-	// Kind is "env" or "file".
+	// Kind is "env", "file" or "secret" (sealed in the database).
 	Kind string
 	Name string
 }
@@ -37,12 +37,37 @@ func (r SecretRef) String() string { return r.Kind + ":" + r.Name }
 
 var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// ParseSecretRef reads env:NAME or file:NAME and refuses anything else: a
-// variable without the PANOPTICON_INT_ prefix, a file name with a path.
+var sealedName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+
+// ValidSealedName reports whether name is a usable secret: reference name.
+func ValidSealedName(name string) bool { return sealedName.MatchString(name) }
+
+// ErrNoSealing is returned for a secret: reference when stored secrets
+// cannot be used.
+var ErrNoSealing = errors.New("stored secrets need PANOPTICON_SECRETS_KEY")
+
+// SealedStore keeps integration secrets sealed in the database. Values are
+// never logged or returned to a client.
+type SealedStore interface {
+	// Available reports whether secrets can be sealed and opened
+	// (PANOPTICON_SECRETS_KEY is set and usable).
+	Available() bool
+	// Open returns the value stored under name; found is false when there
+	// is none.
+	Open(name string) (value string, found bool, err error)
+	// Put seals value under name.
+	Put(name, value, who string) error
+	// Delete removes name; a missing name is not an error.
+	Delete(name, who string) error
+}
+
+// ParseSecretRef reads env:NAME, file:NAME or secret:NAME and refuses
+// anything else: a variable without the PANOPTICON_INT_ prefix, a file name
+// with a path.
 func ParseSecretRef(s string) (SecretRef, error) {
 	kind, name, ok := strings.Cut(s, ":")
 	if !ok {
-		return SecretRef{}, errors.New(`must be env:NAME or file:NAME`)
+		return SecretRef{}, errors.New(`must be env:NAME, file:NAME or secret:NAME`)
 	}
 	switch kind {
 	case "env":
@@ -53,8 +78,12 @@ func ParseSecretRef(s string) (SecretRef, error) {
 		if !fileName.MatchString(name) || strings.Contains(name, "..") {
 			return SecretRef{}, fmt.Errorf("file:%s: a file name in secrets_dir/%s, without a path", name, SecretsSubdir)
 		}
+	case "secret":
+		if !sealedName.MatchString(name) {
+			return SecretRef{}, fmt.Errorf("secret:%s: 1 to 128 lower case letters, digits, dots, dashes or underscores, starting with a letter or digit", name)
+		}
 	default:
-		return SecretRef{}, errors.New(`must be env:NAME or file:NAME`)
+		return SecretRef{}, errors.New(`must be env:NAME, file:NAME or secret:NAME`)
 	}
 	return SecretRef{Kind: kind, Name: name}, nil
 }
@@ -69,7 +98,12 @@ type Secrets struct {
 	Environ func() []string
 	// Dir is secrets_dir. Empty switches file: references off.
 	Dir string
+	// Sealed serves secret: references; nil switches them off.
+	Sealed SealedStore
 }
+
+// SealedOn reports whether secret: references can be stored and read.
+func (s *Secrets) SealedOn() bool { return s.Sealed != nil && s.Sealed.Available() }
 
 func (s *Secrets) getenv(k string) string {
 	if s.Getenv != nil {
@@ -89,6 +123,18 @@ func (s *Secrets) Resolve(ref string) (string, error) {
 		v := s.getenv(r.Name)
 		if v == "" {
 			return "", fmt.Errorf("env:%s is not set on the Panopticon host; set it and restart", r.Name)
+		}
+		return v, nil
+	case "secret":
+		if !s.SealedOn() {
+			return "", fmt.Errorf("secret:%s: %w", r.Name, ErrNoSealing)
+		}
+		v, found, err := s.Sealed.Open(r.Name)
+		if err != nil {
+			return "", fmt.Errorf("secret:%s cannot be opened: %v", r.Name, err)
+		}
+		if !found || v == "" {
+			return "", fmt.Errorf("secret:%s is not stored; enter it again", r.Name)
 		}
 		return v, nil
 	default:
@@ -192,6 +238,38 @@ func (s *Secrets) Store(name, value string) (string, error) {
 	}
 	ok = true
 	return "file:" + name, nil
+}
+
+// StoreSealed seals value under name in the database and returns the
+// reference secret:<name>. The value is never returned or logged.
+func (s *Secrets) StoreSealed(name, value, who string) (string, error) {
+	if !s.SealedOn() {
+		return "", fmt.Errorf("%w: %v; set it and restart, or store the key in a file", ErrInvalid, ErrNoSealing)
+	}
+	if !ValidSealedName(name) {
+		return "", fmt.Errorf("%w: the name must be 1 to 128 lower case letters, digits, dots, dashes or underscores, starting with a letter or digit", ErrInvalid)
+	}
+	value = strings.TrimRight(value, "\r\n")
+	if value == "" {
+		return "", fmt.Errorf("%w: the key is empty", ErrInvalid)
+	}
+	if len(value) > maxSecretBytes {
+		return "", fmt.Errorf("%w: the key is larger than 64 KiB", ErrInvalid)
+	}
+	if err := s.Sealed.Put(name, value, who); err != nil {
+		return "", errors.New("storing the key failed")
+	}
+	return "secret:" + name, nil
+}
+
+// SealedExists reports whether a sealed secret is stored under name and
+// can be opened. It returns no value.
+func (s *Secrets) SealedExists(name string) bool {
+	if !s.SealedOn() || !ValidSealedName(name) {
+		return false
+	}
+	v, found, err := s.Sealed.Open(name)
+	return err == nil && found && v != ""
 }
 
 // FileExists reports whether <Dir>/integrations/<name> is a non-empty

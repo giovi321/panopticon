@@ -75,6 +75,9 @@ type Options struct {
 	Secrets *Secrets
 	Guard   *Guard
 	File    []FileInstance
+	// Brokers owns the MQTT broker connections the mqtt type runs; nil
+	// leaves that type unable to connect.
+	Brokers BrokerHost
 	// Jitter returns the random part added to a poll interval; up to a
 	// tenth of the interval when nil.
 	Jitter func(interval time.Duration) time.Duration
@@ -93,6 +96,7 @@ type Manager struct {
 	guard   *Guard
 	file    []FileInstance
 	jitter  func(time.Duration) time.Duration
+	brokers BrokerHost
 	mqtt    atomic.Pointer[busHolder]
 
 	mu       sync.Mutex
@@ -127,7 +131,7 @@ func New(o Options) *Manager {
 		}
 	}
 	return &Manager{repo: o.Repo, st: o.State, mp: o.Map, forget: o.Forget, clock: o.Clock, log: o.Log,
-		secrets: o.Secrets, guard: o.Guard, file: o.File, jitter: o.Jitter,
+		secrets: o.Secrets, guard: o.Guard, file: o.File, jitter: o.Jitter, brokers: o.Brokers,
 		inst: map[string]*runner{}, subs: map[chan struct{}]struct{}{}, lastTest: map[string]time.Time{}}
 }
 
@@ -205,6 +209,9 @@ func (m *Manager) applyFile() error {
 		if err != nil {
 			return fmt.Errorf("%s (%s): %w", where, f.ID, err)
 		}
+		if err := m.checkPeers(t, f.ID, cfg); err != nil {
+			return fmt.Errorf("%s (%s): %w", where, f.ID, err)
+		}
 		name := f.Name
 		if name == "" {
 			name = t.Manifest().Name
@@ -280,6 +287,32 @@ func (m *Manager) checkConfig(t Type, cfg Config) (Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	return out, nil
+}
+
+// checkPeers runs a type's checks against the other instances of the type
+// (PeerValidator); id is the instance being saved, "" for a test.
+func (m *Manager) checkPeers(t Type, id string, cfg Config) error {
+	pv, ok := t.(PeerValidator)
+	if !ok {
+		return nil
+	}
+	recs, err := m.repo.Integrations()
+	if err != nil {
+		return err
+	}
+	var peers []Record
+	for _, r := range recs {
+		if r.Type == t.Manifest().ID && r.ID != id {
+			peers = append(peers, r)
+		}
+	}
+	if err := pv.ValidatePeers(id, cfg, peers); err != nil {
+		if errors.Is(err, ErrInvalid) {
+			return err
+		}
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return nil
 }
 
 // load registers a stored instance and starts it when enabled.
@@ -374,6 +407,7 @@ func (m *Manager) env(id, keyPrefix string, s Schema, cfg Config, bound map[stri
 		NewHTTP:   func(o TLSOptions) *http.Client { return HTTPClient(dial, o) },
 		Dial:      dial,
 		MQTT:      m.currentMQTT,
+		Brokers:   m.brokers,
 	}, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -182,6 +183,9 @@ func (m *Manager) Create(in Input, who string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	if err := m.checkPeers(t, in.ID, cfg); err != nil {
+		return View{}, err
+	}
 	m.mu.Lock()
 	_, taken := m.inst[in.ID]
 	m.mu.Unlock()
@@ -284,6 +288,9 @@ func (m *Manager) Update(id string, p Patch, who string) (View, error) {
 		if err != nil {
 			return View{}, err
 		}
+		if err := m.checkPeers(r.typ, id, cfg); err != nil {
+			return View{}, err
+		}
 		hosts, err := rebind(FullSchema(r.typ), cfg, rec.SecretHosts, sent)
 		if err != nil {
 			return View{}, err
@@ -345,6 +352,9 @@ func (m *Manager) Delete(id string, forget bool, who string) error {
 	cfg, name := r.rec.Config, r.rec.Name
 	r.mu.Unlock()
 	r.clearFailing(cfg, id, name)
+	if r.known {
+		m.dropSealed(r.typ, id, cfg, who)
+	}
 	// The instance's own node goes with it; a node it was attached to stays.
 	if n, ok := m.st.Node(InstanceNode(id)); ok && n.Source == state.SourceIntegrationPrefix+id && m.forget != nil {
 		if err := m.forget(n.ID); err != nil && !errors.Is(err, topo.ErrNotFound) {
@@ -525,6 +535,9 @@ func (m *Manager) resolveInput(in Input) (Type, Config, map[string]string, error
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		if err := m.checkPeers(r.typ, in.ID, c); err != nil {
+			return nil, nil, nil, err
+		}
 		h, err := rebind(FullSchema(r.typ), c, rec.SecretHosts, sent)
 		if err != nil {
 			return nil, nil, nil, err
@@ -537,6 +550,9 @@ func (m *Manager) resolveInput(in Input) (Type, Config, map[string]string, error
 	}
 	c, err := m.checkConfig(t, in.Config)
 	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := m.checkPeers(t, "", c); err != nil {
 		return nil, nil, nil, err
 	}
 	return t, c, bindAll(FullSchema(t), c), nil
@@ -756,20 +772,37 @@ func (m *Manager) SecretRefs() []RefState {
 	return m.secrets.Available(used)
 }
 
-// StoreSecret writes a pasted key to secrets_dir/integrations/<name> and
-// returns the reference file:<name>.
+// Where StoreSecret keeps a pasted key.
+const (
+	StoreFile   = "file"
+	StoreSealed = "sealed"
+)
+
+// StoreSecret keeps a pasted key and returns its reference: in
+// secrets_dir/integrations/<name> (file:<name>) with store "file" or empty,
+// or sealed in the database (secret:<name>) with store "sealed".
 //
 // An instance already running holds the key it resolved at its start, so
 // every instance that uses the reference is restarted, and the new key
 // serves its next poll without a restart of Panopticon.
-func (m *Manager) StoreSecret(name, value, who string) (string, error) {
-	ref, err := m.secrets.Store(name, value)
+func (m *Manager) StoreSecret(name, value, store, who string) (string, error) {
+	var ref string
+	var err error
+	switch store {
+	case "", StoreFile:
+		ref, err = m.secrets.Store(name, value)
+	case StoreSealed:
+		ref, err = m.secrets.StoreSealed(name, value, who)
+	default:
+		return "", fmt.Errorf("%w: store must be file or sealed", ErrInvalid)
+	}
 	if errors.Is(err, ErrNoSecretsDir) {
 		return "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if err != nil {
 		return "", err
 	}
+	m.log.Info("integration secret stored", "ref", ref, "by", who)
 	for _, v := range m.List() {
 		t, ok := Lookup(v.Type)
 		if !ok {
@@ -787,6 +820,34 @@ func (m *Manager) StoreSecret(name, value, who string) (string, error) {
 
 // SecretFileExists says whether the named secret file exists and is usable.
 func (m *Manager) SecretFileExists(name string) bool { return m.secrets.FileExists(name) }
+
+// SealedSecretExists says whether a sealed secret is stored under name.
+func (m *Manager) SealedSecretExists(name string) bool { return m.secrets.SealedExists(name) }
+
+// SealedOn reports whether secret: references can be stored and read.
+func (m *Manager) SealedOn() bool { return m.secrets.SealedOn() }
+
+// SealedPrefix is the start of the conventional name of an instance's
+// sealed secrets: int.<instance id>.<field>. Deleting the instance deletes
+// the sealed secrets its config names with this prefix.
+func SealedPrefix(id string) string { return "int." + id + "." }
+
+// dropSealed deletes the sealed secrets cfg names under the instance's
+// conventional prefix; secrets shared under other names stay.
+func (m *Manager) dropSealed(t Type, id string, cfg Config, who string) {
+	if t == nil || m.secrets.Sealed == nil {
+		return
+	}
+	for _, k := range SecretFields(FullSchema(t)) {
+		r, err := ParseSecretRef(cfg.String(k))
+		if err != nil || r.Kind != "secret" || !strings.HasPrefix(r.Name, SealedPrefix(id)) {
+			continue
+		}
+		if err := m.secrets.Sealed.Delete(r.Name, who); err != nil {
+			m.log.Warn("sealed secret of a deleted integration not removed", "id", id, "ref", r.String(), "err", err)
+		}
+	}
+}
 
 // SecretsDirSet reports whether file: references can be used.
 func (m *Manager) SecretsDirSet() bool { return m.secrets.Dir != "" }
