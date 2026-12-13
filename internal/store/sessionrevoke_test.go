@@ -25,3 +25,33 @@ func TestRevokeSessionEndsOnlyThatOne(t *testing.T) {
 		t.Fatalf("%+v %+v", a, b)
 	}
 }
+
+func TestRevokeSessionsByMethod(t *testing.T) {
+	s := openTemp(t)
+	now := time.Now()
+	for _, x := range []struct{ h, user, method string }{
+		{"h1", "alex", "oidc"}, {"h2", "robin", "oidc"}, {"h3", "sam", "local"}, {"h4", "root1", "env"},
+	} {
+		if err := s.CreateSession(Session{IDHash: x.h, User: x.user, Method: x.method, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, _ := s.RevokeSession("h2"); !ok {
+		t.Fatal("setup")
+	}
+	n, err := s.RevokeSessionsByMethod([]string{"oidc"})
+	if err != nil || n != 1 {
+		t.Fatalf("revoked %d, %v; want 1 (h2 was already ended)", n, err)
+	}
+	for h, want := range map[string]bool{"h1": true, "h2": true, "h3": false, "h4": false} {
+		if x, _, _ := s.SessionByHash(h); x.Revoked() != want {
+			t.Errorf("%s revoked = %v, want %v", h, x.Revoked(), want)
+		}
+	}
+	if n, err := s.RevokeSessionsByMethod(nil); err != nil || n != 0 {
+		t.Errorf("no methods: %d %v", n, err)
+	}
+	if n, err := s.RevokeSessionsByMethod([]string{"local", "env"}); err != nil || n != 2 {
+		t.Errorf("two methods: %d %v", n, err)
+	}
+}

@@ -81,7 +81,8 @@ type Authenticator struct {
 	endURL   string
 	okCache  map[[32]byte]time.Time // successful basic checks, so bcrypt runs once per 5 min
 	dummy    []byte
-	flows    map[string]flowData // OIDC sign-ins in progress, by state; lost on restart
+	flows    map[string]flowData  // OIDC sign-ins in progress, by state; lost on restart
+	tests    map[string]*oidcTest // provider tests, by id (see oidctest.go); lost on restart
 
 	addrs  addrLimiter
 	fails  failWindow
@@ -107,6 +108,7 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 		Now:     time.Now,
 		okCache: map[[32]byte]time.Time{},
 		flows:   map[string]flowData{},
+		tests:   map[string]*oidcTest{},
 	}
 	a.cur.Store(snap)
 	a.addrs.init()
@@ -319,6 +321,9 @@ type flowData struct {
 	Verifier string
 	Next     string
 	Exp      time.Time
+	// Test is the id of the provider test this flow belongs to; empty for a
+	// sign-in.
+	Test string
 }
 
 func random() string {
@@ -395,35 +400,61 @@ func oidcRole(o *config.OIDC, groups []string) string {
 }
 
 func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
-	o := a.oidcCfg()
-	if o == nil {
-		http.NotFound(w, r)
-		return
-	}
-	fail := func(code int, msg string, err error) {
-		a.log.Warn("oidc callback", "reason", msg, "err", err)
-		a.page(w, code, "Sign-in failed", msg, `<p><a href="/auth/login">Start again</a></p>`)
-	}
 	q := r.URL.Query()
 	state := q.Get("state")
 	a.mu.Lock()
 	f, known := a.flows[state]
 	delete(a.flows, state) // one use
 	a.mu.Unlock()
+	// A test flow runs with the draft values it was started with, whatever
+	// the mode is; a sign-in runs with the configured provider.
+	isTest := known && f.Test != ""
+	var te *oidcTest
+	o := a.oidcCfg()
+	if isTest {
+		o = nil
+		if te = a.testEntry(f.Test); te != nil {
+			o = &te.draft
+		}
+	}
+	if o == nil && !isTest {
+		http.NotFound(w, r)
+		return
+	}
+	// A test is marked failed only once the flow cookie proved the browser is
+	// the one that started it; anyone else holding the URL changes nothing.
+	own := false
+	fail := func(code int, msg string, err error) {
+		a.log.Warn("oidc callback", "reason", msg, "err", err)
+		if isTest {
+			if own {
+				a.finishTest(f.Test, TestResult{}, msg)
+			}
+			a.page(w, code, "Test failed", msg, "")
+			return
+		}
+		a.page(w, code, "Sign-in failed", msg, `<p><a href="/auth/login">Start again</a></p>`)
+	}
 	c, cerr := r.Cookie(flowCookie)
 	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
-	if state == "" || !known || a.Now().After(f.Exp) || cerr != nil || subtleNe(c.Value, state) {
+	if state == "" || !known || a.Now().After(f.Exp) || cerr != nil || subtleNe(c.Value, state) || o == nil {
 		fail(http.StatusBadRequest, "Sign-in expired, start again", nil)
 		return
 	}
+	own = true
 	if e := q.Get("error"); e != "" {
 		fail(http.StatusForbidden, "the identity provider refused: "+e, nil)
 		return
 	}
-	p, err := a.getProvider(r.Context())
-	if err != nil {
-		fail(http.StatusBadGateway, "identity provider unreachable", err)
-		return
+	p := (*oidc.Provider)(nil)
+	if te != nil {
+		p = te.provider
+	} else {
+		var err error
+		if p, err = a.getProvider(r.Context()); err != nil {
+			fail(http.StatusBadGateway, "identity provider unreachable", err)
+			return
+		}
 	}
 	tok, err := oauthConfig(p, o).Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
@@ -453,7 +484,15 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = idt.Subject
 	}
-	if len(o.AllowedGroups) > 0 && !slices.ContainsFunc(cl.Groups, func(g string) bool { return slices.Contains(o.AllowedGroups, g) }) {
+	allowed := len(o.AllowedGroups) == 0 || slices.ContainsFunc(cl.Groups, func(g string) bool { return slices.Contains(o.AllowedGroups, g) })
+	if te != nil {
+		// A test records what the provider said and creates nothing: no
+		// session, no user row.
+		a.finishTest(f.Test, TestResult{Username: name, Groups: cl.Groups, Allowed: allowed, Role: oidcRole(o, cl.Groups)}, "")
+		a.page(w, http.StatusOK, "Test finished", "The sign-in test is finished. Close this tab and go back to Panopticon.", "")
+		return
+	}
+	if !allowed {
 		fail(http.StatusForbidden, "user "+name+" is not in an allowed group", nil)
 		return
 	}
