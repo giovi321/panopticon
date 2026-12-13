@@ -2,6 +2,7 @@
 // state from, a searchable picker over everything Panopticon knows, the
 // suggestions to confirm, and a warning when a bound entity has gone.
 
+import { useCanWrite } from "@/lib/role"
 import { Fragment, useEffect, useId, useRef, useState } from "react"
 import { Link2, Search, TriangleAlert, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -61,6 +62,8 @@ export function BoundTo({
   onNotice: (n: Notice) => void
   onChanged: () => void
 }) {
+  // A viewer reads the bindings: nothing to bind, unbind or accept.
+  const canWrite = useCanWrite()
   const [data, setData] = useState<NodeBindings | null>(null)
   const [loadError, setLoadError] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
@@ -158,6 +161,7 @@ export function BoundTo({
                   key={b.ref}
                   b={b}
                   busy={busy === `drop:${b.ref}`}
+                  canWrite={canWrite}
                   onUnbind={() => put(refsAfter(list, undefined, b.ref), `drop:${b.ref}`, `${node.name} unbound from ${b.label}.`)}
                 />
               ))}
@@ -179,6 +183,7 @@ export function BoundTo({
                       <p className="text-[0.75rem] text-ink-2">{whereText(s, s.providerLabel)}</p>
                       <p className="text-[0.75rem] text-ink-3">{reasonText(s)}</p>
                     </div>
+                    {canWrite && (
                     <span className="flex shrink-0 gap-1.5">
                       <Button type="button" size="sm" className="h-7 px-2.5" disabled={busy !== null} onClick={() => post("accept", s)}>
                         Bind
@@ -187,6 +192,7 @@ export function BoundTo({
                         Not this
                       </Button>
                     </span>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -199,7 +205,7 @@ export function BoundTo({
             </p>
           )}
 
-          {picking ? (
+          {!canWrite ? null : picking ? (
             <Picker
               self={node.id}
               bound={new Set(list.map((b) => b.ref))}
@@ -232,7 +238,7 @@ export function BoundTo({
   )
 }
 
-function BindingRow({ b, busy, onUnbind }: { b: Binding; busy: boolean; onUnbind: () => void }) {
+export function BindingRow({ b, busy, canWrite, onUnbind }: { b: Binding; busy: boolean; canWrite: boolean; onUnbind: () => void }) {
   const shown = b.items.slice(0, 3)
   return (
     <li className="flex items-start gap-2 border-b border-rule py-2 last:border-b-0">
@@ -259,9 +265,11 @@ function BindingRow({ b, busy, onUnbind }: { b: Binding; busy: boolean; onUnbind
           </ul>
         )}
       </div>
-      <Button type="button" variant="ghost" size="icon" className="-mr-1 size-7 shrink-0" disabled={busy} onClick={onUnbind} aria-label={`Unbind ${b.label}`} title="Unbind">
-        <X aria-hidden />
-      </Button>
+      {canWrite && (
+        <Button type="button" variant="ghost" size="icon" className="-mr-1 size-7 shrink-0" disabled={busy} onClick={onUnbind} aria-label={`Unbind ${b.label}`} title="Unbind">
+          <X aria-hidden />
+        </Button>
+      )}
     </li>
   )
 }

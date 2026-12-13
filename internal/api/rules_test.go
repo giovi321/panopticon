@@ -20,7 +20,7 @@ import (
 func overrideRig(t *testing.T) (*rig, engine.Rule) {
 	t.Helper()
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
-	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil)
+	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +37,7 @@ func overrideRig(t *testing.T) (*rig, engine.Rule) {
 
 func (r *rig) signed(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("alex:pw")))
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)

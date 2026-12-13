@@ -4,6 +4,8 @@
 //	panopticon -config panopticon.yaml
 //	panopticon -config panopticon.yaml -import-map outage-dependencies.json
 //	panopticon hash-password      reads a password on stdin, prints a bcrypt hash
+//	panopticon user add|passwd|enable|disable|list ...   manages local accounts in the database the config names
+//	panopticon auth mode local    reopens the sign-in form (break-glass)
 //	panopticon health [url]       exits 0 when /api/health answers 200 (container healthcheck)
 //	panopticon record -config panopticon.yaml -out week.jsonl [-until 2026-12-14T17:30:00Z]
 //	panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-json out.json]
@@ -74,6 +76,10 @@ func main() {
 			err = runnerTest(os.Args[2:], os.Stdout)
 		case "vault-plan":
 			err = vaultPlan(os.Args[2:], os.Stdout)
+		case "user":
+			err = userCmd(os.Args[2:], os.Stdin, os.Stdout)
+		case "auth":
+			err = authCmd(os.Args[2:], os.Stdin, os.Stdout)
 		default:
 			ran = false
 		}
@@ -244,7 +250,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		log.Warn("stored or environment settings not used; the next source or the default applies", "keys", bad, "errors", msgs)
 	}
 
-	authn, err := auth.New(ctx, cfg.Auth, log)
+	authn, err := auth.New(ctx, cfg.Auth, db, log)
 	if err != nil {
 		return fmt.Errorf("auth: %w", err)
 	}
@@ -405,7 +411,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 
 	ver, rev, built := buildInfo()
 	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
-		Demo: demoMode, Auth: authn, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, Dashboards: db, Prefs: db,
+		Demo: demoMode, Auth: authn, Accounts: db, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, Dashboards: db, Prefs: db,
 		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl,
 		Config: live, ConfigStore: db, Getenv: os.Getenv,
 		Sealer: func() (*sealing.Sealer, error) { return sealer, sealErr },
@@ -435,6 +441,15 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	srv.Integrations = im
 	followNetwork(ctx, live, im.Guard(), log)
+	followSignIn(ctx, live, authn, log)
+	followStore(ctx, db, live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
+		rows, err := db.SettingRows("")
+		if err != nil {
+			return nil, nil, err
+		}
+		lists, err := settings.StoredLists(db)
+		return rows, lists, err
+	}, storeWatchEvery, log)
 
 	bsvc, err := startBindings(db, st, im, demoMode, now, log)
 	if err != nil {

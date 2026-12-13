@@ -28,6 +28,7 @@ import {
   type Row,
 } from "@/lib/picker"
 import { cn } from "@/lib/utils"
+import { ReadValue, useReadOnly } from "@/components/read-only"
 
 // One searchable picker for nodes and items (design: "The picker"). Closed it
 // is a button that looks like an input; open it is a panel under the trigger,
@@ -523,6 +524,8 @@ export function Picker(props: {
   // error: why the catalog could not load; shown in place of "Loading".
   error?: string | null
 }) {
+  const ro = useReadOnly()
+  if (ro) return <ReadValue id={props.id} value={props.value ? [props.value.node, props.value.key].filter(Boolean).join(" / ") : props.none ?? ""} />
   return props.catalog ? <PickerInner {...props} catalog={props.catalog} /> : <FetchedPicker {...props} />
 }
 

@@ -188,7 +188,7 @@ func TestSeriesEmptyAndOff(t *testing.T) {
 
 func TestSeriesSitsBehindAuth(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct horse battery"), bcrypt.MinCost)
-	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil)
+	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

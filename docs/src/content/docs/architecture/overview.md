@@ -44,7 +44,7 @@ There is no metric history. An item keeps only its last value.
 
 ## API and UI
 
-`internal/api` serves the JSON API, the server-sent events stream and the embedded front end (`internal/webui`, built from `web/`). `internal/auth` wraps everything with basic auth and OIDC. The UI holds one event stream and refetches on each `change` event.
+`internal/api` serves the JSON API, the server-sent events stream and the embedded front end (`internal/webui`, built from `web/`). `internal/auth` wraps everything with sign-in: local accounts, OIDC and environment users over HTTP basic, with server-side sessions. The UI holds one event stream and refetches on each `change` event.
 
 ## Storage
 
@@ -91,7 +91,7 @@ internal/dashboard    Status dashboard layouts and card documentation
 internal/history      item history and rule tests
 internal/channels     channel adapters and outbox
 internal/tracker      vault issue notes
-internal/auth         basic auth and OIDC
+internal/auth         sign-in: local accounts, OIDC, HTTP basic, sessions
 internal/api          HTTP API
 internal/webui        embedded front end
 web                   front end source (React, Vite, Tailwind CSS, shadcn/ui)

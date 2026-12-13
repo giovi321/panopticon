@@ -3,6 +3,8 @@ package settings
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 func TestWithActorSurvivesLaterSaves(t *testing.T) {
@@ -126,7 +128,7 @@ func TestClearingUnstoredRestartSecretIsNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e2, err := Refresh(e, "auth.session_key_env")
+	e2, err := Refresh(e, "mqtt.password_env")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,19 +150,20 @@ func TestEveryRestartSecretIsHeldBack(t *testing.T) {
 	}
 }
 
-// A sign-in secret is read from the file or the environment only: a row in
-// the secrets table is never opened for it.
-func TestBootstrapSecretIgnoresStoredRow(t *testing.T) {
+// The sign-in client secret is read from the secrets table like any other
+// secret, once the OIDC values it belongs to are set.
+func TestSignInSecretReadsStoredRow(t *testing.T) {
 	f, src := loadFile(t, "")
-	table := fakeSecrets{"auth.session_key_env": "stored-key-value-that-is-long-enough"}
-	e, err := Resolve(f, src, envOf(nil), nil, table.open)
+	table := fakeSecrets{"auth.oidc.client_secret_env": "stored-client-secret"}
+	rows := []store.StoredSetting{row("auth.oidc.issuer", `"https://id.example.net"`)}
+	e, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_AUTH_MODE": "local"}), rows, table.open)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := e.Values["auth.session_key_env"]; v.Source != "default" || v.Unreadable {
-		t.Errorf("stored sign-in secret read: %+v", v)
+	if v := e.Values["auth.oidc.client_secret_env"]; v.Source != "db" || v.Unreadable {
+		t.Errorf("stored sign-in secret: %+v", v)
 	}
-	if e.Config.Auth.SessionKey != "" {
-		t.Error("stored value reached the config")
+	if e.Config.Auth.OIDC == nil || e.Config.Auth.OIDC.ClientSecret != "stored-client-secret" {
+		t.Errorf("stored value did not reach the config: %+v", e.Config.Auth.OIDC)
 	}
 }

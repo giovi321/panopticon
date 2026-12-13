@@ -15,10 +15,11 @@ export class SignedOut extends Error {}
 // reach the server at all (a TypeError) keeps the data on screen without an
 // error: the header says Reconnecting, then Offline with the time of the
 // figures. An answer with an error status still shows the error.
-export function useJSON<T>(url: string, tick: number): { data: T | null; error: string | null; signedOut: boolean } {
+export function useJSON<T>(url: string, tick: number): { data: T | null; error: string | null; signedOut: boolean; loaded: boolean } {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [signedOut, setSignedOut] = useState(false)
+  const [answered, setAnswered] = useState(false)
   const loaded = useRef(false)
   useEffect(() => {
     let live = true
@@ -36,6 +37,7 @@ export function useJSON<T>(url: string, tick: number): { data: T | null; error: 
         if (!live) return
         liveMonitor.fetched()
         loaded.current = true
+        setAnswered(true)
         setData(d as T)
         setError(null)
         setSignedOut(false)
@@ -49,7 +51,7 @@ export function useJSON<T>(url: string, tick: number): { data: T | null; error: 
       live = false
     }
   }, [url, tick])
-  return { data, error, signedOut }
+  return { data, error, signedOut, loaded: answered }
 }
 
 // useLive counts changes announced on /api/events, at most one refetch a

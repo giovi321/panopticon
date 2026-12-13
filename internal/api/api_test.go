@@ -62,6 +62,9 @@ func newRig(t *testing.T, authn *auth.Authenticator) *rig {
 
 func (r *rig) do(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)
 	return w
@@ -271,7 +274,7 @@ func TestEventsStreamFiresOnIssueChange(t *testing.T) {
 
 func TestEndpointsSitBehindAuth(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct horse battery"), bcrypt.MinCost)
-	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil)
+	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

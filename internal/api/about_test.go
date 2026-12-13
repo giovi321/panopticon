@@ -84,7 +84,7 @@ func TestAboutUnknownBuildAndNoSnapshots(t *testing.T) {
 // database size are only in /api/about, which needs a sign-in.
 func TestAboutSitsBehindAuthHealthStaysLean(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct horse battery"), bcrypt.MinCost)
-	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a, err := auth.New(t.Context(), config.Auth{Basic: config.Basic{Users: []config.BasicUser{{Name: "alex", PasswordHash: string(hash)}}}}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

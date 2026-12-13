@@ -115,6 +115,7 @@ func TestChannelFromDBDelivers(t *testing.T) {
 	h := srv.Handler()
 	row := `{"id":"tg2","type":"telegram","settings":{"chat_id":"42","token_env":"env:PANOPTICON_INT_TG","api_url":` + jsonString(tgStub.URL) + `}}`
 	req := httptest.NewRequest("PUT", "/api/config/channels", strings.NewReader(`{"rows":[`+row+`]}`))
+	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: "sam", Method: "basic"}))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)

@@ -8,6 +8,7 @@ import { SignInAgain } from "@/components/sign-in-again"
 import { StackLight } from "@/components/stack-light"
 import { useJSON } from "@/lib/data"
 import { clock } from "@/lib/issues"
+import { useCanWrite } from "@/lib/role"
 import {
   FIXED_LIT_BY,
   LAMP_MEANING,
@@ -80,14 +81,18 @@ function useSettings(tick: number) {
 
 // usePreview asks the server for the estate tower now with the draft
 // settings, so the preview uses the same model as the lists and MQTT.
-function usePreview(draft: LightSettings | null, tick: number) {
+function usePreview(draft: LightSettings | null, tick: number, canWrite: boolean) {
   const [tower, setTower] = useState<Tower | null>(null)
   const [error, setError] = useState<string | null>(null)
   const key = draft ? JSON.stringify({ ...draft, unlit: undefined }) : ""
   useEffect(() => {
     if (!key) return
     let live = true
-    fetch("/api/stacklight/preview", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: key })
+    // A viewer cannot post a draft: the saved settings give the same tower.
+    const ask = canWrite
+      ? fetch("/api/stacklight/preview", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: key })
+      : fetch("/api/stacklight", { headers: { Accept: "application/json" } })
+    ask
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the preview answered ${r.status}`))))
       .then((b: { estate: Tower }) => {
         if (!live) return
@@ -98,7 +103,7 @@ function usePreview(draft: LightSettings | null, tick: number) {
     return () => {
       live = false
     }
-  }, [key, tick])
+  }, [key, tick, canWrite])
   return { tower, error }
 }
 
@@ -269,7 +274,7 @@ const NOW_CLASS: Record<LampColour, string> = {
 }
 
 function Preview({ s, tick }: { s: LightSettings; tick: number }) {
-  const { tower, error } = usePreview(s, tick)
+  const { tower, error } = usePreview(s, tick, useCanWrite())
   const test = useTowerTest(s.lamps)
   const words = nowLine(tower)
   const agentBlue = s.blue === "decision_waiting" || s.blue === "agent_thinking"
@@ -313,6 +318,8 @@ function Preview({ s, tick }: { s: LightSettings; tick: number }) {
 
 export function StackLightSection({ tick }: { tick: number }) {
   const { loaded, draft: s, save, change } = useSettings(tick)
+  // A viewer reads the settings: the controls are disabled.
+  const canWrite = useCanWrite()
 
   return (
     <section aria-labelledby="stacklight-h" className="min-w-0">
@@ -349,7 +356,7 @@ export function StackLightSection({ tick }: { tick: number }) {
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_16.25rem] lg:items-start">
-          <div className="order-last grid min-w-0 gap-6 lg:order-first">
+          <fieldset disabled={!canWrite} className="order-last m-0 grid min-w-0 gap-6 border-0 p-0 lg:order-first">
             <Panel label="Tower">
               <Row name="Lamps" hint="Top to bottom: red, yellow, green, then blue and white">
                 <Seg
@@ -429,7 +436,7 @@ export function StackLightSection({ tick }: { tick: number }) {
                 </div>
               </Row>
             </Panel>
-          </div>
+          </fieldset>
           <Preview s={s} tick={tick} />
         </div>
       )}

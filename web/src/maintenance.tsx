@@ -7,6 +7,8 @@ import { Picker } from "@/components/picker"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
 import { clock } from "@/lib/issues"
+import { useCanWrite } from "@/lib/role"
+import { ReadOnlyNote, ReadOnlyProvider, useReadOnly } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import {
   PRESETS,
@@ -106,6 +108,7 @@ type Notice = { kind: "ok" | "error"; text: string } | null
 const sectionH = "mb-2 text-[0.75rem] font-semibold uppercase tracking-[0.04em] text-ink-2"
 
 export function MaintenanceScreen({ tick }: { tick: number }) {
+  const canWrite = useCanWrite()
   const [local, setLocal] = useState(0)
   const refresh = useCallback(() => setLocal((n) => n + 1), [])
   const windows = useJSON<MaintWindow[]>("/api/maintenance", tick + local)
@@ -180,17 +183,19 @@ export function MaintenanceScreen({ tick }: { tick: number }) {
                 <span className="tabular font-semibold text-ink">{nScheduled}</span> scheduled
               </p>
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={() => {
-                setNotice(null)
-                setOpen("new")
-              }}
-            >
-              <Plus aria-hidden /> New window
-            </Button>
+            {canWrite && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                onClick={() => {
+                  setNotice(null)
+                  setOpen("new")
+                }}
+              >
+                <Plus aria-hidden /> New window
+              </Button>
+            )}
           </div>
           <p className="mb-4 max-w-[68ch] text-[0.8125rem] text-ink-2">
             Inside a window issues are still recorded, but paging for nodes in its scope is held. Each paging channel gets a notice when the window starts and a summary when it ends.
@@ -266,6 +271,7 @@ export function MaintenanceScreen({ tick }: { tick: number }) {
                               selected={open === w.id}
                               confirming={confirming === w.id}
                               busy={busy === w.id}
+                              canWrite={canWrite}
                               onOpen={() => {
                                 setNotice(null)
                                 setOpen(w.id)
@@ -288,7 +294,7 @@ export function MaintenanceScreen({ tick }: { tick: number }) {
           )}
         </section>
 
-        {open === "new" && (
+        {open === "new" && canWrite && (
           <Editor
             key="new"
             win={null}
@@ -350,6 +356,15 @@ function When({ w, state, now }: { w: MaintWindow; state: WindowState; now: Date
   )
 }
 
+// Opener opens the editor of a window; for a viewer it is the window read only.
+function Opener({ onClick, selected, className, children }: { onClick: () => void; selected: boolean; className: string; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={selected} className={cn(className, "hover:underline")}>
+      {children}
+    </button>
+  )
+}
+
 function WindowRow({
   w,
   state,
@@ -357,6 +372,7 @@ function WindowRow({
   selected,
   confirming,
   busy,
+  canWrite,
   onOpen,
   onEnd,
   onConfirm,
@@ -368,6 +384,7 @@ function WindowRow({
   selected: boolean
   confirming: boolean
   busy: boolean
+  canWrite: boolean
   onOpen: () => void
   onEnd: () => void
   onConfirm: () => void
@@ -378,11 +395,10 @@ function WindowRow({
   return (
     <TableRow className={cn(selected && "bg-sunk", ended && "text-ink-2")}>
       <TableCell className={cn("border-l-[3px] py-2", selected ? "border-ink" : "border-transparent")}>
-        <button
-          type="button"
+        <Opener
           onClick={onOpen}
-          aria-pressed={selected}
-          className="flex w-full min-w-0 items-start gap-2.5 py-0.5 text-left hover:underline"
+          selected={selected}
+          className="flex w-full min-w-0 items-start gap-2.5 py-0.5 text-left"
         >
           <span className="barrier mt-[0.3rem]" data-state={state} aria-hidden />
           <span className="min-w-0">
@@ -391,7 +407,7 @@ function WindowRow({
             </span>
             <span className="block break-words text-[0.8125rem] text-ink-2">{w.reason || <span className="text-ink-3">No reason given</span>}</span>
           </span>
-        </button>
+        </Opener>
         <span className="mt-0.5 block pl-[1.75rem] text-[0.75rem] text-ink-2 sm:hidden">
           {state === "active" ? "until " : state === "scheduled" ? "from " : "ended "}
           <span className="tabular font-mono text-ink">{clock(state === "scheduled" ? w.from : end(w).toISOString())}</span>
@@ -414,7 +430,7 @@ function WindowRow({
         {src && <span className="block text-[0.75rem] text-ink-3">via {src}</span>}
       </TableCell>
       <TableCell className="whitespace-nowrap text-right">
-        {ended ? null : confirming ? (
+        {ended || !canWrite ? null : confirming ? (
             <span role="group" aria-label={`Confirm ending window ${w.id}`} className="inline-flex items-center gap-1.5">
               <Button size="sm" onClick={onConfirm} disabled={busy} autoFocus>
                 {state === "scheduled" ? "Drop" : "End now"}
@@ -597,6 +613,8 @@ function Editor({
   )
   const [reason, setReason] = useState(win?.reason ?? "")
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // A viewer reads the whole window: every input is disabled and nothing saves.
+  const ro = !useCanWrite()
   const [general, setGeneral] = useState("")
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -745,7 +763,10 @@ function Editor({
           </Button>
         </header>
 
+        <ReadOnlyProvider value={ro}>
+        <fieldset className="m-0 min-w-0 border-0 p-0">
         <div className="space-y-5 px-4 py-4">
+          {ro && <ReadOnlyNote />}
           {general && (
             <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
               {general}
@@ -887,9 +908,15 @@ function Editor({
             </>
           )}
         </div>
+        </fieldset>
+        </ReadOnlyProvider>
 
         <footer className="border-t border-rule px-4 py-3">
-          {confirming && win ? (
+          {ro ? (
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              Close
+            </Button>
+          ) : confirming && win ? (
             <div role="alertdialog" aria-labelledby="m-end-h" className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <p id="m-end-h" className="min-w-0 flex-1 text-sm">
                 {state === "scheduled" ? (
@@ -952,6 +979,8 @@ function Chip({
   radio?: boolean
   children: React.ReactNode
 }) {
+  // A viewer reads the choice that was made, not the ones that were not.
+  if (useReadOnly()) return pressed ? <span className="text-[0.875rem] text-ink">{children}</span> : null
   return (
     <button
       type="button"

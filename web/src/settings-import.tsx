@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { useJSON } from "@/lib/data"
+import { wantsPassword } from "@/lib/signin"
 import { restartCount, sectionTitles, skipReason, titleOf, type ImportPlan, type Schema } from "@/lib/config"
 
 // Import YAML: paste a block in the shape of panopticon.yaml, check what it
@@ -72,15 +74,23 @@ export function SettingsImport({ onApplied }: { onApplied: () => void }) {
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // An import that changes sign-in keys asks a local or environment admin for the password.
+  const [askPassword, setAskPassword] = useState(false)
+  const [password, setPassword] = useState("")
   const run = async (dry: boolean) => {
     setBusy(true)
     setError(null)
     try {
-      const r = await fetch(`/api/config/import?dry_run=${dry ? 1 : 0}`, { method: "POST", headers: { "Content-Type": "text/yaml", Accept: "application/json" }, body: text })
+      const headers: Record<string, string> = { "Content-Type": "text/yaml", Accept: "application/json" }
+      if (password) headers["X-Current-Password"] = password
+      const r = await fetch(`/api/config/import?dry_run=${dry ? 1 : 0}`, { method: "POST", headers, body: text })
       const data = (await r.json().catch(() => ({}))) as ImportPlan & { error?: string }
       if (!r.ok) {
-        setPlan(null)
+        const needPassword = wantsPassword(r.status, data.error)
+        // The checked plan stays, so Apply can be pressed again with the password.
+        if (!needPassword) setPlan(null)
         setError(data.error || `the import answered ${r.status}`)
+        if (needPassword) setAskPassword(true)
       } else {
         setPlan(data)
         if (!dry) onApplied()
@@ -118,6 +128,14 @@ export function SettingsImport({ onApplied }: { onApplied: () => void }) {
         <p role="alert" className="mt-2 text-[0.8125rem] font-semibold text-blaze">
           {error}
         </p>
+      )}
+      {askPassword && (
+        <div className="mt-3 max-w-[24rem]">
+          <label htmlFor="import-password" className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
+            Your current password
+          </label>
+          <Input id="import-password" type="password" mono={false} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
       )}
       {plan && (
         <div className="mt-3 border-t border-rule pt-3">

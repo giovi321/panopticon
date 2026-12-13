@@ -23,6 +23,7 @@ func TestIssueNumbersAPI(t *testing.T) {
 	h := srv.Handler()
 	do := func(body string, user string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/issue-numbers", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		if user != "" {
 			req = req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: user, Method: "basic"}))
 		}
@@ -51,6 +52,7 @@ func TestIssueNumbersAPI(t *testing.T) {
 
 	off := (&api.Server{State: r.st, Now: func() time.Time { return r.now }, Engine: r.eng}).Handler()
 	req := httptest.NewRequest("POST", "/api/issue-numbers", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: "alex"}))
 	w = httptest.NewRecorder()
 	off.ServeHTTP(w, req)

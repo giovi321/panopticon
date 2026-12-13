@@ -26,6 +26,8 @@ import { Field, Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
+import { useCanWrite } from "@/lib/role"
+import { ReadOnlyNote, ReadOnlyProvider } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import { classify, parseScope, scopeNodes, type MaintWindow } from "@/lib/maintenance"
 import {
@@ -358,6 +360,7 @@ function Graph({
   open: ReadonlySet<string>
   onToggle: (id: string, open: boolean) => void
 }) {
+  const canWrite = useCanWrite()
   const flow = useReactFlow()
   const [auto, setAuto] = useState<Record<string, { x: number; y: number }> | null>(null)
   const [layoutError, setLayoutError] = useState("")
@@ -508,7 +511,7 @@ function Graph({
     )
 
   return (
-    <div className="map-canvas absolute inset-0 bg-background">
+    <div className={cn("map-canvas absolute inset-0 bg-background", !canWrite && "map-readonly")}>
       <Markers />
       {!auto && (
         <div aria-hidden className="absolute inset-0 grid place-content-center gap-2 p-6">
@@ -529,7 +532,10 @@ function Graph({
         onPaneClick={() => {
           if (sel?.kind === "node" || sel?.kind === "link") onSelect(null)
         }}
+        nodesDraggable={canWrite}
+        nodesConnectable={canWrite}
         onConnectEnd={(ev, c) => {
+          if (!canWrite) return
           // The node the drag started on depends on the node it ends on,
           // whichever handle was used and wherever on the node it was let go.
           const from = c.fromNode?.id
@@ -665,6 +671,7 @@ function selFromHash(): Sel {
 }
 
 export default function MapScreen({ tick }: { tick: number }) {
+  const canWrite = useCanWrite()
   const [local, setLocal] = useState(0)
   const refresh = useCallback(() => setLocal((n) => n + 1), [])
   const map = useJSON<MapData>("/api/map", tick + local)
@@ -902,6 +909,7 @@ export default function MapScreen({ tick }: { tick: number }) {
                 </div>
               )}
             </div>
+            {canWrite && (
             <span
               className={cn(
                 "pointer-events-auto flex flex-wrap items-center gap-2",
@@ -935,13 +943,14 @@ export default function MapScreen({ tick }: { tick: number }) {
                 <Plus aria-hidden /> New node
               </Button>
             </span>
+            )}
           </div>
 
           {data && nodes.length > 0 && <Legend narrow={panelOpen} />}
 
           {panelOpen && (
             <div className="pointer-events-auto absolute inset-x-3 bottom-3 max-h-[60%] overflow-y-auto lg:inset-x-auto lg:right-3 lg:top-[4.25rem] lg:max-h-none lg:w-[25rem]">
-          {data && sel?.kind === "new-node" && (
+          {data && canWrite && sel?.kind === "new-node" && (
             <NodePanel
               key="new"
               node={null}
@@ -973,7 +982,7 @@ export default function MapScreen({ tick }: { tick: number }) {
               }}
             />
           )}
-          {data && (selectedLink || sel?.kind === "new-link") && (
+          {data && (selectedLink || (canWrite && sel?.kind === "new-link")) && (
             <LinkPanel
               key={selectedLink ? selectedLink.id : `new-${sel?.kind === "new-link" ? sel.from + ">" + sel.to : ""}`}
               link={selectedLink}
@@ -1107,7 +1116,13 @@ function NodePanel({
   const [general, setGeneral] = useState("")
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [editOpen, setEditOpen] = useState(() => !node || (node.issues === 0 && node.foldedInto === null))
+  const canWrite = useCanWrite()
+  // A viewer reads every field: the editor is always open and disabled.
+  // The editor is open for a new node or one with nothing to look at first, until the
+  // person toggles it. It is computed from the role as it is now, so it does not
+  // depend on whether /api/me had answered when the panel opened.
+  const [toggled, setToggled] = useState<boolean | null>(null)
+  const editOpen = !canWrite || (toggled ?? (!node || (node.issues === 0 && node.foldedInto === null)))
   const set = <K extends keyof NodeDraft>(k: K, v: NodeDraft[K]) => setD((x) => ({ ...x, [k]: v }))
   const isNew = node === null
   const reported = node?.origin === "reported"
@@ -1177,6 +1192,18 @@ function NodePanel({
   const neededBy = node ? links.filter((l) => l.to === node.id) : []
   const e = errors
 
+  const deps = node ? (
+    <div>
+      <h3 className={sectionH}>Dependencies</h3>
+      <LinkList title="Depends on" empty="Nothing: this node is a root" links={dependsOn} other={(l) => nameOf(l.to)} onSelect={onSelect} />
+      <LinkList title="Needed by" empty="Nothing depends on it" links={neededBy} other={(l) => nameOf(l.from)} onSelect={onSelect} reverse />
+      {canWrite && (
+        <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => onSelect({ kind: "new-link", from: node.id, to: "" })}>
+          <Link2 aria-hidden /> Add dependency
+        </Button>
+      )}
+    </div>
+  ) : null
   return (
     <PanelShell
       label="node panel"
@@ -1221,7 +1248,7 @@ function NodePanel({
       onClose={onClose}
       onSubmit={save}
       footer={
-        node && !editOpen ? (
+        node && (!editOpen || !canWrite) ? (
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Close
           </Button>
@@ -1255,18 +1282,21 @@ function NodePanel({
       {node && <NodeOps node={node} tick={tick} onChanged={() => onRefresh?.()} onNotice={onNotice} />}
       {node && <StorageLine node={node.id} tick={tick} />}
       {node && <BoundTo node={node} onNotice={onNotice} onChanged={() => onRefresh?.()} />}
-      {node && (
+      {node && canWrite && (
         <button
           type="button"
           aria-expanded={editOpen}
           aria-controls="node-editor"
-          onClick={() => setEditOpen((o) => !o)}
+          onClick={() => setToggled(!editOpen)}
           className="flex w-full items-center gap-1.5 border-y border-rule py-2 text-left text-[0.8125rem] font-semibold hover:bg-sunk"
         >
           {editOpen ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
           Edit node
         </button>
       )}
+      <ReadOnlyProvider value={!canWrite}>
+      {!canWrite && <ReadOnlyNote className="mb-3" />}
+      <fieldset className="m-0 min-w-0 border-0 p-0">
       <div id="node-editor" hidden={!editOpen} className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         {isNew && (
@@ -1333,24 +1363,11 @@ function NodePanel({
         {(a) => <Input {...a} value={d.tags} onChange={(ev) => set("tags", ev.target.value)} autoComplete="off" spellCheck={false} />}
       </Field>
 
-      {node && (
-        <div>
-          <h3 className={sectionH}>Dependencies</h3>
-          <LinkList title="Depends on" empty="Nothing: this node is a root" links={dependsOn} other={(l) => nameOf(l.to)} onSelect={onSelect} />
-          <LinkList
-            title="Needed by"
-            empty="Nothing depends on it"
-            links={neededBy}
-            other={(l) => nameOf(l.from)}
-            onSelect={onSelect}
-            reverse
-          />
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => onSelect({ kind: "new-link", from: node.id, to: "" })}>
-            <Link2 aria-hidden /> Add dependency
-          </Button>
-        </div>
-      )}
+      {node && canWrite && deps}
       </div>
+      </fieldset>
+      </ReadOnlyProvider>
+      {node && !canWrite && deps}
     </PanelShell>
   )
 }
@@ -1427,6 +1444,8 @@ function LinkPanel({
   onNotice: (n: Notice) => void
   onDone: (id: number | null) => void
 }) {
+  // A viewer reads the link: inputs disabled, nothing saves.
+  const ro = !useCanWrite()
   const [d, setD] = useState<LinkDraft>(() =>
     link
       ? { from: link.from, to: link.to, type: link.type, failurePasses: link.failurePasses, note: link.note }
@@ -1528,7 +1547,11 @@ function LinkPanel({
       onClose={onClose}
       onSubmit={save}
       footer={
-        confirming && link ? (
+        ro ? (
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        ) : confirming && link ? (
           <ConfirmDelete what="this link" verb="Delete link" busy={saving} onDelete={remove} onKeep={() => setConfirming(false)} />
         ) : (
           <div className="flex flex-wrap items-center gap-2">
@@ -1547,6 +1570,9 @@ function LinkPanel({
         )
       }
     >
+      <ReadOnlyProvider value={ro}>
+      {ro && <ReadOnlyNote />}
+      <fieldset className="m-0 min-w-0 space-y-5 border-0 p-0">
       {general && (
         <p role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm font-semibold text-blaze">
           {general}
@@ -1570,17 +1596,19 @@ function LinkPanel({
             />
           )}
         </Field>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className={cn(e.from && "self-center")}
-          aria-label="Swap the two nodes"
-          title="Swap the two nodes"
-          onClick={() => setD((x) => ({ ...x, from: x.to, to: x.from }))}
-        >
-          <ArrowLeftRight aria-hidden />
-        </Button>
+        {!ro && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className={cn(e.from && "self-center")}
+            aria-label="Swap the two nodes"
+            title="Swap the two nodes"
+            onClick={() => setD((x) => ({ ...x, from: x.to, to: x.from }))}
+          >
+            <ArrowLeftRight aria-hidden />
+          </Button>
+        )}
         <Field id="l-to" label="On (parent)" error={e.to} className="col-span-2">
           {(a) => (
             <Picker
@@ -1648,6 +1676,8 @@ function LinkPanel({
       <Field id="l-note" label="Note (optional)" error={e.note}>
         {(a) => <Input {...a} mono={false} value={d.note} onChange={(ev) => set("note", ev.target.value)} maxLength={1000} autoComplete="off" />}
       </Field>
+      </fieldset>
+      </ReadOnlyProvider>
     </PanelShell>
   )
 }

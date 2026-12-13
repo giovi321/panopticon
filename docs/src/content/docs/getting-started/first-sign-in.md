@@ -5,9 +5,11 @@ description: What you see the first time, the default rules, and the first thing
 
 ## Signing in
 
-With basic auth only, the browser shows its own sign-in prompt. With OIDC configured, the browser is sent to the identity provider and comes back with a session cookie; basic auth then keeps working for scripts. See [Authentication](../../admin-guide/authentication/).
+Panopticon shows its own sign-in page. With local accounts and no administrator yet, it sends you to the first-run page: paste the setup token from the log (`no administrator: open /auth/setup and enter setup token ...`) and choose the administrator's username and password. With OIDC configured, the browser is sent to the identity provider and comes back with a session cookie. An environment user (`auth.basic`) signs in at the form and works for scripts. See [Authentication](../../admin-guide/authentication/).
 
-`GET /api/me` returns who you are signed in as and by which method (`basic`, `oidc` or `none`).
+Add people in Settings > Accounts, as administrators or viewers. A viewer reads every screen and changes nothing.
+
+`GET /api/me` returns who you are signed in as, by which method (`local`, `env`, `oidc`, `basic`, `token` or `none`), and the role.
 
 ## What is there on day one
 

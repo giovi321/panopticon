@@ -447,6 +447,23 @@ var builtinStores = []StoreDef{
 				(SELECT id FROM settings_audit WHERE at < ? LIMIT ?)`, cutoff.UTC().Format(auditTimeFormat)))
 		},
 	},
+	{
+		ID: "auth_events", Label: "Sign-in events",
+		Tables:       []string{"auth_events"},
+		RetentionKey: "storage.retention.auth_events_days",
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.AuthEventsDays) },
+		Oldest:       minText(`SELECT coalesce(min(at), '') FROM auth_events`),
+		Prune:        func(s *Store, cutoff time.Time) (int64, error) { return s.pruneAuthEvents(cutoff) },
+	},
+	{
+		// Expired and revoked sessions only; a live session is never pruned.
+		ID: "sessions", Label: "Sessions",
+		Tables:       []string{"sessions"},
+		RetentionKey: "storage.retention.sessions_days",
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.SessionsDays) },
+		Oldest:       minText(`SELECT coalesce(min(created_at), '') FROM sessions`),
+		Prune:        func(s *Store, cutoff time.Time) (int64, error) { return s.pruneSessions(cutoff) },
+	},
 	// Files in the snapshot folder, not tables: the numbers come from
 	// SetSnapshotInfo and the keeper deletes them.
 	{ID: "snapshots", Label: "Snapshots", RetentionKey: "storage.snapshot.keep"},

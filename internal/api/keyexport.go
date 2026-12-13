@@ -112,10 +112,16 @@ func (s *Server) secretsKeyState(sealer *sealing.Sealer, keyErr error) secretsKe
 	return out
 }
 
-// authOff says whether sign-in is switched off (auth.mode none).
+// authOff says whether sign-in is switched off in the running process. It
+// reads the authenticator, not the settings: the settings can hold a mode that
+// only a restart turns on.
 func (s *Server) authOff() bool {
-	return s.Config != nil && s.Config.Get().Config.Auth.Mode == "none"
+	return s.Auth == nil || !s.Auth.Enabled()
 }
+
+// modeWhileOff is the answer to a saved auth.mode while sign-in is off:
+// sign-in goes on or off at a restart, from the file or the environment.
+const modeWhileOff = "Sign-in is off: set auth.mode in the config file or environment and restart"
 
 // sameOrigin says whether the request comes from a page of this host: its
 // Origin, or when it has none its Referer, must name the request's host or
@@ -159,7 +165,9 @@ func (s *Server) instanceURL(r *http.Request) string {
 
 // POST /api/config/secrets-key/export answers the secrets key as a text file
 // to download. It needs {"confirm": true} and a request from a page of this
-// host, writes an audit row and the durable backup state (neither holds the
+// host, the re-authentication of the person asking (a local account's current
+// password in currentPassword, a provider administrator's sign-in within 15
+// minutes), writes an audit row and the durable backup state (neither holds the
 // key), is limited to three an hour and is never cached or logged.
 func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -180,12 +188,27 @@ func (s *Server) secretsKeyExport(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Confirm bool `json:"confirm"`
+		// CurrentPassword is the password of a local or environment account
+		// signed in with a session; an HTTP basic request and a provider
+		// administrator need none (see Authenticator.Reauth).
+		CurrentPassword string `json:"currentPassword"`
 	}
 	if !decodeConfigBody(w, r, &in) {
 		return
 	}
 	if !in.Confirm {
 		configError(w, http.StatusBadRequest, `confirm must be true`, nil)
+		return
+	}
+	// The key unlocks every stored secret: the person asking proves who they
+	// are again, whatever the session says.
+	who, ok := principalOf(r)
+	if !ok {
+		configError(w, http.StatusForbidden, noExportWithoutSignIn, nil)
+		return
+	}
+	if err := s.Auth.Reauth(r, who, in.CurrentPassword); err != nil {
+		configError(w, switchStatus(err), err.Error(), nil)
 		return
 	}
 	sealer, err := s.sealer()

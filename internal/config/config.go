@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -82,12 +83,40 @@ type Digest struct {
 // on: the browser signs in through OIDC, scripts use basic auth. Mode "none"
 // switches auth off, which is allowed only on a loopback address.
 type Auth struct {
-	Mode          string   `yaml:"mode"`
-	SessionKeyEnv string   `yaml:"session_key_env"`
-	SessionKey    string   `yaml:"-"`
-	SessionTTL    Duration `yaml:"session_ttl"`
-	Basic         Basic    `yaml:"basic"`
-	OIDC          *OIDC    `yaml:"oidc"`
+	Mode string `yaml:"mode"`
+	// SessionKeyEnv is accepted and ignored: sessions are kept in the
+	// database, so no signing key is needed.
+	SessionKeyEnv string `yaml:"session_key_env"`
+	SessionKey    string `yaml:"-"`
+	// SessionTTL is the idle lifetime of a session; SessionMax is the
+	// absolute one.
+	SessionTTL Duration `yaml:"session_ttl"`
+	SessionMax Duration `yaml:"session_max"`
+	// TrustedProxies lists the addresses or networks whose X-Forwarded-For
+	// and X-Forwarded-Proto headers are believed. Empty: none.
+	TrustedProxies []string `yaml:"trusted_proxies"`
+	Basic          Basic    `yaml:"basic"`
+	OIDC           *OIDC    `yaml:"oidc"`
+}
+
+// ParseProxies reads a list of addresses and CIDR networks; a bare address is
+// a network of one.
+func ParseProxies(list []string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range list {
+		s = strings.TrimSpace(s)
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("auth.trusted_proxies: %q is not an address or a network", s)
+		}
+		a = a.Unmap()
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return out, nil
 }
 
 type Basic struct {
@@ -111,6 +140,11 @@ type OIDC struct {
 	Scopes          []string `yaml:"scopes"`
 	// AllowedGroups, when set, requires one of these in the groups claim.
 	AllowedGroups []string `yaml:"allowed_groups"`
+	// AdminGroups, when set, makes only these groups administrators; the
+	// rest of the allowed users are viewers.
+	AdminGroups []string `yaml:"admin_groups"`
+	// Name labels the provider on the sign-in page.
+	Name string `yaml:"name"`
 }
 
 // Loopback reports whether a listen address binds only to the local host.
@@ -190,6 +224,9 @@ func (c *Config) applyDefaults() {
 	c.History.applyDefaults()
 	if c.Auth.SessionTTL.Duration == 0 {
 		c.Auth.SessionTTL.Duration = 12 * time.Hour
+	}
+	if c.Auth.SessionMax.Duration == 0 {
+		c.Auth.SessionMax.Duration = 30 * 24 * time.Hour
 	}
 	if c.MQTT.ClientID == "" {
 		c.MQTT.ClientID = "panopticon"
@@ -366,16 +403,28 @@ func (c *Config) resolveParity() error {
 	return nil
 }
 
+// EffectiveMode is the sign-in mode the config means: the configured one, else
+// oidc when an auth.oidc block exists, else local.
+func (a *Auth) EffectiveMode() string {
+	if a.Mode != "" {
+		return a.Mode
+	}
+	if a.OIDC != nil {
+		return "oidc"
+	}
+	return "local"
+}
+
 func (a *Auth) resolve(getenv func(string) string) error {
+	if _, err := ParseProxies(a.TrustedProxies); err != nil {
+		return err
+	}
 	switch a.Mode {
 	case "none":
 		return nil
-	case "":
+	case "", "local", "oidc", "both":
 	default:
-		return fmt.Errorf("auth.mode: %q is not valid; leave it out, or set none", a.Mode)
-	}
-	if len(a.Basic.Users) == 0 && a.OIDC == nil {
-		return fmt.Errorf("auth: configure auth.basic or auth.oidc, or set auth.mode: none")
+		return fmt.Errorf("auth.mode: %q is not valid; use local, oidc, both or none, or leave it out", a.Mode)
 	}
 	seen := map[string]bool{}
 	for i := range a.Basic.Users {
@@ -392,20 +441,18 @@ func (a *Auth) resolve(getenv func(string) string) error {
 			return fmt.Errorf("auth user %q: environment variable %s must hold a bcrypt hash from panopticon hash-password", u.Name, u.PasswordHashEnv)
 		}
 	}
-	if o := a.OIDC; o != nil {
-		if o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" || o.ClientSecretEnv == "" {
+	o := a.OIDC
+	if o != nil && o.ClientSecretEnv != "" {
+		o.ClientSecret = getenv(o.ClientSecretEnv)
+	}
+	// The values are needed only where the provider is used; a partial block
+	// in local mode is a draft and is not an error.
+	if m := a.EffectiveMode(); m == "oidc" || m == "both" {
+		if o == nil || o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" || o.ClientSecretEnv == "" {
 			return fmt.Errorf("auth.oidc: issuer, client_id, client_secret_env and redirect_url are required")
 		}
-		o.ClientSecret = getenv(o.ClientSecretEnv)
 		if o.ClientSecret == "" {
 			return fmt.Errorf("auth.oidc: environment variable %s is empty", o.ClientSecretEnv)
-		}
-		if a.SessionKeyEnv == "" {
-			return fmt.Errorf("auth.oidc needs auth.session_key_env")
-		}
-		a.SessionKey = getenv(a.SessionKeyEnv)
-		if len(a.SessionKey) < 32 {
-			return fmt.Errorf("auth: environment variable %s is empty or shorter than 32 characters", a.SessionKeyEnv)
 		}
 	}
 	return nil

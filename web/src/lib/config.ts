@@ -48,6 +48,7 @@ export type ConfigDoc = {
   lists: Record<string, ListItem[]>
   secretsAvailable: boolean
   secretsReason: string
+  secretsKey?: { set: boolean }
 }
 
 // Raw is what an input holds: text, or a switch's state.

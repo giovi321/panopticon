@@ -126,7 +126,7 @@ func TestDataStoresListed(t *testing.T) {
 		ids = append(ids, x.ID)
 		by[x.ID] = x
 	}
-	want := "issues,history,notices,mcp_audit,spend,settings_audit,snapshots"
+	want := "issues,history,notices,mcp_audit,spend,settings_audit,auth_events,sessions,snapshots"
 	if strings.Join(ids, ",") != want {
 		t.Fatalf("stores %v, want %s", ids, want)
 	}

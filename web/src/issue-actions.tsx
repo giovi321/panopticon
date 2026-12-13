@@ -28,6 +28,7 @@ import {
   type Scope,
 } from "@/lib/actions"
 import { endHold, HOLD_QUICK, HOLD_WORDS, setHold } from "@/lib/holds"
+import { useCanWrite } from "@/lib/role"
 import { clock, isoTime, localRef, stateOf, useAskAgent, useDecide, type CheckResult, type Issue, type IssueRule, type Limits } from "@/lib/issues"
 import { call, errorText } from "@/lib/map"
 import { activeUntil, untilText } from "@/lib/mute"
@@ -78,6 +79,8 @@ function Group({ title, ctx, children, id }: { title: string; ctx?: React.ReactN
 const help = "mt-2 max-w-[60ch] text-[0.8125rem] text-ink-2"
 
 export function IssueActions({ issue, tick, refresh }: { issue: Issue; tick: number; refresh: () => void }) {
+  // A viewer reads the issue and its thread: every action is for administrators.
+  if (!useCanWrite()) return null
   return (
     <section aria-labelledby="actions-h" className="min-w-0 border border-ink bg-surface">
       <h2 id="actions-h" className="border-b border-rule px-4 py-2.5 text-[0.9375rem] font-bold">

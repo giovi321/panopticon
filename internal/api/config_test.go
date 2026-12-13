@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -44,6 +45,15 @@ type flakyStore struct {
 	*store.Store
 	fail     *atomic.Bool
 	failRead *atomic.Bool
+	// failSettings makes PutSettings fail after it is set.
+	failSettings *atomic.Bool
+}
+
+func (f *flakyStore) PutSettings(rows []store.SettingRow, actor, via string) error {
+	if f.failSettings != nil && f.failSettings.Load() {
+		return errors.New("database is locked")
+	}
+	return f.Store.PutSettings(rows, actor, via)
 }
 
 func (f *flakyStore) LastKeyBackup() (store.KeyBackup, bool, error) {
@@ -63,16 +73,23 @@ func (f *flakyStore) RecordKeyBackup(actor, via, keyID string, at time.Time) err
 type cfgRig struct {
 	failBackup atomic.Bool
 	failRead   atomic.Bool
-	t          *testing.T
-	db         *store.Store
-	live       *settings.Live
-	h          http.Handler
-	env        map[string]string
-	exit       chan int
-	mu         sync.Mutex
-	stop       int
-	exits      int
-	user       string
+	// failSettings makes the rig's PutSettings fail.
+	failSettings atomic.Bool
+	t            *testing.T
+	db           *store.Store
+	live         *settings.Live
+	h            http.Handler
+	env          map[string]string
+	exit         chan int
+	mu           sync.Mutex
+	stop         int
+	exits        int
+	user         string
+	// principal, when set, is the signed-in identity the requests carry, as
+	// the authenticator's middleware would set it; authn is the running
+	// authenticator.
+	principal *auth.Principal
+	authn     *auth.Authenticator
 }
 
 func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
@@ -93,7 +110,9 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 	if err := os.WriteFile(p, []byte(authPrefix(yaml)+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, src, err := config.LoadWithSources(p, getenv)
+	// As the server starts: the file is read without resolving secrets, which
+	// settings.Resolve then takes from the environment or the database.
+	file, src, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,17 +142,28 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 	now := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 	srv := &api.Server{
 		State: state.New(now, 5*time.Minute), Now: now,
-		Config: r.live, ConfigStore: &flakyStore{Store: db, fail: &r.failBackup, failRead: &r.failRead}, Data: db, Getenv: getenv,
+		Config: r.live, ConfigStore: &flakyStore{Store: db, fail: &r.failBackup, failRead: &r.failRead, failSettings: &r.failSettings}, Data: db, Getenv: getenv,
 		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		Stop:   func() { r.mu.Lock(); r.stop++; r.mu.Unlock() },
 		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },
 	}
 	inner := srv.Handler()
+	// The requests below carry their user directly, so the handler is built
+	// without the authenticator's middleware; the running authenticator is
+	// then given to the server, which reads it for whether sign-in is on.
+	authn, err := auth.New(context.Background(), eff.Config.Auth, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Auth = authn
+	r.authn = authn
 	r.h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
-		name := r.user
+		name, pr := r.user, r.principal
 		r.mu.Unlock()
-		if name != "" {
+		if pr != nil {
+			req = req.WithContext(auth.WithPrincipal(auth.WithUser(req.Context(), &auth.User{Name: pr.Name, Method: pr.Method}), *pr))
+		} else if name != "" {
 			req = req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: name, Method: "basic"}))
 		}
 		inner.ServeHTTP(w, req)
@@ -143,7 +173,11 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 
 func (r *cfgRig) do(method, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	r.h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	r.h.ServeHTTP(w, req)
 	return w
 }
 
@@ -173,6 +207,13 @@ type cfgDoc struct {
 	Secrets          map[string]cfgSecret `json:"secrets"`
 	SecretsAvailable bool                 `json:"secretsAvailable"`
 	SecretsReason    string               `json:"secretsReason"`
+}
+
+// signInAs makes the requests carry p, a signed-in session user.
+func (r *cfgRig) signInAs(p auth.Principal) {
+	r.mu.Lock()
+	r.principal = &p
+	r.mu.Unlock()
 }
 
 func (r *cfgRig) setUser(name string) {
@@ -410,19 +451,56 @@ func TestSecretWrite412WithoutKey(t *testing.T) {
 	}
 }
 
-func TestSecretWriteRefusedForFileOnlyKeys(t *testing.T) {
-	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
-	for _, name := range []string{"auth.session_key_env", "auth.oidc.client_secret_env"} {
-		w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`)
-		if w.Code != 400 || strings.Contains(w.Body.String(), secretVal) {
-			t.Errorf("%s: put = %d %s", name, w.Code, w.Body)
-		}
-		if _, ok, _ := r.db.Secret(name); ok {
-			t.Errorf("%s stored", name)
-		}
+// The sign-in values are settings like the others: the client secret is
+// stored sealed and never read back, the issuer is saved on the sign-in page.
+func TestSignInSettingsAreEditable(t *testing.T) {
+	r := newCfgRig(t, signedIn, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal}))
+	const name = "auth.oidc.client_secret_env"
+	w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`)
+	if w.Code != 204 || strings.Contains(w.Body.String(), secretVal) {
+		t.Fatalf("secret put = %d %s", w.Code, w.Body)
 	}
-	if w := r.do("PUT", "/api/config/general", `{"auth.oidc.issuer": "https://id.example.net"}`); w.Code != 409 && w.Code != 400 {
+	if _, ok, _ := r.db.Secret(name); !ok {
+		t.Error("secret not stored")
+	}
+	if w := r.do("PUT", "/api/config/sign-in", `{"auth.oidc.issuer": "https://id.example.net"}`); w.Code != 200 {
 		t.Errorf("issuer save = %d %s", w.Code, w.Body)
+	}
+	g := r.do("GET", "/api/config", "")
+	if strings.Contains(g.Body.String(), secretVal) || !strings.Contains(g.Body.String(), "https://id.example.net") {
+		t.Errorf("config read: %s", g.Body)
+	}
+	if w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "none"}`); w.Code < 400 {
+		t.Errorf("mode none saved = %d %s", w.Code, w.Body)
+	}
+	// While sign-in is on, the mode moves between local, oidc and both.
+	if w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "local"}`); w.Code != 200 {
+		t.Errorf("mode save while on = %d %s", w.Code, w.Body)
+	}
+}
+
+// With sign-in off in the running process the mode is not saved, so the
+// settings cannot claim a mode the process does not run, and the key export
+// stays refused.
+func TestModeSaveRefusedWhileOff(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "local"}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "Sign-in is off: set auth.mode in the config file or environment and restart") {
+		t.Fatalf("save while off = %d %s", w.Code, w.Body)
+	}
+	if rows, _ := r.db.SettingRows("auth.mode"); len(rows) != 0 {
+		t.Errorf("mode stored: %v", rows)
+	}
+	if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 403 || strings.Contains(w.Body.String(), secretKeyVal) {
+		t.Errorf("export after a save attempt = %d %s", w.Code, w.Body)
+	}
+	var d struct {
+		SecretsKey struct {
+			SignInRequired bool `json:"signInRequired"`
+		} `json:"secretsKey"`
+	}
+	if err := json.Unmarshal(r.do("GET", "/api/config", "").Body.Bytes(), &d); err != nil || !d.SecretsKey.SignInRequired {
+		t.Errorf("sign-in required not reported: %+v %v", d, err)
 	}
 }
 

@@ -55,6 +55,12 @@ func newAIRig(t *testing.T, yaml string) *aiRig { return newAIRigRows(t, yaml, n
 
 // newAIRigRows starts with rows already saved in the database.
 func newAIRigRows(t *testing.T, yaml string, saved map[string][]store.ListRow) *aiRig {
+	return newAIRigWith(t, yaml, saved, nil, nil)
+}
+
+// newAIRigWith also runs seed on the database before the settings resolve
+// and mut on the server before its handler is built.
+func newAIRigWith(t *testing.T, yaml string, saved map[string][]store.ListRow, seed func(*store.Store), mut func(*api.Server)) *aiRig {
 	t.Helper()
 	r := &aiRig{t: t, env: map[string]string{sealing.KeyEnv: secretKeyVal}}
 	getenv := func(k string) string { return r.env[k] }
@@ -76,6 +82,9 @@ func newAIRigRows(t *testing.T, yaml string, saved map[string][]store.ListRow) *
 		if err := db.PutConfig(nil, []store.ListPut{{List: list, Rows: rows, Redact: settings.RedactRow}}, "test", "ui"); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if seed != nil {
+		seed(db)
 	}
 	rows, _ := db.SettingRows("")
 	lists, err := settings.StoredLists(db)
@@ -109,15 +118,20 @@ func newAIRigRows(t *testing.T, yaml string, saved map[string][]store.ListRow) *
 			return ai.NewSSHAgent(tc, key, "")
 		},
 	}
+	if mut != nil {
+		mut(srv)
+	}
 	inner := srv.Handler()
 	r.h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		inner.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{Name: "alex", Method: "basic"})))
+		ctx := auth.WithPrincipal(req.Context(), auth.Principal{Name: "alex", Role: "admin", Method: "env"})
+		inner.ServeHTTP(w, req.WithContext(auth.WithUser(ctx, &auth.User{Name: "alex", Method: "basic"})))
 	})
 	return r
 }
 
 func (r *aiRig) do(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	if method == "POST" {
 		req.Header.Set("Origin", "http://example.com")
 	}
@@ -238,6 +252,7 @@ func TestGenerateKeyNeedsOwnPageAndCommand(t *testing.T) {
 		t.Errorf("without a command = %d %s", w.Code, w.Body)
 	}
 	req := httptest.NewRequest("POST", "/api/ai/targets/host1/generate-key", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)
 	if w.Code != 403 {

@@ -3,7 +3,7 @@
 //   - Basic: users with bcrypt hashes, checked on every request. For scripts
 //     and as a way in when the identity provider is down
 //   - OIDC: authorization code flow with PKCE against an identity provider
-//     such as authentik, then a signed session cookie
+//     such as authentik, then a server-side session (see session.go)
 //
 // /api/health and /api/ingest stay outside: the watchdog reads the first,
 // and ingest checks its own per-sender bearer tokens.
@@ -15,15 +15,17 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -31,12 +33,14 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/store"
 )
 
 const (
 	sessionCookie = "panopticon_session"
 	flowCookie    = "panopticon_oidc"
 	flowTTL       = 10 * time.Minute
+	maxFlows      = 5000
 	basicCacheTTL = 5 * time.Minute
 )
 
@@ -63,9 +67,8 @@ func WithUser(ctx context.Context, u *User) context.Context {
 type Authenticator struct {
 	enabled bool
 	basic   map[string][]byte
-	oidc    *config.OIDC
-	key     []byte
-	ttl     time.Duration
+	cur     atomic.Pointer[signIn] // the sign-in settings; Reload replaces them
+	store   *store.Store
 	log     *slog.Logger
 	Now     func() time.Time
 	// AnonymousName is the user name reported when auth is off; empty means
@@ -74,39 +77,71 @@ type Authenticator struct {
 
 	mu       sync.Mutex
 	provider *oidc.Provider
+	provFor  string // the issuer provider was discovered for
 	endURL   string
 	okCache  map[[32]byte]time.Time // successful basic checks, so bcrypt runs once per 5 min
 	dummy    []byte
+	flows    map[string]flowData  // OIDC sign-ins in progress, by state; lost on restart
+	tests    map[string]*oidcTest // provider tests, by id (see oidctest.go); lost on restart
+
+	addrs  addrLimiter
+	fails  failWindow
+	acctMu sync.Mutex // serialises account count updates
+	setup  setupState
+	fwd    forwardedSeen // peers that sent forwarded headers with no trusted proxy
 }
 
-func New(ctx context.Context, c config.Auth, log *slog.Logger) (*Authenticator, error) {
+// New builds the authenticator. st holds the sessions and users; it may be
+// nil only when auth is off or for basic-only use without sessions.
+func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) (*Authenticator, error) {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	snap, err := newSignIn(c)
+	if err != nil {
+		return nil, err
+	}
 	a := &Authenticator{
 		enabled: c.Mode != "none",
 		basic:   map[string][]byte{},
-		oidc:    c.OIDC,
-		key:     []byte(c.SessionKey),
-		ttl:     c.SessionTTL.Duration,
+		store:   st,
 		log:     log,
 		Now:     time.Now,
 		okCache: map[[32]byte]time.Time{},
+		flows:   map[string]flowData{},
+		tests:   map[string]*oidcTest{},
+	}
+	a.cur.Store(snap)
+	a.addrs.init()
+	a.fails.init()
+	if c.SessionKeyEnv != "" || os.Getenv("PANOPTICON_SESSION_KEY") != "" {
+		log.Info("session key ignored: sessions are kept in the database; people sign in once more after the upgrade")
 	}
 	for _, u := range c.Basic.Users {
 		a.basic[u.Name] = []byte(u.PasswordHash)
 	}
 	if len(a.basic) > 0 {
-		d, err := bcrypt.GenerateFromPassword([]byte(random()[:32]), 12)
+		// The dummy costs what the configured hashes cost, so a failure for an
+		// environment user and one for any other name take the same time.
+		cost := 12
+		if c, err := bcrypt.Cost([]byte(c.Basic.Users[0].PasswordHash)); err == nil {
+			cost = c
+		}
+		d, err := bcrypt.GenerateFromPassword([]byte(random()[:32]), cost)
 		if err != nil {
 			return nil, err
 		}
 		a.dummy = d
 	}
-	if a.oidc != nil {
+	if o := a.oidcCfg(); o != nil {
 		// Reaching the provider at start is only a check: a provider that is
 		// down must not stop Panopticon, and the login retries on its own.
 		if _, err := a.getProvider(ctx); err != nil {
-			log.Warn("oidc provider not reachable yet; sign-in retries on first use", "issuer", a.oidc.Issuer, "err", err)
+			log.Warn("oidc provider not reachable yet; sign-in retries on first use", "issuer", o.Issuer, "err", err)
 		}
 	}
+	a.endStaleOIDCSessions()
+	a.IssueSetupToken()
 	return a, nil
 }
 
@@ -120,21 +155,29 @@ func (a *Authenticator) Describe() string {
 	if len(a.basic) > 0 {
 		m = append(m, "basic")
 	}
-	if a.oidc != nil {
+	if a.oidcCfg() != nil {
 		m = append(m, "oidc")
 	}
 	return strings.Join(m, "+")
 }
 
 func (a *Authenticator) getProvider(ctx context.Context) (*oidc.Provider, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.provider != nil {
-		return a.provider, nil
+	o := a.oidcCfg()
+	if o == nil {
+		return nil, errors.New("oidc is not configured")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	a.mu.Lock()
+	if a.provider != nil && a.provFor == o.Issuer {
+		p := a.provider
+		a.mu.Unlock()
+		return p, nil
+	}
+	a.mu.Unlock()
+	// Discovery can take its whole timeout: it runs outside the lock, so
+	// sign-in, logout and a reload are not held up by a provider that is down.
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	p, err := oidc.NewProvider(ctx, a.oidc.Issuer)
+	p, err := oidc.NewProvider(dctx, o.Issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -142,29 +185,36 @@ func (a *Authenticator) getProvider(ctx context.Context) (*oidc.Provider, error)
 		EndSession string `json:"end_session_endpoint"`
 	}
 	_ = p.Claims(&extra)
-	a.provider, a.endURL = p, extra.EndSession
+	a.mu.Lock()
+	if cur := a.oidcCfg(); cur != nil && cur.Issuer == o.Issuer {
+		a.provider, a.provFor, a.endURL = p, o.Issuer, extra.EndSession
+	}
+	a.mu.Unlock()
 	return p, nil
 }
 
-func (a *Authenticator) oauthConfig(p *oidc.Provider) *oauth2.Config {
-	scopes := a.oidc.Scopes
+func oauthConfig(p *oidc.Provider, o *config.OIDC) *oauth2.Config {
+	scopes := o.Scopes
 	if len(scopes) == 0 {
 		scopes = []string{oidc.ScopeOpenID, "profile", "email"}
 	}
 	return &oauth2.Config{
-		ClientID:     a.oidc.ClientID,
-		ClientSecret: a.oidc.ClientSecret,
-		RedirectURL:  a.oidc.RedirectURL,
+		ClientID:     o.ClientID,
+		ClientSecret: o.ClientSecret,
+		RedirectURL:  o.RedirectURL,
 		Endpoint:     p.Endpoint(),
 		Scopes:       scopes,
 	}
 }
 
-// Routes adds /auth/login, /auth/callback and /auth/logout.
+// Routes adds /auth/login, /auth/callback and /auth/logout. GET on logout
+// only shows a button; the sign-out is the POST.
 func (a *Authenticator) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", a.login)
 	mux.HandleFunc("GET /auth/callback", a.callback)
-	mux.HandleFunc("GET /auth/logout", a.logout)
+	mux.HandleFunc("GET /auth/logout", a.logoutPage)
+	mux.HandleFunc("POST /auth/logout", a.logout)
+	a.formRoutes(mux)
 }
 
 func public(path string) bool {
@@ -182,35 +232,90 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, &User{Name: name, Method: "none"})))
 			return
 		}
+		a.noteForwarded(r)
 		if public(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if name, pw, ok := r.BasicAuth(); ok && len(a.basic) > 0 {
-			if a.checkBasic(name, pw) {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, &User{Name: name, Method: "basic"})))
+			if a.basicAttempt(r, name, pw) {
+				ctx := context.WithValue(r.Context(), ctxKey{}, &User{Name: name, Method: "basic"})
+				ctx = context.WithValue(ctx, principalKey{}, Principal{Name: name, Role: "admin", Method: "env"})
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
-			a.log.Warn("basic auth failed", "user", name, "remote", r.RemoteAddr)
 			a.deny(w, r)
 			return
 		}
-		if u := a.session(r); u != nil {
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+		if p, ok := a.sessionPrincipal(r); ok {
+			if p.MustChangePassword {
+				// Only sign-out and the change form (both under /auth/) work until the password is changed.
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprintln(w, `{"error":"password change required"}`)
+				return
+			}
+			ctx := context.WithValue(r.Context(), ctxKey{}, &User{Name: p.Name, Method: p.Method})
+			ctx = context.WithValue(ctx, principalKey{}, p)
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		a.deny(w, r)
 	})
 }
 
+// basicAttempt checks HTTP basic credentials. Like the sign-in form, an
+// attempt is counted against the client address before it is checked and given
+// back when it succeeds; a blocked address is refused without a hash check.
+// Only environment users sign in this way and they are never locked, so the
+// address is the only thing a run of failures can block. A failure writes an
+// audit row.
+func (a *Authenticator) basicAttempt(r *http.Request, name, pw string) bool {
+	addr := ClientAddr(r, a.trustedNets())
+	ok, started := a.addrs.reserve(addr, a.Now())
+	if started {
+		a.audit(store.AuthEvent{Event: EventAddressBlocked, Subject: addr.String(), Method: "env", Remote: addr.String(), Outcome: "ok", Detail: "20 failures in 15 minutes"})
+	}
+	if !ok {
+		a.audit(store.AuthEvent{Event: EventSignIn, Actor: auditName(name), Subject: auditName(name), Method: "env", Remote: addr.String(), Outcome: "failed", Detail: "http basic: address_blocked"})
+		return false
+	}
+	if a.checkBasic(name, pw) {
+		a.addrs.refund(addr)
+		return true
+	}
+	a.log.Warn("basic auth failed", "user", auditName(name), "remote", addr.String())
+	a.audit(store.AuthEvent{Event: EventSignIn, Actor: auditName(name), Subject: auditName(name), Method: "env", Remote: addr.String(), Outcome: "failed", Detail: "http basic: wrong_password"})
+	return false
+}
+
+// fromBrowser reports whether the request carries the headers a browser adds
+// to its own fetches and navigations. Scripts do not send them.
+func fromBrowser(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != ""
+}
+
 func (a *Authenticator) deny(w http.ResponseWriter, r *http.Request) {
 	browser := r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") &&
 		strings.Contains(r.Header.Get("Accept"), "text/html")
-	if a.oidc != nil && browser {
-		http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-		return
+	if browser {
+		switch a.effMode() {
+		case "oidc":
+			if a.oidcCfg() != nil {
+				http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+				return
+			}
+		case "local", "both":
+			if a.store != nil {
+				http.Redirect(w, r, "/auth/sign-in?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+				return
+			}
+		}
 	}
-	if a.oidc == nil {
+	// A browser gets no challenge: its own password prompt would open over the
+	// console when a session ends, and database users cannot use it. Scripts
+	// send basic credentials up front and keep the challenge.
+	if a.oidcCfg() == nil && !fromBrowser(r) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Panopticon", charset="UTF-8"`)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -247,75 +352,14 @@ func (a *Authenticator) checkBasic(name, pw string) bool {
 	return true
 }
 
-// Signed values: base64url(json) "." base64url(hmac-sha256).
-
-func (a *Authenticator) sign(v any) (string, error) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	m := hmac.New(sha256.New, a.key)
-	m.Write(body)
-	enc := base64.RawURLEncoding
-	return enc.EncodeToString(body) + "." + enc.EncodeToString(m.Sum(nil)), nil
-}
-
-func (a *Authenticator) verify(s string, v any) error {
-	b64, sig, ok := strings.Cut(s, ".")
-	if !ok {
-		return errors.New("malformed")
-	}
-	enc := base64.RawURLEncoding
-	body, err := enc.DecodeString(b64)
-	if err != nil {
-		return err
-	}
-	got, err := enc.DecodeString(sig)
-	if err != nil {
-		return err
-	}
-	m := hmac.New(sha256.New, a.key)
-	m.Write(body)
-	if !hmac.Equal(got, m.Sum(nil)) {
-		return errors.New("bad signature")
-	}
-	return json.Unmarshal(body, v)
-}
-
-type sessionData struct {
-	User   string   `json:"u"`
-	Groups []string `json:"g,omitempty"`
-	Exp    int64    `json:"e"`
-}
-
 type flowData struct {
-	State    string `json:"s"`
-	Nonce    string `json:"n"`
-	Verifier string `json:"v"`
-	Next     string `json:"x"`
-	Exp      int64  `json:"e"`
-}
-
-func (a *Authenticator) session(r *http.Request) *User {
-	if a.oidc == nil {
-		return nil
-	}
-	c, err := r.Cookie(sessionCookie)
-	if err != nil {
-		return nil
-	}
-	var s sessionData
-	if a.verify(c.Value, &s) != nil || a.Now().Unix() > s.Exp {
-		return nil
-	}
-	return &User{Name: s.User, Method: "oidc", Groups: s.Groups}
-}
-
-func (a *Authenticator) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{
-		Name: name, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: strings.HasPrefix(a.oidc.RedirectURL, "https://"), SameSite: http.SameSiteLaxMode,
-	})
+	Nonce    string
+	Verifier string
+	Next     string
+	Exp      time.Time
+	// Test is the id of the provider test this flow belongs to; empty for a
+	// sign-in.
+	Test string
 }
 
 func random() string {
@@ -324,77 +368,137 @@ func random() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// safeNext keeps redirects on this site.
+// safeNext keeps redirects on this site: one path starting with a single
+// "/", no control characters (browsers drop tabs and newlines inside a
+// Location, which turns "/\t/host" into "//host") and no backslash anywhere.
 func safeNext(n string) string {
-	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/\\") || strings.HasPrefix(n, "/auth/") {
+	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/auth/") || strings.ContainsAny(n, "\\") {
+		return "/"
+	}
+	for _, r := range n {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return "/"
+		}
+	}
+	u, err := url.Parse(n)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return "/"
+	}
+	// A decoded path that starts "//" or "/\" or holds a control character is
+	// as risky as the raw one.
+	if p := u.Path; strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || strings.ContainsAny(p, "\\\t\r\n") {
 		return "/"
 	}
 	return n
 }
 
 func (a *Authenticator) login(w http.ResponseWriter, r *http.Request) {
-	if a.oidc == nil {
+	o := a.oidcCfg()
+	if o == nil {
 		http.NotFound(w, r)
 		return
 	}
 	p, err := a.getProvider(r.Context())
 	if err != nil {
 		a.log.Error("oidc provider", "err", err)
-		http.Error(w, "The identity provider at "+a.oidc.Issuer+" cannot be reached. Basic auth still works for the API.", http.StatusBadGateway)
+		http.Error(w, "The identity provider at "+o.Issuer+" cannot be reached. Basic auth still works for the API.", http.StatusBadGateway)
 		return
 	}
-	f := flowData{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(),
-		Next: safeNext(r.URL.Query().Get("next")), Exp: a.Now().Add(flowTTL).Unix()}
-	v, err := a.sign(f)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	now := a.Now()
+	state := random()
+	f := flowData{Nonce: random(), Verifier: oauth2.GenerateVerifier(), Next: safeNext(r.URL.Query().Get("next")), Exp: now.Add(flowTTL)}
+	a.mu.Lock()
+	for k, v := range a.flows {
+		if now.After(v.Exp) {
+			delete(a.flows, k)
+		}
+	}
+	if len(a.flows) >= maxFlows {
+		a.mu.Unlock()
+		http.Error(w, "Too many sign-ins in progress. Try again in a few minutes.", http.StatusServiceUnavailable)
 		return
 	}
-	a.setCookie(w, flowCookie, v, int(flowTTL.Seconds()))
-	http.Redirect(w, r, a.oauthConfig(p).AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
+	a.flows[state] = f
+	a.mu.Unlock()
+	// The cookie ties the flow to this browser; the rest stays on the server.
+	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: state, Path: "/", MaxAge: int(flowTTL.Seconds()),
+		HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, oauthConfig(p, o).AuthCodeURL(state, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
+}
+
+// oidcRole is the role of an OIDC user: an administrator when a group is in
+// admin_groups, or when admin_groups is not set; otherwise a viewer.
+func oidcRole(o *config.OIDC, groups []string) string {
+	if len(o.AdminGroups) == 0 || slices.ContainsFunc(groups, func(g string) bool { return slices.Contains(o.AdminGroups, g) }) {
+		return "admin"
+	}
+	return "viewer"
 }
 
 func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
-	if a.oidc == nil {
+	q := r.URL.Query()
+	state := q.Get("state")
+	a.mu.Lock()
+	f, known := a.flows[state]
+	delete(a.flows, state) // one use
+	a.mu.Unlock()
+	// A test flow runs with the draft values it was started with, whatever
+	// the mode is; a sign-in runs with the configured provider.
+	isTest := known && f.Test != ""
+	var te *oidcTest
+	o := a.oidcCfg()
+	if isTest {
+		o = nil
+		if te = a.testEntry(f.Test); te != nil {
+			o = &te.draft
+		}
+	}
+	if o == nil && !isTest {
 		http.NotFound(w, r)
 		return
 	}
+	// A test is marked failed only once the flow cookie proved the browser is
+	// the one that started it; anyone else holding the URL changes nothing.
+	own := false
 	fail := func(code int, msg string, err error) {
 		a.log.Warn("oidc callback", "reason", msg, "err", err)
-		http.Error(w, msg+". Start again at /auth/login", code)
+		if isTest {
+			if own {
+				a.finishTest(f.Test, TestResult{}, msg)
+			}
+			a.page(w, code, "Test failed", msg, "")
+			return
+		}
+		a.page(w, code, "Sign-in failed", msg, `<p><a href="/auth/login">Start again</a></p>`)
 	}
-	c, err := r.Cookie(flowCookie)
-	if err != nil {
-		fail(http.StatusBadRequest, "sign-in state missing or expired", err)
+	c, cerr := r.Cookie(flowCookie)
+	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
+	if state == "" || !known || a.Now().After(f.Exp) || cerr != nil || subtleNe(c.Value, state) || o == nil {
+		fail(http.StatusBadRequest, "Sign-in expired, start again", nil)
 		return
 	}
-	a.setCookie(w, flowCookie, "", -1)
-	var f flowData
-	if err := a.verify(c.Value, &f); err != nil || a.Now().Unix() > f.Exp {
-		fail(http.StatusBadRequest, "sign-in state invalid or expired", err)
-		return
-	}
-	q := r.URL.Query()
+	own = true
 	if e := q.Get("error"); e != "" {
 		fail(http.StatusForbidden, "the identity provider refused: "+e, nil)
 		return
 	}
-	if subtleNe(q.Get("state"), f.State) {
-		fail(http.StatusBadRequest, "state mismatch", nil)
-		return
+	p := (*oidc.Provider)(nil)
+	if te != nil {
+		p = te.provider
+	} else {
+		var err error
+		if p, err = a.getProvider(r.Context()); err != nil {
+			fail(http.StatusBadGateway, "identity provider unreachable", err)
+			return
+		}
 	}
-	p, err := a.getProvider(r.Context())
-	if err != nil {
-		fail(http.StatusBadGateway, "identity provider unreachable", err)
-		return
-	}
-	tok, err := a.oauthConfig(p).Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(f.Verifier))
+	tok, err := oauthConfig(p, o).Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
 		fail(http.StatusBadGateway, "code exchange failed", err)
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
-	idt, err := p.Verifier(&oidc.Config{ClientID: a.oidc.ClientID}).Verify(r.Context(), raw)
+	idt, err := p.Verifier(&oidc.Config{ClientID: o.ClientID}).Verify(r.Context(), raw)
 	if err != nil {
 		fail(http.StatusForbidden, "id token invalid", err)
 		return
@@ -416,33 +520,58 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = idt.Subject
 	}
-	if len(a.oidc.AllowedGroups) > 0 && !slices.ContainsFunc(cl.Groups, func(g string) bool { return slices.Contains(a.oidc.AllowedGroups, g) }) {
+	allowed := len(o.AllowedGroups) == 0 || slices.ContainsFunc(cl.Groups, func(g string) bool { return slices.Contains(o.AllowedGroups, g) })
+	if te != nil {
+		// A test records what the provider said and creates nothing: no
+		// session, no user row.
+		a.finishTest(f.Test, TestResult{Username: name, Groups: cl.Groups, Allowed: allowed, Role: oidcRole(o, cl.Groups)}, "")
+		a.page(w, http.StatusOK, "Test finished", "The sign-in test is finished. Close this tab and go back to Panopticon.", "")
+		return
+	}
+	if !allowed {
 		fail(http.StatusForbidden, "user "+name+" is not in an allowed group", nil)
 		return
 	}
-	v, err := a.sign(sessionData{User: name, Groups: cl.Groups, Exp: a.Now().Add(a.ttl).Unix()})
+	if a.store == nil {
+		fail(http.StatusInternalServerError, "sessions are not available", nil)
+		return
+	}
+	role := oidcRole(o, cl.Groups)
+	u, found, err := a.store.UserByName(name)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		fail(http.StatusInternalServerError, "user lookup failed", err)
 		return
 	}
-	a.setCookie(w, sessionCookie, v, int(a.ttl.Seconds()))
-	a.log.Info("signed in", "user", name, "method", "oidc")
+	switch {
+	case !found:
+		id, err := a.store.CreateUser(store.User{Username: name, Source: "oidc", Role: role, CreatedBy: "oidc"})
+		if err != nil {
+			fail(http.StatusInternalServerError, "user could not be created", err)
+			return
+		}
+		u = store.User{ID: id, Username: name}
+	case u.Source != "oidc":
+		// A local account is never taken over by a provider user of the same name.
+		fail(http.StatusForbidden, "user "+name+" is a local account", nil)
+		return
+	case u.Disabled:
+		fail(http.StatusForbidden, "user "+name+" is disabled", nil)
+		return
+	case u.Role != role:
+		if err := a.store.UpdateUser(u.ID, store.UserPatch{Role: &role}); err != nil {
+			fail(http.StatusInternalServerError, "role could not be updated", err)
+			return
+		}
+	}
+	now := a.Now()
+	method := "oidc"
+	_ = a.store.UpdateUser(u.ID, store.UserPatch{LastSignInAt: &now, LastSignInMethod: &method})
+	if err := a.StartSession(w, r, u.Username, "oidc"); err != nil {
+		fail(http.StatusInternalServerError, "session could not be started", err)
+		return
+	}
+	a.log.Info("signed in", "user", u.Username, "method", "oidc")
 	http.Redirect(w, r, f.Next, http.StatusFound)
-}
-
-func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
-	if a.oidc == nil {
-		http.NotFound(w, r)
-		return
-	}
-	a.setCookie(w, sessionCookie, "", -1)
-	a.mu.Lock()
-	end := a.endURL
-	a.mu.Unlock()
-	if end == "" {
-		end = "/"
-	}
-	http.Redirect(w, r, end, http.StatusFound)
 }
 
 func subtleNe(a, b string) bool { return a == "" || !hmac.Equal([]byte(a), []byte(b)) }

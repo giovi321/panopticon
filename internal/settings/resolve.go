@@ -131,6 +131,14 @@ func Resolve(file config.Config, src config.Sources, getenv func(string) string,
 	return e, nil
 }
 
+// Reread returns cur with the stored settings and lists read again, for a
+// change made by another process. It keeps what the running process was built
+// from, so a restart-class key still shows its pending value and the config
+// keeps the value in use.
+func Reread(cur Effective, rows []store.StoredSetting, lists map[string][]store.ListRow) (Effective, error) {
+	return rebuildWith(cur, rows, listSet(lists))
+}
+
 // Candidate returns the settings as they would be after saving draft, the
 // values of one page. It changes nothing. Keys the file or the environment
 // set are refused with ErrNotEditable. Every key is checked on its own, then
@@ -402,6 +410,15 @@ func apply(file config.Config, src config.Sources, getenv func(string) string, o
 		k, _ := Lookup(p)
 		if err := writeValue(&cfg, k, ""); err != nil {
 			return config.Config{}, nil, nil, err
+		}
+	}
+	// With no mode in the environment, the file or the database, the install
+	// starts in oidc when the file has an auth.oidc block, else in local. A
+	// config without a file keeps the mode none it was given.
+	if vals["auth.mode"].Source == "default" && cfg.Auth.Mode == "" {
+		cfg.Auth.Mode = "local"
+		if src.InFile("auth.oidc") {
+			cfg.Auth.Mode = "oidc"
 		}
 	}
 	// The saved list items join the file's before the loader reads the
