@@ -301,6 +301,7 @@ Decisions of the picker and gauges design (approved 2026-12-10):
 - **Manual actions:** `POST /api/smart/reviews` queues a manual review (404 for a disk that does not exist); `POST /api/smart/hosts/{node}/run` publishes a `smart-test-run` command, and answers 409 unless the agent reports the feature or lists the command. Both are for administrators: until local accounts land they are open to any signed-in user (hook `Server.AdminOnly`, which the accounts work wires in), and an MCP token is always refused
 - **MCP:** two read tools, `list_smart_tests` and `get_smart_review`, in their own toolset. They never return the raw `smartctl` payload or the raw reply text of a review. The triage tool list is unchanged
 - **Settings snippet:** a host with agent 1.7.0 or later that does not run tests shows the snippet to add, with the arrays and pools from its storage layout, or `disks: all` without one. A host whose published config already has a `smart_tests` block but whose manifest lacks the feature (for example a config not yet reloaded) still shows the snippet
+- **Critical verdict chip:** the `replace now` chip in Storage and the Disks card is an outline with blaze text, not the solid plate of the design guide, because it sits in table cells and reads clearly there. To confirm
 - **Reference runners:** `claude-code.sh` runs a review with no tools and lists `panopticon.smart-review` in its probe. `codex.sh` and `gemini.sh` can read files in headless mode, so they answer a review with `refused`; give them the triage task only
 
 Known limitations:
