@@ -263,13 +263,14 @@ func (o2Type) New(cfg integrations.Config, env integrations.Env) (integrations.I
 	if err != nil {
 		return nil, err
 	}
-	return &instance{o: o, host: hostOf(cfg.String(FURL)), env: env}, nil
+	return &instance{o: o, host: hostOf(cfg.String(FURL)), env: env, step: cfg.Duration(FStep, time.Minute)}, nil
 }
 
 type instance struct {
 	o    *history.O2
 	host string
 	env  integrations.Env
+	step time.Duration
 
 	mu        sync.Mutex
 	connected bool
@@ -310,6 +311,10 @@ func (i *instance) Close(context.Context) error { return nil }
 func (i *instance) HistoryRef(ref integrations.ItemRef) string {
 	return i.o.Query(toRef(ref))
 }
+
+// HistoryHold is how long a value counts as reporting: OpenObserve answers
+// once per step, so a longer silence means the item stopped reporting.
+func (i *instance) HistoryHold() time.Duration { return 2 * i.step }
 
 func toRef(ref integrations.ItemRef) history.ItemRef {
 	return history.ItemRef{ID: ref.Node + "/" + ref.Key, Node: ref.Node, Key: ref.Key}
