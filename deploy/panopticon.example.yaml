@@ -46,23 +46,47 @@ ingest:
   #   token_env: PANOPTICON_TOKEN_HA
 
 auth:
-  # mode: none          # switches auth off; allowed only on a loopback listen address
-  session_key_env: PANOPTICON_SESSION_KEY
-  session_ttl: 12h
-  # Basic auth for scripts and as a way in when authentik is down.
+  # Sign-in method. Leave it out and the default is "oidc" when the oidc block
+  # below exists, else "local".
+  #   local  accounts in Panopticon: the first administrator is created at
+  #          /auth/setup with the token from the log, or with
+  #          "panopticon user add <name> --admin"
+  #   oidc   the identity provider below
+  #   both   either
+  #   none   sign-in off; allowed only on a loopback listen address
+  # Changing between local, oidc and both can be done in Settings > Sign-in.
+  # Switching sign-in on or off needs a restart.
+  # mode: both
+  session_ttl: 12h        # a session ends after this long without use
+  session_max: 720h       # and this long after sign-in, used or not
+  # Addresses or networks whose X-Forwarded-For and X-Forwarded-Proto are
+  # believed. Set it to the reverse proxy's address; empty believes none, and
+  # every client then looks like the proxy.
+  # trusted_proxies: [192.0.2.10]
+  # Environment users are optional. Each is an administrator that is never
+  # locked, works for scripts with HTTP basic, and signs in at the form in
+  # every mode: keep one as a way in when the identity provider is down.
+  # PANOPTICON_SECRETS_KEY (an environment variable, 32 or more random
+  # characters) is recommended: it seals the secrets saved in Settings, such as
+  # the OIDC client secret.
   basic:
     users:
       - name: alex
         password_hash_env: PANOPTICON_HASH_ALEX
   # Sign-in for the browser. authentik application "panopticon",
-  # confidential client, redirect URI below.
+  # confidential client, redirect URI below. The same values can be saved in
+  # Settings > Sign-in after a test sign-in.
   oidc:
     issuer: https://auth.<domain>/application/o/panopticon/
     client_id: panopticon
     client_secret_env: PANOPTICON_OIDC_SECRET
     redirect_url: https://panopticon.<domain>/auth/callback
     # scopes: [openid, profile, email]   # default
+    # name: authentik                    # label of the button on the sign-in page
     allowed_groups: [monitoring-users]
+    # Only these groups are administrators; the other allowed users are
+    # viewers. Without it every allowed user is an administrator.
+    # admin_groups: [monitoring-admins]
 
 # Own probes, run from the Panopticon host. No raw ICMP (the container has no
 # NET_RAW): reachability is a TCP connect, port 22 unless a check says otherwise.
