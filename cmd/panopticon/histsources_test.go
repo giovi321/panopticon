@@ -14,6 +14,7 @@ import (
 	"github.com/giovi321/panopticon/internal/integrations/homeassistant"
 	"github.com/giovi321/panopticon/internal/integrations/openobserve"
 	"github.com/giovi321/panopticon/internal/sealing"
+	"github.com/giovi321/panopticon/internal/settings"
 )
 
 const (
@@ -192,17 +193,17 @@ const o2YAML = "history:\n  sources: [openobserve, own]\n  openobserve:\n    url
 func TestHistoryMigrationOpenObserve(t *testing.T) {
 	r := newMigRig(t, o2YAML, map[string]string{"O2_PW": o2Secret, sealing.KeyEnv: migKey})
 	mig := migrateHistory(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.db, r.log)
-	if mig.LegacyO2 || mig.Notice != "" || mig.Bound[history.SourceO2] != "openobserve" {
+	if mig.LegacyO2 || mig.Notice != "" || mig.Bound[history.SourceO2] != "openobserve-1" {
 		t.Fatalf("migration %+v", mig)
 	}
-	v, err := r.im.Get("openobserve")
+	v, err := r.im.Get("openobserve-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := v.Config
 	if v.Type != openobserve.ID || c.String(openobserve.FURL) != "http://127.0.0.1:2" || c.String(openobserve.FOrg) != "metrics" ||
 		c.String(openobserve.FStream) != "hosts" || c.String(openobserve.FUser) != "reader" || c.String(openobserve.FStep) != "30s" ||
-		c.String(openobserve.FTimeout) != "20s" || c.String(openobserve.FPassword) != "secret:int.openobserve.password" ||
+		c.String(openobserve.FTimeout) != "20s" || c.String(openobserve.FPassword) != "secret:int.openobserve-1.password" ||
 		c.String(openobserve.FToken) != "" {
 		t.Errorf("config %+v", c)
 	}
@@ -210,7 +211,7 @@ func TestHistoryMigrationOpenObserve(t *testing.T) {
 	if err != nil || len(m) != 1 || m[0].Key != "cpu/*" || m[0].Query != `up{instance="{node}"}` {
 		t.Errorf("map %+v %v", m, err)
 	}
-	if got, ok, _ := r.sealed.Open("int.openobserve.password"); !ok || got != o2Secret {
+	if got, ok, _ := r.sealed.Open("int.openobserve-1.password"); !ok || got != o2Secret {
 		t.Error("password not sealed")
 	}
 	// The file sets history.sources: the type name stays and still works.
@@ -218,6 +219,20 @@ func TestHistoryMigrationOpenObserve(t *testing.T) {
 		t.Errorf("stored %s", got)
 	}
 	r.mustNotLeakHistory(t, mig, o2Secret)
+
+	// From the default or the database, the type name is replaced by the id.
+	d := newMigRig(t, strings.Replace(o2YAML, "  sources: [openobserve, own]\n", "", 1), map[string]string{"O2_PW": o2Secret, sealing.KeyEnv: migKey})
+	if err := d.db.PutSetting(historySourcesKey, []byte(`["own","openobserve"]`)); err != nil {
+		t.Fatal(err)
+	}
+	d.eff.Values[historySourcesKey] = settings.Resolved{Source: "db"}
+	d.eff.Config.History.Sources = []string{"own", "openobserve"}
+	if mig := migrateHistory(d.eff, d.im, d.sealed, &integrations.Guard{}, d.db, d.db, d.log); !mig.Rewrote {
+		t.Fatalf("not rewritten: %+v", mig)
+	}
+	if got := storedSources(t, d); got != `["own","openobserve-1"]` {
+		t.Errorf("stored %s", got)
+	}
 }
 
 // Without the secrets key nothing is created, no marker is set and the old

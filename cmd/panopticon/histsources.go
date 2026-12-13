@@ -125,6 +125,16 @@ func freeInstanceID(im *integrations.Manager, base string) string {
 	}
 }
 
+// numberedInstanceID is prefix1, or prefix2, prefix3, ... when taken.
+func numberedInstanceID(im *integrations.Manager, prefix string) string {
+	for i := 1; ; i++ {
+		id := prefix + strconv.Itoa(i)
+		if _, err := im.Get(id); err != nil {
+			return id
+		}
+	}
+}
+
 // historyMove is one old source to move: the instance it would become.
 type historyMove struct {
 	name       string // type name in history.sources
@@ -267,7 +277,10 @@ func haMove(im *integrations.Manager, c config.HomeAssistantHistory, guard *inte
 
 // o2Move is the openobserve instance the old keys describe.
 func o2Move(im *integrations.Manager, o config.OpenObserveHistory, guard *integrations.Guard, log *slog.Logger) historyMove {
-	id := freeInstanceID(im, "openobserve")
+	// Not "openobserve": in history.sources that is the type name, which
+	// means every OpenObserve instance, so the binding would not name this
+	// one.
+	id := numberedInstanceID(im, "openobserve-")
 	m := make([]history.O2Map, len(o.Map))
 	for i, e := range o.Map {
 		m[i] = history.O2Map{Key: e.Key, Query: e.Query}
