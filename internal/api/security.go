@@ -69,9 +69,20 @@ func (s *Server) crossOrigin(h http.Handler) http.Handler {
 // jsonExempt lists the /api/ routes that take a body which is not a JSON
 // document: the webhook ingest, the integration push contract (senders choose
 // their own type) and the YAML config import.
-func jsonExempt(path string) bool {
-	return path == "/api/ingest" || path == "/api/config/import" ||
-		(strings.HasPrefix(path, "/api/integrations/") && strings.HasSuffix(path, "/push"))
+func jsonExempt(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	if path == "/api/ingest" || path == "/api/config/import" {
+		return true
+	}
+	// /api/integrations/{id}/push with exactly one segment for the id.
+	if rest, ok := strings.CutPrefix(path, "/api/integrations/"); ok {
+		if id, ok := strings.CutSuffix(rest, "/push"); ok && id != "" && !strings.Contains(id, "/") {
+			return true
+		}
+	}
+	return false
 }
 
 // requireJSON answers 415 to a POST, PUT or PATCH under /api/ that has a body
@@ -84,7 +95,7 @@ func requireJSON(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch:
-			if strings.HasPrefix(r.URL.Path, "/api/") && !jsonExempt(r.URL.Path) && r.ContentLength != 0 && !bearer(r) {
+			if strings.HasPrefix(r.URL.Path, "/api/") && !jsonExempt(r.Method, r.URL.Path) && r.ContentLength != 0 && !bearer(r) {
 				mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 				if err != nil || mt != "application/json" {
 					w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -100,6 +111,6 @@ func requireJSON(h http.Handler) http.Handler {
 
 // bearer reports whether the request carries a Bearer authorization header.
 func bearer(r *http.Request) bool {
-	a := r.Header.Get("Authorization")
-	return len(a) > 7 && strings.EqualFold(a[:7], "Bearer ")
+	// Same match as the token layers: the scheme is "Bearer " as written.
+	return strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
