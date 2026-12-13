@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { deleteLabel, lockedLine, menuActions, sessionLine, stateWord, sourceWord, withHead, type AccountUser, type AuthEvent } from "@/lib/accounts"
+import { dayTime, deleteLabel, lockedLine, menuActions, sessionLine, stateWord, sourceWord, withHead, type AccountUser, type AuthEvent } from "@/lib/accounts"
 
 const alex: AccountUser = { id: "7", username: "alex", source: "local", role: "viewer", disabled: false, mustChangePassword: false, locked: false, readOnly: false, hasPassword: true }
 const env: AccountUser = { id: "env:ops", username: "ops", source: "environment", role: "admin", disabled: false, mustChangePassword: false, locked: false, readOnly: true, hasPassword: false }
@@ -33,6 +33,14 @@ describe("account rows", () => {
   })
   it("puts the username in the delete button", () => {
     expect(deleteLabel(alex)).toBe("Delete alex")
+  })
+})
+
+describe("dayTime", () => {
+  const now = new Date(2026, 11, 13, 18, 0)
+  it("is the clock today and the day with a comma otherwise", () => {
+    expect(dayTime(at(8, 12), now)).toBe("08:12")
+    expect(dayTime(new Date(2026, 11, 6, 21, 4).toISOString(), now)).toBe("6 Dec, 21:04")
   })
 })
 

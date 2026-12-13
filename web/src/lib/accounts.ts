@@ -35,11 +35,14 @@ export function hhmm(iso: string | undefined): string {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-// dayTime is "12 Dec 09:00" in local time, the text as it is when it is not a time.
-export function dayTime(iso: string | undefined): string {
+// dayTime is "09:00" for today and "12 Dec, 09:00" for other days, in local
+// time (the Trail Time Rule); the text as it is when it is not a time.
+export function dayTime(iso: string | undefined, now: Date = new Date()): string {
   if (!iso) return ""
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hhmm(iso)}`
+  if (Number.isNaN(d.getTime())) return iso
+  const today = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  return today ? hhmm(iso) : `${d.getDate()} ${MONTHS[d.getMonth()]}, ${hhmm(iso)}`
 }
 
 export function lockedLine(u: Pick<AccountUser, "locked" | "lockedUntil">): string | null {
@@ -61,12 +64,15 @@ export function sourceWord(s: AccountUser["source"]): string {
   return s === "local" ? "Local" : s === "oidc" ? "OIDC" : "Environment"
 }
 
-export type UserAction = "reset" | "make-admin" | "make-viewer" | "disable" | "enable" | "unlock" | "revoke" | "delete"
+export type UserAction = "own-account" | "reset" | "make-admin" | "make-viewer" | "disable" | "enable" | "unlock" | "revoke" | "delete"
 
 // menuActions are the row menu of a user, in the order the spec lists them.
-// An environment user has none.
-export function menuActions(u: AccountUser): UserAction[] {
+// An environment user has none. On your own row there is only a pointer to
+// Your account: a role change, a disable, a delete or a sign-out of your own
+// account is done from another administrator or from Your account.
+export function menuActions(u: AccountUser, isSelf = false): UserAction[] {
   if (u.readOnly || u.source === "environment") return []
+  if (isSelf) return ["own-account"]
   const out: UserAction[] = []
   if (u.source === "local") out.push("reset")
   out.push(u.role === "admin" ? "make-viewer" : "make-admin")
@@ -77,6 +83,7 @@ export function menuActions(u: AccountUser): UserAction[] {
 }
 
 export const ACTION_LABEL: Record<UserAction, string> = {
+  "own-account": "Sign out in Your account",
   reset: "Reset password",
   "make-admin": "Make admin",
   "make-viewer": "Make viewer",
@@ -88,14 +95,27 @@ export const ACTION_LABEL: Record<UserAction, string> = {
 }
 
 // Actions that ask first, with the username in the button.
-export const CONFIRMED: UserAction[] = ["delete", "disable", "reset"]
+export const CONFIRMED: UserAction[] = ["delete", "disable", "reset", "make-admin", "make-viewer", "revoke"]
 
 export function deleteLabel(u: Pick<AccountUser, "username">): string {
   return `Delete ${u.username}`
 }
 
 export function confirmLabel(a: UserAction, u: Pick<AccountUser, "username">): string {
-  return a === "delete" ? deleteLabel(u) : a === "disable" ? `Disable ${u.username}` : `Reset password of ${u.username}`
+  switch (a) {
+    case "delete":
+      return deleteLabel(u)
+    case "disable":
+      return `Disable ${u.username}`
+    case "make-admin":
+      return `Make ${u.username} admin`
+    case "make-viewer":
+      return `Make ${u.username} viewer`
+    case "revoke":
+      return `Sign out ${u.username}`
+    default:
+      return `Reset password of ${u.username}`
+  }
 }
 
 export function confirmText(a: UserAction, u: Pick<AccountUser, "username">): string {
@@ -104,6 +124,12 @@ export function confirmText(a: UserAction, u: Pick<AccountUser, "username">): st
       return `Delete ${u.username}? Their sessions end now. The sign-in log and the MCP tokens they created stay.`
     case "disable":
       return `Disable ${u.username}? Their sessions end now and they cannot sign in until you enable the account.`
+    case "make-admin":
+      return `Make ${u.username} an admin? Their sessions end now and they sign in again with the new role.`
+    case "make-viewer":
+      return `Make ${u.username} a viewer? Their sessions end now and they sign in again with the new role.`
+    case "revoke":
+      return `Sign out ${u.username}? Their sessions end now and they sign in again.`
     default:
       return `Reset the password of ${u.username}? A new one is shown once, their sessions end now, and they must change it at the next sign-in.`
   }

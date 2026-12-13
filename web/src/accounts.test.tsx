@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ActivityView, UsersView, type UsersViewProps } from "@/accounts"
-import type { AccountUser, AuthEvent } from "@/lib/accounts"
+import { CONFIRMED, confirmText, menuActions, type AccountUser, type AuthEvent } from "@/lib/accounts"
 
 const alex: AccountUser = { id: "7", username: "alex", source: "local", role: "viewer", disabled: false, mustChangePassword: false, locked: false, readOnly: false, hasPassword: true, lastSignInAt: "2026-12-12T09:00:00Z" }
 const ops: AccountUser = { id: "env:ops", username: "ops", source: "environment", role: "admin", disabled: false, mustChangePassword: false, locked: false, readOnly: true, hasPassword: false }
@@ -22,6 +22,21 @@ describe("UsersView", () => {
     expect(off).toMatch(/text-ink-2[^>]*>Disabled</)
     expect(off).not.toMatch(/text-blaze[^>]*>Disabled</)
   })
+  it("offers only a pointer to Your account on your own row", () => {
+    const me: AccountUser = { ...alex, id: "1", username: "admin1", role: "admin" }
+    expect(menuActions(me, true)).toEqual(["own-account"])
+    expect(menuActions(me, false)).toContain("make-viewer")
+    const html = view({ users: [me], self: "Admin1" })
+    expect(html).toContain("Actions for admin1")
+  })
+  it("confirms a role change and a sign-out, saying the sessions end", () => {
+    for (const a of ["make-admin", "make-viewer", "revoke"] as const) {
+      expect(CONFIRMED).toContain(a)
+      expect(confirmText(a, alex)).toContain("sessions end now")
+    }
+    const html = view({ pending: { id: "7", action: "make-viewer" } })
+    expect(html).toContain("Make alex viewer</button>")
+  })
   it("confirms a delete with the username in the button", () => {
     const html = view({ pending: { id: "7", action: "delete" } })
     expect(html).toContain("Delete alex</button>")
@@ -31,14 +46,16 @@ describe("UsersView", () => {
     expect(html).toContain("Gen-Erated-Pass-1234")
     expect(html).toContain("Copy password")
     // A generated password is not announced aloud as an alert.
-    expect(html).not.toMatch(/role="alert"[^>]*>\s*<p[^>]*>New password/)
-    expect(html).toContain('role="status"')
+    expect(html).not.toContain('role="alert"')
+    expect(html).not.toContain('role="status"')
+    expect(html).not.toContain("ochre")
   })
 })
 
 describe("ActivityView", () => {
   it("says so when there are no events", () => {
     expect(renderToStaticMarkup(<ActivityView events={[]} more={false} loading={false} onMore={() => {}} />)).toContain("No sign-in events yet")
+    expect(renderToStaticMarkup(<ActivityView events={[]} more={false} loading={false} onMore={() => {}} />)).toContain("appear here")
   })
   it("lists an event with its outcome", () => {
     const e: AuthEvent = { id: 1, at: "2026-12-12T09:00:00Z", event: "sign_in", subject: "alex", method: "local", remote: "192.0.2.4", outcome: "failed" }

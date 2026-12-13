@@ -57,13 +57,14 @@ function StateText({ u }: { u: AccountUser }) {
   )
 }
 
-function RowMenu({ u, onPick }: { u: AccountUser; onPick: (u: AccountUser, a: UserAction) => void }) {
-  const items = menuActions(u)
+function RowMenu({ u, isSelf, onPick }: { u: AccountUser; isSelf: boolean; onPick: (u: AccountUser, a: UserAction) => void }) {
+  const items = menuActions(u, isSelf)
   if (items.length === 0) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Actions for ${u.username}`}
+        data-menu-for={u.id}
         className="inline-flex size-11 items-center justify-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink data-[state=open]:bg-sunk sm:size-8"
       >
         <MoreHorizontal className="size-4" aria-hidden />
@@ -72,7 +73,7 @@ function RowMenu({ u, onPick }: { u: AccountUser; onPick: (u: AccountUser, a: Us
         {items.map((a) => (
           <div key={a}>
             {a === "delete" && <DropdownMenuSeparator />}
-            <DropdownMenuItem onSelect={() => onPick(u, a)} className={a === "delete" ? "text-blaze" : undefined}>
+            <DropdownMenuItem onSelect={() => onPick(u, a)} className="max-sm:h-11">
               {ACTION_LABEL[a]}
             </DropdownMenuItem>
           </div>
@@ -99,9 +100,13 @@ function Confirm({ u, action, busy, onConfirm, onCancel }: { u: AccountUser; act
 
 // OneTime shows a password the one time the server sends it.
 export function OneTime({ shown, onDismiss }: { shown: Shown; onDismiss: () => void }) {
+  const head = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    head.current?.focus()
+  }, [])
   return (
-    <div role="status" className="mb-4 max-w-[40rem] border border-ochre bg-ochre-wash p-4 text-[0.875rem]">
-      <p className="font-semibold">
+    <div role="group" aria-label="New password" className="mb-4 max-w-[40rem] border border-rule-strong bg-sunk p-4 text-[0.875rem]">
+      <p ref={head} tabIndex={-1} className="font-semibold outline-none">
         New password for <span className="font-mono">{shown.username}</span>
       </p>
       <p className="mt-1 text-ink-2">Copy it now and give it to them. It is not shown again. They must change it at the next sign-in.</p>
@@ -169,10 +174,12 @@ export function UsersView(p: UsersViewProps) {
                 </TableCell>
                 <TableCell className="text-[0.8125rem]">{u.role}</TableCell>
                 <TableCell className="text-[0.8125rem]">{sourceWord(u.source)}</TableCell>
-                <TableCell className="tabular font-mono text-[0.8125rem] text-ink-2">{u.lastSignInAt ? dayTime(u.lastSignInAt) : "never"}</TableCell>
+                <TableCell className="text-[0.8125rem] text-ink-2">
+                  {u.lastSignInAt ? <span className="tabular font-mono">{dayTime(u.lastSignInAt)}</span> : <span className="text-ink-3">never</span>}
+                </TableCell>
                 <TableCell>{u.readOnly ? <span className="text-[0.8125rem] text-ink-2">Change it in the environment</span> : <StateText u={u} />}</TableCell>
                 <TableCell className="text-right">
-                  <RowMenu u={u} onPick={p.onPick} />
+                  <RowMenu u={u} isSelf={isSelf(u)} onPick={p.onPick} />
                 </TableCell>
               </RowGroup>
             ))}
@@ -193,10 +200,10 @@ export function UsersView(p: UsersViewProps) {
                 <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[0.75rem] text-ink-2">
                   <span>{sourceWord(u.source)}</span>
                   {u.readOnly ? <span>Change it in the environment</span> : <StateText u={u} />}
-                  {!u.readOnly && <span className="tabular font-mono">{u.lastSignInAt ? dayTime(u.lastSignInAt) : "never signed in"}</span>}
+                  {!u.readOnly && (u.lastSignInAt ? <span>last <span className="tabular font-mono">{dayTime(u.lastSignInAt)}</span></span> : <span className="text-ink-3">never signed in</span>)}
                 </p>
               </div>
-              <RowMenu u={u} onPick={p.onPick} />
+              <RowMenu u={u} isSelf={isSelf(u)} onPick={p.onPick} />
             </div>
             {confirm(u) && <div className="mt-2">{confirm(u)}</div>}
           </li>
@@ -226,6 +233,13 @@ function RowGroup({ confirm, children }: { confirm: ReactNode; children: ReactNo
 
 export function AddUserPanel({ onDone, onCancel, onCreated }: { onDone: () => void; onCancel: () => void; onCreated: (s: Shown | null) => void }) {
   const id = useId()
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel()
+    }
+    window.addEventListener("keydown", key)
+    return () => window.removeEventListener("keydown", key)
+  }, [onCancel])
   const [username, setUsername] = useState("")
   const [role, setRole] = useState("viewer")
   const [generate, setGenerate] = useState(true)
@@ -245,9 +259,11 @@ export function AddUserPanel({ onDone, onCancel, onCreated }: { onDone: () => vo
     onDone()
   }
   return (
+    <>
+    <div aria-hidden className="fixed inset-0 z-10 bg-ground/60 sm:hidden" onClick={onCancel} />
     <form
       aria-label="Add user"
-      className="mb-4 max-w-[40rem] space-y-3 border border-rule-strong bg-surface p-4 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:max-w-none max-sm:border-x-0 max-sm:border-b-0 max-sm:shadow-[0_-8px_24px_oklch(0.2_0.012_250/0.18)]"
+      className="mb-4 max-w-[40rem] space-y-3 border border-rule-strong bg-surface p-4 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:max-w-none max-sm:border-x-0 max-sm:border-b-0"
       onSubmit={(e) => {
         e.preventDefault()
         void submit()
@@ -258,7 +274,7 @@ export function AddUserPanel({ onDone, onCancel, onCreated }: { onDone: () => vo
           <label htmlFor={`${id}-u`} className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
             Username
           </label>
-          <Input id={`${id}-u`} autoComplete="off" spellCheck={false} autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} />
+          <Input id={`${id}-u`} autoFocus autoComplete="off" spellCheck={false} autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} />
         </div>
         <div>
           <label htmlFor={`${id}-r`} className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
@@ -303,6 +319,7 @@ export function AddUserPanel({ onDone, onCancel, onCreated }: { onDone: () => vo
         </Button>
       </div>
     </form>
+    </>
   )
 }
 
@@ -317,7 +334,10 @@ export function ActivityView({ events, more, loading, onMore }: { events: AuthEv
         Sign-in activity
       </h3>
       {events.length === 0 ? (
-        <p className="border border-rule-strong bg-surface px-4 py-3 text-[0.875rem] text-ink-2">No sign-in events yet</p>
+        <p className="border border-rule-strong bg-surface px-4 py-3 text-[0.875rem] text-ink-2">
+          <span className="block font-semibold text-ink">No sign-in events yet</span>
+          <span className="mt-0.5 block">Sign-ins, lockouts and account changes appear here.</span>
+        </p>
       ) : (
         <>
           <div className="hidden border border-rule-strong bg-surface md:block">
@@ -430,6 +450,12 @@ export function AccountsSection({ tick }: { tick: number }) {
   const [adding, setAdding] = useState(false)
   const reload = () => setVersion((v) => v + 1)
   const addRef = useRef<HTMLDivElement>(null)
+  // Back to the row's menu button once a confirmation closes.
+  const focusMenu = (id: string) =>
+    requestAnimationFrame(() => {
+      const all = Array.from(document.querySelectorAll<HTMLElement>("[data-menu-for]")).filter((e) => e.dataset.menuFor === id)
+      ;(all.find((e) => e.offsetParent !== null) ?? all[0])?.focus()
+    })
 
   const run = async (u: AccountUser, a: UserAction) => {
     setBusy(true)
@@ -465,6 +491,7 @@ export function AccountsSection({ tick }: { tick: number }) {
     }
     setBusy(false)
     setPending(null)
+    focusMenu(u.id)
     if (!r.ok) setError(`${ACTION_LABEL[a]} ${u.username}: ${r.message}`)
     reload()
   }
@@ -495,14 +522,18 @@ export function AccountsSection({ tick }: { tick: number }) {
           shown={shown}
           onPick={(u, a) => {
             setError(null)
-            if (CONFIRMED.includes(a)) setPending({ id: u.id, action: a })
+            if (a === "own-account") location.hash = "#/settings/account"
+            else if (CONFIRMED.includes(a)) setPending({ id: u.id, action: a })
             else void run(u, a)
           }}
           onConfirm={() => {
             const u = list.find((x) => x.id === pending?.id)
             if (u && pending) void run(u, pending.action)
           }}
-          onCancelPending={() => setPending(null)}
+          onCancelPending={() => {
+            if (pending) focusMenu(pending.id)
+            setPending(null)
+          }}
           onDismissShown={() => setShown(null)}
           adding={adding}
           onAdd={() => {
