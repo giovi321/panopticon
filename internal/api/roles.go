@@ -20,7 +20,7 @@ const (
 // method. /api/me and /api/me/* are not on the list: they are open to every
 // signed-in user.
 func adminOnly(path string) bool {
-	for _, p := range []string{"/api/users", "/api/config", "/api/ai", "/api/data", "/api/auth", "/api/mcp/tokens", "/api/smart"} {
+	for _, p := range []string{"/api/users", "/api/config", "/api/ai", "/api/data", "/api/auth", "/api/mcp/tokens"} {
 		if path == p || strings.HasPrefix(path, p+"/") {
 			return true
 		}

@@ -326,7 +326,9 @@ func TestRequireRoleRules(t *testing.T) {
 		{"viewer GET data stores", viewerP, "GET", "/api/data/stores", false},
 		{"viewer GET auth settings", viewerP, "GET", "/api/auth/settings", false},
 		{"viewer GET mcp tokens", viewerP, "GET", "/api/mcp/tokens", false},
-		{"viewer GET smart", viewerP, "GET", "/api/smart/rules", false},
+		{"viewer GET smart", viewerP, "GET", "/api/smart/x", true},
+		{"viewer POST smart", viewerP, "POST", "/api/smart/x", false},
+		{"admin POST smart", adminP, "POST", "/api/smart/x", true},
 		{"similar prefix is not admin", viewerP, "GET", "/api/configs", true},
 		{"admin writes users", adminP, "POST", "/api/users", true},
 		{"env user is admin", envP, "DELETE", "/api/users/3", true},
@@ -466,7 +468,8 @@ func TestSecretsKeyExportIsAdminOnly(t *testing.T) {
 			t.Errorf("viewer %s secrets-key/export: status %d, want 403", m, w.Code)
 		}
 	}
-	// An MCP token never leaves /mcp: on any other route it is unauthenticated.
+	// A bearer token is no sign-in outside /mcp: the sign-in layer answers 401
+	// before the role guard is reached.
 	req := httptest.NewRequest("POST", "/api/config/secrets-key/export", nil)
 	req.Header.Set("Authorization", "Bearer pmcp_whatever")
 	w := httptest.NewRecorder()
