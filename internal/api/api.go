@@ -256,11 +256,12 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", webui.Handler())
+	guarded := roleGuard(mux)
 	if s.Auth == nil {
-		return securityHeaders(s.mcpWithToken(mux, s.switchWithToken(mux, mux)))
+		return securityHeaders(s.mcpWithToken(guarded, s.switchWithToken(guarded, mux)))
 	}
 	s.Auth.Routes(mux)
-	return securityHeaders(s.mcpWithToken(mux, s.switchWithToken(mux, s.Auth.Middleware(mux))))
+	return securityHeaders(s.mcpWithToken(guarded, s.switchWithToken(guarded, s.Auth.Middleware(guarded))))
 }
 
 type health struct {
