@@ -85,6 +85,10 @@ type Service struct {
 	Poll time.Duration
 	Now  func() time.Time
 	Log  *slog.Logger
+	// OnFinished, when set, is called after a review is stored as done or
+	// failed, with the review as stored (node, component, state, verdict,
+	// confidence, summary, ids). Items.WriteVerdict is the usual hook.
+	OnFinished func(store.SmartReview)
 
 	mu       sync.Mutex
 	base     map[string]int // score at the last review, by node and component
@@ -445,6 +449,10 @@ func (s *Service) finish(r store.SmartReview, o store.ReviewOutcome) bool {
 	if err := s.Store.FinishReview(r.ID, o); err != nil {
 		s.log().Error("smart review outcome not stored", "review", r.ID, "err", err)
 		return false
+	}
+	if s.OnFinished != nil && (o.State == "done" || o.State == "failed") {
+		r.State, r.Verdict, r.Confidence, r.Summary = o.State, o.Verdict, o.Confidence, o.Summary
+		s.OnFinished(r)
 	}
 	return true
 }

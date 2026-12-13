@@ -93,6 +93,6 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		return buildRouting(c, db, deps)
 	}, log)
 	go svc.Run(ctx)
-	startSmartReview(ctx, live, db, router, st, srv.Storage, scores, now, log)
+	startSmartReview(ctx, live, db, router, st, srv.Storage, eng, scores, now, log)
 	return nil
 }

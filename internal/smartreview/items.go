@@ -196,14 +196,16 @@ type ItemStore interface {
 // internal/disks does for the health score. The service calls WriteVerdict
 // when a review finishes and Update when the state, a manifest, a test result
 // or a review changes (Run does it, at most once in two seconds, and every
-// minute). A written value carries the time of the disk's newest input, so a
-// host that stops reporting leaves the verdict stale like any item.
+// minute). Every written value carries the time of the host's own newest
+// input, never the clock: derived items must not move a host's last-seen
+// time, or a silent host would read up for ever.
 type Items struct {
 	State *state.State
 	Store ItemStore
-	// Groups gives the redundancy groups of a host, from its storage layout;
-	// nil means none.
-	Groups func(node string) []RedundancyGroup
+	// Groups gives the redundancy groups of a host from its storage layout.
+	// known is true only for a layout whose latest payload is complete; while
+	// it is false the group items of the host are left as they are.
+	Groups func(node string) (groups []RedundancyGroup, known bool)
 	// Rules gives the current rules, for the failing health score (the raise
 	// limit of "Disk health low"); nil or no such rule means 60.
 	Rules func() []engine.Rule
@@ -221,6 +223,9 @@ type verdictAttrs struct {
 	Summary    string `json:"summary,omitempty"`
 	ReviewID   int64  `json:"reviewId"`
 	TestID     *int64 `json:"testId,omitempty"`
+	// ReviewFailed is set when the latest review failed but the item keeps
+	// the earlier verdict of replace soon or worse, so its issue stays open.
+	ReviewFailed bool `json:"reviewFailed,omitempty"`
 }
 
 func (it *Items) now() time.Time {
@@ -245,22 +250,30 @@ func (it *Items) failingBelow() float64 {
 	return DefaultFailingBelow
 }
 
-// inputSeen is, per node and disk component, the time of the newest item
-// the agent sent for the disk. Items of this package are left out: they
-// carry that same time or the time of a retirement, and must not keep a
-// removed disk alive.
-func (it *Items) inputSeen() map[string]time.Time {
-	out := map[string]time.Time{}
+// hostTimes is, per node and per disk component, the time of the newest item
+// the agent sent. Items of this package, of the score and of the layout are
+// left out: they carry these same times, and must not keep a removed disk or
+// a silent host alive.
+type hostTimes struct {
+	node map[string]time.Time
+	disk map[string]time.Time // node + "\x00" + component
+}
+
+func (it *Items) inputTimes() hostTimes {
+	out := hostTimes{node: map[string]time.Time{}, disk: map[string]time.Time{}}
 	for _, i := range it.State.Items("") {
-		if i.Source == ItemSource || i.Source == disks.Source || i.Seen.IsZero() {
+		if i.Source == ItemSource || i.Source == disks.Source || i.Source == disklayout.Source || i.Seen.IsZero() {
 			continue
+		}
+		if i.Seen.After(out.node[i.Node]) {
+			out.node[i.Node] = i.Seen
 		}
 		comp, _, ok := strings.Cut(i.Key, "/")
 		if !ok || !strings.HasPrefix(comp, disks.ComponentPrefix) {
 			continue
 		}
-		if k := nk(i.Node, comp); i.Seen.After(out[k]) {
-			out[k] = i.Seen
+		if k := nk(i.Node, comp); i.Seen.After(out.disk[k]) {
+			out.disk[k] = i.Seen
 		}
 	}
 	return out
@@ -271,9 +284,12 @@ func key(comp, leaf string) string { return comp + "/" + leaf }
 func nk(node, k string) string { return node + "\x00" + k }
 
 // put writes one item when it changed: its value, its meta, its attributes
-// or a newer time. It reports nothing when nothing changed, so its own
+// or a newer time. It writes nothing when nothing changed, so its own
 // writes do not start another round.
 func (it *Items) put(node, k, name string, kind state.Kind, raw string, at time.Time, attrs []byte, cur state.Item, have bool) {
+	if at.IsZero() {
+		return
+	}
 	if !have || cur.Name != name || cur.Kind != kind {
 		it.State.SetItemMeta(node, k, ItemSource, state.Meta{Name: name, Kind: kind})
 	}
@@ -296,8 +312,11 @@ func (it *Items) existing() map[string]state.Item {
 }
 
 // verdictOf maps a finished review to its item value and attributes. ok is
-// false for a review that has no verdict yet (pending, deferred).
-func verdictOf(r store.SmartReview) (int, []byte, bool) {
+// false for a review that has no verdict yet (pending, deferred). A failed
+// review writes -1, except over an earlier verdict of replace soon or worse
+// (cur): that keeps its value, so the open replace issue keeps paging, and
+// the attributes say the review failed.
+func verdictOf(r store.SmartReview, cur state.Item, have bool) (int, []byte, bool) {
 	var v int
 	switch r.State {
 	case "done":
@@ -305,50 +324,71 @@ func verdictOf(r store.SmartReview) (int, []byte, bool) {
 		if v, ok = VerdictValue(r.Verdict); !ok {
 			return 0, nil, false
 		}
+		a, _ := json.Marshal(verdictAttrs{Verdict: r.Verdict, Confidence: r.Confidence, Summary: r.Summary, ReviewID: r.ID, TestID: r.TestID})
+		return v, a, true
 	case "failed":
-		v = FailedValue
-	default:
-		return 0, nil, false
+		if have && cur.Num != nil && *cur.Num >= 2 {
+			var a verdictAttrs
+			if json.Unmarshal(cur.Attributes, &a) != nil || a.Verdict == "" {
+				a = verdictAttrs{Verdict: wordOf(int(*cur.Num))}
+			}
+			a.ReviewFailed = true
+			b, _ := json.Marshal(a)
+			return int(*cur.Num), b, true
+		}
+		a, _ := json.Marshal(verdictAttrs{Verdict: "failed", Summary: r.Summary, ReviewID: r.ID, TestID: r.TestID})
+		return FailedValue, a, true
 	}
-	word := r.Verdict
-	if r.State == "failed" {
-		word = "failed"
-	}
-	a, _ := json.Marshal(verdictAttrs{Verdict: word, Confidence: r.Confidence, Summary: r.Summary, ReviewID: r.ID, TestID: r.TestID})
-	return v, a, true
+	return 0, nil, false
+}
+
+func wordOf(v int) string {
+	return [...]string{"healthy", "watch", "replace_soon", "replace_now"}[max(0, min(v, 3))]
 }
 
 // WriteVerdict writes the verdict item of the disk a review is about, for a
-// review that finished: done writes 0 to 3, failed writes -1. A review in
-// any other state writes nothing. Call it after the review is stored.
+// review that finished: done writes 0 to 3, failed writes -1 (or keeps an
+// earlier 2 or 3, see verdictOf). A review in any other state writes
+// nothing. Call it after the review is stored.
 func (it *Items) WriteVerdict(r store.SmartReview) {
-	v, attrs, ok := verdictOf(r)
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	k := key(r.Component, LeafVerdict)
+	cur, have := it.existing()[nk(r.Node, k)]
+	v, attrs, ok := verdictOf(r, cur, have)
 	if !ok {
 		return
 	}
-	it.mu.Lock()
-	defer it.mu.Unlock()
-	at, name := it.now(), r.Component+" SMART verdict"
-	seen := it.inputSeen()
+	times := it.inputTimes()
+	at, name := times.disk[nk(r.Node, r.Component)], r.Component+" SMART verdict"
+	if at.IsZero() {
+		at = times.node[r.Node]
+	}
 	for _, row := range disks.Collect(it.State, r.Node) {
 		if row.ID == r.Component {
-			if t := seen[nk(r.Node, row.ID)]; !t.IsZero() {
-				at = t
-			}
 			name = row.Name + " SMART verdict"
 		}
 	}
-	k := key(r.Component, LeafVerdict)
-	cur := it.existing()[nk(r.Node, k)]
 	delete(it.retired, nk(r.Node, k))
-	it.put(r.Node, k, name, state.KindNumber, strconv.Itoa(v), at, attrs, cur, cur.ID != "")
+	it.put(r.Node, k, name, state.KindNumber, strconv.Itoa(v), at, attrs, cur, have)
+}
+
+// scope is the part of the schedule that decides which disks are tested.
+type scope struct {
+	typ      string
+	arrays   bool // disks: arrays
+	names    []string
+	excluded []string
+	every    string
 }
 
 // Update recomputes every derived item: the verdict of each disk (held, and
 // re-timed to the disk's newest input), overdue tests and the runner state
-// for hosts whose manifest has smart-tests, and the redundancy groups. Items
-// of a disk or group that is gone from an up host, or of a feature the agent
-// dropped, are set to their clear value and removed RetireHold later.
+// for hosts whose manifest has smart-tests, and the redundancy groups. An
+// item whose disk, group, test scope or feature is gone is set to its clear
+// value and removed RetireHold later, but only on evidence: the host is up,
+// and for a disk the host still reports other disks while this one has been
+// silent for GoneAfter; for a group the layout is complete and omits it.
 func (it *Items) Update() {
 	it.mu.Lock()
 	defer it.mu.Unlock()
@@ -370,32 +410,81 @@ func (it *Items) Update() {
 	}
 	keep := func(node, k string) { made[nk(node, k)] = true }
 
+	times := it.inputTimes()
 	rows := disks.Collect(it.State, "")
-	seen := it.inputSeen()
 	below := it.failingBelow()
 	failing := map[string]bool{} // node + disk component: failing health score
 	hosts := map[string]bool{}
+	// A disk whose host still reports other disks within its stale time while
+	// this one is silent has been removed, not just quiet.
+	freshDisks := map[string]int{}
 	for _, row := range rows {
 		hosts[row.Host] = true
+		if t := times.disk[nk(row.Host, row.ID)]; !t.IsZero() && now.Sub(t) <= it.State.StaleAfterFor(row.Host) {
+			freshDisks[row.Host]++
+		}
+	}
+	scopes := map[string]*scope{}
+	groupsOf := map[string][]RedundancyGroup{}
+	known := map[string]bool{}
+	nodeScope := func(node string, a state.Agent) *scope {
+		sc, ok := scopes[node]
+		if !ok {
+			sc = it.scopeOf(node, a)
+			scopes[node] = sc
+		}
+		return sc
+	}
+	if it.Groups != nil {
+		for h := range hosts {
+			groupsOf[h], known[h] = it.Groups(h)
+		}
+	}
+	inScope := func(node string, row disks.Row, sc *scope) (in, decided bool) {
+		for _, x := range sc.excluded {
+			if sameDisk(x, row) {
+				return false, true
+			}
+		}
+		if !sc.arrays {
+			return true, true
+		}
+		if !known[node] {
+			return false, false
+		}
+		for _, g := range groupsOf[node] {
+			if !groupNamed(g, sc.names) {
+				continue
+			}
+			for _, m := range g.Members {
+				if m == row.ID {
+					return true, true
+				}
+			}
+		}
+		return false, true
+	}
+
+	for _, row := range rows {
 		if float64(row.Score) < below {
 			failing[nk(row.Host, row.ID)] = true
 		}
-		rowSeen := seen[nk(row.Host, row.ID)]
+		rowSeen := times.disk[nk(row.Host, row.ID)]
 		if rowSeen.IsZero() {
 			continue
 		}
-		if up(row.Host) && now.Sub(rowSeen) > GoneAfter {
+		if up(row.Host) && now.Sub(rowSeen) > GoneAfter && freshDisks[row.Host] > 0 {
 			continue // removed: not made, so retired below
 		}
 		agent, hasAgent := it.State.Agent(row.Host)
 		// Verdict.
 		vk := key(row.ID, LeafVerdict)
 		cur, have1 := have[nk(row.Host, vk)]
-		rev, found, err := it.Store.LatestReview(row.ID)
+		rev, found, err := it.Store.LatestReview(row.ID) // by component: the serial is the identity, so a moved drive keeps its verdict
 		if err != nil {
 			it.warn("smart items: latest review", "component", row.ID, "err", err)
 			keep(row.Host, vk)
-		} else if v, attrs, ok := verdictOf(rev); found && ok {
+		} else if v, attrs, ok := verdictOf(rev, cur, have1); found && ok {
 			it.put(row.Host, vk, row.Name+" SMART verdict", state.KindNumber, strconv.Itoa(v), rowSeen, attrs, cur, have1)
 			keep(row.Host, vk)
 		} else if have1 {
@@ -406,12 +495,19 @@ func (it *Items) Update() {
 		if hasAgent && agent.HasSmartTests() {
 			ok := key(row.ID, LeafOverdue)
 			cur, have2 := have[nk(row.Host, ok)]
-			over, known := it.overdue(row.Host, row.ID, agent, now)
-			if known {
-				it.put(row.Host, ok, row.Name+" SMART test overdue", state.KindBool, strconv.FormatBool(over), rowSeen, nil, cur, have2)
-			}
-			if known || have2 {
-				keep(row.Host, ok)
+			sc := nodeScope(row.Host, agent)
+			in, decided := inScope(row.Host, row, sc)
+			if !decided {
+				if have2 {
+					keep(row.Host, ok)
+				}
+			} else if in {
+				if over, known := it.overdue(row.Host, row.ID, agent, sc, now); known {
+					it.put(row.Host, ok, row.Name+" SMART test overdue", state.KindBool, strconv.FormatBool(over), rowSeen, nil, cur, have2)
+					keep(row.Host, ok)
+				} else if have2 {
+					keep(row.Host, ok)
+				}
 			}
 		}
 	}
@@ -429,7 +525,7 @@ func (it *Items) Update() {
 			continue
 		}
 		view, _ := it.State.SmartRun(a.Node)
-		it.put(a.Node, rk, "SMART test runner failed", state.KindBool, strconv.FormatBool(view.LastError != ""), now, nil, cur, have3)
+		it.put(a.Node, rk, "SMART test runner failed", state.KindBool, strconv.FormatBool(view.LastError != ""), times.node[a.Node], nil, cur, have3)
 		keep(a.Node, rk)
 	}
 	// Groups.
@@ -447,39 +543,38 @@ func (it *Items) Update() {
 		for _, i := range have {
 			if strings.HasSuffix(i.Key, "/"+LeafGroupAtRisk) {
 				nodes[i.Node] = true
+				if _, ok := known[i.Node]; !ok {
+					groupsOf[i.Node], known[i.Node] = it.Groups(i.Node)
+				}
 			}
 		}
 		for node := range nodes {
-			groups := it.Groups(node)
-			for _, g := range groups {
+			if !known[node] || !up(node) {
+				// No complete layout, or a silent host: keep what is there.
+				for k2, i := range have {
+					if i.Node == node && strings.HasSuffix(i.Key, "/"+LeafGroupAtRisk) {
+						made[k2] = true
+					}
+				}
+				if !known[node] || !up(node) {
+					continue
+				}
+			}
+			for _, g := range groupsOf[node] {
 				need := Redundancy(g.Level, len(g.Members))
-				gk := key(g.Component, LeafGroupAtRisk)
-				cur, have4 := have[nk(node, gk)]
 				if need == 0 {
 					continue
 				}
-				if !up(node) {
-					if have4 {
-						keep(node, gk)
-					}
-					continue
-				}
+				gk := key(g.Component, LeafGroupAtRisk)
+				cur, have4 := have[nk(node, gk)]
 				bad := 0
 				for _, m := range g.Members {
 					if v, ok := verdicts[nk(node, m)]; (ok && v >= 2) || failing[nk(node, m)] {
 						bad++
 					}
 				}
-				it.put(node, gk, g.Name+" SMART redundancy at risk", state.KindBool, strconv.FormatBool(bad >= need), now, nil, cur, have4)
+				it.put(node, gk, g.Name+" SMART redundancy at risk", state.KindBool, strconv.FormatBool(bad >= need), times.node[node], nil, cur, have4)
 				keep(node, gk)
-			}
-			if !up(node) {
-				// Keep what a down host had; nothing is retired while it is silent.
-				for k2, i := range have {
-					if i.Node == node && strings.HasSuffix(i.Key, "/"+LeafGroupAtRisk) {
-						made[k2] = true
-					}
-				}
 			}
 		}
 	}
@@ -498,7 +593,8 @@ func (it *Items) Update() {
 			if cur.Kind == state.KindNumber {
 				raw = "0"
 			}
-			it.State.Observe(state.Observation{Node: cur.Node, Key: cur.Key, Source: ItemSource, Raw: raw, Kind: cur.Kind, At: now})
+			// Stamped with the host's own time, so the clear does not move its last-seen.
+			it.State.Observe(state.Observation{Node: cur.Node, Key: cur.Key, Source: ItemSource, Raw: raw, Kind: cur.Kind, At: maxTime(times.node[cur.Node], cur.Seen)})
 			it.retired[k2] = now
 			continue
 		}
@@ -509,43 +605,100 @@ func (it *Items) Update() {
 	}
 }
 
-// overdue says whether a disk's newest finished test is older than the
-// schedule period plus OverdueGrace. A disk with no test is measured from
-// the agent's manifest; known is false when there is nothing to measure
-// from yet.
-func (it *Items) overdue(node, comp string, a state.Agent, now time.Time) (over, known bool) {
-	ref := a.ManifestAt
-	tests, err := it.Store.SmartTests(store.SmartTestFilter{Node: node, Component: comp, Limit: 1})
-	if err != nil {
-		it.warn("smart items: tests", "component", comp, "err", err)
-		return false, false
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
 	}
-	if len(tests) > 0 && !tests[0].EndedAt.IsZero() {
-		ref = tests[0].EndedAt
+	return a
+}
+
+// sameDisk reports whether an exclude entry of the schedule names the disk:
+// by component, serial or the part after "disk-".
+func sameDisk(entry string, row disks.Row) bool {
+	e := strings.ToLower(strings.TrimSpace(entry))
+	if e == "" {
+		return false
+	}
+	return e == strings.ToLower(row.ID) || e == strings.TrimPrefix(strings.ToLower(row.ID), disks.ComponentPrefix) ||
+		(row.Serial != "" && e == strings.ToLower(row.Serial)) || e == strings.ToLower(row.Name)
+}
+
+// groupNamed reports whether a group is one of the named arrays or pools.
+func groupNamed(g RedundancyGroup, names []string) bool {
+	for _, n := range names {
+		if n == g.Name || g.Component == "raid-"+n || g.Component == "pool-"+n || strings.HasPrefix(g.Component, "pool-"+n+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// overdue says whether a disk's newest finished long (or configured type)
+// test that passed or failed is older than the schedule period plus
+// OverdueGrace. Skipped, aborted, timed out and errored results do not count.
+// A disk with no such test is measured from the host's manifest time; known is
+// false when there is nothing to measure from yet.
+func (it *Items) overdue(node, comp string, a state.Agent, sc *scope, now time.Time) (over, known bool) {
+	var ref time.Time
+	typ := sc.typ
+	if typ == "" {
+		typ = "long"
+	}
+	for _, res := range []string{"passed", "failed"} {
+		tests, err := it.Store.SmartTests(store.SmartTestFilter{Node: node, Component: comp, Type: typ, Result: res, Limit: 1})
+		if err != nil {
+			it.warn("smart items: tests", "component", comp, "err", err)
+			return false, false
+		}
+		if len(tests) > 0 && tests[0].EndedAt.After(ref) {
+			ref = tests[0].EndedAt
+		}
+	}
+	if ref.IsZero() {
+		ref = a.ManifestAt
 	}
 	if ref.IsZero() {
 		return false, false
 	}
-	return now.Sub(ref) > it.period(node, a)+OverdueGrace, true
+	return now.Sub(ref) > periodOf(sc.every)+OverdueGrace, true
 }
 
-// period is the schedule period of a host: from the config its agent
-// published, else from the manifest's copy; monthly (31 days) when neither
-// says. Weekly is 7 days.
-func (it *Items) period(node string, a state.Agent) time.Duration {
+// scopeOf reads the test scope and period of a host: from the config its
+// agent published, else from the manifest's copy of smart_tests.
+func (it *Items) scopeOf(node string, a state.Agent) *scope {
+	sc := &scope{}
+	apply := func(raw json.RawMessage) bool {
+		if len(raw) == 0 {
+			return false
+		}
+		var b struct {
+			Type     string          `json:"type"`
+			Schedule json.RawMessage `json:"schedule"`
+			Disks    string          `json:"disks"`
+			Arrays   []string        `json:"arrays"`
+			Exclude  []string        `json:"exclude"`
+		}
+		if json.Unmarshal(raw, &b) != nil {
+			return false
+		}
+		sc.typ = strings.ToLower(b.Type)
+		sc.arrays = strings.ToLower(b.Disks) == "arrays"
+		sc.names, sc.excluded = b.Arrays, b.Exclude
+		sc.every = everyOf(raw)
+		return true
+	}
 	if row, ok, err := it.Store.AgentConfig(node); err == nil && ok {
 		var c struct {
 			Config struct {
 				SmartTests json.RawMessage `json:"smart_tests"`
 			} `json:"config"`
 		}
-		if json.Unmarshal(row.Payload, &c) == nil {
-			if every := everyOf(c.Config.SmartTests); every != "" {
-				return periodOf(every)
-			}
+		if json.Unmarshal(row.Payload, &c) == nil && apply(c.Config.SmartTests) {
+			return sc
 		}
 	}
-	return periodOf(everyOf(a.SmartTests))
+	apply(a.SmartTests)
+	return sc
 }
 
 // everyOf reads "every" out of a smart_tests block: schedule.every, or a

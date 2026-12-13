@@ -9,6 +9,7 @@ import (
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/disklayout"
 	"github.com/giovi321/panopticon/internal/disks"
+	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/smartreview"
 	"github.com/giovi321/panopticon/internal/state"
@@ -128,10 +129,24 @@ func (g *smartInputs) Gather(node, component string) smartreview.Inputs {
 // startSmartReview runs the SMART review service beside triage, with the
 // router the triage tasks use, and hooks it to the disk health score.
 func startSmartReview(ctx context.Context, live *settings.Live, db *store.Store, router *ai.Router, st *state.State,
-	layout *disklayout.Tracker, scores *disks.Service, now func() time.Time, log *slog.Logger) {
+	layout *disklayout.Tracker, eng *engine.Engine, scores *disks.Service, now func() time.Time, log *slog.Logger) {
 	g := &smartInputs{st: st, db: db, layout: layout, now: now, log: log, history: db.History}
+	items := &smartreview.Items{State: st, Store: db, Now: now, Log: log}
+	if layout != nil {
+		items.Groups = func(node string) ([]smartreview.RedundancyGroup, bool) {
+			l, ok := layout.Layout(node)
+			if !ok || !l.Latest.Complete {
+				return nil, false
+			}
+			return smartreview.GroupsFromPayload(l.Payload), true
+		}
+	}
+	if eng != nil {
+		items.Rules = func() []engine.Rule { rs, _ := eng.Rules(); return rs }
+	}
 	svc := &smartreview.Service{
 		Store: db, Router: router, Gather: g.Gather, Locate: g.Locate, Now: now, Log: log,
+		OnFinished: items.WriteVerdict,
 		Model: func() string {
 			m := live.Get().Config.AI.Tasks.SmartReview.Model
 			if m == nil {
@@ -145,6 +160,7 @@ func startSmartReview(ctx context.Context, live *settings.Live, db *store.Store,
 			svc.OnScore(node, component, score, now())
 		})
 	}
+	go items.Run(ctx)
 	go func() {
 		svc.Run(ctx)
 		if scores != nil {

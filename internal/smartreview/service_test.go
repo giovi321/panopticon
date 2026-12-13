@@ -562,3 +562,17 @@ func TestBundleFillsFirmwareAndArrayFromPayload(t *testing.T) {
 		}
 	}
 }
+
+func TestOnFinishedHookGetsDoneAndFailed(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{text: goodReply}, {text: "not json"}, {text: "not json"}}}
+	e := newEnv(t, 0, 0, tgt)
+	var got []store.SmartReview
+	e.svc.OnFinished = func(r store.SmartReview) { got = append(got, r) }
+	e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	e.addTest(t, "disk-abc123", time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC))
+	e.svc.Step(context.Background())
+	e.svc.Step(context.Background())
+	if len(got) != 2 || got[0].State != "done" || got[0].Verdict == "" || got[0].Node != "host1" || got[1].State != "failed" || got[1].Component != "disk-abc123" {
+		t.Fatalf("hook calls %+v", got)
+	}
+}

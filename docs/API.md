@@ -689,10 +689,12 @@ The SMART review rules act on items derived on the host node (source `smartrevie
 | Rule | Selector | Raise, clear | Default |
 |---|---|---|---|
 | SMART replace verdict | kind `host`, `disk-*/smart_verdict` | `>= 2`, clear `< 2`, warning; worse `>= 3`, critical | on |
-| SMART review failed | `disk-*/smart_verdict` | `< 0`, warning | on |
-| SMART test overdue | `disk-*/smart_test_overdue` | true for 1 h, warning | on |
-| SMART test runner failed | `smart-tests/runner_failed` | true for 5 min, warning | on |
-| SMART redundancy at risk | `*/smart_group_at_risk` | true, critical, on the array component | on |
+| SMART review failed | `disk-*/smart_verdict` | `< 0`, clear `>= 0`, warning | on |
+| SMART test overdue | `disk-*/smart_test_overdue` | true for 1 h, clear false, warning | on |
+| SMART test runner failed | `smart-tests/runner_failed` | true for 5 min, clear false, warning | on |
+| SMART redundancy at risk | `*/smart_group_at_risk` | true, clear false, critical, on the array component | on |
+
+Notes on the derived items: a failed review writes `-1`, except over an earlier verdict of replace soon or worse, which keeps its value with the attribute `reviewFailed` so the open issue keeps paging. `smart_test_overdue` counts only passed or failed tests of the scheduled type and only for disks the schedule tests (`disks`, `arrays`, `exclude` of the published config). The redundancy item is written for md levels raid1, raid5 and raid6 and ZFS mirror, raidz1, raidz2 and raidz3 vdevs only (not raid10 or stripes), and only from a complete storage layout. The items of a removed disk are retired (set to their clear value, then removed) once its host is up, still reports other disks and the disk has been silent for 48 h.
 
 ### GET /api/disks
 

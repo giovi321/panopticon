@@ -13,13 +13,14 @@ import (
 )
 
 type itemEnv struct {
-	t   *testing.T
-	now time.Time
-	st  *state.State
-	db  *store.Store
-	it  *Items
-	eng *engine.Engine
-	grp []RedundancyGroup
+	t        *testing.T
+	now      time.Time
+	st       *state.State
+	db       *store.Store
+	it       *Items
+	eng      *engine.Engine
+	grp      []RedundancyGroup
+	noLayout bool
 }
 
 func newItemEnv(t *testing.T) *itemEnv {
@@ -35,7 +36,7 @@ func newItemEnv(t *testing.T) *itemEnv {
 	e.st.EnsureNode("host1", "host", "server-status")
 	e.st.SetNodeInfo("host1", "host1", "", "server-status")
 	e.it = &Items{State: e.st, Store: db, Now: func() time.Time { return e.now },
-		Groups: func(string) []RedundancyGroup { return e.grp }}
+		Groups: func(string) ([]RedundancyGroup, bool) { return e.grp, !e.noLayout }}
 	e.eng = engine.New(db, e.st, func() time.Time { return e.now }, 10*time.Minute, nil)
 	if err := e.eng.Load(); err != nil {
 		t.Fatal(err)
@@ -364,5 +365,165 @@ func TestReplacedDriveCloses(t *testing.T) {
 	}
 	if _, ok := e.item("disk-def456/smart_verdict"); ok {
 		t.Fatal("the new drive has a verdict without a review")
+	}
+}
+
+func (e *itemEnv) minutes(n int, feed bool) {
+	for i := 0; i < n; i++ {
+		e.now = e.now.Add(time.Minute)
+		if feed {
+			e.feedDisk("disk-abc123", "0")
+		}
+		e.it.Update()
+		e.eng.Evaluate()
+	}
+}
+
+// Derived items never move a host's last-seen time: a host that goes silent
+// reads stale and its runner item reads stale with it.
+func TestSilentHostStaysStale(t *testing.T) {
+	e := newItemEnv(t)
+	e.manifest("smart-tests")
+	e.feedDisk("disk-abc123", "0")
+	e.grp = []RedundancyGroup{{Component: "raid-md0", Name: "md0", Level: "raid1", Members: []string{"disk-abc123", "disk-def456"}}}
+	e.it.Update()
+	e.minutes(30, false)
+	n, _ := e.st.Node("host1")
+	if got := e.st.NodeState(n); got != "stale" {
+		t.Fatalf("node state %s, want stale (last seen %s)", got, n.LastSeen)
+	}
+	for _, k := range []string{"smart-tests/runner_failed", "raid-md0/smart_group_at_risk"} {
+		it, ok := e.item(k)
+		if !ok || !it.Seen.Before(e.now.Add(-25*time.Minute)) {
+			t.Fatalf("%s: %+v", k, it)
+		}
+	}
+	// No retirement after two days of silence: the host is not up.
+	e.it.WriteVerdict(e.review("disk-abc123", "replace_now", "done"))
+	e.now = e.now.Add(72 * time.Hour)
+	e.it.Update()
+	e.it.Update()
+	if _, ok := e.item("disk-abc123/smart_verdict"); !ok {
+		t.Fatal("a silent host lost its verdict item")
+	}
+}
+
+// No other disk reports: silence is not evidence the disk was removed.
+func TestNoRetireWithoutEvidence(t *testing.T) {
+	e := newItemEnv(t)
+	e.feedDisk("disk-abc123", "0")
+	e.it.WriteVerdict(e.review("disk-abc123", "replace_now", "done"))
+	e.eng.Evaluate()
+	for i := 0; i < 60; i++ {
+		e.now = e.now.Add(time.Hour)
+		e.st.Observe(state.Observation{Node: "host1", Key: "cpu_usage", Source: "server-status", Raw: "5", At: e.now})
+		e.it.Update()
+		e.eng.Evaluate()
+	}
+	if it, ok := e.item("disk-abc123/smart_verdict"); !ok || it.Value != "3" {
+		t.Fatalf("item %+v", it)
+	}
+	if ps := e.issues(); len(ps) != 1 || ps[0].State == engine.StateResolved {
+		t.Fatalf("issues %+v", ps)
+	}
+}
+
+// An unknown or incomplete layout keeps the group item and its issue.
+func TestGroupKeptWithoutLayout(t *testing.T) {
+	e := newItemEnv(t)
+	e.groupEnv("raid1", []string{"abc123", "def456"}, map[string]bool{"abc123": true, "def456": true})
+	e.eng.Evaluate()
+	groupOpen := func() bool {
+		for _, p := range e.issues() {
+			if p.ItemKey == "raid-md0/smart_group_at_risk" && p.State != engine.StateResolved && p.Severity == engine.SevCritical {
+				return true
+			}
+		}
+		return false
+	}
+	if !groupOpen() {
+		t.Fatal("no group issue")
+	}
+	e.noLayout, e.grp = true, nil
+	for i := 0; i < 3; i++ {
+		e.now = e.now.Add(time.Minute)
+		e.feedDisk("disk-abc123", "0")
+		e.feedDisk("disk-def456", "0")
+		e.it.Update()
+		e.it.Update()
+		e.eng.Evaluate()
+	}
+	if got := e.atRisk(); got != "true" {
+		t.Fatalf("without a layout: %s", got)
+	}
+	if !groupOpen() {
+		t.Fatal("the group issue closed without a layout")
+	}
+}
+
+// Skipped results do not reset the overdue clock.
+func TestOverdueIgnoresSkipped(t *testing.T) {
+	e := newItemEnv(t)
+	e.manifest("smart-tests")
+	e.feedDisk("disk-abc123", "0")
+	e.addTest("disk-abc123", e.now.Add(-40*24*time.Hour))
+	if _, _, err := e.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: "disk-abc123", Type: "long", RunID: "r2",
+		StartedAt: e.now.Add(-25 * time.Hour), EndedAt: e.now.Add(-24 * time.Hour), Result: "skipped", ReceivedAt: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: "disk-abc123", Type: "short", RunID: "r3",
+		StartedAt: e.now.Add(-2 * time.Hour), EndedAt: e.now.Add(-time.Hour), Result: "passed", ReceivedAt: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	e.it.Update()
+	if it, _ := e.item("disk-abc123/smart_test_overdue"); it.Value != "true" {
+		t.Fatalf("overdue %+v", it)
+	}
+}
+
+// With disks: arrays only the members of the named arrays are measured.
+func TestOverdueOnlyInScope(t *testing.T) {
+	e := newItemEnv(t)
+	e.manifest("smart-tests")
+	p := `{"v":1,"config":{"smart_tests":{"type":"long","schedule":{"every":"monthly"},"disks":"arrays","arrays":["md0"],"exclude":[]}}}`
+	if err := e.db.PutAgentConfig("host1", "v1.6.0", []byte(p), e.now); err != nil {
+		t.Fatal(err)
+	}
+	e.feedDisk("disk-abc123", "0")
+	e.feedDisk("disk-os0001", "0")
+	e.grp = []RedundancyGroup{{Component: "raid-md0", Name: "md0", Level: "raid1", Members: []string{"disk-abc123", "disk-def456"}}}
+	e.now = e.now.Add(45 * 24 * time.Hour)
+	e.feedDisk("disk-abc123", "0")
+	e.feedDisk("disk-os0001", "0")
+	e.it.Update()
+	if it, ok := e.item("disk-abc123/smart_test_overdue"); !ok || it.Value != "true" {
+		t.Fatalf("member: %+v", it)
+	}
+	if _, ok := e.item("disk-os0001/smart_test_overdue"); ok {
+		t.Fatal("overdue item for a disk outside the schedule")
+	}
+}
+
+// A failed review over replace_now keeps the verdict and its open issue.
+func TestFailedReviewKeepsReplaceIssue(t *testing.T) {
+	e := newItemEnv(t)
+	e.feedDisk("disk-abc123", "0")
+	e.it.WriteVerdict(e.review("disk-abc123", "replace_now", "done"))
+	e.eng.Evaluate()
+	e.now = e.now.Add(time.Minute)
+	e.feedDisk("disk-abc123", "0")
+	e.it.WriteVerdict(e.review("disk-abc123", "", "failed"))
+	e.it.Update()
+	e.eng.Evaluate()
+	it, _ := e.item("disk-abc123/smart_verdict")
+	var a struct {
+		Verdict      string
+		ReviewFailed bool `json:"reviewFailed"`
+	}
+	if err := json.Unmarshal(it.Attributes, &a); err != nil || it.Value != "3" || !a.ReviewFailed || a.Verdict != "replace_now" {
+		t.Fatalf("item %+v attrs %s", it, it.Attributes)
+	}
+	if ps := e.issues(); len(ps) != 1 || ps[0].State == engine.StateResolved || ps[0].Severity != engine.SevCritical {
+		t.Fatalf("issues %+v", ps)
 	}
 }
