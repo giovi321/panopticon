@@ -223,6 +223,7 @@ See [Probes](../probes/).
 | `storage.retention.settings_audit_days` | `0` | Settings activity rows older than this many days are deleted. `0` keeps everything |
 | `storage.retention.auth_events_days` | `365` | Sign-in events older than this many days are deleted. `0` keeps everything |
 | `storage.retention.sessions_days` | `7` | Expired and revoked sessions are deleted this many days after they ended. `0` keeps everything |
+| `storage.retention.smart_payload_days` | `730` | The raw `smartctl` payload of SMART test results older than this many days is cleared, except on the 3 newest tests of each disk. The result rows stay. `0` keeps every payload |
 
 Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. The retention keys `storage.retention.notices_days`, `storage.retention.mcp_audit_days`, `storage.retention.spend_days` and `storage.retention.settings_audit_days` apply at the next run after they are saved; the upgrade deletes nothing because they start at `0`. See [Backups](../backups/).
 
@@ -239,6 +240,8 @@ AI targets are where AI tasks (triage, smart review) run. They are set in the fi
 | `ai.targets[].mqtt` | | `prefix` |
 | `ai.tasks.triage.min_interval` | `5m` | Shortest time between two runs for one issue. Alias of `triage.min_interval`; the new key wins when both are set |
 | `ai.tasks.triage.max_bundle_bytes` | `120000` | Cap of the context bundle, at least `8000`. Alias of `triage.max_bundle_bytes` |
+| `ai.tasks.smart-review.cap_share` | `0.5` | Share of a target's daily cost cap (above 0, up to 1) that SMART reviews may spend, so triage keeps the rest. A target without a cap is not limited by it |
+| `ai.tasks.smart-review.model` | `sonnet` | Model hint sent with each review. An explicit empty string uses the target's own model. Only `ssh-agent` targets use the hint |
 
 A `*_env` field holds a reference (`env:NAME`, `file:NAME`, or `secret:NAME` for a key stored in the database), never a value. Targets saved in Settings may only use `env:` names that start with `PANOPTICON_INT_`. A paid target (`anthropic`, `openai`, `openrouter`, `openai-compatible` with prices) needs `daily_cap_usd` above 0, `tokens_per_run` above 0 and prices unless the provider reports cost or the model has a built-in price (`claude-opus-5-5`: USD 4 in, 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: no cap is needed. A cap set on one is enforced only for a runner that reports its cost (an `ssh-agent` runner with `total_cost_usd`); for the others it is not. A stored API key stays with the endpoint it was stored for: changing scheme, host or port clears it. The order each task tries its targets in is saved in Settings > AI tasks, not in the file; without a saved list, triage uses `triage.order`, then the other enabled targets in file order.
 
