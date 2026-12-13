@@ -210,6 +210,26 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 		if err != nil || key == nil {
 			return nil, fmt.Errorf("key: %v", errOr(err, "no key is set"))
 		}
+		if p := strings.TrimSpace(s.PinnedHostKey); ai.PinnedIsPath(p) {
+			// The pinned host key may name a file, as the known_hosts key of
+			// the old triage block did. It is read like a key file, with the
+			// same rules for a saved target.
+			ref := p
+			if !strings.HasPrefix(ref, "file:") {
+				ref = "file:" + ref
+			}
+			kh, err := keys.Resolve(ref)
+			if err != nil {
+				return nil, fmt.Errorf("pinned host key: %w", err)
+			}
+			if err := ai.CheckPinned(kh.Reveal()); err != nil {
+				return nil, fmt.Errorf("pinned host key: %s holds neither known_hosts lines nor a public key", ref)
+			}
+			s = &ai.SSHConfig{}
+			*s = *tc.SSH
+			s.PinnedHostKey = kh.Reveal()
+			tc.SSH = s
+		}
 		known := ""
 		if ref := settings.ReadableRef(s.KnownHostsRef); ref != "" && s.PinnedHostKey == "" {
 			if p, ok := strings.CutPrefix(ref, "file:"); ok {
