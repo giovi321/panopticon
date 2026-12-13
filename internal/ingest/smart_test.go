@@ -176,10 +176,10 @@ func TestEventNotStored(t *testing.T) {
 		t.Fatalf("after start and defer %+v", v)
 	}
 	ev(`{"v":1,"event":"test_finished","at":"2026-12-15T19:42:10Z","run":"r1","component":"disk-abc123","result":"passed"}`)
-	ev(`{"v":1,"event":"runner_error","at":"2026-12-15T19:43:00Z","run":"r1","message":"smartctl failed"}`)
+	ev(`{"v":1,"event":"runner_error","at":"2026-12-15T19:43:00Z","run":"r1","stage":"start","component":"disk-abc123","command":"smartctl -t long /dev/sda","exit":2,"stderr":"smartctl failed"}`)
 	ev(`{"v":1,"event":"run_finished","at":"2026-12-15T20:00:00Z","run":"r1","counts":{"passed":1,"failed":0}}`)
 	v, _ = c.st.SmartRun("host1")
-	if v.Disks[0].State != "finished" || v.Disks[0].Result != "passed" || v.RunState != "finished" || v.LastError != "smartctl failed" {
+	if v.Disks[0].State != "finished" || v.Disks[0].Result != "passed" || v.RunState != "finished" || v.LastError != "start: smartctl failed" {
 		t.Errorf("end view %+v", v)
 	}
 	if n, _ := db.SmartTests(store.SmartTestFilter{}); len(n) != 0 {
@@ -213,5 +213,62 @@ func TestManifestKeepsSmartTests(t *testing.T) {
 	c.Handle("server-status/host1/panopticon/manifest", []byte(`{"v":1,"version":"v1.6.0","features":["smart-tests"],"at":"2026-12-16T00:00:00Z"}`), true)
 	if a, _ := c.st.Agent("host1"); len(a.SmartTests) != 0 || !a.HasSmartTests() {
 		t.Errorf("agent %+v", a)
+	}
+}
+
+// A runner_error without text leaves the error the state topic set.
+func TestRunnerErrorWithoutTextKeepsLastError(t *testing.T) {
+	c, _ := smartSS(t)
+	c.Handle(smartBase+"state", []byte(`{"v":1,"enabled":true,"last_error":"boom","at":"2026-12-15T10:00:00Z"}`), true)
+	c.Handle(smartBase+"event", []byte(`{"v":1,"event":"runner_error","run":"r1"}`), false)
+	if v, _ := c.st.SmartRun("host1"); v.LastError != "boom" {
+		t.Errorf("last error %q", v.LastError)
+	}
+}
+
+func TestEmptyStateClearsTheView(t *testing.T) {
+	c, _ := smartSS(t)
+	c.Handle(smartBase+"state", []byte(`{"v":1,"enabled":true,"run":{"id":"r","state":"running","disks":[{"component":"disk-abc123","state":"finished","result":"passed"}]},"at":"2026-12-15T10:00:00Z"}`), true)
+	if v, _ := c.st.SmartRun("host1"); len(v.Disks) != 1 || v.Disks[0].Result != "passed" {
+		t.Fatalf("view %+v", v)
+	}
+	c.Handle(smartBase+"state", nil, true)
+	if _, ok := c.st.SmartRun("host1"); ok {
+		t.Error("view kept after the topic was cleared")
+	}
+}
+
+// failingEnqueue fails its first EnqueueReview.
+type failingEnqueue struct {
+	*store.Store
+	failed bool
+}
+
+func (f *failingEnqueue) EnqueueReview(r store.SmartReview) (int64, error) {
+	if !f.failed {
+		f.failed = true
+		return 0, fmt.Errorf("database is busy")
+	}
+	return f.Store.EnqueueReview(r)
+}
+
+// A review lost between the insert and the enqueue is queued by the replay,
+// and only once.
+func TestReviewQueuedByReplayAfterFailedEnqueue(t *testing.T) {
+	c, db := smartSS(t)
+	c.Smart = &failingEnqueue{Store: db}
+	p := []byte(resultPayload("disk-abc123", "long", "2026-12-15T01:00:30Z", "failed", ""))
+	topic := smartBase + "result/disk-abc123"
+	c.Handle(topic, p, true)
+	if _, ok, _ := db.NextPendingReview(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)); ok {
+		t.Fatal("review queued although the enqueue failed")
+	}
+	c.Handle(topic, p, true)
+	c.Handle(topic, p, true)
+	if n := len(pendingReviews(t, db)); n != 1 {
+		t.Errorf("%d reviews after the replay, want 1", n)
+	}
+	if got, _ := db.SmartTests(store.SmartTestFilter{}); len(got) != 1 {
+		t.Errorf("%d tests", len(got))
 	}
 }

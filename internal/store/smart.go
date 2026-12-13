@@ -9,15 +9,11 @@ import (
 	"time"
 )
 
-// smartTime is the stored form of a SMART time: UTC, fixed width, so the text
-// sorts and compares as time.
-const smartTime = "2006-01-02T15:04:05.000000000Z"
-
 func smartTS(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(smartTime)
+	return t.UTC().Format(auditTimeFormat)
 }
 
 // SmartTest is one self-test result of one disk, as the agent published it.

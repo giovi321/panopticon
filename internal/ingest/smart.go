@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
@@ -54,6 +55,7 @@ type wireSmartState struct {
 			State     string `json:"state"`
 			Progress  int    `json:"progress"`
 			Reason    string `json:"reason"`
+			Result    string `json:"result"`
 		} `json:"disks"`
 	} `json:"run"`
 	LastError json.RawMessage `json:"last_error"`
@@ -70,8 +72,10 @@ type wireSmartEvent struct {
 	Type      string          `json:"type"`
 	Reason    string          `json:"reason"`
 	Result    string          `json:"result"`
-	Message   string          `json:"message"`
-	Error     string          `json:"error"`
+	Stage     string          `json:"stage"`
+	Command   string          `json:"command"`
+	Exit      *int            `json:"exit"`
+	Stderr    string          `json:"stderr"`
 	Disks     json.RawMessage `json:"disks"`
 }
 
@@ -103,14 +107,41 @@ func (s *ServerStatus) handleSmart(node, topic string, payload []byte, retained 
 
 func (s *ServerStatus) smartResult(node, component string, payload []byte) {
 	var r wireSmartResult
-	if len(payload) == 0 || len(payload) > maxSmartPayload || !decodeV(payload, &r, func() int { return r.V }) {
+	drop := func(reason string) {
+		if s.Log != nil {
+			s.Log.Warn("smart result dropped", "node", node, "component", component, "reason", reason, "bytes", len(payload))
+		}
+	}
+	if len(payload) == 0 {
+		return // a cleared retained topic
+	}
+	if len(payload) > maxSmartPayload {
+		drop("too large")
+		return
+	}
+	if err := json.Unmarshal(payload, &r); err != nil {
+		drop("not JSON")
+		return
+	}
+	if r.V < 1 || r.V > ContractVersion {
 		return
 	}
 	if r.Component == "" {
 		r.Component = component
 	}
 	started, ended := parseTime(r.Started), parseTime(r.Ended)
-	if r.Component == "" || r.Type == "" || started.IsZero() || !smartResults[r.Result] {
+	switch {
+	case r.Component == "":
+		drop("no component")
+		return
+	case r.Type == "":
+		drop("no type")
+		return
+	case started.IsZero():
+		drop("no start time")
+		return
+	case !smartResults[r.Result]:
+		drop("unknown result " + truncate(r.Result, 40))
 		return
 	}
 	if ended.IsZero() {
@@ -128,15 +159,17 @@ func (s *ServerStatus) smartResult(node, component string, payload []byte) {
 		StartedAt: started, EndedAt: ended, Result: r.Result, Detail: truncate(r.Detail, 500), LBAFirstError: r.LBAFirst,
 		PowerOnHours: r.PowerOnHours, Retries: r.Retries, ReportLost: r.ReportLost, Payload: kept, ReceivedAt: s.Now(),
 	}
-	id, inserted, err := s.Smart.InsertSmartTest(t)
+	id, _, err := s.Smart.InsertSmartTest(t)
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Warn("smart result not stored", "node", node, "component", r.Component, "err", err)
 		}
 		return
 	}
-	// A replay of a stored result changes nothing and queues nothing.
-	if !inserted || !smartReviewed(r.Type, r.Result, r.ReportLost) {
+	// The review is queued for a replay too: EnqueueReview is idempotent on
+	// the test, so a review lost between the insert and the enqueue is
+	// queued by the next replay and never twice.
+	if !smartReviewed(r.Type, r.Result, r.ReportLost) {
 		return
 	}
 	if _, err := s.Smart.EnqueueReview(store.SmartReview{TestID: &id, Node: node, Component: r.Component, Trigger: "test", CreatedAt: s.Now()}); err != nil && s.Log != nil {
@@ -153,14 +186,18 @@ func orNull(m json.RawMessage) json.RawMessage {
 
 func (s *ServerStatus) smartState(node string, payload []byte) {
 	var w wireSmartState
-	if len(payload) == 0 || !decodeV(payload, &w, func() int { return w.V }) {
+	if len(payload) == 0 {
+		s.State.ClearSmartState(node)
+		return
+	}
+	if !decodeV(payload, &w, func() int { return w.V }) {
 		return
 	}
 	v := state.RunView{Enabled: w.Enabled, NextRun: w.NextRun, LastError: smartErrorText(w.LastError), At: parseTime(w.At)}
 	if w.Run != nil {
 		v.RunID, v.RunState = w.Run.ID, w.Run.State
 		for _, d := range w.Run.Disks {
-			v.Disks = append(v.Disks, state.SmartDisk{Component: d.Component, State: d.State, Progress: d.Progress, Reason: truncate(d.Reason, 200)})
+			v.Disks = append(v.Disks, state.SmartDisk{Component: d.Component, State: d.State, Progress: d.Progress, Reason: truncate(d.Reason, 200), Result: d.Result})
 		}
 	}
 	s.State.EnsureNode(node, "host", SourceServerStatus)
@@ -193,7 +230,15 @@ func (s *ServerStatus) smartEvent(node string, payload []byte, retained bool) {
 		return
 	}
 	ev := state.SmartEvent{Event: e.Event, At: parseTime(e.At), Run: e.Run, Component: e.Component, Device: e.Device,
-		Type: e.Type, Reason: truncate(e.Reason, 200), Result: e.Result, Message: truncate(firstNonEmpty(e.Message, e.Error), 500)}
+		Type: e.Type, Reason: truncate(e.Reason, 200), Result: e.Result}
+	if e.Event == "runner_error" {
+		stderr := truncateBytes(e.Stderr, 1000)
+		ev.Message = truncate(strings.TrimSuffix(e.Stage+": "+stderr, ": "), 500)
+		if s.Log != nil {
+			s.Log.Warn("smart runner error", "node", node, "run", e.Run, "stage", e.Stage, "component", e.Component,
+				"command", truncate(e.Command, 200), "exit", e.Exit, "stderr", stderr)
+		}
+	}
 	if len(e.Disks) > 0 {
 		var list []string
 		if json.Unmarshal(e.Disks, &list) != nil {
@@ -208,7 +253,7 @@ func (s *ServerStatus) smartEvent(node string, payload []byte, retained bool) {
 		}
 		ev.Disks = list
 	}
-	if s.Log != nil {
+	if s.Log != nil && e.Event != "runner_error" {
 		s.Log.Info("smart event", "node", node, "event", e.Event, "run", e.Run, "component", e.Component, "result", e.Result, "reason", ev.Reason)
 	}
 	if ev.At.IsZero() || ev.At.After(s.Now().Add(time.Minute)) {
@@ -218,9 +263,13 @@ func (s *ServerStatus) smartEvent(node string, payload []byte, retained bool) {
 	s.State.ApplySmartEvent(node, ev)
 }
 
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
+// truncateBytes cuts s to at most n bytes without splitting a character.
+func truncateBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return b
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

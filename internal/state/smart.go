@@ -74,6 +74,18 @@ func (s *State) SetSmartState(node string, v RunView) {
 	s.notify()
 }
 
+// ClearSmartState drops a node's run view, for a state topic that was
+// cleared.
+func (s *State) ClearSmartState(node string) {
+	s.mu.Lock()
+	_, ok := s.smartRuns[node]
+	delete(s.smartRuns, node)
+	s.mu.Unlock()
+	if ok {
+		s.notify()
+	}
+}
+
 // SmartRun returns a node's run view; false when the node sent none.
 func (s *State) SmartRun(node string) (RunView, bool) {
 	s.mu.RLock()
@@ -117,7 +129,9 @@ func (s *State) ApplySmartEvent(node string, e SmartEvent) {
 	case "run_finished":
 		v.RunState = "finished"
 	case "runner_error":
-		v.LastError = e.Message
+		if e.Message != "" {
+			v.LastError = e.Message
+		}
 	default:
 		s.mu.Unlock()
 		return
