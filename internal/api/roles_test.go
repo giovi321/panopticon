@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -29,6 +30,8 @@ const (
 	write
 	// admin: admins only for every method, GET included.
 	admin
+	// selfWrite: viewers may write it too; it touches only the caller's own data.
+	selfWrite
 	// sender: like write, and a sender token reaches it too.
 	sender
 	// public: outside sign-in (health, ingest).
@@ -87,8 +90,8 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/hosts":                                  read,
 	"GET /api/integration-secrets/{name}":             read,
 	"GET /api/integrations":                           read,
-	"GET /api/integrations/export":                    read,
-	"GET /api/integrations/secret-refs":               read,
+	"GET /api/integrations/export":                    admin, // configuration export
+	"GET /api/integrations/secret-refs":               admin, // secret references
 	"GET /api/integrations/types":                     read,
 	"GET /api/integrations/{id}":                      read,
 	"GET /api/integrations/{id}/discovered":           read,
@@ -126,7 +129,7 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/ai/targets/{id}/move-to-db":            admin,
 	"POST /api/ai/targets/{id}/pin":                   admin,
 	"POST /api/ai/targets/{id}/test":                  admin,
-	"POST /api/channels/{id}/test":                    write,
+	"POST /api/channels/{id}/test":                    write, // sends an outbound request; viewers are read only
 	"POST /api/config/import":                         admin,
 	"POST /api/config/restart":                        admin,
 	"POST /api/dashboards":                            write,
@@ -137,13 +140,13 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/data/stores/{id}/apply-retention":      admin,
 	"POST /api/ingest":                                public,
 	"POST /api/integrations":                          write,
-	"POST /api/integrations/catalog":                  write,
-	"POST /api/integrations/test":                     write,
+	"POST /api/integrations/catalog":                  write, // sends an outbound request; viewers are read only
+	"POST /api/integrations/test":                     write, // sends an outbound request; viewers are read only
 	"POST /api/integrations/{id}/bindings":            write,
 	"POST /api/integrations/{id}/push":                sender,
 	"POST /api/integrations/{id}/reload":              write,
-	"POST /api/integrations/{id}/test":                write,
-	"POST /api/issue-numbers":                         write,
+	"POST /api/integrations/{id}/test":                write, // sends an outbound request; viewers are read only
+	"POST /api/issue-numbers":                         write, // reserves a number for an editing flow; viewers are read only
 	"POST /api/issues/{ref}/ack":                      write,
 	"POST /api/issues/{ref}/decisions":                write,
 	"POST /api/issues/{ref}/notes":                    write,
@@ -158,10 +161,10 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/mcp/tokens":                            admin,
 	"POST /api/nodes/{id}/refresh":                    write,
 	"POST /api/rules":                                 write,
-	"POST /api/rules/test":                            write,
-	"POST /api/rules/{id}/check":                      write,
-	"POST /api/rules/{id}/test":                       write,
-	"POST /api/stacklight/preview":                    write,
+	"POST /api/rules/test":                            write, // dry run for an editing screen; viewers are read only
+	"POST /api/rules/{id}/check":                      write, // dry run for an editing screen; viewers are read only
+	"POST /api/rules/{id}/test":                       write, // dry run for an editing screen; viewers are read only
+	"POST /api/stacklight/preview":                    write, // dry run for an editing screen; viewers are read only
 	"PUT /api/ai/targets/{id}":                        admin,
 	"PUT /api/ai/tasks/{task}":                        admin,
 	"PUT /api/config/secrets/{name}":                  admin,
@@ -170,7 +173,7 @@ var routeDecisions = map[string]routeClass{
 	"PUT /api/holds/{node}":                           write,
 	"PUT /api/integration-secrets/{name}":             write,
 	"PUT /api/map/nodes/{id}/bindings":                write,
-	"PUT /api/prefs/{key}":                            write,
+	"PUT /api/prefs/{key}":                            selfWrite,
 	"PUT /api/rules/{id}/overrides/{node}":            write,
 	"PUT /api/settings/dashboard":                     write,
 	"PUT /api/settings/stacklight":                    write,
@@ -268,6 +271,10 @@ func TestRequireRoleByRoute(t *testing.T) {
 			if RequireRole(viewerP, "POST", path) {
 				t.Errorf("viewer POST %s: want denied", path)
 			}
+		case selfWrite:
+			if !RequireRole(viewerP, method, path) {
+				t.Errorf("viewer %s %s: want allowed (own data)", method, path)
+			}
 		case write, sender, admin:
 			if RequireRole(viewerP, method, path) {
 				t.Errorf("viewer %s %s: want denied", method, path)
@@ -339,6 +346,14 @@ func TestRequireRoleRules(t *testing.T) {
 	}
 }
 
+type prefsSpy struct{ user *string }
+
+func (p prefsSpy) Pref(user, key string) (json.RawMessage, bool, error) { return nil, false, nil }
+func (p prefsSpy) PutPref(user, key string, v json.RawMessage) error {
+	*p.user = user
+	return nil
+}
+
 // chainRig serves the real Handler with sign-in on and two local users.
 type chainRig struct {
 	h      http.Handler
@@ -392,7 +407,7 @@ func TestViewerIsRefusedOnEveryWriteRoute(t *testing.T) {
 	rig := newChainRig(t, nil)
 	for pattern, class := range routeDecisions {
 		method, path := concrete(pattern)
-		if class == public || class == catchAll || class == mcpRoute || method == "GET" {
+		if class == public || class == catchAll || class == mcpRoute || class == selfWrite || method == "GET" {
 			continue
 		}
 		if w := rig.do("sam", method, path); w.Code != http.StatusForbidden {
@@ -421,6 +436,25 @@ func TestViewerRefusedOnSnoozeIgnoreAsk(t *testing.T) {
 	for _, p := range []string{"/api/issues/x/decisions", "/api/issues/x/ack", "/api/issues/x/triage"} {
 		if w := rig.do("sam", "POST", p); w.Code != http.StatusForbidden {
 			t.Errorf("viewer POST %s: status %d, want 403", p, w.Code)
+		}
+	}
+}
+
+func TestViewerSavesOwnPrefsOnly(t *testing.T) {
+	var user string
+	rig := newChainRig(t, func(s *Server) { s.Prefs = prefsSpy{&user} })
+	if w := rig.do("sam", "PUT", "/api/prefs/storage.physical.columns"); w.Code != http.StatusNoContent && w.Code != http.StatusOK {
+		t.Fatalf("viewer PUT prefs: status %d: %s", w.Code, w.Body.String())
+	}
+	if user != "sam" {
+		t.Errorf("preference saved for %q, want the signed-in name", user)
+	}
+	for _, p := range []string{"/api/integrations/export", "/api/integrations/secret-refs"} {
+		if w := rig.do("sam", "GET", p); w.Code != http.StatusForbidden {
+			t.Errorf("viewer GET %s: status %d, want 403", p, w.Code)
+		}
+		if w := rig.do("alex", "GET", p); w.Code == http.StatusForbidden {
+			t.Errorf("admin GET %s: refused", p)
 		}
 	}
 }

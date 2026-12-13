@@ -25,16 +25,19 @@ func adminOnly(path string) bool {
 			return true
 		}
 	}
-	return false
+	return path == "/api/integrations/export" || path == "/api/integrations/secret-refs"
 }
 
-// viewerWrite lists the writes a viewer keeps: changing the own password and
-// managing the own sessions, and signing out.
+// viewerWrite lists the writes a viewer keeps: changing the own password,
+// managing the own sessions, signing out, and saving the own preferences
+// (the handler keys them by the signed-in name).
 func viewerWrite(method, path string) bool {
 	switch {
 	case method == http.MethodPost && path == "/api/me/password":
 		return true
 	case path == "/api/me/sessions" || strings.HasPrefix(path, "/api/me/sessions/"):
+		return true
+	case (method == http.MethodPut || method == http.MethodDelete) && strings.HasPrefix(path, "/api/prefs/"):
 		return true
 	case method == http.MethodPost && path == "/auth/logout":
 		return true
