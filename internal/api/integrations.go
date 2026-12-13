@@ -102,9 +102,12 @@ func (s *Server) intTypes(w http.ResponseWriter, r *http.Request) {
 
 type secretRefsAnswer struct {
 	// SecretsDir says whether file: references can be used.
-	SecretsDir bool                    `json:"secretsDir"`
-	EnvPrefix  string                  `json:"envPrefix"`
-	Refs       []integrations.RefState `json:"refs"`
+	SecretsDir bool `json:"secretsDir"`
+	// Sealed says whether keys can be stored sealed in the database
+	// (PANOPTICON_SECRETS_KEY is set).
+	Sealed    bool                    `json:"sealed"`
+	EnvPrefix string                  `json:"envPrefix"`
+	Refs      []integrations.RefState `json:"refs"`
 }
 
 func (s *Server) intSecretRefs(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +115,7 @@ func (s *Server) intSecretRefs(w http.ResponseWriter, r *http.Request) {
 	if refs == nil {
 		refs = []integrations.RefState{}
 	}
-	writeJSON(w, secretRefsAnswer{SecretsDir: s.Integrations.SecretsDirSet(), EnvPrefix: integrations.EnvPrefix, Refs: refs})
+	writeJSON(w, secretRefsAnswer{SecretsDir: s.Integrations.SecretsDirSet(), Sealed: s.Integrations.SealedOn(), EnvPrefix: integrations.EnvPrefix, Refs: refs})
 }
 
 // requireAdmin refuses a request that came in with an MCP bearer token.
@@ -129,6 +132,8 @@ func requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 
 type secretPutBody struct {
 	Value string `json:"value"`
+	// Store is "file" (the default) or "sealed".
+	Store string `json:"store"`
 }
 
 type secretPutAnswer struct {
@@ -150,10 +155,10 @@ func (s *Server) intSecretPut(w http.ResponseWriter, r *http.Request) {
 			badRequest(w, "the key is larger than 64 KiB")
 			return
 		}
-		badRequest(w, "body must be {\"value\": \"...\"}")
+		badRequest(w, "body must be {\"value\": \"...\", \"store\": \"file\" or \"sealed\"}")
 		return
 	}
-	ref, err := s.Integrations.StoreSecret(r.PathValue("name"), b.Value, changedBy(r))
+	ref, err := s.Integrations.StoreSecret(r.PathValue("name"), b.Value, b.Store, changedBy(r))
 	if err != nil {
 		intErr(w, err)
 		return
@@ -172,6 +177,19 @@ func (s *Server) intSecretExists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	switch r.URL.Query().Get("store") {
+	case "", integrations.StoreFile:
+	case integrations.StoreSealed:
+		if !integrations.ValidSealedName(name) {
+			badRequest(w, "not a valid stored secret name")
+			return
+		}
+		writeJSON(w, secretExistsAnswer{Ref: "secret:" + name, Stored: s.Integrations.SealedSecretExists(name)})
+		return
+	default:
+		badRequest(w, "store: file or sealed")
+		return
+	}
 	if !integrations.ValidFileName(name) {
 		badRequest(w, "not a valid secret file name")
 		return

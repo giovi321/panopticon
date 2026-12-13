@@ -18,6 +18,9 @@ type Health struct {
 	LastOKAt    time.Time `json:"lastOkAt,omitzero"`
 	LastError   string    `json:"lastError,omitempty"`
 	LastErrorAt time.Time `json:"lastErrorAt,omitzero"`
+	// LastMessageAt is when a listening instance (an MQTT broker) last
+	// received a message.
+	LastMessageAt time.Time `json:"lastMessageAt,omitzero"`
 	// LastRunMs is the duration of the last poll.
 	LastRunMs int64 `json:"lastRunMs"`
 	// Nodes counts the objects bound to nodes, Proposed those waiting in
@@ -364,15 +367,43 @@ func (r *runner) status() Health {
 			h.Status, h.Detail = StatusDegraded, "reconnecting"
 		}
 	}
-	if h.Status == StatusOK && inst != nil {
-		if ih := inst.Health(); ih.Degraded {
+	if inst != nil && rec.Enabled && setupErr == "" {
+		ih := inst.Health()
+		if !ih.LastMessageAt.IsZero() {
+			h.LastMessageAt = ih.LastMessageAt
+		}
+		if ih.LastError != "" && ih.LastErrorAt.After(h.LastErrorAt) {
+			h.LastError, h.LastErrorAt = redact(ih.LastError, r.secretsCopy()), ih.LastErrorAt
+		}
+		switch {
+		case h.Status == StatusOK && ih.Degraded:
 			h.Status, h.Detail = StatusDegraded, ih.Detail
+		case !ih.Connected && ih.Degraded && ih.Detail != "" && h.Status != StatusOK:
+			// A listener whose broker is gone says so, whatever state the
+			// connection logic is in.
+			h.Detail = ih.Detail
+			if h.Status == StatusStarting {
+				h.Status = StatusDegraded
+			}
+		case h.Status == StatusStarting && !ih.Connected && ih.LastError != "":
+			// A connection that keeps failing before it was ever up says
+			// why instead of starting forever.
+			h.Status, h.Detail = StatusError, redact(ih.LastError, r.secretsCopy())
+			if now.Sub(started) < pushGrace {
+				h.Status = StatusDegraded
+			}
 		}
 	}
 	if h.Status == StatusOK && note != "" {
 		h.Detail = note
 	}
 	return h
+}
+
+func (r *runner) secretsCopy() map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.secrets
 }
 
 // items counts the items the instance writes.

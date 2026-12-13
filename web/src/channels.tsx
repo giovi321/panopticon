@@ -24,6 +24,7 @@ import {
   type TriageState,
 } from "@/lib/channels"
 import { cn } from "@/lib/utils"
+import { choiceText, type BrokersAnswer } from "@/lib/brokers"
 
 const LIST_LIMIT = 20
 const DETAIL_LIMIT = 50
@@ -334,7 +335,9 @@ export function Detail({
   const ob = useJSON<ChannelOutbox>(`/api/channels/${encodeURIComponent(c.id)}/deliveries?limit=${DETAIL_LIMIT}`, tick)
   const changes = useMemo(() => routeChanges(c, Array.isArray(rules) ? rules : []), [c, rules])
   const t = takes(c)
-  const settings = settingRows(c.settings ?? {})
+  const brokers = useJSON<BrokersAnswer>("/api/brokers", tick)
+  const settings = settingRows(c.settings ?? {}).filter(([k]) => !(c.type === "mqtt" && k === "broker"))
+  const brokerChoice = c.type === "mqtt" ? choiceText(String(c.settings?.broker ?? ""), brokers.data) : null
   const o = ob.data
   const sending = result?.phase === "sending"
   const sectionH = "mb-2 text-[0.75rem] font-semibold uppercase tracking-[0.04em] text-ink-2"
@@ -417,8 +420,17 @@ export function Detail({
 
         <div className="min-w-0">
           <h3 className={sectionH}>Settings</h3>
+          {brokerChoice && (
+            <dl className="mb-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-sm">
+              <dt className="font-mono text-[0.75rem] leading-5 text-ink-2">broker</dt>
+              <dd className={cn("break-all font-mono text-[0.75rem] leading-5", brokerChoice.missing && "font-bold text-blaze")}>
+                {brokerChoice.text}
+                {brokerChoice.missing && <span className="font-sans">. No MQTT broker has this id; nothing is sent</span>}
+              </dd>
+            </dl>
+          )}
           {settings.length === 0 ? (
-            <p className="text-sm text-ink-2">None beyond the defaults.</p>
+            brokerChoice ? null : <p className="text-sm text-ink-2">None beyond the defaults.</p>
           ) : (
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
               {settings.map(([k, v]) => (

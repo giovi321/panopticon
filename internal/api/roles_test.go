@@ -91,6 +91,8 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/holds":                                  read,
 	"GET /api/hosts":                                  read,
 	"GET /api/integration-secrets/{name}":             read,
+	"GET /api/brokers":                                read,
+	"PUT /api/brokers/default":                        write,
 	"GET /api/integrations":                           read,
 	"GET /api/integrations/export":                    admin, // configuration export
 	"GET /api/integrations/secret-refs":               admin, // secret references

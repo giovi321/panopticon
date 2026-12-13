@@ -39,7 +39,7 @@ func specsOf(t *testing.T, pub channels.Publisher) func(cfg config.Config) []cha
 	return func(cfg config.Config) []channels.Spec {
 		var out []channels.Spec
 		for _, c := range cfg.Channels {
-			s, err := channels.Build(c, pub, nil)
+			s, err := channels.Build(c, channels.Fixed(pub), nil)
 			if err != nil {
 				t.Errorf("channel %s cannot be built: %v", c.ID, err)
 				continue

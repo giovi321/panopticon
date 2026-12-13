@@ -3,6 +3,7 @@ package stacklight
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -13,9 +14,11 @@ import (
 // gets its retained message cleared.
 type Publisher struct {
 	Service *Service
-	Pub     interface {
-		Publish(topic string, payload []byte, retained bool) error
-	}
+	Pub     Pub
+	// PubFor, when set, gives the connection of the broker the settings
+	// name (empty is the default broker), asked at every tick, so a
+	// replaced connection or a changed choice is picked up. It replaces Pub.
+	PubFor func(broker string) Pub
 	// Prefix is the mqtt channel's prefix ("homelab").
 	Prefix string
 	// Ready, when set, is waited on before the first publish. The wiring
@@ -23,7 +26,14 @@ type Publisher struct {
 	// after connect has been handled.
 	Ready func(ctx context.Context)
 
-	last map[string]string
+	last       map[string]string
+	lastBroker string
+	started    bool
+}
+
+// Pub is what the publisher needs of a broker connection.
+type Pub interface {
+	Publish(topic string, payload []byte, retained bool) error
 }
 
 // Payload is the retained message of one tower. Lamps the tower does not
@@ -90,9 +100,19 @@ func (p *Publisher) Tick() error {
 		b, _ := json.Marshal(PayloadOf(snap.Nodes[n.ID], "node", n.ID, n.Name))
 		want[p.topic(TopicSegment(n.ID))] = string(b)
 	}
-	if p.last == nil {
+	pub := p.Pub
+	broker := p.Service.Settings().Broker
+	if p.PubFor != nil {
+		pub = p.PubFor(broker)
+	}
+	if pub == nil {
+		return fmt.Errorf("no MQTT broker is set up")
+	}
+	// A new broker has none of the retained towers: publish them all.
+	if p.last == nil || (p.started && broker != p.lastBroker) {
 		p.last = map[string]string{}
 	}
+	p.started, p.lastBroker = true, broker
 	// The first failure ends the tick: the broker is not answering, and
 	// trying every remaining topic would wait out one timeout each. Nothing
 	// is lost, since p.last only records what was acknowledged and the next
@@ -101,7 +121,7 @@ func (p *Publisher) Tick() error {
 		if prev, ok := p.last[topic]; ok && prev == body {
 			continue
 		}
-		if err := p.Pub.Publish(topic, []byte(body), true); err != nil {
+		if err := pub.Publish(topic, []byte(body), true); err != nil {
 			return err
 		}
 		p.last[topic] = body
@@ -110,7 +130,7 @@ func (p *Publisher) Tick() error {
 		if _, ok := want[topic]; ok {
 			continue
 		}
-		if err := p.Pub.Publish(topic, nil, true); err != nil {
+		if err := pub.Publish(topic, nil, true); err != nil {
 			return err
 		}
 		delete(p.last, topic)
@@ -144,9 +164,22 @@ func (p *Publisher) Run(ctx context.Context, interval time.Duration, changed ...
 			return
 		}
 	}
+	// A failure is logged when it appears or changes, and the recovery once,
+	// not at every tick.
+	failing := ""
 	tick := func() {
-		if err := p.Tick(); err != nil && p.Service.Log != nil {
-			p.Service.Log.Warn("stack light publish", "err", err)
+		err := p.Tick()
+		switch {
+		case err != nil && err.Error() != failing:
+			failing = err.Error()
+			if p.Service.Log != nil {
+				p.Service.Log.Warn("stack light publish", "err", err)
+			}
+		case err == nil && failing != "":
+			failing = ""
+			if p.Service.Log != nil {
+				p.Service.Log.Info("stack light publishing again")
+			}
 		}
 	}
 	tick()

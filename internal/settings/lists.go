@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/integrations"
@@ -81,6 +82,12 @@ type listKind struct {
 	// fields; nil when the list has none. A saved item it refuses is not
 	// saved and, at the start, not used.
 	check func(any) error
+	// saveCheck is an extra check of a row that is being saved, on its raw
+	// object, for a reference to something outside the settings (a broker
+	// integration). It does not run when saved rows are read again, so an
+	// integration deleted later does not make the row unreadable. nil when
+	// the list has none.
+	saveCheck func(m map[string]any) error
 	// fileItems are the config file's items.
 	fileItems func(c config.Config) []any
 	// merge adds the decoded database items to c's list and reports the ids
@@ -133,10 +140,19 @@ func strField(m map[string]any, name string) string {
 // listKinds are the list settings saved in the database, in the order the
 // Settings screen shows them.
 var listKinds = []listKind{
-	kindOf("channels", "channels",
+	withSaveCheck(kindOf("channels", "channels",
 		func(m map[string]any) string { return strField(m, "id") },
 		func(c config.Channel) string { return c.ID },
 		func(c *config.Config) *[]config.Channel { return &c.Channels }),
+		func(m map[string]any) error {
+			if strField(m, "type") != "mqtt" {
+				return nil
+			}
+			if err := brokerref.Check(brokerOf(m, "settings")); err != nil {
+				return fmt.Errorf("settings.broker: %w", err)
+			}
+			return nil
+		}),
 	kindOf("probes.checks", "probes",
 		func(m map[string]any) string {
 			if n, id := strField(m, "node"), strField(m, "id"); n != "" && id != "" {
@@ -154,11 +170,34 @@ var listKinds = []listKind{
 		func(m map[string]any) string { return strField(m, "name") },
 		func(s config.Sender) string { return s.Name },
 		func(c *config.Config) *[]config.Sender { return &c.Ingest.Senders }),
-	withCheck(kindOf("ai.targets", "ai-targets",
+	withSaveCheck(withCheck(kindOf("ai.targets", "ai-targets",
 		func(m map[string]any) string { return strField(m, "id") },
 		func(t config.AITarget) string { return t.ID },
 		func(c *config.Config) *[]config.AITarget { return &c.AI.Targets }),
 		func(a any) error { return ai.Validate(ai.FromFile(a.(config.AITarget), "ui")) }),
+		func(m map[string]any) error {
+			if strField(m, "type") != "mqtt" {
+				return nil
+			}
+			if err := brokerref.Check(brokerOf(m, "mqtt")); err != nil {
+				return fmt.Errorf("mqtt.broker: %w", err)
+			}
+			return nil
+		}),
+}
+
+func withSaveCheck(k listKind, check func(map[string]any) error) listKind {
+	k.saveCheck = check
+	return k
+}
+
+// brokerOf reads the broker id at m[section].broker (section "" for m itself).
+func brokerOf(m map[string]any, section string) string {
+	if section != "" {
+		sub, _ := m[section].(map[string]any)
+		m = sub
+	}
+	return strField(m, "broker")
 }
 
 func withCheck(k listKind, check func(any) error) listKind {
@@ -352,7 +391,7 @@ func emptyValue(v any) bool {
 // parseRow reads one submitted item: a JSON object with an id and no secret
 // value. It returns the id and the item in its stored form (compact, keys in
 // order, numbers as written).
-func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.RawMessage, err error) {
+func parseRow(k listKind, index int, raw json.RawMessage, saved []store.ListRow) (id string, norm json.RawMessage, err error) {
 	label := fmt.Sprintf("%s[%d]", k.path, index)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -370,11 +409,35 @@ func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.
 	if err := checkRowSecrets(m, listLabel(k.path, id), rowNS(k, id), ""); err != nil {
 		return "", nil, err
 	}
+	if k.saveCheck != nil {
+		if err := k.saveCheck(m); err != nil && !sameFailure(k, id, err, saved) {
+			return "", nil, fmt.Errorf("%s: %w", listLabel(k.path, id), err)
+		}
+	}
 	norm, err = json.Marshal(m)
 	if err != nil {
 		return "", nil, err
 	}
 	return id, norm, nil
+}
+
+// sameFailure reports whether the saved row with this id already fails the
+// save check with the same message: the row names a value that went away
+// since it was saved, and this save did not change it, so it must not block
+// the other rows of the list.
+func sameFailure(k listKind, id string, err error, saved []store.ListRow) bool {
+	for _, r := range saved {
+		if r.ID != id {
+			continue
+		}
+		old, derr := decodeJSONObject(r.Config)
+		if derr != nil {
+			return false
+		}
+		oerr := k.saveCheck(old)
+		return oerr != nil && oerr.Error() == err.Error()
+	}
+	return false
 }
 
 // rowNS is the start of the names of an item's stored secrets.
@@ -662,7 +725,7 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 			items = append(items, parsed{id: id, norm: d.row.Config, dropped: &d})
 			continue
 		}
-		id, norm, err := parseRow(k, i, raw)
+		id, norm, err := parseRow(k, i, raw, cur.lists[list])
 		if err != nil {
 			return Effective{}, nil, err
 		}
@@ -991,7 +1054,9 @@ func checkSavedChannels(cfg config.Config, view map[string][]ListItem) error {
 		if !saved[c.ID] {
 			continue
 		}
-		if err := channels.Check(c, cfg.MQTT.Broker != ""); err != nil {
+		// The broker is an integration resolved when the channel sends; a
+		// missing one is reported then, not refused here.
+		if err := channels.Check(c, true); err != nil {
 			return err
 		}
 	}

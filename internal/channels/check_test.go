@@ -20,7 +20,7 @@ func TestCheckRefusesWhatBuildRefuses(t *testing.T) {
 		{"telegram without chat", config.Channel{ID: "tg", Type: "telegram", Secrets: map[string]string{"token": "t"}}, true, "chat_id"},
 		{"telegram bad thread", config.Channel{ID: "tg", Type: "telegram", Settings: map[string]any{"chat_id": "1", "message_thread_id": "abc"}, Secrets: map[string]string{"token": "t"}}, true, "message_thread_id"},
 		{"webhook without url", config.Channel{ID: "wh", Type: "webhook", Secrets: map[string]string{"secret": "s"}}, true, "url"},
-		{"mqtt without broker", config.Channel{ID: "bus", Type: "mqtt"}, false, "mqtt.broker"},
+		{"mqtt without broker", config.Channel{ID: "bus", Type: "mqtt"}, false, "MQTT broker"},
 		{"unknown type", config.Channel{ID: "x", Type: "fax"}, true, "unknown type"},
 	}
 	for _, c := range cases {

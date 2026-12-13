@@ -3,6 +3,7 @@ package declarative_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/integrations/declarative"
 	"github.com/giovi321/panopticon/internal/integrations/inttest"
+	"github.com/giovi321/panopticon/internal/integrations/mqttbroker"
 	"github.com/giovi321/panopticon/internal/state"
 )
 
@@ -543,5 +545,120 @@ func TestMQTTJSONValidate(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("topic %q: error %v", topic, err)
 		}
+	}
+}
+
+// brokerBus is a fakeBus that can say its broker is gone.
+type brokerBus struct {
+	*fakeBus
+	problem atomic.Pointer[error]
+}
+
+func (b *brokerBus) Problem() error {
+	if p := b.problem.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// addBroker saves an mqtt broker integration, so mqtt_json can name it.
+func addBroker(t *testing.T, r *inttest.Rig, id string) {
+	t.Helper()
+	_, err := r.M.Create(integrations.Input{ID: id, Type: mqttbroker.ID, Config: integrations.Config{
+		"broker": "tcp://host1:1883", "agents": false}}, "tester")
+	if err != nil {
+		t.Fatalf("broker %s: %v", id, err)
+	}
+}
+
+func TestMQTTJSONWatchesItsBroker(t *testing.T) {
+	r := inttest.New(t, nil)
+	addBroker(t, r, "main")
+	addBroker(t, r, "edge")
+	def, edge := newBus(), newBus()
+	r.M.SetMQTTBrokers(func(id string) integrations.MQTTBus {
+		if id == "edge" {
+			return edge
+		}
+		return def
+	})
+	for id, cfg := range map[string]integrations.Config{
+		"onedge":    {"broker": "edge", "topic": "edge/+", "nodes": mqttNodes()},
+		"ondefault": {"topic": "main/+", "nodes": mqttNodes()},
+	} {
+		if _, err := r.M.Create(integrations.Input{ID: id, Type: declarative.MQTTID, Config: cfg}, "tester"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Eventually("both subscriptions", func() bool { return edge.watching() == 1 && def.watching() == 1 })
+	edge.mu.Lock()
+	gotEdge := append([]string(nil), edge.filters...)
+	edge.mu.Unlock()
+	def.mu.Lock()
+	gotDef := append([]string(nil), def.filters...)
+	def.mu.Unlock()
+	if len(gotEdge) != 1 || gotEdge[0] != "edge/+" || len(gotDef) != 1 || gotDef[0] != "main/+" {
+		t.Fatalf("edge filters %v, default filters %v", gotEdge, gotDef)
+	}
+	edge.publish("edge/porch", `{"temperature": 4.5}`)
+	r.Eventually("the node from the edge broker", func() bool { _, ok := r.Item("porch", "mqtt/temperature"); return ok })
+}
+
+func TestMQTTJSONRefusesAMissingBroker(t *testing.T) {
+	r := inttest.New(t, nil)
+	_, err := r.M.Create(integrations.Input{ID: "z2m", Type: declarative.MQTTID, Config: integrations.Config{
+		"broker": "nope", "topic": "zigbee2mqtt/+", "nodes": mqttNodes()}}, "tester")
+	if err == nil || !strings.Contains(err.Error(), `broker "nope" is not an MQTT broker integration`) {
+		t.Fatalf("got %v", err)
+	}
+	// Not an MQTT broker either: another type's id does not count.
+	if _, err := r.M.Create(integrations.Input{ID: "other", Type: declarative.MQTTID, Config: integrations.Config{
+		"topic": "a/+", "nodes": mqttNodes()}}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.M.Create(integrations.Input{ID: "z2m", Type: declarative.MQTTID, Config: integrations.Config{
+		"broker": "other", "topic": "zigbee2mqtt/+", "nodes": mqttNodes()}}, "tester"); err == nil {
+		t.Fatal("an mqtt_json instance was accepted as a broker")
+	}
+	// Update goes through the same check.
+	addBroker(t, r, "main")
+	if _, err := r.M.Update("other", integrations.Patch{Config: integrations.Config{
+		"broker": "main", "topic": "a/+", "nodes": mqttNodes()}}, "tester"); err != nil {
+		t.Fatalf("update with a known broker: %v", err)
+	}
+	if _, err := r.M.Update("other", integrations.Patch{Config: integrations.Config{
+		"broker": "gone", "topic": "a/+", "nodes": mqttNodes()}}, "tester"); err == nil {
+		t.Fatal("update with a missing broker was accepted")
+	}
+}
+
+func TestMQTTJSONHealthShowsAMissingBroker(t *testing.T) {
+	r := inttest.New(t, nil)
+	addBroker(t, r, "edge")
+	bus := &brokerBus{fakeBus: newBus()}
+	r.M.SetMQTTBrokers(func(string) integrations.MQTTBus { return bus })
+	if _, err := r.M.Create(integrations.Input{ID: "z2m", Type: declarative.MQTTID, Config: integrations.Config{
+		"broker": "edge", "topic": "zigbee2mqtt/+", "nodes": mqttNodes()}}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	r.Eventually("the subscription", func() bool { return bus.watching() == 1 })
+	err := errors.New(`MQTT broker "edge" is disabled`)
+	bus.problem.Store(&err)
+	bus.mu.Lock()
+	bus.connected = false
+	bus.mu.Unlock()
+	r.Eventually("the broker is named in the health detail", func() bool {
+		v, _ := r.M.Get("z2m")
+		return v.Health.Status == integrations.StatusDegraded && strings.Contains(v.Health.Detail, `broker "edge" is disabled`)
+	})
+}
+
+func TestMQTTJSONTestNamesTheBrokerSetting(t *testing.T) {
+	ty, _ := integrations.Lookup(declarative.MQTTID)
+	env := integrations.Env{Clock: integrations.NewFakeClock(inttest.T0),
+		MQTTBroker: func(string) integrations.MQTTBus { return nil }}
+	res := ty.Test(context.Background(), integrations.Config{"topic": "a/+", "nodes": mqttNodes()}, env)
+	if res.OK || strings.Contains(res.Summary, "config file") || !strings.Contains(res.Summary, "Settings > Integrations > MQTT broker") {
+		t.Fatalf("%+v", res)
 	}
 }

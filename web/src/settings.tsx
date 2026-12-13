@@ -5,7 +5,7 @@ import { AgentsSection } from "@/agents-settings"
 import { ChannelsSection } from "@/channels"
 import { DashboardSection } from "@/dashboard-settings"
 import { StackLightSection } from "@/stacklight-settings"
-import { IntegrationsSection } from "@/integrations"
+import { GeneralBrokerNotice, IntegrationsSection } from "@/integrations"
 import { McpSection } from "@/mcp-settings"
 import { McpActivitySection } from "@/mcp-activity"
 import { ConfigSection } from "@/settings-config"
@@ -46,7 +46,12 @@ const SECTIONS: Section[] = [
   {
     slug: "general",
     label: "General",
-    render: (tick) => <ConfigSection section="general" title="General" intro="Timing, the public address, the broker and sign-in." tick={tick} />,
+    render: (tick) => (
+      <>
+        <GeneralBrokerNotice tick={tick} />
+        <ConfigSection section="general" title="General" intro="Timing, the public address and sign-in." tick={tick} />
+      </>
+    ),
   },
   { slug: "sign-in", label: "Sign-in", keywords: "oidc single sign-on password local break-glass proxy", admin: true, render: (tick) => <SignInSection tick={tick} /> },
   { slug: "accounts", label: "Accounts", keywords: "users people roles admin viewer passwords", admin: true, render: (tick) => <AccountsSection tick={tick} /> },

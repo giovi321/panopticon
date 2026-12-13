@@ -12,9 +12,11 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/actor"
+	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
@@ -63,8 +65,12 @@ var secretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // validSecretName accepts the names of the registry's secrets and the names
 // of the secrets of list items (list:<list>/<id>/<field>, which carry the
-// item's id and so may hold other characters).
+// item's id and so may hold other characters). Names in the integration
+// namespace (int.) are refused: those are written by the integrations only.
 func validSecretName(name string) bool {
+	if strings.HasPrefix(name, integrations.SealedNamespace) {
+		return false
+	}
 	if settings.IsRowSecretName(name) {
 		return settings.ValidSecretName(name)
 	}
@@ -158,6 +164,9 @@ func (s *Server) configSchema(w http.ResponseWriter, r *http.Request) {
 	reg := settings.Registry()
 	keys := make([]schemaKey, 0, len(reg))
 	for _, k := range reg {
+		if !settings.Shown(k) {
+			continue
+		}
 		keys = append(keys, schemaKey{Path: k.Path, Section: k.Section, Label: k.Label, Type: k.Type,
 			Class: classNames[k.Class], Secret: k.Secret, EnvName: settings.EnvName(k), Min: k.Min, Max: k.Max,
 			Pattern: k.Pattern, Default: k.Default, Enum: k.Enum})
@@ -257,6 +266,10 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt: v.UpdatedAt, UpdatedBy: v.UpdatedBy, RestartPending: v.RestartPending, Overridden: v.Overridden}
 	}
 	for name := range stored {
+		if strings.HasPrefix(name, "int.") {
+			// Integration secrets belong to their instance, not to Settings.
+			continue
+		}
 		if _, ok := secrets[name]; !ok {
 			secrets[name] = secretState(name, "", "")
 		}
