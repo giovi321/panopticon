@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/brokers"
@@ -32,7 +33,23 @@ type sealedStore struct {
 		PutSecret(name string, sealed store.SealedSecret, actor, via string) error
 		Secret(name string) (store.SealedSecret, bool, error)
 		DeleteSecret(name, actor, via string) error
+		SecretsMeta() ([]store.SecretMeta, error)
 	}
+}
+
+// SealedNames lists the integration secrets stored, names and times only.
+func (s sealedStore) SealedNames() ([]integrations.SealedName, error) {
+	list, err := s.db.SecretsMeta()
+	if err != nil {
+		return nil, err
+	}
+	var out []integrations.SealedName
+	for _, m := range list {
+		if integrations.ValidSealedName(m.Name) {
+			out = append(out, integrations.SealedName{Name: m.Name, UpdatedAt: m.UpdatedAt})
+		}
+	}
+	return out, nil
 }
 
 func (s sealedStore) Available() bool { return s.sealer != nil }
@@ -119,6 +136,54 @@ func brokerInstances(im *integrations.Manager) []brokers.Instance {
 	return out
 }
 
+// migratedKey is the meta key set once the old mqtt.* keys have been moved
+// into an instance, or an instance existed: from then on the old keys are
+// ignored, so a broker the user deleted does not come back at the next
+// start.
+const migratedKey = "mqtt_keys_migrated"
+
+// metaStore keeps the migration marker.
+type metaStore interface {
+	MetaDone(key string) (bool, error)
+	SetMeta(key, value string) error
+}
+
+func markMigrated(meta metaStore, log *slog.Logger) {
+	if meta == nil {
+		return
+	}
+	if err := meta.SetMeta(migratedKey, "1"); err != nil {
+		log.Warn("mqtt migration marker not stored", "err", err)
+	}
+}
+
+// ignoredKeys logs once the old keys still set, which no longer apply, and
+// returns them for the overview.
+func ignoredKeys(eff settings.Effective, log *slog.Logger) brokers.Extra {
+	keys := legacyKeys(eff)
+	if len(keys) > 0 {
+		names := make([]string, len(keys))
+		for i, k := range keys {
+			names[i] = k.Key + " (" + k.Source + ")"
+		}
+		log.Info("old mqtt settings ignored: MQTT brokers are integrations now; delete the mqtt block from the config file and clear the stored values",
+			"keys", names)
+	}
+	return brokers.Extra{LegacyKeys: keys}
+}
+
+// passwordVariable is the variable the old password comes from: the one
+// mqtt.password_env names, else the fixed fallback variable.
+func passwordVariable(cfg config.MQTT) string {
+	if cfg.PasswordEnv != "" {
+		return cfg.PasswordEnv
+	}
+	if k, ok := settings.Lookup("mqtt.password_env"); ok {
+		return settings.EnvName(k)
+	}
+	return ""
+}
+
 // migration is what the start learned about the old mqtt.* keys.
 type migration struct {
 	// Legacy is set when the old keys still drive the broker.
@@ -127,28 +192,33 @@ type migration struct {
 }
 
 // migrateMQTT moves the broker of the old mqtt.* keys into an mqtt
-// integration instance, once. With an mqtt instance already there the old
-// keys are ignored and listed. Without PANOPTICON_SECRETS_KEY a broker that
-// needs a password stays on the old keys, with a notice. The password is
-// never logged.
-func migrateMQTT(eff settings.Effective, im *integrations.Manager, sealed integrations.SealedStore, guard *integrations.Guard, log *slog.Logger) migration {
+// integration instance, once. With an mqtt instance already there, or once
+// a migration has run (the meta key migratedKey), the old keys are ignored
+// and listed. Without PANOPTICON_SECRETS_KEY a broker that needs a password
+// stays on the old keys, with a notice. The password is never logged.
+func migrateMQTT(eff settings.Effective, im *integrations.Manager, sealed integrations.SealedStore, guard *integrations.Guard, meta metaStore, log *slog.Logger) migration {
 	cfg := eff.Config.MQTT
-	if len(im.RecordsOf(mqttbroker.ID)) > 0 {
-		keys := legacyKeys(eff)
-		if len(keys) > 0 {
-			names := make([]string, len(keys))
-			for i, k := range keys {
-				names[i] = k.Key + " (" + k.Source + ")"
-			}
-			log.Info("old mqtt settings ignored: MQTT brokers are integrations now; delete the mqtt block from the config file and clear the stored values",
-				"keys", names)
+	done := false
+	if meta != nil {
+		var err error
+		if done, err = meta.MetaDone(migratedKey); err != nil {
+			log.Warn("mqtt migration marker not read", "err", err)
 		}
-		return migration{Extra: brokers.Extra{LegacyKeys: keys}}
+	}
+	if len(im.RecordsOf(mqttbroker.ID)) > 0 || done {
+		if !done {
+			markMigrated(meta, log)
+		}
+		return migration{Extra: ignoredKeys(eff, log)}
 	}
 	if cfg.Broker == "" {
 		return migration{}
 	}
 	needSecret := cfg.Username != "" && cfg.Password != ""
+	if cfg.Username != "" && cfg.Password == "" {
+		log.Warn("mqtt broker moved without a password: the variable is not set; enter the password in Settings > Integrations",
+			"variable", passwordVariable(cfg))
+	}
 	if needSecret && (sealed == nil || !sealed.Available()) {
 		log.Warn("mqtt broker kept on the old settings: storing its password needs " + sealing.KeyEnv)
 		return migration{Legacy: true, Extra: brokers.Extra{Notice: legacyNotice}}
@@ -182,8 +252,48 @@ func migrateMQTT(eff settings.Effective, im *integrations.Manager, sealed integr
 		log.Warn("mqtt broker kept on the old settings: it could not become an integration", "err", msg)
 		return migration{Legacy: true, Extra: brokers.Extra{Notice: "The MQTT broker of the config file could not be moved into Settings > Integrations (" + msg + "); it still runs from the config file. Add it there by hand."}}
 	}
-	log.Info("mqtt broker moved into the integrations: delete the mqtt block from the config file", "id", legacyBrokerID, "broker", cfg.Broker)
+	markMigrated(meta, log)
+	log.Info("mqtt broker moved into the integrations: delete the mqtt block from the config file", "id", legacyBrokerID, "broker", brokers.DisplayAddress(cfg.Broker))
 	return migration{Extra: brokers.Extra{LegacyKeys: legacyKeys(eff)}}
+}
+
+// legacyRun is the broker of the old keys while it runs (no secrets key).
+// It stops as soon as an mqtt instance exists, without a restart.
+type legacyRun struct {
+	mu     sync.Mutex
+	cancel context.CancelFunc
+}
+
+// startLegacy serves the broker of the old keys as the legacy broker.
+func startLegacy(ctx context.Context, mgr *brokers.Manager, cfg config.MQTT) *legacyRun {
+	in, bc := legacyBroker(cfg)
+	lctx, cancel := context.WithCancel(ctx)
+	mgr.SetLegacy(in)
+	go mgr.ServeBroker(lctx, in.ID, bc)
+	return &legacyRun{cancel: cancel}
+}
+
+// retire stops the legacy broker when an mqtt instance exists: the old keys
+// are then ignored and listed, as after a migration. It reports whether it
+// stopped it.
+func (l *legacyRun) retire(eff settings.Effective, im *integrations.Manager, mgr *brokers.Manager, meta metaStore, log *slog.Logger) bool {
+	if l == nil || len(im.RecordsOf(mqttbroker.ID)) == 0 {
+		return false
+	}
+	l.mu.Lock()
+	cancel := l.cancel
+	l.cancel = nil
+	l.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	mgr.ClearLegacy()
+	mgr.SetExtra(ignoredKeys(eff, log))
+	markMigrated(meta, log)
+	log.Info("mqtt broker of the config file stopped: an MQTT broker integration exists")
+	mgr.Changed()
+	return true
 }
 
 func redactValue(s, secret string) string {
@@ -254,7 +364,7 @@ func legacyBroker(cfg config.MQTT) (brokers.Instance, integrations.BrokerConfig)
 	if cfg.ServerStatus.ShutdownGrace != nil {
 		grace = cfg.ServerStatus.ShutdownGrace.Duration
 	}
-	return brokers.Instance{ID: legacyBrokerID, Name: "MQTT broker (config file)", Enabled: true, Broker: cfg.Broker, Agents: true, BaseTopic: base},
+	return brokers.Instance{ID: legacyBrokerID, Name: "MQTT broker (config file)", Enabled: true, Broker: brokers.DisplayAddress(cfg.Broker), Agents: true, BaseTopic: base},
 		integrations.BrokerConfig{Broker: cfg.Broker, Username: cfg.Username, Password: cfg.Password, ClientID: cfg.ClientID, Agents: true,
 			BaseTopic: base, DiscoveryPrefix: orText(cfg.ServerStatus.DiscoveryPrefix, mqttbroker.DefaultDiscoveryPrefix), ShutdownGrace: grace}
 }

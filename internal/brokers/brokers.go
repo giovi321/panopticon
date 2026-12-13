@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -162,6 +163,28 @@ func (m *Manager) SetLegacy(in Instance) {
 	m.mu.Lock()
 	m.legacy = &in
 	m.mu.Unlock()
+}
+
+// ClearLegacy stops serving the legacy broker (its connection is stopped
+// by ending the ServeBroker context).
+func (m *Manager) ClearLegacy() {
+	m.mu.Lock()
+	m.legacy = nil
+	m.mu.Unlock()
+}
+
+// DisplayAddress is a broker address fit to show and log: without any
+// user name or password in it.
+func DisplayAddress(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "(unreadable address)"
+	}
+	if u.User == nil {
+		return s
+	}
+	u.User = nil
+	return u.String()
 }
 
 // SetExtra sets the legacy keys and the notice of the overview.
@@ -322,7 +345,7 @@ func (m *Manager) ServeBroker(ctx context.Context, id string, c integrations.Bro
 	m.mu.Lock()
 	m.conns[id] = cn
 	m.mu.Unlock()
-	m.log.Info("mqtt broker started", "broker", id, "address", c.Broker, "agents", c.Agents)
+	m.log.Info("mqtt broker started", "broker", id, "address", DisplayAddress(c.Broker), "agents", c.Agents)
 	m.reconcile()
 
 	<-ctx.Done()
@@ -344,7 +367,26 @@ func (m *Manager) ServeBroker(ctx context.Context, id string, c integrations.Bro
 // Changed re-reads the instances and the default broker and moves the
 // watches to the broker each now stands for. Call it after the default
 // setting or the instances changed.
-func (m *Manager) Changed() { m.reconcile() }
+func (m *Manager) Changed() {
+	m.forgetGoneNodes()
+	m.reconcile()
+}
+
+// forgetGoneNodes drops the node -> broker entries of brokers that no
+// longer exist, so those nodes' commands go to the default broker.
+func (m *Manager) forgetGoneNodes() {
+	ids := map[string]bool{}
+	for _, in := range m.list() {
+		ids[in.ID] = true
+	}
+	m.mu.Lock()
+	for node, id := range m.nodes {
+		if !ids[id] {
+			delete(m.nodes, node)
+		}
+	}
+	m.mu.Unlock()
+}
 
 // reconcile moves every watch to the connection its broker reference
 // resolves to now, each on its own goroutine, and returns without waiting:
@@ -546,6 +588,16 @@ func (m *Manager) BrokerState(id string) integrations.BrokerState {
 	return out
 }
 
+// exists reports whether id is an instance or the legacy broker.
+func (m *Manager) exists(id string) bool {
+	for _, in := range m.list() {
+		if in.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // NoteNode records that node's agent messages arrive on broker id, so its
 // commands go there.
 func (m *Manager) NoteNode(node, id string) {
@@ -566,9 +618,14 @@ func (m *Manager) NodeBroker(node string) string {
 
 // Command publishes a command for node's agent, payload not retained, on
 // the broker the node's messages came from (the default broker for a node
-// never seen), under that broker's base topic. It returns the topic.
+// never seen, or whose broker was deleted), under that broker's base topic.
+// It returns the topic.
 func (m *Manager) Command(node, name string, payload []byte) (string, error) {
-	c, err := m.connFor(m.NodeBroker(node))
+	ref := m.NodeBroker(node)
+	if ref != "" && !m.exists(ref) {
+		ref = "" // the node's broker was deleted: the default broker
+	}
+	c, err := m.connFor(ref)
 	if err != nil {
 		return "", err
 	}

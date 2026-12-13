@@ -469,3 +469,42 @@ func TestSlowBrokerDoesNotStallOthers(t *testing.T) {
 	}
 	<-pending
 }
+
+// A node whose broker was deleted gets its commands on the default broker.
+func TestCommandForDeletedBrokerGoesToDefault(t *testing.T) {
+	b1, a1 := testBroker(t, nil)
+	s := &instances{list: []Instance{{ID: "one", Enabled: true, CreatedAt: t0}, {ID: "two", Enabled: true, CreatedAt: t0.Add(time.Minute)}}}
+	m := newManager(s)
+	defer serve(m, "one", integrations.BrokerConfig{Broker: "tcp://" + a1, ClientID: "c1", Agents: true, BaseTopic: "ss"})()
+	waitFor(t, "connected", func() bool { return m.Connected("one") })
+	var got inbox
+	must(t, b1.Subscribe("#", 1, func(_ *mochi.Client, _ packets.Subscription, pk packets.Packet) { got.add(pk.TopicName, pk.Payload) }))
+
+	m.NoteNode("host2", "two")
+	m.NoteNode("host3", "two")
+	s.mu.Lock()
+	s.list = s.list[:1]
+	s.mu.Unlock()
+	// Before anything noticed the delete, the command still falls back.
+	topic, err := m.Command("host2", "refresh", []byte("1"))
+	if err != nil || topic != "ss/host2/cmd/refresh" {
+		t.Fatalf("command %q %v", topic, err)
+	}
+	waitFor(t, "command on the default broker", func() bool { return got.has("ss/host2/cmd/refresh=1") })
+	m.Changed()
+	if id := m.NodeBroker("host3"); id != "" {
+		t.Errorf("node still on the deleted broker %q", id)
+	}
+}
+
+func TestDisplayAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"tcp://ann:pw-123@host1:1883": "tcp://host1:1883",
+		"ssl://host1:8883":            "ssl://host1:8883",
+		"tcp://ann@192.0.2.1:1883":    "tcp://192.0.2.1:1883",
+	} {
+		if got := DisplayAddress(in); got != want {
+			t.Errorf("%s: %q", in, got)
+		}
+	}
+}

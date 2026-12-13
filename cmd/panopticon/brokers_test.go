@@ -124,7 +124,7 @@ const legacyYAML = "mqtt:\n  broker: tcp://127.0.0.1:1883\n  username: panoptico
 
 func TestMigrationWithSecretsKey(t *testing.T) {
 	r := newMigRig(t, legacyYAML, map[string]string{"BROKER_PW": migPassword, sealing.KeyEnv: migKey})
-	mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.log)
+	mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log)
 	if mig.Legacy || mig.Extra.Notice != "" {
 		t.Fatalf("migration left the broker on the old keys: %+v", mig)
 	}
@@ -158,7 +158,7 @@ func TestMigrationWithSecretsKey(t *testing.T) {
 
 	// The next start: the instance exists, so the old keys are ignored and
 	// listed once.
-	again := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.log)
+	again := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log)
 	if again.Legacy || len(again.Extra.LegacyKeys) == 0 || len(r.im.RecordsOf(mqttbroker.ID)) != 1 {
 		t.Errorf("second start: %+v", again)
 	}
@@ -170,7 +170,7 @@ func TestMigrationWithSecretsKey(t *testing.T) {
 
 func TestMigrationWithoutSecretsKey(t *testing.T) {
 	r := newMigRig(t, legacyYAML, map[string]string{"BROKER_PW": migPassword})
-	mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.log)
+	mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log)
 	if !mig.Legacy || !strings.Contains(mig.Extra.Notice, sealing.KeyEnv) {
 		t.Fatalf("without the key: %+v", mig)
 	}
@@ -197,7 +197,7 @@ func TestMigrationWithoutSecretsKey(t *testing.T) {
 // without the secrets key; no old keys means nothing to do.
 func TestMigrationWithoutPasswordOrBroker(t *testing.T) {
 	r := newMigRig(t, "mqtt:\n  broker: tcp://192.0.2.10:1883\n", nil)
-	if mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.log); mig.Legacy {
+	if mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log); mig.Legacy {
 		t.Fatalf("%+v", mig)
 	}
 	v, err := r.im.Get(legacyBrokerID)
@@ -205,7 +205,7 @@ func TestMigrationWithoutPasswordOrBroker(t *testing.T) {
 		t.Errorf("instance %+v %v", v.Config, err)
 	}
 	empty := newMigRig(t, "", nil)
-	if mig := migrateMQTT(empty.eff, empty.im, empty.sealed, &integrations.Guard{}, empty.log); mig.Legacy || mig.Extra.Notice != "" || len(mig.Extra.LegacyKeys) != 0 {
+	if mig := migrateMQTT(empty.eff, empty.im, empty.sealed, &integrations.Guard{}, empty.db, empty.log); mig.Legacy || mig.Extra.Notice != "" || len(mig.Extra.LegacyKeys) != 0 {
 		t.Errorf("no broker: %+v", mig)
 	}
 	if len(empty.im.RecordsOf(mqttbroker.ID)) != 0 {
@@ -267,5 +267,137 @@ func TestRecordBrokerFromDatabase(t *testing.T) {
 	}
 	if bc, err := recordBroker(cfg, getenv, false); err != nil || bc.BaseTopic != "lab" {
 		t.Errorf("replay without the key: %+v %v", bc, err)
+	}
+}
+
+// A migrated broker the user deleted does not come back at the next start,
+// even with the old keys still set.
+func TestMigratedBrokerDeletedStaysDeleted(t *testing.T) {
+	r := newMigRig(t, legacyYAML, map[string]string{"BROKER_PW": migPassword, sealing.KeyEnv: migKey})
+	if mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log); mig.Legacy {
+		t.Fatalf("%+v", mig)
+	}
+	if err := r.im.Delete(legacyBrokerID, false, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	again := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log)
+	if again.Legacy || again.Extra.Notice != "" || len(again.Extra.LegacyKeys) == 0 {
+		t.Errorf("after the delete: %+v", again)
+	}
+	if n := len(r.im.RecordsOf(mqttbroker.ID)); n != 0 {
+		t.Errorf("the deleted broker came back (%d instances)", n)
+	}
+	if _, found, _ := r.sealed.Open("int.mqtt.password"); found {
+		t.Error("the password was sealed again")
+	}
+}
+
+// Without the secrets key, the broker of the old keys runs until an mqtt
+// instance exists; it then stops without a restart, the old keys are listed
+// as ignored, and they stay ignored at the next start.
+func TestLegacyBrokerStopsWhenAnInstanceExists(t *testing.T) {
+	r := newMigRig(t, legacyYAML, map[string]string{"BROKER_PW": migPassword})
+	mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log)
+	if !mig.Legacy {
+		t.Fatalf("%+v", mig)
+	}
+	r.mgr.SetExtra(mig.Extra)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	legacy := startLegacy(ctx, r.mgr, r.eff.Config.MQTT)
+	if legacy.retire(r.eff, r.im, r.mgr, r.db, r.log) {
+		t.Fatal("retired without an instance")
+	}
+	if ov := r.mgr.Overview(); len(ov.Brokers) != 1 || !ov.Brokers[0].Legacy {
+		t.Fatalf("overview %+v", ov)
+	}
+	if _, err := r.im.Create(integrations.Input{ID: "edge", Type: mqttbroker.ID, Config: integrations.Config{"broker": "tcp://192.0.2.10:1883"}}, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	if !legacy.retire(r.eff, r.im, r.mgr, r.db, r.log) {
+		t.Fatal("the legacy broker kept running")
+	}
+	ov := r.mgr.Overview()
+	if len(ov.Brokers) != 1 || ov.Brokers[0].ID != "edge" || ov.Brokers[0].Legacy || ov.Default != "edge" || ov.Notice != "" {
+		t.Errorf("overview after the instance %+v", ov)
+	}
+	if len(ov.LegacyKeys) == 0 {
+		t.Error("the old keys are not listed as ignored")
+	}
+	if legacy.retire(r.eff, r.im, r.mgr, r.db, r.log) {
+		t.Error("retired twice")
+	}
+	if done, _ := r.db.MetaDone(migratedKey); !done {
+		t.Error("no migration marker")
+	}
+	r.mustNotLeak(t)
+}
+
+// A user name without its password variable: the broker moves without a
+// password and the log names the variable, never a value.
+func TestMigrationWithMissingPasswordVariable(t *testing.T) {
+	// Settings refuse such a file at start; the migration still copes when
+	// it gets the keys without a password.
+	r := newMigRig(t, "", map[string]string{sealing.KeyEnv: migKey})
+	r.eff.Config.MQTT = config.MQTT{Broker: "tcp://192.0.2.10:1883", Username: "panopticon", PasswordEnv: "BROKER_PW"}
+	if mig := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log); mig.Legacy {
+		t.Fatalf("%+v", mig)
+	}
+	v, err := r.im.Get(legacyBrokerID)
+	if err != nil || v.Config.String("password") != "" || v.Config.String("username") != "panopticon" {
+		t.Errorf("instance %+v %v", v.Config, err)
+	}
+	if logs := r.logs.String(); !strings.Contains(logs, "without a password") || !strings.Contains(logs, "BROKER_PW") {
+		t.Errorf("no warning naming the variable: %s", logs)
+	}
+}
+
+// The broker address of the old keys is shown without its user name and
+// password.
+func TestLegacyBrokerAddressHidesUserinfo(t *testing.T) {
+	in, bc := legacyBroker(config.MQTT{Broker: "tcp://ann:" + migPassword + "@192.0.2.10:1883"})
+	if strings.Contains(in.Broker, migPassword) || strings.Contains(in.Broker, "ann") || in.Broker != "tcp://192.0.2.10:1883" {
+		t.Errorf("shown address %q", in.Broker)
+	}
+	if !strings.Contains(bc.Broker, migPassword) {
+		t.Error("the connection lost the address it needs")
+	}
+}
+
+// The sealed store serves only integration secret names; Settings secrets
+// in the same table stay out of reach.
+func TestSealedStoreServesOnlyIntegrationNames(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sealer, _ := sealing.FromEnv(func(k string) string { return map[string]string{sealing.KeyEnv: migKey}[k] })
+	sealed, err := sealer.Seal("auth.oidc.client_secret_env", []byte("oidc-value-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutSecret("auth.oidc.client_secret_env", sealed, "t", "api"); err != nil {
+		t.Fatal(err)
+	}
+	ss := sealedStore{sealer: sealer, db: db}
+	if v, found, err := ss.Open("auth.oidc.client_secret_env"); err == nil || found || v != "" {
+		t.Errorf("open: %q %v %v", v, found, err)
+	}
+	if err := ss.Put("auth.oidc.client_secret_env", "x", "t"); err == nil {
+		t.Error("put accepted")
+	}
+	if err := ss.Delete("auth.oidc.client_secret_env", "t"); err == nil {
+		t.Error("delete accepted")
+	}
+	if _, found, _ := db.Secret("auth.oidc.client_secret_env"); !found {
+		t.Error("the settings secret is gone")
+	}
+	if err := ss.Put("int.b1.password", "v1", "t"); err != nil {
+		t.Fatal(err)
+	}
+	names, err := ss.SealedNames()
+	if err != nil || len(names) != 1 || names[0].Name != "int.b1.password" {
+		t.Errorf("names %+v %v", names, err)
 	}
 }

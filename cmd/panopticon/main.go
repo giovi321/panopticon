@@ -476,13 +476,12 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	mgr.Changed()
 	srv.Integrations = im
 	srv.Brokers = mgr
+	var legacy *legacyRun
 	if !demoMode {
-		mig := migrateMQTT(eff, im, sealed, im.Guard(), log)
+		mig := migrateMQTT(eff, im, sealed, im.Guard(), db, log)
 		mgr.SetExtra(mig.Extra)
 		if mig.Legacy {
-			in, bc := legacyBroker(cfg.MQTT)
-			mgr.SetLegacy(in)
-			go mgr.ServeBroker(ctx, in.ID, bc)
+			legacy = startLegacy(ctx, mgr, cfg.MQTT)
 		}
 	}
 	{
@@ -496,11 +495,15 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 				case <-ctx.Done():
 					return
 				case <-ch:
+					// The broker of the old keys gives way to the first
+					// mqtt instance.
+					legacy.retire(eff, im, mgr, db, log)
 					mgr.Changed()
 					applyShutdownGrace(st, im, mgr)
 				}
 			}
 		}()
+		legacy.retire(eff, im, mgr, db, log)
 	}
 	applyShutdownGrace(st, im, mgr)
 	// The default broker setting is read at every use; a change moves the
