@@ -14,14 +14,16 @@ export class SignedOut extends Error {}
 // useJSON fetches url on every tick. Once it has data, a fetch that does not
 // reach the server at all (a TypeError) keeps the data on screen without an
 // error: the header says Reconnecting, then Offline with the time of the
-// figures. An answer with an error status still shows the error.
-export function useJSON<T>(url: string, tick: number): { data: T | null; error: string | null; signedOut: boolean; loaded: boolean } {
+// figures. An answer with an error status still shows the error. A null url
+// fetches nothing (a read the account may not make).
+export function useJSON<T>(url: string | null, tick: number): { data: T | null; error: string | null; signedOut: boolean; loaded: boolean } {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [signedOut, setSignedOut] = useState(false)
   const [answered, setAnswered] = useState(false)
   const loaded = useRef(false)
   useEffect(() => {
+    if (url === null) return
     let live = true
     fetch(url, { headers: { Accept: "application/json" } })
       .then((r) => {

@@ -11,6 +11,11 @@ export type Channel = {
   trackedOnly: boolean
   settings: Record<string, unknown>
   status?: string
+  // Where the channel comes from: the config file (read only here) or the
+  // channels saved in Settings. Older servers leave it out.
+  source?: "file" | "db"
+  // Why a channel saved in Settings is not in use (set by the page).
+  error?: string
 }
 
 export type ChannelDelivery = {
@@ -117,7 +122,7 @@ export function readTest(status: number, body: { ok?: boolean; error?: string } 
     status === 401
       ? "Your session has ended. Sign in again, then send the test again"
       : status === 404
-        ? "This channel is no longer in the config"
+        ? "This channel no longer exists. Reload the page"
         : body?.error
           ? body.error
           : `The server answered ${status}`
