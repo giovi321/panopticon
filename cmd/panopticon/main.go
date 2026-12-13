@@ -502,6 +502,12 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		}()
 	}
 	applyShutdownGrace(st, im, mgr)
+	// The default broker setting is read at every use; a change moves the
+	// watches that follow it.
+	onChange(ctx, live, func(config.Config) {
+		mgr.Changed()
+		applyShutdownGrace(st, im, mgr)
+	}, brokerSections...)
 	if len(mgr.Overview().Brokers) == 0 {
 		log.Warn("mqtt off: no MQTT broker integration")
 	}

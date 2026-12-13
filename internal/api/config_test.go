@@ -300,8 +300,14 @@ func TestConfigSchema(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Sections) == 0 || len(d.Keys) != len(settings.Registry()) {
-		t.Fatalf("sections %d keys %d", len(d.Sections), len(d.Keys))
+	shown := 0
+	for _, k := range settings.Registry() {
+		if settings.Shown(k) {
+			shown++
+		}
+	}
+	if len(d.Sections) == 0 || len(d.Keys) != shown {
+		t.Fatalf("sections %d keys %d, want %d", len(d.Sections), len(d.Keys), shown)
 	}
 	for _, k := range d.Keys {
 		if k.Path == resolvedKey && (k.Section != "data" || k.Class != "hot" || k.EnvName != "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS") {

@@ -246,9 +246,6 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		return out
 	}
 	for _, k := range settings.Registry() {
-		if !settings.Shown(k) {
-			continue
-		}
 		v := eff.Values[k.Path]
 		if k.Secret {
 			fileVar := ""
@@ -264,9 +261,6 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt: v.UpdatedAt, UpdatedBy: v.UpdatedBy, RestartPending: v.RestartPending, Overridden: v.Overridden}
 	}
 	for name := range stored {
-		if k, reg := settings.Lookup(name); reg && !settings.Shown(k) {
-			continue
-		}
 		if strings.HasPrefix(name, "int.") {
 			// Integration secrets belong to their instance, not to Settings.
 			continue
