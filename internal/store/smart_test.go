@@ -184,3 +184,30 @@ func TestSmartRetentionDefaultsToTwoYears(t *testing.T) {
 		t.Errorf("policy %v", got)
 	}
 }
+
+func TestSmartReviewListsAndRelease(t *testing.T) {
+	s := openTemp(t)
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	id, _, _ := s.InsertSmartTest(smartTest("disk-abc123", "long", now.Add(-10*time.Hour), "passed"))
+	if got, ok, err := s.SmartTestByID(id); err != nil || !ok || got.Component != "disk-abc123" {
+		t.Fatalf("SmartTestByID = %+v %v %v", got, ok, err)
+	}
+	if _, ok, _ := s.SmartTestByID(id + 99); ok {
+		t.Fatal("unknown test id found")
+	}
+	r1, _ := s.EnqueueReview(SmartReview{TestID: &id, Node: "host1", Component: "disk-abc123", Trigger: "test", CreatedAt: now.Add(-time.Hour)})
+	r2, _ := s.EnqueueReview(SmartReview{Node: "host1", Component: "disk-abc123", Trigger: "manual", CreatedAt: now})
+	list, err := s.SmartReviews("disk-abc123", 0)
+	if err != nil || len(list) != 2 || list[0].ID != r2 {
+		t.Fatalf("SmartReviews = %+v %v", list, err)
+	}
+	if err := s.FinishReview(r1, ReviewOutcome{State: "deferred", NotBefore: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.ReleaseDeferredReviews(now); n != 0 {
+		t.Fatalf("released %d before its time", n)
+	}
+	if n, _ := s.ReleaseDeferredReviews(now.Add(2 * time.Hour)); n != 1 {
+		t.Fatalf("released %d, want 1", n)
+	}
+}

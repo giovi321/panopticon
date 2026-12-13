@@ -88,10 +88,12 @@ func (s *Store) InsertSmartTest(t SmartTest) (id int64, inserted bool, err error
 	return id, false, err
 }
 
+const smartTestSelect = `SELECT id, node, component, serial, device, groups, type, run_id, started_at, ended_at, result, detail,
+		lba_first_error, power_on_hours, retries, report_lost, payload, received_at FROM smart_tests`
+
 // SmartTests lists stored tests, newest end time first.
 func (s *Store) SmartTests(f SmartTestFilter) ([]SmartTest, error) {
-	q := `SELECT id, node, component, serial, device, groups, type, run_id, started_at, ended_at, result, detail,
-		lba_first_error, power_on_hours, retries, report_lost, payload, received_at FROM smart_tests`
+	q := smartTestSelect
 	var where []string
 	var args []any
 	add := func(col, v string) {
@@ -116,6 +118,14 @@ func (s *Store) SmartTests(f SmartTestFilter) ([]SmartTest, error) {
 		q += ` LIMIT ?`
 		args = append(args, f.Limit)
 	}
+	return s.queryTests(q, args...)
+}
+
+func (s *Store) smartTestsWhere(where string, args ...any) ([]SmartTest, error) {
+	return s.queryTests(smartTestSelect+` `+where, args...)
+}
+
+func (s *Store) queryTests(q string, args ...any) ([]SmartTest, error) {
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -295,4 +305,47 @@ func (s *Store) pruneSmartPayloads(cutoff time.Time) (int64, error) {
 		(SELECT id FROM (SELECT id, payload, ended_at,
 			row_number() OVER (PARTITION BY node, component ORDER BY ended_at DESC, id DESC) AS n FROM smart_tests)
 		 WHERE payload IS NOT NULL AND ended_at < ? AND n > `+strconv.Itoa(smartKeepNewest)+` LIMIT ?)`, textBound(cutoff)))
+}
+
+// SmartTestByID returns one stored test.
+func (s *Store) SmartTestByID(id int64) (SmartTest, bool, error) {
+	rows, err := s.smartTestsWhere(`WHERE id = ?`, id)
+	if err != nil || len(rows) == 0 {
+		return SmartTest{}, false, err
+	}
+	return rows[0], true, nil
+}
+
+// SmartReviews lists the reviews of a component, newest first; limit 0 lists all.
+func (s *Store) SmartReviews(component string, limit int) ([]SmartReview, error) {
+	q := `SELECT ` + smartReviewCols + ` FROM smart_reviews WHERE component = ? ORDER BY created_at DESC, id DESC`
+	args := []any{component}
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SmartReview
+	for rows.Next() {
+		r, err := scanReview(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ReleaseDeferredReviews makes the deferred reviews whose time has come
+// pending again and returns how many there were.
+func (s *Store) ReleaseDeferredReviews(now time.Time) (int64, error) {
+	res, err := s.db.Exec(`UPDATE smart_reviews SET state = 'pending' WHERE state = 'deferred' AND not_before <= ?`, smartTS(now))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

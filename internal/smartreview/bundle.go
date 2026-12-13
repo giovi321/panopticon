@@ -65,6 +65,9 @@ type Series struct {
 
 // Member is one drive of a group, as the layout and the stored results know it.
 type Member struct {
+	// Component is the member's disk component; the service uses it to fill
+	// LatestTest and LatestVerdict when the caller left them empty.
+	Component     string
 	Device        string
 	Serial        string
 	Score         *int
