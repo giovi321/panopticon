@@ -24,9 +24,14 @@ import {
 // lozenge), then the control, then the source in Mono. On a phone the three
 // stack in that order. A source is not a state, so it takes no signal colour.
 
+// settingAnchor is the element id of a setting's row, the target of a search hit.
+export function settingAnchor(path: string): string {
+  return `setting-${path.replace(/[^a-zA-Z0-9_-]/g, "-")}`
+}
+
 function RowFrame({ k, pending, source, labelFor, children }: { k: SchemaKey; pending: boolean; source: ReactNode; labelFor?: string; children: ReactNode }) {
   return (
-    <div className="grid gap-x-6 gap-y-1.5 border-b border-rule px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,15rem)]">
+    <div id={settingAnchor(k.path)} className="setting-row grid scroll-mt-24 gap-x-6 gap-y-1.5 border-b border-rule px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,15rem)]">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {labelFor ? (

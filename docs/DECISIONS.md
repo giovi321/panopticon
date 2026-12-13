@@ -314,3 +314,8 @@ Known limitations:
 - A review that was cut short while on a paid target loses the cost of its first try from the review row; the spend is still in the AI spend record
 - The Settings "oldest entry" of the SMART store is the oldest start time of any row, whether or not its payload is kept
 - A host that has never sent a SMART event shows no last run; the screen treats a missing time as unknown
+
+## 2026-12-13, settings header and search
+
+- **Page actions on one row:** "Import YAML" moved from a row above the page into the page header, next to "Copy as YAML" and "Clear stored values", so the actions of a configuration page sit on one row. The top padding of the Settings screen went from 32 px to 20 px
+- **Settings search (engineering's calls, overrule if wrong):** matching is plain substring, every word required, over section names, hand-written section keywords and setting labels and keys; no fuzzy matching. Setting hits are listed only on wide screens (at most 6 per section); on a phone the search filters the row of sections. A hit opens `#/settings/<section>?find=<key>`; the `?find=` form leaves the deeper hash paths that Channels and Integrations use untouched. A row that does not render on its page (for example AI target keys, which the targets editor shows instead of rows) opens the page without scrolling

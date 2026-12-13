@@ -87,7 +87,7 @@ A `secret:` reference to any other stored secret is refused. `auth.basic.users` 
 
 ### Export and import
 
-`GET /api/config/export` returns the values stored in the database as one YAML document (`?section=` limits it to one page). Secret values are never exported; stored secrets appear only as a trailing block of comments. Settings > Import YAML (`POST /api/config/import`) takes such a document and shows a plan first (`?dry_run=1`): added, changed, unchanged and skipped keys. A document holding a secret value (`api_key: sk-...`) is refused as a whole. A key is skipped, with its reason, when the file sets it, when the environment sets it, when it is a bootstrap key, or when it is a `*_env` variable name, which only the config file can set. An import never deletes rows it does not name.
+`GET /api/config/export` returns the values stored in the database as one YAML document (`?section=` limits it to one page). Secret values are never exported; stored secrets appear only as a trailing block of comments. "Copy as YAML" in the header of each Settings page copies that export for the page. "Import YAML", next to it on the configuration pages (`POST /api/config/import`), takes such a document and shows a plan first (`?dry_run=1`): added, changed, unchanged and skipped keys. A document holding a secret value (`api_key: sk-...`) is refused as a whole. A key is skipped, with its reason, when the file sets it, when the environment sets it, when it is a bootstrap key, or when it is a `*_env` variable name, which only the config file can set. An import never deletes rows it does not name.
 
 ### Data and retention
 
