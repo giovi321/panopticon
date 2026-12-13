@@ -372,7 +372,14 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		who := actor.From(r.Context())
 		// The secret goes in under the same lock, before the values that
 		// were tested with it.
+		var prevSecret store.SealedSecret
+		hadSecret := false
 		if hasSecret {
+			var err error
+			if prevSecret, hadSecret, err = s.ConfigStore.Secret(oidcSecretKey); err != nil {
+				configError(w, http.StatusInternalServerError, "could not read the stored secret", nil)
+				return
+			}
 			if err := s.ConfigStore.PutSecret(oidcSecretKey, sealed, who, configVia); err != nil {
 				configError(w, http.StatusInternalServerError, "could not store the secret", nil)
 				return
@@ -380,6 +387,11 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(rows) > 0 {
 			if err := s.ConfigStore.PutSettings(rows, who, configVia); err != nil {
+				if hasSecret {
+					// The values were not saved, so the secret that came with
+					// them goes back to what it was.
+					s.restoreSecret(oidcSecretKey, prevSecret, hadSecret, who)
+				}
 				configError(w, http.StatusInternalServerError, err.Error(), nil)
 				return
 			}
@@ -397,6 +409,21 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		s.switchResult(out, plan)
 	}
 	writeJSON(w, out)
+}
+
+// restoreSecret puts a secret back as it was before a save that failed: the
+// old sealed value, or no secret when there was none. A failure is logged;
+// the answer to the caller is already an error.
+func (s *Server) restoreSecret(name string, prev store.SealedSecret, had bool, who string) {
+	var err error
+	if had {
+		err = s.ConfigStore.PutSecret(name, prev, who, configVia)
+	} else {
+		err = s.ConfigStore.DeleteSecret(name, who, configVia)
+	}
+	if err != nil {
+		slog.Error("secret could not be restored after a failed save", "name", name, "err", err)
+	}
 }
 
 // signInSecret takes the client secret typed on the sign-in page out of the

@@ -585,3 +585,40 @@ func TestSaveWithAClientSecretNeedsTheSecretsKey(t *testing.T) {
 		t.Fatalf("a refused save was written: %+v", v)
 	}
 }
+
+// A combined save that fails after the secret was stored puts the secret back
+// as it was: no stored secret stays behind a refused save, and an old one is
+// restored.
+func TestFailedCombinedSaveRestoresTheClientSecret(t *testing.T) {
+	const fresh, old = "a-brand-new-client-secret", "the-old-client-secret"
+	e := newSwitchEnvWith(t, []string{"monitoring-users", "ops"}, map[string]string{sealing.KeyEnv: secretKeyVal})
+	var m map[string]any
+	json.Unmarshal([]byte(e.draft("ops", false)), &m)
+	m["auth.oidc.client_secret"] = fresh
+	m["auth.mode"] = "oidc"
+	b, _ := json.Marshal(m)
+	e.runTest(string(b))
+	e.failSettings.Store(true)
+
+	// No stored secret before: none after.
+	if w := e.put(string(b), swPassword); w.Code != 500 {
+		t.Fatalf("failed save = %d %s", w.Code, w.Body)
+	}
+	if metas, _ := e.db.SecretsMeta(); len(metas) != 0 {
+		t.Fatalf("a failed save left a secret: %+v", metas)
+	}
+
+	// A stored secret before: the same one after.
+	sealer, _ := sealing.FromEnv(func(k string) string { return map[string]string{sealing.KeyEnv: secretKeyVal}[k] })
+	sealed, _ := sealer.Seal("auth.oidc.client_secret_env", []byte(old))
+	if err := e.db.PutSecret("auth.oidc.client_secret_env", sealed, "t", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.put(string(b), swPassword); w.Code != 500 {
+		t.Fatalf("failed save = %d %s", w.Code, w.Body)
+	}
+	got, found, _ := e.db.Secret("auth.oidc.client_secret_env")
+	if open, err := sealer.Open("auth.oidc.client_secret_env", got); !found || err != nil || open.Reveal() != old {
+		t.Fatalf("the old secret was not restored: found %v err %v", found, err)
+	}
+}

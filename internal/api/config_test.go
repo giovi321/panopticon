@@ -45,6 +45,15 @@ type flakyStore struct {
 	*store.Store
 	fail     *atomic.Bool
 	failRead *atomic.Bool
+	// failSettings makes PutSettings fail after it is set.
+	failSettings *atomic.Bool
+}
+
+func (f *flakyStore) PutSettings(rows []store.SettingRow, actor, via string) error {
+	if f.failSettings != nil && f.failSettings.Load() {
+		return errors.New("database is locked")
+	}
+	return f.Store.PutSettings(rows, actor, via)
 }
 
 func (f *flakyStore) LastKeyBackup() (store.KeyBackup, bool, error) {
@@ -64,16 +73,18 @@ func (f *flakyStore) RecordKeyBackup(actor, via, keyID string, at time.Time) err
 type cfgRig struct {
 	failBackup atomic.Bool
 	failRead   atomic.Bool
-	t          *testing.T
-	db         *store.Store
-	live       *settings.Live
-	h          http.Handler
-	env        map[string]string
-	exit       chan int
-	mu         sync.Mutex
-	stop       int
-	exits      int
-	user       string
+	// failSettings makes the rig's PutSettings fail.
+	failSettings atomic.Bool
+	t            *testing.T
+	db           *store.Store
+	live         *settings.Live
+	h            http.Handler
+	env          map[string]string
+	exit         chan int
+	mu           sync.Mutex
+	stop         int
+	exits        int
+	user         string
 	// principal, when set, is the signed-in identity the requests carry, as
 	// the authenticator's middleware would set it; authn is the running
 	// authenticator.
@@ -131,7 +142,7 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 	now := func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 	srv := &api.Server{
 		State: state.New(now, 5*time.Minute), Now: now,
-		Config: r.live, ConfigStore: &flakyStore{Store: db, fail: &r.failBackup, failRead: &r.failRead}, Data: db, Getenv: getenv,
+		Config: r.live, ConfigStore: &flakyStore{Store: db, fail: &r.failBackup, failRead: &r.failRead, failSettings: &r.failSettings}, Data: db, Getenv: getenv,
 		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		Stop:   func() { r.mu.Lock(); r.stop++; r.mu.Unlock() },
 		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },
