@@ -270,6 +270,7 @@ describe("key map rows", () => {
     expect(f.byField.url).toBe("bad")
     expect(entryErrors(f.byField, "map")).toEqual({ 2: { query: "is required" }, 0: { key: "is required" }, 1: { entry: "is not an object" } })
     expect(entryProblems(entryErrors(f.byField, "map"))).toBe(3)
+    expect(entryProblems({ 0: {}, 1: { query: "is required" } })).toBe(1)
     expect(entryErrors({ "other[1].key": "x" }, "map")).toEqual({})
   })
 })

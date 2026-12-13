@@ -419,7 +419,7 @@ export function entryErrors(errors: Record<string, string>, field: string): Entr
 
 // entryProblems counts the entries that carry a message.
 export function entryProblems(e: EntryErrors): number {
-  return Object.keys(e).length
+  return Object.values(e).filter((m) => !!(m.entry || m.key || m.query)).length
 }
 
 // apiError reads the error text of an API answer.
