@@ -25,7 +25,7 @@ describe("read-only fields", () => {
     expect(html).not.toContain("<select")
     expect(html).not.toContain("<button")
     expect(html).not.toContain("placeholder")
-    expect(html).not.toContain("disabled")
+    expect(html).not.toContain(`disabled=""`)
     expect(html).toContain("[VALUE] &gt; 90")
     expect(html).toMatch(/text-ink-3[^>]*>not set</)
     expect(html).toContain(">Warning<")

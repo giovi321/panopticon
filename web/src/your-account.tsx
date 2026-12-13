@@ -5,7 +5,7 @@ import { ConfirmPanel } from "@/components/confirm-panel"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
 import { useMe, type Me } from "@/lib/role"
-import { accountsApi, dayTime, sessionLine, type MySession } from "@/lib/accounts"
+import { accountsApi, dayTime, type MySession } from "@/lib/accounts"
 
 // Settings, Your account: who you are here, the password, and the sessions.
 
@@ -103,7 +103,15 @@ export function YourAccountView(p: YourAccountProps) {
               <li key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-rule px-4 py-2.5 last:border-b-0">
                 <div className="min-w-0 flex-1 basis-60">
                   <p className="flex flex-wrap items-baseline gap-x-2 text-[0.875rem]">
-                    <span className="font-semibold">{sessionLine(s)}</span>
+                    <span className="font-semibold">
+                      {s.userAgent ? s.userAgent : "Unknown browser"}
+                      {s.remote && (
+                        <>
+                          {" from "}
+                          <span className="tabular font-mono">{s.remote}</span>
+                        </>
+                      )}
+                    </span>
                     {s.current && <span className="text-[0.75rem] font-semibold text-ink-2">This browser</span>}
                   </p>
                   <p className="mt-0.5 text-[0.75rem] text-ink-2">
@@ -173,11 +181,15 @@ export function ChangePasswordForm({ onChanged }: { onChanged?: () => void }) {
           <label htmlFor={`${id}-${i}`} className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
             {label}
           </label>
-          <Input id={`${id}-${i}`} type="password" autoComplete={ac} mono={false} value={v} onChange={(e) => set(e.target.value)} aria-invalid={i === 2 && mismatch ? true : undefined} />
+          <Input id={`${id}-${i}`} type="password" autoComplete={ac} mono={false} value={v} onChange={(e) => set(e.target.value)} aria-invalid={i === 2 && mismatch ? true : undefined} aria-describedby={i === 2 && mismatch ? `${id}-mismatch` : undefined} />
         </div>
       ))}
       <p className="text-[0.75rem] text-ink-3">12 to 256 characters, not your username, not a common password. Your other sessions end when you change it.</p>
-      {mismatch && <p className="text-[0.8125rem] font-semibold text-blaze">The two new passwords differ</p>}
+      {mismatch && (
+        <p id={`${id}-mismatch`} role="alert" className="text-[0.8125rem] font-semibold text-blaze">
+          The two new passwords differ
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-[0.8125rem] font-semibold text-blaze">
           {error}

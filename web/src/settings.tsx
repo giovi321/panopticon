@@ -163,7 +163,7 @@ export function SettingsScreen({ tick }: { tick: number }) {
           </ul>
         </nav>
         <div className="min-w-0">
-          <ProxyWarning />
+          {(current.slug === "sign-in" || current.slug === "accounts") && <ProxyWarning />}
           {holdsConfig(current.slug) && canWrite(me) && <SettingsImport onApplied={() => setVersion((v) => v + 1)} />}
           <div key={version}>{current.render(tick)}</div>
         </div>

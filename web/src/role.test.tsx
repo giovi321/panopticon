@@ -49,12 +49,17 @@ describe("viewer", () => {
     expect(as("viewer", <IssueMute p={issue} refresh={() => {}} iconOnly />)).toBe("")
     expect(as("admin", <IssueMute p={issue} refresh={() => {}} iconOnly />)).toContain("Mute")
   })
-  it("reads a rule in full, with every input disabled and nothing to save", () => {
+  it("reads a rule in full, as text, with no inputs and nothing to save", () => {
     const rule: Rule = { id: 4, name: "Disk almost full", type: "threshold", selector: { node: "host1", key: "fs_usage/*" }, raise: "[VALUE] > 90", raiseFor: "5m", clear: "[VALUE] < 80", clearFor: "5m", severity: "warning", enabled: true }
     const html = as("viewer", <RuleEditor rule={rule} autoTest={false} nodes={[]} items={[]} onClose={() => {}} onMute={async () => true} muteError={null} onNotice={() => {}} onSaved={() => {}} onDeleted={() => {}} />)
     expect(html).toContain("Disk almost full")
     expect(html).toContain("fs_usage/*")
-    expect(html).toMatch(/<fieldset[^>]*disabled=""/)
+    expect(html).not.toContain("<input")
+    expect(html).not.toContain("<select")
+    expect(html).not.toContain(`disabled=""`)
+    expect(html).toContain("Read only: your account is a viewer")
+    expect(html).toMatch(/text-ink-3[^>]*>not set</)
+    expect(html).not.toContain("[VALUE] &gt; 95")
     expect(html).not.toContain("Save changes")
     expect(html).not.toContain("Delete")
     expect(html).toContain("Close")

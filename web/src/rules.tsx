@@ -14,7 +14,7 @@ import { useJSON } from "@/lib/data"
 import { rfc3339 } from "@/lib/maintenance"
 import { ago, type Issue } from "@/lib/issues"
 import { useCanWrite } from "@/lib/role"
-import { ReadOnlyNote, ReadOnlyProvider } from "@/components/read-only"
+import { ReadOnlyNote, ReadOnlyProvider, ReadValue, useReadOnly } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import {
   dur,
@@ -189,12 +189,16 @@ function ChipPicker({
   chosen: string[]
   onToggle: (v: string) => void
 }) {
+  const ro = useReadOnly()
   return (
     <div className="mt-3" role="group" aria-labelledby={`${id}-l`} aria-describedby={error ? `${id}-err` : `${id}-hint`} id={id} tabIndex={-1}>
       <span id={`${id}-l`} className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
         {label}
       </span>
-      {choices.length > 0 && (
+      {ro ? (
+        <ReadValue id={`${id}-v`} value={chosen.join(", ")} />
+      ) : (
+        choices.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {choices.map((c) => (
             <button key={c} type="button" aria-pressed={chosen.includes(c)} onClick={() => onToggle(c)} className={pick}>
@@ -202,6 +206,7 @@ function ChipPicker({
             </button>
           ))}
         </div>
+        )
       )}
       {error ? (
         <p id={`${id}-err`} className="mt-1 text-[0.8125rem] font-semibold text-blaze">

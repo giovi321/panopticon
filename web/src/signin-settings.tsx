@@ -104,18 +104,27 @@ function Segments({ mode, editable, onMode }: { mode: string; editable: boolean;
   )
 }
 
-function verdict(t: TestRun | null, fp: string, now: number, self?: string | null): { tone: "ok" | "warn" | "wait"; text: string } | null {
+type Verdict = { tone: "ok" | "warn" | "wait"; text: string; facts?: [string, string][] }
+
+// verdict is the outcome of a test first, then the facts it found.
+function verdict(t: TestRun | null, fp: string, now: number, self?: string | null): Verdict | null {
   if (!t) return null
   const r = t.result
   if (!r.done) return { tone: "wait", text: "Waiting for you to sign in at the provider, in the other tab." }
   if (r.error) return { tone: "warn", text: `The test failed: ${r.error}` }
-  const who = `Signed in as ${r.username || "unknown"}. Groups: ${r.groups && r.groups.length ? r.groups.join(", ") : "none"}. Allowed by the allowed groups: ${r.allowed ? "yes" : "no"}. Role: ${r.role || "none"}.`
-  if (t.fingerprint !== fp) return { tone: "warn", text: `${who} The values changed since this test. Test again.` }
-  if (now - t.at > TEST_VALID_MS) return { tone: "warn", text: `${who} The test is older than 10 minutes. Test again.` }
-  if (self && (r.username ?? "").toLowerCase() !== self.toLowerCase()) return { tone: "warn", text: `${who} You are signed in as ${self}: test with your own account. Save stays off.` }
-  if (!r.allowed) return { tone: "warn", text: `${who} The allowed groups would refuse this user. Save stays off.` }
-  if (r.role !== "admin") return { tone: "warn", text: `${who} This user would be a viewer: switching would lock you out of these settings. Save stays off.` }
-  return { tone: "ok", text: `${who} Save is on for 10 minutes.` }
+  const facts: [string, string][] = [
+    ["Signed in as", r.username || "unknown"],
+    ["Groups", r.groups && r.groups.length ? r.groups.join(", ") : "none"],
+    ["Allowed by the allowed groups", r.allowed ? "yes" : "no"],
+    ["Role", r.role || "none"],
+  ]
+  const warn = (text: string): Verdict => ({ tone: "warn", text, facts })
+  if (t.fingerprint !== fp) return warn("The values changed since this test. Test again.")
+  if (now - t.at > TEST_VALID_MS) return warn("The test is older than 10 minutes. Test again.")
+  if (self && (r.username ?? "").toLowerCase() !== self.toLowerCase()) return warn(`You are signed in as ${self}: test with your own account. Save stays off.`)
+  if (!r.allowed) return warn("The allowed groups would refuse this user. Save stays off.")
+  if (r.role !== "admin") return warn("This user would be a viewer: switching would lock you out of these settings. Save stays off.")
+  return { tone: "ok", text: "Save is on for 10 minutes.", facts }
 }
 
 export function SignInView(p: SignInViewProps) {
@@ -123,6 +132,7 @@ export function SignInView(p: SignInViewProps) {
   const passwordNeeded = p.askPassword && (p.passwordRequired ?? true)
   const canSave = p.dirty && !p.saving && (!p.needsTest || ok) && (!passwordNeeded || p.password !== "")
   const v = verdict(p.test, p.fingerprint, p.now, p.self)
+  const why = !p.dirty || p.saving ? null : p.needsTest && !ok ? "Test sign-in first." : passwordNeeded && p.password === "" ? "Enter your current password to save." : null
   const usesProvider = p.mode === "oidc" || p.mode === "both"
   return (
     <section aria-labelledby="signin-h" className="min-w-0 max-w-[60rem]">
@@ -156,6 +166,7 @@ export function SignInView(p: SignInViewProps) {
           <p className="min-w-0 break-words font-mono text-[0.75rem] leading-5 text-ink-3 md:text-right">{p.modeSource}</p>
         </div>
         <h3 className="bg-sunk px-4 py-2 text-[0.8125rem] font-bold">OIDC provider</h3>
+        {!usesProvider && <p className="border-b border-rule px-4 py-2 text-[0.8125rem] text-ink-2">Not used while the method is Local accounts.</p>}
         {p.fields}
         {p.secret}
       </div>
@@ -179,9 +190,19 @@ export function SignInView(p: SignInViewProps) {
             {!p.needsTest && <span className="text-[0.8125rem] text-ink-3">These values need no new test.</span>}
           </div>
           {v && (
-            <p role="status" className={cn("mt-3 max-w-[70ch] text-[0.8125rem]", v.tone === "warn" && "font-semibold text-ochre", v.tone === "wait" && "text-ink-2")}>
-              {v.text}
-            </p>
+            <div role="status" className="mt-3 max-w-[70ch]">
+              <p className={cn("text-[0.8125rem] font-semibold", v.tone === "warn" && "text-ochre", v.tone === "wait" && "font-normal text-ink-2")}>{v.text}</p>
+              {v.facts && (
+                <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5 text-[0.8125rem]">
+                  {v.facts.map(([k, val]) => (
+                    <div key={k} className="contents">
+                      <dt className="text-ink-2">{k}</dt>
+                      <dd className="min-w-0 break-words font-mono">{val}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -200,22 +221,27 @@ export function SignInView(p: SignInViewProps) {
         }}
       >
         {p.askPassword && (
-          <div className="min-w-0 basis-64">
+          <div className="min-w-0 max-sm:basis-full sm:basis-64">
             <label htmlFor="signin-password" className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
               Your current password
             </label>
-            <Input id="signin-password" type="password" mono={false} autoComplete="current-password" value={p.password} onChange={(e) => p.onPassword(e.target.value)} />
+            <Input id="signin-password" type="password" mono={false} aria-describedby="signin-password-h" autoComplete="current-password" value={p.password} onChange={(e) => p.onPassword(e.target.value)} />
+            <p id="signin-password-h" className="mt-1 text-[0.75rem] text-ink-3">
+              Needed to change how people sign in.
+            </p>
           </div>
         )}
-        <Button type="submit" disabled={!canSave}>
-          {p.saving ? "Saving" : "Save"}
-        </Button>
-        {p.dirty && p.onDiscard && (
-          <Button type="button" variant="ghost" onClick={p.onDiscard}>
-            Discard
+        <div className="flex items-center gap-3">
+          <Button type="submit" disabled={!canSave}>
+            {p.saving ? "Saving" : "Save"}
           </Button>
-        )}
-        {p.dirty && p.needsTest && !ok && <span className="text-[0.75rem] text-ink-3">Test sign-in first.</span>}
+          {p.dirty && p.onDiscard && (
+            <Button type="button" variant="ghost" onClick={p.onDiscard}>
+              Discard
+            </Button>
+          )}
+        </div>
+        {why && <span className="text-[0.75rem] text-ink-3">{why}</span>}
       </form>
     </section>
   )
@@ -476,7 +502,7 @@ export function SignInSection({ tick }: { tick: number }) {
               error={errors[SECRET]}
             />
             {secretDraft !== null && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule bg-ochre-wash px-4 py-2 text-[0.8125rem]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule bg-sunk px-4 py-2 text-[0.8125rem]">
                 <p className="min-w-0 flex-1 font-semibold">A new client secret is waiting. It is stored with Save, together with the other values{mustTest ? ", after a test sign-in with them" : ""}.</p>
                 <Button type="button" size="sm" variant="ghost" onClick={() => setSecretDraft(null)}>
                   Discard the new secret

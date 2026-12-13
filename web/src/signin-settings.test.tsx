@@ -59,6 +59,16 @@ describe("SignInView", () => {
     expect(html).toContain("admin1")
     expect(html).toContain("admin")
   })
+  it("puts the outcome first and the facts in a list", () => {
+    const test = { result: { done: true, username: "admin1", groups: ["ops"], allowed: true, role: "admin" }, fingerprint: fingerprint(draft), at: 1000 }
+    const html = renderToStaticMarkup(<SignInView {...base} test={test} now={2000} />)
+    expect(html.indexOf("Save is on for 10 minutes")).toBeLessThan(html.indexOf("Signed in as"))
+    expect(html).toContain("<dl")
+  })
+  it("says why Save is off when only the password is missing", () => {
+    const test = { result: { done: true, username: "admin1", groups: [], allowed: true, role: "admin" }, fingerprint: fingerprint(draft), at: 1000 }
+    expect(renderToStaticMarkup(<SignInView {...base} test={test} now={2000} password="" />)).toContain("Enter your current password to save")
+  })
   it("prints a refusal text as the server sent it", () => {
     const html = renderToStaticMarkup(<SignInView {...base} problem="Add a local administrator before you switch to OIDC" />)
     expect(html).toContain("Add a local administrator before you switch to OIDC")
