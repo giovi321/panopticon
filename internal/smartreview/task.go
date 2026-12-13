@@ -9,8 +9,9 @@ const Task = ai.TaskSmartReview
 
 // Setting keys of the task.
 const (
-	// CapShareKey is the share of a metered target's daily cap the task may
-	// spend. It does not limit an ssh-agent target, which has no cap.
+	// CapShareKey is the share of a target's daily cap the task may
+	// spend. It does not limit a target without a daily cap (for example an
+	// ssh-agent target whose runner reports no cost).
 	CapShareKey = "ai.tasks.smart-review.cap_share"
 	// ModelKey is the model hint sent with a review; empty uses the target's own.
 	ModelKey = "ai.tasks.smart-review.model"

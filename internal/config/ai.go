@@ -21,9 +21,10 @@ type AITasks struct {
 
 // AISmartReviewTask is how the SMART review task spends its targets.
 type AISmartReviewTask struct {
-	// CapShare is the share (above 0, up to 1) of a metered target's daily
+	// CapShare is the share (above 0, up to 1) of a target's daily
 	// cap the task may spend; 0 in the file means the default, 0.5. A target
-	// without a cap (an ssh-agent target) is not limited by it.
+	// without a cap (for example an ssh-agent target whose runner reports no
+	// cost) is not limited by it.
 	CapShare float64 `yaml:"cap_share"`
 	// Model is a model hint sent with each review. Absent in the file it is
 	// "sonnet" after loading; an explicit empty string uses the target's own.
