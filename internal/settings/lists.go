@@ -636,6 +636,12 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 // the API key of the targets in freshKeys: only their rows may name a stored
 // key they did not hold before.
 func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, freshKeys []string) (Effective, []store.ListRow, error) {
+	return candidateList(cur, list, rows, freshKeys, false)
+}
+
+// candidateList is CandidateListWithKeys; with adopt, an item may share the id
+// of a config-file item (the saved copy stays hidden behind the file).
+func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys []string, adopt bool) (Effective, []store.ListRow, error) {
 	k, ok := listKindOf(list)
 	if !ok {
 		return Effective{}, nil, fmt.Errorf("%s: unknown list setting", list)
@@ -690,7 +696,7 @@ func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, f
 	}
 	var blocked []string
 	for _, it := range items {
-		if _, had := old[it.id]; fileIDs[it.id] && !had {
+		if _, had := old[it.id]; fileIDs[it.id] && !had && !adopt {
 			blocked = append(blocked, listLabel(list, it.id))
 		}
 	}

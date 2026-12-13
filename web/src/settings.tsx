@@ -15,6 +15,7 @@ import { AiTargetsSection } from "@/ai-targets"
 import { AiTasksSection } from "@/ai-tasks"
 import { SmartSection } from "@/smart-settings"
 import { ImportContext, SettingsImport } from "@/settings-import"
+import { FileSettingsNotice } from "@/settings-adopt"
 import { settingAnchor } from "@/components/setting-row"
 import { useJSON } from "@/lib/data"
 import type { Schema } from "@/lib/config"
@@ -273,6 +274,7 @@ export function SettingsScreen({ tick }: { tick: number }) {
         <ImportContext.Provider value={importable ? { open: () => setImporting(true), isOpen: importing } : null}>
           <div className="min-w-0">
             {(current.slug === "sign-in" || current.slug === "accounts") && <ProxyWarning />}
+            {importable && <FileSettingsNotice tick={tick + version} />}
             {importable && importing && <SettingsImport onApplied={() => setVersion((v) => v + 1)} onClose={() => setImporting(false)} />}
             <div key={version}>{current.render(tick)}</div>
           </div>

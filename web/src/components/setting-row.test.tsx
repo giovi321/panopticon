@@ -93,10 +93,11 @@ describe("SettingRow", () => {
     expect(html).toContain(`<label for="${id}"`)
   })
 
-  it("trims zero units of a stored duration in the input", () => {
+  it("shows a stored duration as a number and a unit", () => {
     const k: SchemaKey = { path: "maintenance.switch_for", section: "maintenance", label: "Maintenance switch duration", type: "duration", class: "hot", secret: false, default: "2h" }
     const html = renderToStaticMarkup(<SettingRow k={k} r={val({ value: "2h0m0s", source: "db", updatedBy: "admin" })} onChange={noop} />)
-    expect(html).toContain('value="2h"')
+    expect(html).toContain('value="2"')
+    expect(html).toMatch(/<option value="h" selected="">hours<\/option>/)
     expect(html).not.toContain("0m0s")
   })
 
@@ -134,7 +135,7 @@ describe("SecretRow", () => {
   it("shows an environment secret without a control", () => {
     const html = renderToStaticMarkup(<SecretRow k={apiKey} s={sec({ set: true, source: "env", envName: "ANTHROPIC_API_KEY" })} available reason="" onSave={noop} onClear={noop} />)
     expect(html).not.toContain("<input")
-    expect(html).toContain("Set in the environment (ANTHROPIC_API_KEY). Change it there")
+    expect(html).toContain('Taken from the environment (<span class="font-mono">ANTHROPIC_API_KEY</span>). The environment wins over a value stored here')
   })
   it("offers no entry field for a secret that only the file or the environment sets", () => {
     const key: SchemaKey = { path: "auth.session_key_env", section: "general", label: "Session key", type: "secret", class: "bootstrap", secret: true }
