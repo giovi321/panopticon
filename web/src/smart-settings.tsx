@@ -6,6 +6,7 @@ import { SignInAgain } from "@/components/sign-in-again"
 import { LoadFailure } from "@/components/load-failure"
 import { useJSON } from "@/lib/data"
 import { cn } from "@/lib/utils"
+import { useCanWrite } from "@/lib/role"
 import { when } from "@/lib/about"
 import { call, capNote, formOf, isType, type TargetView, type TaskView } from "@/lib/ai"
 import type { Disk } from "@/lib/disks"
@@ -168,6 +169,7 @@ function RunNow({ row, disks }: { row: SmartHost; disks: Disk[] }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
   const id = `run-${row.node}`
+  const canWrite = useCanWrite()
   const go = async () => {
     setBusy(true)
     setNote(null)
@@ -178,6 +180,8 @@ function RunNow({ row, disks }: { row: SmartHost; disks: Disk[] }) {
     setBusy(false)
     setNote(r.ok ? { ok: true, text: "Requested. The run shows here as the agent reports it" } : { ok: false, text: r.message })
   }
+  // The run is for administrators.
+  if (!canWrite) return null
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <label htmlFor={`${id}-type`} className="sr-only">

@@ -3,14 +3,18 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/disklayout"
+	"github.com/giovi321/panopticon/internal/mcptoken"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
 )
@@ -30,7 +34,10 @@ type smartRig struct {
 	*rig
 	sent     []string // node + " " + payload
 	reviewer *fakeReviewer
-	admin    bool
+	// user is the signed-in account the requests of do carry: alex (admin) or
+	// sam (viewer); empty sends no cookie.
+	user    string
+	cookies map[string]*http.Cookie
 }
 
 // newSmartRig serves host1 (the layout fixture: md0, two zfs pools, disks
@@ -55,15 +62,49 @@ func newSmartRig(t *testing.T) *smartRig {
 		t.Fatal(err)
 	}
 	tr.Topic("host1", b, false)
-	sr := &smartRig{rig: r, reviewer: &fakeReviewer{}, admin: true}
+	sr := &smartRig{rig: r, reviewer: &fakeReviewer{}, user: "alex", cookies: map[string]*http.Cookie{}}
+	adb, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { adb.Close() })
+	a, err := auth.New(t.Context(), config.Auth{SessionTTL: config.Duration{Duration: time.Hour}, SessionMax: config.Duration{Duration: 3 * time.Hour}}, adb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, role := range map[string]string{"alex": "admin", "sam": "viewer"} {
+		if _, err := adb.CreateUser(store.User{Username: name, Source: "local", Role: role}); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		if err := a.StartSession(w, httptest.NewRequest("POST", "/", nil), name, "local"); err != nil {
+			t.Fatal(err)
+		}
+		sr.cookies[name] = w.Result().Cookies()[0]
+	}
 	srv := &api.Server{State: r.st, Now: now, Engine: r.eng, Storage: tr, Smart: r.db, SmartReviewer: sr.reviewer,
 		SmartRun: func(node string, payload []byte) (string, error) {
 			sr.sent = append(sr.sent, node+" "+string(payload))
 			return "panopticon/" + node + "/cmd/smart-test-run", nil
 		},
-		AdminOnly: func(*http.Request) bool { return sr.admin }}
+		Auth: a, MCPTokens: &mcptoken.Service{Store: r.db, Now: now}}
 	r.h = srv.Handler()
 	return sr
+}
+
+// do sends the request as the signed-in user of the rig, through the full
+// chain: content type, cross-origin check, sign-in and role guard.
+func (r *smartRig) do(method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if ck := r.cookies[r.user]; ck != nil {
+		req.AddCookie(&http.Cookie{Name: ck.Name, Value: ck.Value})
+	}
+	w := httptest.NewRecorder()
+	r.h.ServeHTTP(w, req)
+	return w
 }
 
 func (r *smartRig) manifest(node, version string, features ...string) {
@@ -252,16 +293,64 @@ func TestRunSendsCommandPayload(t *testing.T) {
 	}
 }
 
-func TestViewerCannotRun(t *testing.T) {
+func TestViewerReadsSmartButCannotWrite(t *testing.T) {
 	r := newSmartRig(t)
-	r.admin = false
+	r.manifest("host1", "1.7.0", "smart-tests")
+	r.user = "sam"
+	r.want(r.do("GET", "/api/smart/hosts", ""), 200)
+	r.want(r.do("GET", "/api/smart/tests", ""), 200)
+	r.want(r.do("GET", "/api/smart/reviews?component=disk-ser0001", ""), 200)
 	r.want(r.do("POST", "/api/smart/hosts/host1/run", `{"type":"long"}`), 403)
 	r.want(r.do("POST", "/api/smart/reviews", `{"component":"disk-ser0001"}`), 403)
 	if len(r.sent) != 0 || r.reviewer.calls != 0 {
 		t.Errorf("a viewer started something: sent %q, reviews %d", r.sent, r.reviewer.calls)
 	}
-	r.want(r.do("GET", "/api/smart/hosts", ""), 200)
-	r.want(r.do("GET", "/api/smart/tests", ""), 200)
+}
+
+func TestAdminWritesSmart(t *testing.T) {
+	r := newSmartRig(t)
+	r.manifest("host1", "1.7.0", "smart-tests")
+	r.want(r.do("POST", "/api/smart/hosts/host1/run", `{"type":"long"}`), 202)
+	r.want(r.do("POST", "/api/smart/reviews", `{"component":"disk-ser0001"}`), 202)
+	if len(r.sent) != 1 || r.reviewer.calls != 1 {
+		t.Errorf("admin: sent %q, reviews %d", r.sent, r.reviewer.calls)
+	}
+}
+
+// A JSON write needs its content type: the rule sits in front of the SMART
+// handlers.
+func TestSmartWriteNeedsJSONContentType(t *testing.T) {
+	r := newSmartRig(t)
+	req := httptest.NewRequest("POST", "/api/smart/reviews", strings.NewReader(`{"component":"disk-ser0001"}`))
+	req.AddCookie(&http.Cookie{Name: r.cookies["alex"].Name, Value: r.cookies["alex"].Value})
+	w := httptest.NewRecorder()
+	r.h.ServeHTTP(w, req)
+	r.want(w, http.StatusUnsupportedMediaType)
+	if r.reviewer.calls != 0 {
+		t.Error("a write without a content type reached the reviewer")
+	}
+}
+
+// A browser write from another site is refused before the handler.
+func TestSmartWriteRefusesCrossSite(t *testing.T) {
+	r := newSmartRig(t)
+	req := httptest.NewRequest("POST", "/api/smart/reviews", strings.NewReader(`{"component":"disk-ser0001"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: r.cookies["alex"].Name, Value: r.cookies["alex"].Value})
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	r.h.ServeHTTP(w, req)
+	r.want(w, http.StatusForbidden)
+	req = httptest.NewRequest("POST", "/api/smart/reviews", strings.NewReader(`{"component":"disk-ser0001"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: r.cookies["alex"].Name, Value: r.cookies["alex"].Value})
+	req.Header.Set("Origin", "https://evil.example.org")
+	w = httptest.NewRecorder()
+	r.h.ServeHTTP(w, req)
+	r.want(w, http.StatusForbidden)
+	if r.reviewer.calls != 0 {
+		t.Error("a cross-site write reached the reviewer")
+	}
 }
 
 func TestManualReview(t *testing.T) {
@@ -366,12 +455,22 @@ func TestDisksCarryVerdict(t *testing.T) {
 func TestMCPTokenCannotWrite(t *testing.T) {
 	r := newSmartRig(t)
 	r.manifest("host1", "1.7.0", "smart-tests")
-	inner := r.h
-	r.h = http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		inner.ServeHTTP(w, q.WithContext(auth.WithUser(q.Context(), &auth.User{Name: "t", Method: "token"})))
-	})
-	r.want(r.do("POST", "/api/smart/hosts/host1/run", `{}`), 403)
-	r.want(r.do("POST", "/api/smart/reviews", `{"component":"disk-ser0001"}`), 403)
+	_, secret, err := (&mcptoken.Service{Store: r.db, Now: func() time.Time { return r.now }}).Create("reader", "alex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+secret)
+		w := httptest.NewRecorder()
+		r.h.ServeHTTP(w, req)
+		return w
+	}
+	// A token is checked on /mcp only: anywhere else it is no identity.
+	r.want(send("POST", "/api/smart/hosts/host1/run", `{}`), 401)
+	r.want(send("POST", "/api/smart/reviews", `{"component":"disk-ser0001"}`), 401)
+	r.want(send("GET", "/api/smart/hosts", ""), 401)
 	if len(r.sent) != 0 || r.reviewer.calls != 0 {
 		t.Errorf("a token started something: %q %d", r.sent, r.reviewer.calls)
 	}

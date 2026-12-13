@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
+import { MeContext, type Me } from "@/lib/role"
 import { SmartHostView, SmartHostsPage, olderThanMin, UPDATE_LINE, OFF_LINE, CHECK_STEPS, leftOutLine, reviewTargetLine, type SmartHost } from "@/smart-settings"
 
 const text = (el: React.ReactElement) => renderToStaticMarkup(el).replaceAll("&#x27;", "'").replaceAll("&quot;", '"')
@@ -39,6 +40,15 @@ describe("SMART host rows", () => {
     expect(out).toContain(">Run now</button>")
     expect(out).not.toContain(UPDATE_LINE)
     expect(out).not.toContain("Check it works")
+  })
+  it("draws Run now for an administrator and for sign-in off, not for a viewer or before /api/me answers", () => {
+    const as = (me: Me | undefined) => text(<MeContext.Provider value={me}><SmartHostView row={running} /></MeContext.Provider>)
+    expect(as({ name: "alex", method: "local", role: "admin" })).toContain(">Run now</button>")
+    expect(as(null)).toContain(">Run now</button>")
+    const viewer = as({ name: "sam", method: "local", role: "viewer" })
+    expect(viewer).not.toContain("Run now")
+    expect(viewer).toContain("md0")
+    expect(as(undefined)).not.toContain("Run now")
   })
   it("tells an agent older than 1.7.0 to update, with the command and the version", () => {
     const out = text(<SmartHostView row={{ ...base, agentVersion: "v1.6.0", setup: { reason: "update", version: "v1.6.0" } }} />)

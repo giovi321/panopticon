@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
@@ -503,11 +502,9 @@ func (s *Server) smartReviews(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// POST /api/smart/reviews {"component"} queues a manual review. Admin.
+// POST /api/smart/reviews {"component"} queues a manual review. The role guard
+// lets only an administrator reach it.
 func (s *Server) smartReviewPost(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdminRole(w, r) {
-		return
-	}
 	if s.SmartReviewer == nil {
 		writeJSONCode(w, http.StatusServiceUnavailable, map[string]string{"error": "SMART reviews are off"})
 		return
@@ -565,12 +562,9 @@ func (s *Server) knownDevices(node string) map[string]string {
 }
 
 // POST /api/smart/hosts/{node}/run {"disks","type"} publishes smart-test-run
-// to the node's agent. Admin. Disks are components or device names of the
+// to the node's agent; administrators only (role guard). Disks are components or device names of the
 // node; the command carries device names.
 func (s *Server) smartRun(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdminRole(w, r) {
-		return
-	}
 	node := r.PathValue("node")
 	if _, ok := s.State.Node(node); !ok {
 		writeJSONCode(w, http.StatusNotFound, map[string]string{"error": "no node " + node})
@@ -629,22 +623,4 @@ func (s *Server) smartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONCode(w, http.StatusAccepted, map[string]string{"node": node, "command": "smart-test-run", "topic": topic})
-}
-
-// requireAdminRole refuses a request from a caller that may not change
-// things: an MCP bearer token, or whatever AdminOnly rejects. It answers 403
-// and returns false when it refuses.
-func (s *Server) requireAdminRole(w http.ResponseWriter, r *http.Request) bool {
-	if u := auth.UserFrom(r.Context()); u != nil && u.Method == "token" {
-		return forbidden(w, "an MCP token cannot do this; sign in as an administrator")
-	}
-	if s.AdminOnly != nil && !s.AdminOnly(r) {
-		return forbidden(w, "administrators only")
-	}
-	return true
-}
-
-func forbidden(w http.ResponseWriter, msg string) bool {
-	writeJSONCode(w, http.StatusForbidden, map[string]string{"error": msg})
-	return false
 }

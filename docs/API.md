@@ -789,7 +789,7 @@ Body (optional): `{"disks": ["disk-ser0003"], "type": "long"}`. `disks` are comp
 
 ### Who may write
 
-Both `POST` endpoints answer `403` to an MCP bearer token (`an MCP token cannot do this; sign in as an administrator`) and to any caller the server's admin check refuses (`administrators only`). Until local accounts exist the admin check is not wired, so any signed-in user may call them.
+Both `POST` endpoints are administrator only. The role guard that covers every route answers `403` (`this needs an admin`) to a viewer; the `GET` endpoints under `/api/smart` stay readable by a viewer. An MCP bearer token is accepted on `/mcp` only, so on these routes it is refused with `401`. As for every write, a request with a body needs `Content-Type: application/json`, and a browser request from another site is refused with `403`.
 
 ### SMART MCP tools
 

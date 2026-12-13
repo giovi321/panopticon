@@ -6,6 +6,7 @@ import { call } from "@/lib/ai"
 import { useJSON } from "@/lib/data"
 import { when } from "@/lib/about"
 import { cn } from "@/lib/utils"
+import { useCanWrite } from "@/lib/role"
 import { smartHash } from "@/lib/storage"
 import type { Disk } from "@/lib/disks"
 
@@ -164,6 +165,7 @@ function Actions({ node, component, canTest, onDone }: { node: string; component
   const [busy, setBusy] = useState("")
   const [type, setType] = useState("short")
   const [note, setNote] = useState("")
+  const canWrite = useCanWrite()
   const go = async (what: "review" | "test") => {
     setBusy(what)
     setNote("")
@@ -177,6 +179,8 @@ function Actions({ node, component, canTest, onDone }: { node: string; component
       onDone()
     } else setNote(r.message)
   }
+  // The writes are for administrators; a viewer reads the verdict and the tests.
+  if (!canWrite) return null
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button type="button" size="sm" variant="outline" disabled={busy !== ""} onClick={() => go("review")}>

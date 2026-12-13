@@ -167,9 +167,6 @@ type Server struct {
 	// SmartRun publishes smart-test-run with a payload to a node's agent and
 	// returns the topic; nil when MQTT is off.
 	SmartRun func(node string, payload []byte) (string, error)
-	// AdminOnly says whether the caller of a write endpoint is an
-	// administrator; nil lets every signed-in caller but an MCP token pass.
-	AdminOnly func(*http.Request) bool
 
 	aiPins      aiPins
 	restartOnce sync.Once
