@@ -45,6 +45,9 @@ type Store interface {
 	SmartTests(store.SmartTestFilter) ([]store.SmartTest, error)
 	SmartTestByID(id int64) (store.SmartTest, bool, error)
 	SmartReviews(component string, limit int) ([]store.SmartReview, error)
+	LatestReview(component string) (store.SmartReview, bool, error)
+	LastScoredReview(component string) (store.SmartReview, bool, error)
+	ClaimReview(id int64, notBefore time.Time) error
 }
 
 // Runner runs a task on the AI targets; *ai.Router is one.
@@ -152,49 +155,31 @@ func (s *Service) Step(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	s.process(ctx, r)
-	return ctx.Err() == nil
-}
-
-func baseKey(node, component string) string { return node + "\x00" + component }
-
-func (s *Service) setBase(node, component string, score int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.base == nil {
-		s.base = map[string]int{}
-	}
-	s.base[baseKey(node, component)] = score
+	return s.process(ctx, r) && ctx.Err() == nil
 }
 
 // OnScore is told each time a disk's health score is computed. It queues a
 // score_drop review when the score is ScoreDrop points or more below the score
-// at the disk's last review, and no score_drop review of the disk was queued in
-// the last 7 days. A disk with no earlier review in this run takes the
-// score as its baseline.
+// at the disk's last done review, and the disk has had no review of any kind
+// in the last 7 days. A disk that was never reviewed has no baseline and
+// queues nothing.
 func (s *Service) OnScore(node, component string, score float64, now time.Time) {
 	sc := int(score + 0.5)
-	s.mu.Lock()
-	if s.base == nil {
-		s.base = map[string]int{}
-	}
-	base, have := s.base[baseKey(node, component)]
-	if !have {
-		s.base[baseKey(node, component)] = sc
-	}
-	s.mu.Unlock()
-	if !have || sc > base-ScoreDrop {
-		return
-	}
-	revs, err := s.Store.SmartReviews(component, 0)
+	last, ok, err := s.Store.LastScoredReview(component)
 	if err != nil {
 		s.log().Error("smart reviews unreadable", "component", component, "err", err)
 		return
 	}
-	for _, r := range revs {
-		if r.Trigger == TriggerScoreDrop && now.Sub(r.CreatedAt) < ScoreDropEvery {
-			return
-		}
+	if !ok || last.Score == nil || sc > *last.Score-ScoreDrop {
+		return
+	}
+	newest, ok, err := s.Store.LatestReview(component)
+	if err != nil {
+		s.log().Error("smart reviews unreadable", "component", component, "err", err)
+		return
+	}
+	if ok && now.Sub(newest.CreatedAt) < ScoreDropEvery {
+		return
 	}
 	if _, err := s.Store.EnqueueReview(store.SmartReview{Node: node, Component: component, Trigger: TriggerScoreDrop, CreatedAt: now}); err != nil {
 		s.log().Error("smart review not queued", "component", component, "err", err)
@@ -281,6 +266,12 @@ func (s *Service) input(r store.SmartReview) (BundleInput, *store.SmartTest, err
 		bi.Report = tests[0].Payload
 	}
 	bi.Tests = tests
+	switch {
+	case test != nil:
+		fillFromPayload(&bi, test.Payload)
+	case len(tests) > 0:
+		fillFromPayload(&bi, tests[0].Payload)
+	}
 	revs, err := s.Store.SmartReviews(r.Component, MaxReviews+1)
 	if err != nil {
 		return bi, nil, err
@@ -339,26 +330,35 @@ func (s *Service) request(r store.SmartReview, bundle string) ai.Request {
 	}
 }
 
-// process runs one review and writes its outcome.
-func (s *Service) process(ctx context.Context, r store.SmartReview) {
+// run is the state of a review while it is being run.
+type run struct {
+	cost   float64
+	tokens int64
+	raw    string
+	target string
+}
+
+// process runs one review and writes its outcome. It reports whether the
+// outcome was stored. The review is claimed first (its not_before moves an
+// hour on), so a review whose run is cut short, or whose outcome cannot be
+// written, is not offered again at once.
+func (s *Service) process(ctx context.Context, r store.SmartReview) bool {
 	log := s.log().With("review", r.ID, "component", r.Component)
+	if err := s.Store.ClaimReview(r.ID, s.now().Add(RetryAfter)); err != nil {
+		log.Error("smart review not claimed", "err", err)
+		return false
+	}
 	bi, _, err := s.input(r)
 	if err != nil {
 		log.Error("smart review inputs unreadable", "err", err)
-		return
-	}
-	if bi.Score != nil {
-		s.setBase(r.Node, r.Component, *bi.Score)
+		return false
 	}
 	bundle, err := BuildBundle(bi)
 	if err != nil {
-		s.finish(r, store.ReviewOutcome{State: "failed", Summary: "The review bundle could not be built: " + err.Error(), Attempts: r.Attempts + 1})
-		return
+		return s.finish(r, store.ReviewOutcome{State: "failed", Summary: "The review bundle could not be built: " + err.Error(), Attempts: r.Attempts + 1})
 	}
 
-	var cost float64
-	var tokens int64
-	var raw, target string
+	st := run{cost: r.CostUSD, tokens: r.Tokens}
 	var verdict Verdict
 	var parseErr error
 	for try := 0; try < 2; try++ {
@@ -370,42 +370,42 @@ func (s *Service) process(ctx context.Context, r store.SmartReview) {
 		ans, id, err := s.Router.Run(ctx, Task, req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return // stopping: the review stays pending
+				return false // stopping: the review waits out its claim
 			}
-			s.handleRunError(r, err, cost, tokens)
-			return
+			return s.handleRunError(r, err, st)
 		}
 		s.mu.Lock()
 		s.noTarget = false
 		s.mu.Unlock()
-		target, raw = id, ans.Text
+		st.target, st.raw = id, ans.Text
 		if ans.CostUSD != nil {
-			cost += *ans.CostUSD
+			st.cost += *ans.CostUSD
 		}
-		tokens += ans.TokensIn + ans.TokensOut
+		st.tokens += ans.TokensIn + ans.TokensOut
 		verdict, parseErr = ParseReply(ans.Text)
 		if parseErr == nil {
 			break
 		}
 		log.Warn("smart review reply did not parse", "try", try+1, "err", parseErr)
 	}
-	out := store.ReviewOutcome{Target: target, RawText: raw, CostUSD: cost, Tokens: tokens, Attempts: r.Attempts + 1}
+	out := store.ReviewOutcome{Target: st.target, RawText: st.raw, CostUSD: st.cost, Tokens: st.tokens, Attempts: r.Attempts + 1}
 	if parseErr != nil {
 		out.State = "failed"
 		out.Summary = "The reply could not be read: " + parseErr.Error()
-		s.finish(r, out)
-		return
+		return s.finish(r, out)
 	}
 	reasons, _ := json.Marshal(append([]Reason{}, verdict.Reasons...))
 	actions, _ := json.Marshal(append([]string{}, verdict.Actions...))
 	out.State, out.Verdict, out.Confidence, out.Summary = "done", verdict.Verdict, verdict.Confidence, verdict.Summary
 	out.ArrayRisk, out.Reasons, out.Actions = verdict.ArrayRisk, reasons, actions
-	s.finish(r, out)
+	out.Score = bi.Score
+	return s.finish(r, out)
 }
 
-func (s *Service) handleRunError(r store.SmartReview, err error, cost float64, tokens int64) {
+func (s *Service) handleRunError(r store.SmartReview, err error, st run) bool {
 	now := s.now()
 	log := s.log().With("review", r.ID, "component", r.Component)
+	base := store.ReviewOutcome{Target: st.target, RawText: st.raw, CostUSD: st.cost, Tokens: st.tokens}
 	var re *ai.RunError
 	switch {
 	case errors.Is(err, ai.ErrNoTargets):
@@ -416,26 +416,26 @@ func (s *Service) handleRunError(r store.SmartReview, err error, cost float64, t
 		if first {
 			log.Warn("no target can run SMART reviews; they wait until one is configured")
 		}
-		s.finish(r, store.ReviewOutcome{State: "pending", Attempts: r.Attempts, NotBefore: now.Add(RetryAfter)})
+		base.State, base.Attempts, base.NotBefore = "pending", r.Attempts, now.Add(RetryAfter)
 	case errors.As(err, &re) && re.Capped:
 		log.Info("smart review deferred to the next UTC day", "why", err.Error())
-		s.finish(r, store.ReviewOutcome{State: "deferred", Attempts: r.Attempts, NotBefore: nextUTCMidnight(now)})
+		base.State, base.Attempts, base.NotBefore = "deferred", r.Attempts, nextUTCMidnight(now)
 	default:
 		attempts := r.Attempts + 1
-		out := store.ReviewOutcome{Attempts: attempts, CostUSD: cost, Tokens: tokens}
+		base.Attempts = attempts
 		if attempts >= MaxAttempts {
-			out.State = "failed"
-			out.Summary = "No target answered after " + fmt.Sprint(attempts) + " tries: " + strings.TrimSpace(err.Error())
+			base.State = "failed"
+			base.Summary = "No target answered after " + fmt.Sprint(attempts) + " tries: " + strings.TrimSpace(err.Error())
 		} else {
-			out.State = "pending"
-			out.NotBefore = now.Add(RetryAfter)
+			base.State = "pending"
+			base.NotBefore = now.Add(RetryAfter)
 		}
 		log.Warn("smart review target failed", "attempt", attempts, "err", err)
-		s.finish(r, out)
 	}
+	return s.finish(r, base)
 }
 
-func (s *Service) finish(r store.SmartReview, o store.ReviewOutcome) {
+func (s *Service) finish(r store.SmartReview, o store.ReviewOutcome) bool {
 	if o.FinishedAt.IsZero() && o.State != "pending" {
 		o.FinishedAt = s.now()
 	}
@@ -444,5 +444,74 @@ func (s *Service) finish(r store.SmartReview, o store.ReviewOutcome) {
 	}
 	if err := s.Store.FinishReview(r.ID, o); err != nil {
 		s.log().Error("smart review outcome not stored", "review", r.ID, "err", err)
+		return false
+	}
+	return true
+}
+
+// payloadInfo is the part of a stored test payload the bundle fills from.
+type payloadInfo struct {
+	Smartctl struct {
+		Firmware string `json:"firmware_version"`
+	} `json:"smartctl"`
+	Arrays []struct {
+		Name       string `json:"name"`
+		Level      string `json:"level"`
+		State      string `json:"state"`
+		SyncAction string `json:"sync_action"`
+		Members    []struct {
+			Device string `json:"device"`
+			Serial string `json:"serial"`
+		} `json:"members"`
+	} `json:"arrays"`
+}
+
+// fillFromPayload sets the firmware and the arrays' level, state, sync action
+// and members from the agent's payload; the layout's values stay where the
+// payload says nothing.
+func fillFromPayload(bi *BundleInput, payload []byte) {
+	if len(payload) == 0 {
+		return
+	}
+	var p payloadInfo
+	if json.Unmarshal(payload, &p) != nil {
+		return
+	}
+	if bi.Drive.Firmware == "" {
+		bi.Drive.Firmware = p.Smartctl.Firmware
+	}
+	for _, a := range p.Arrays {
+		if a.Name == "" {
+			continue
+		}
+		gi := -1
+		for i := range bi.Groups {
+			if bi.Groups[i].Name == a.Name {
+				gi = i
+			}
+		}
+		if gi < 0 {
+			bi.Groups = append(bi.Groups, Group{Name: a.Name})
+			gi = len(bi.Groups) - 1
+		}
+		g := &bi.Groups[gi]
+		if a.Level != "" {
+			g.Level = a.Level
+		}
+		if a.State != "" {
+			g.State = a.State
+		}
+		if a.SyncAction != "" {
+			g.SyncAction = a.SyncAction
+		}
+		for _, m := range a.Members {
+			have := false
+			for _, e := range g.Members {
+				have = have || (m.Serial != "" && e.Serial == m.Serial) || (m.Serial == "" && e.Device == m.Device)
+			}
+			if !have {
+				g.Members = append(g.Members, Member{Device: m.Device, Serial: m.Serial})
+			}
+		}
 	}
 }

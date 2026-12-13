@@ -45,7 +45,8 @@ CREATE TABLE smart_reviews (
   attempts    INTEGER NOT NULL DEFAULT 0,
   not_before  TEXT NOT NULL DEFAULT '',
   created_at  TEXT NOT NULL,
-  finished_at TEXT NOT NULL DEFAULT ''
+  finished_at TEXT NOT NULL DEFAULT '',
+  score       INTEGER
 );
 CREATE UNIQUE INDEX smart_reviews_test ON smart_reviews (test_id) WHERE test_id IS NOT NULL;
 CREATE INDEX smart_reviews_component_created ON smart_reviews (component, created_at);

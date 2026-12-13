@@ -179,6 +179,8 @@ type SmartReview struct {
 	NotBefore  time.Time
 	CreatedAt  time.Time
 	FinishedAt time.Time
+	// Score is the disk's health score when the review was done; nil until then.
+	Score *int
 }
 
 // ReviewOutcome is what FinishReview writes to a review. State is the new
@@ -198,6 +200,8 @@ type ReviewOutcome struct {
 	Attempts   int
 	NotBefore  time.Time
 	FinishedAt time.Time
+	// Score is the health score the review saw; set only on a done review.
+	Score *int
 }
 
 // EnqueueReview queues a review as pending. A review for a test that already
@@ -226,20 +230,25 @@ func (s *Store) EnqueueReview(r SmartReview) (int64, error) {
 }
 
 const smartReviewCols = `id, test_id, node, component, trigger, target, state, verdict, confidence, summary, reasons, array_risk,
-	actions, raw_text, cost_usd, tokens, attempts, not_before, created_at, finished_at`
+	actions, raw_text, cost_usd, tokens, attempts, not_before, created_at, finished_at, score`
 
 func scanReview(row interface{ Scan(...any) error }) (SmartReview, error) {
 	var r SmartReview
 	var testID sql.NullInt64
 	var verdict sql.NullString
 	var reasons, actions, notBefore, created, finished string
+	var score sql.NullInt64
 	if err := row.Scan(&r.ID, &testID, &r.Node, &r.Component, &r.Trigger, &r.Target, &r.State, &verdict, &r.Confidence, &r.Summary,
-		&reasons, &r.ArrayRisk, &actions, &r.RawText, &r.CostUSD, &r.Tokens, &r.Attempts, &notBefore, &created, &finished); err != nil {
+		&reasons, &r.ArrayRisk, &actions, &r.RawText, &r.CostUSD, &r.Tokens, &r.Attempts, &notBefore, &created, &finished, &score); err != nil {
 		return SmartReview{}, err
 	}
 	if testID.Valid {
 		v := testID.Int64
 		r.TestID = &v
+	}
+	if score.Valid {
+		v := int(score.Int64)
+		r.Score = &v
 	}
 	r.Verdict = verdict.String
 	r.Reasons, r.Actions = json.RawMessage(reasons), json.RawMessage(actions)
@@ -270,11 +279,15 @@ func (s *Store) FinishReview(id int64, o ReviewOutcome) error {
 	if len(actions) == 0 {
 		actions = json.RawMessage("[]")
 	}
+	var score any
+	if o.Score != nil {
+		score = *o.Score
+	}
 	res, err := s.db.Exec(`UPDATE smart_reviews SET state = ?, target = ?, verdict = ?, confidence = ?, summary = ?, reasons = ?,
-		array_risk = ?, actions = ?, raw_text = ?, cost_usd = ?, tokens = ?, attempts = ?, not_before = ?, finished_at = ?
+		array_risk = ?, actions = ?, raw_text = ?, cost_usd = ?, tokens = ?, attempts = ?, not_before = ?, finished_at = ?, score = ?
 		WHERE id = ?`,
 		o.State, o.Target, verdict, o.Confidence, o.Summary, string(reasons), o.ArrayRisk, string(actions), o.RawText,
-		o.CostUSD, o.Tokens, o.Attempts, smartTS(o.NotBefore), smartTS(o.FinishedAt), id)
+		o.CostUSD, o.Tokens, o.Attempts, smartTS(o.NotBefore), smartTS(o.FinishedAt), score, id)
 	if err != nil {
 		return err
 	}
@@ -348,4 +361,28 @@ func (s *Store) ReleaseDeferredReviews(now time.Time) (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// ClaimReview moves a pending review's not_before, so that a review that is
+// being run is not offered again until then.
+func (s *Store) ClaimReview(id int64, notBefore time.Time) error {
+	res, err := s.db.Exec(`UPDATE smart_reviews SET not_before = ? WHERE id = ? AND state = 'pending'`, smartTS(notBefore), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// LastScoredReview returns the newest done review of a component that has a
+// score: the score at the disk's last review.
+func (s *Store) LastScoredReview(component string) (SmartReview, bool, error) {
+	r, err := scanReview(s.db.QueryRow(`SELECT `+smartReviewCols+` FROM smart_reviews
+		WHERE component = ? AND state = 'done' AND score IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`, component))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SmartReview{}, false, nil
+	}
+	return r, err == nil, err
 }

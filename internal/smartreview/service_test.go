@@ -44,17 +44,20 @@ type script struct {
 	lastReq ai.Request
 	reqs    []ai.Request
 	hold    time.Duration
+	// wait makes a run block until its context ends, as a target that hangs does.
+	wait bool
 }
 
 type step struct {
-	text string
-	err  error
+	text   string
+	err    error
+	status string
 }
 
 func (s *script) ID() string          { return s.id }
 func (s *script) Type() string        { return ai.TypeAnthropic }
 func (s *script) AnswersInCall() bool { return true }
-func (s *script) Run(_ context.Context, req ai.Request) (ai.Answer, error) {
+func (s *script) Run(ctx context.Context, req ai.Request) (ai.Answer, error) {
 	n := atomic.AddInt32(&s.cur, 1)
 	defer atomic.AddInt32(&s.cur, -1)
 	for {
@@ -66,6 +69,13 @@ func (s *script) Run(_ context.Context, req ai.Request) (ai.Answer, error) {
 	if s.hold > 0 {
 		time.Sleep(s.hold)
 	}
+	if s.wait {
+		<-ctx.Done()
+		s.mu.Lock()
+		s.runs++
+		s.mu.Unlock()
+		return ai.Answer{}, ctx.Err()
+	}
 	s.mu.Lock()
 	i := s.runs
 	s.runs++
@@ -76,6 +86,9 @@ func (s *script) Run(_ context.Context, req ai.Request) (ai.Answer, error) {
 		i = len(s.steps) - 1
 	}
 	st := s.steps[i]
+	if st.status != "" {
+		return ai.Answer{Status: st.status, Text: st.text}, nil
+	}
 	if st.err != nil {
 		return ai.Answer{Status: ai.StatusFailed}, st.err
 	}
@@ -312,6 +325,12 @@ func TestScoreDrop15(t *testing.T) {
 		}
 		return n
 	}
+	// A recent review of any trigger blocks a score_drop review.
+	e.svc.OnScore("host1", "disk-abc123", 40, e.clk.Now())
+	if count("score_drop") != 0 {
+		t.Fatal("a drop right after a test review queued a review")
+	}
+	e.clk.Set(e.clk.Now().Add(8 * 24 * time.Hour))
 	now := e.clk.Now()
 	e.svc.OnScore("host1", "disk-abc123", 66, now) // drop of 14
 	if count("score_drop") != 0 {
@@ -330,6 +349,39 @@ func TestScoreDrop15(t *testing.T) {
 	e.svc.OnScore("host1", "disk-abc123", 40, e.clk.Now())
 	if count("score_drop") != 2 {
 		t.Fatalf("a drop after 7 days queued %d reviews in total, want 2", count("score_drop"))
+	}
+}
+
+// The score at the last review is stored with the review, so a new service
+// still knows it, and a disk that was never reviewed has no baseline.
+func TestScoreBaselineSurvivesRestart(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{text: goodReply}}}
+	e := newEnv(t, 0, 0, tgt)
+	e.svc.OnScore("host1", "disk-abc123", 10, e.clk.Now())
+	if len(e.reviews(t, "disk-abc123")) != 0 {
+		t.Fatal("a never-reviewed disk queued a review")
+	}
+	e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	e.svc.Step(context.Background())
+	if r := e.reviews(t, "disk-abc123")[0]; r.Score == nil || *r.Score != 80 {
+		t.Fatalf("review score = %v, want 80", r.Score)
+	}
+	e.clk.Set(e.clk.Now().Add(8 * 24 * time.Hour))
+	svc2 := &Service{Store: e.db, Router: e.rt, Now: e.clk.Now}
+	svc2.OnScore("host1", "disk-abc123", 60, e.clk.Now())
+	if len(e.reviews(t, "disk-abc123")) != 2 {
+		t.Fatal("the restarted service did not see the old baseline")
+	}
+}
+
+// A review that did not finish leaves no baseline behind.
+func TestScoreOnlyOnDone(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{err: errors.New("boom")}}}
+	e := newEnv(t, 0, 0, tgt)
+	e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	e.svc.Step(context.Background())
+	if r := e.reviews(t, "disk-abc123")[0]; r.Score != nil {
+		t.Fatalf("a pending review has score %d", *r.Score)
 	}
 }
 
@@ -376,5 +428,137 @@ func TestSpendTaskSmartReview(t *testing.T) {
 	r := e.reviews(t, "disk-abc123")[0]
 	if r.CostUSD != 0.02 || r.Tokens != 1200 || r.Target != "a" || r.Verdict != "replace_soon" {
 		t.Fatalf("review = cost %v tokens %d target %q verdict %q", r.CostUSD, r.Tokens, r.Target, r.Verdict)
+	}
+}
+
+func TestGateStatusesRetriedLater(t *testing.T) {
+	for name, tgt := range map[string]*script{
+		"usage-limit": {id: "a", steps: []step{{status: "usage-limit", text: "limit"}}},
+		"timeout":     {id: "a", wait: true},
+	} {
+		e := newEnv(t, 0, 0, tgt)
+		e.rt.Set(ai.Routing{
+			Targets: []ai.Entry{{Target: tgt, Cfg: ai.TargetConfig{ID: "a", Type: ai.TypeAnthropic, Enabled: true, Timeout: 30 * time.Millisecond}}},
+			Tasks:   map[string][]string{Task: {"a"}},
+		})
+		e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+		start := e.clk.Now()
+		e.svc.Step(context.Background())
+		r := e.reviews(t, "disk-abc123")[0]
+		if r.State != "pending" || r.Attempts != 1 || !r.NotBefore.Equal(start.Add(time.Hour)) {
+			t.Fatalf("%s: state %q attempts %d not_before %v, want pending 1 +1h", name, r.State, r.Attempts, r.NotBefore)
+		}
+		if e.svc.Step(context.Background()) {
+			t.Fatalf("%s: retried at once", name)
+		}
+	}
+}
+
+func TestInterruptedReviewFinishedByNewService(t *testing.T) {
+	tgt := &script{id: "a", wait: true}
+	e := newEnv(t, 0, 0, tgt)
+	e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	start := e.clk.Now()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.svc.Step(ctx); close(done) }()
+	for tgt.count() == 0 && atomic.LoadInt32(&tgt.cur) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	r := e.reviews(t, "disk-abc123")[0]
+	if r.State != "pending" || r.Attempts != 0 {
+		t.Fatalf("interrupted review: state %q attempts %d, want pending 0", r.State, r.Attempts)
+	}
+	good := &script{id: "a", steps: []step{{text: goodReply}}}
+	e.rt.Set(ai.Routing{
+		Targets: []ai.Entry{{Target: good, Cfg: ai.TargetConfig{ID: "a", Type: ai.TypeAnthropic, Enabled: true}}},
+		Tasks:   map[string][]string{Task: {"a"}},
+	})
+	svc2 := &Service{Store: e.db, Router: e.rt, Now: e.clk.Now, Gather: e.svc.Gather}
+	if svc2.Step(context.Background()) {
+		t.Fatal("the claimed review was offered again at once")
+	}
+	e.clk.Set(start.Add(time.Hour))
+	svc2.Step(context.Background())
+	if r := e.reviews(t, "disk-abc123")[0]; r.State != "done" {
+		t.Fatalf("after the claim passed: %q, want done", r.State)
+	}
+}
+
+func TestMixedCappedAndFailedIsTargetError(t *testing.T) {
+	db := openStore(t)
+	clk := &clock{t: time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)}
+	capped := &script{id: "a", steps: []step{{text: goodReply}}}
+	bad := &script{id: "b", steps: []step{{err: errors.New("boom")}}}
+	if err := db.AddSpend(clk.Now().Format("2006-01-02"), "a", Task, 4.95, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	rt := ai.NewRouter(db)
+	rt.Now = clk.Now
+	rt.CapShare = func(string) float64 { return 0.5 }
+	rt.Estimate = func(ai.TargetConfig) float64 { return 0.1 }
+	rt.Set(ai.Routing{
+		Targets: []ai.Entry{
+			{Target: capped, Cfg: ai.TargetConfig{ID: "a", Type: ai.TypeAnthropic, Enabled: true, DailyCapUSD: 10}},
+			{Target: bad, Cfg: ai.TargetConfig{ID: "b", Type: ai.TypeAnthropic, Enabled: true}},
+		},
+		Tasks: map[string][]string{Task: {"a", "b"}},
+	})
+	e := &env{db: db, clk: clk, svc: &Service{Store: db, Router: rt, Now: clk.Now}}
+	e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	e.svc.Step(context.Background())
+	r := e.reviews(t, "disk-abc123")[0]
+	if r.State != "pending" || r.Attempts != 1 || !r.NotBefore.Equal(clk.Now().Add(time.Hour)) {
+		t.Fatalf("mixed: state %q attempts %d not_before %v, want pending 1 +1h", r.State, r.Attempts, r.NotBefore)
+	}
+}
+
+func TestCostAddsUpAcrossAttempts(t *testing.T) {
+	tgt := &script{id: "a", cost: 0.02, steps: []step{{text: "bad reply"}, {err: errors.New("boom")}, {text: goodReply}}}
+	e := newEnv(t, 0, 0, tgt)
+	e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	start := e.clk.Now()
+	e.svc.Step(context.Background()) // paid bad reply, then the retry errors
+	e.clk.Set(start.Add(time.Hour))
+	e.svc.Step(context.Background()) // good reply
+	r := e.reviews(t, "disk-abc123")[0]
+	if r.State != "done" || r.CostUSD != 0.04 || r.Tokens != 2400 {
+		t.Fatalf("review = %q cost %v tokens %d, want done 0.04 2400", r.State, r.CostUSD, r.Tokens)
+	}
+}
+
+// A review whose outcome cannot be written is not run in a loop.
+type failingFinish struct{ Store }
+
+func (failingFinish) FinishReview(int64, store.ReviewOutcome) error { return errors.New("disk full") }
+
+func TestUnstoredOutcomeDoesNotLoop(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{text: goodReply}}}
+	e := newEnv(t, 0, 0, tgt)
+	e.svc.Store = failingFinish{e.db}
+	e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	if e.svc.Step(context.Background()) {
+		t.Fatal("Step reported success though the outcome was not stored")
+	}
+	if e.svc.Step(context.Background()) || tgt.count() != 1 {
+		t.Fatalf("the review ran again at once (%d runs)", tgt.count())
+	}
+}
+
+func TestBundleFillsFirmwareAndArrayFromPayload(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{text: goodReply}}}
+	e := newEnv(t, 0, 0, tgt)
+	payload := `{"smartctl":{"firmware_version":"FW12"},"arrays":[{"name":"md0","level":"raid1","state":"degraded","sync_action":"resync","members":[{"device":"sdb","serial":"XYZ789"}]}]}`
+	id, _, _ := e.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: "disk-abc123", Serial: "ABC123", Type: "long",
+		StartedAt: time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC), EndedAt: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC), Result: "passed", Payload: []byte(payload)})
+	e.db.EnqueueReview(store.SmartReview{TestID: &id, Node: "host1", Component: "disk-abc123", Trigger: "test", CreatedAt: e.clk.Now()})
+	e.svc.Step(context.Background())
+	b := tgt.lastReq.Fields["bundle"].(string)
+	for _, want := range []string{"FW12", "md0 (level raid1, state degraded, sync action resync)", "XYZ789"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("bundle lacks %q:\n%s", want, b)
+		}
 	}
 }

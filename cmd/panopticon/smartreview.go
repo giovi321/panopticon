@@ -109,10 +109,7 @@ func (g *smartInputs) Gather(node, component string) smartreview.Inputs {
 		if ch.Array == "" {
 			continue
 		}
-		grp := smartreview.Group{Name: ch.Array, Level: ch.Level, State: "healthy"}
-		if ch.StateLevel != "" {
-			grp.State = ch.StateLevel
-		}
+		grp := smartreview.Group{Name: ch.Array, Level: ch.Level, State: ch.StateLevel}
 		for _, o := range rows {
 			for _, oc := range o.Chains {
 				if oc.Array != ch.Array || oc.Component != ch.Component {
@@ -148,5 +145,10 @@ func startSmartReview(ctx context.Context, live *settings.Live, db *store.Store,
 			svc.OnScore(node, component, score, now())
 		})
 	}
-	go svc.Run(ctx)
+	go func() {
+		svc.Run(ctx)
+		if scores != nil {
+			scores.SetOnScore(nil)
+		}
+	}()
 }
