@@ -111,7 +111,7 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 // over HTTPS, here or at a trusted proxy, or the OIDC redirect URL is HTTPS.
 func (a *Authenticator) secure(r *http.Request) bool {
 	s := a.snap()
-	return isHTTPS(r, s.trusted) || (s.oidc != nil && strings.HasPrefix(s.oidc.RedirectURL, "https://"))
+	return isHTTPS(r, s.trusted) || s.https
 }
 
 func (a *Authenticator) setSessionCookie(w http.ResponseWriter, r *http.Request, id string, maxAge int) {

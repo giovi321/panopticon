@@ -301,6 +301,10 @@ func (s *Server) configPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if v, ok := draft["auth.mode"]; ok && v != nil && s.authOff() {
+		configError(w, http.StatusConflict, modeWhileOff, []string{"auth.mode"})
+		return
+	}
 	s.Config.Lock()
 	defer s.Config.Unlock()
 	cur := s.Config.Get()
@@ -524,6 +528,12 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
+	}
+	for _, row := range plan.Rows {
+		if row.Key == "auth.mode" && !row.Delete && s.authOff() {
+			configError(w, http.StatusConflict, modeWhileOff, []string{"auth.mode"})
+			return
+		}
 	}
 	var pending []string
 	who := actor.From(r.Context())

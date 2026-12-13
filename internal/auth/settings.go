@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/config"
@@ -17,6 +18,9 @@ type signIn struct {
 	ttl     time.Duration
 	max     time.Duration
 	trusted []netip.Prefix
+	// https is set when the OIDC redirect URL is https, in any mode: a
+	// service behind a TLS proxy keeps Secure cookies after a switch to local.
+	https bool
 }
 
 // newSignIn reads the sign-in part of c. An auth.oidc block is used only where
@@ -30,6 +34,7 @@ func newSignIn(c config.Auth) (*signIn, error) {
 		return nil, err
 	}
 	s := &signIn{mode: c.Mode, ttl: c.SessionTTL.Duration, max: c.SessionMax.Duration, trusted: trusted}
+	s.https = c.OIDC != nil && strings.HasPrefix(c.OIDC.RedirectURL, "https://")
 	if o := c.OIDC; o != nil && o.Issuer != "" && o.ClientID != "" && c.Mode != "local" && c.Mode != "none" {
 		s.oidc = o
 	}
@@ -56,12 +61,13 @@ func (a *Authenticator) sessionMax() time.Duration   { return a.snap().max }
 // the mode none of a running process does not change, and a value of c that
 // says none while sign-in is on is ignored.
 func (a *Authenticator) Reload(ctx context.Context, c config.Auth) error {
+	if c.Mode == "none" || !a.enabled {
+		// The running mode stays, and the block is judged against it.
+		c.Mode = a.snap().mode
+	}
 	next, err := newSignIn(c)
 	if err != nil {
 		return err
-	}
-	if next.mode == "none" || !a.enabled {
-		next.mode = a.snap().mode
 	}
 	prev := a.cur.Swap(next)
 	if next.oidc != nil && (prev.oidc == nil || prev.oidc.Issuer != next.oidc.Issuer) {

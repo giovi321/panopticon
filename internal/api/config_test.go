@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -129,6 +130,14 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },
 	}
 	inner := srv.Handler()
+	// The requests below carry their user directly, so the handler is built
+	// without the authenticator's middleware; the running authenticator is
+	// then given to the server, which reads it for whether sign-in is on.
+	authn, err := auth.New(context.Background(), eff.Config.Auth, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Auth = authn
 	r.h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		name := r.user
@@ -417,7 +426,7 @@ func TestSecretWrite412WithoutKey(t *testing.T) {
 // The sign-in values are settings like the others: the client secret is
 // stored sealed and never read back, the issuer is saved on the sign-in page.
 func TestSignInSettingsAreEditable(t *testing.T) {
-	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	r := newCfgRig(t, signedIn, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal}))
 	const name = "auth.oidc.client_secret_env"
 	w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`)
 	if w.Code != 204 || strings.Contains(w.Body.String(), secretVal) {
@@ -435,6 +444,35 @@ func TestSignInSettingsAreEditable(t *testing.T) {
 	}
 	if w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "none"}`); w.Code < 400 {
 		t.Errorf("mode none saved = %d %s", w.Code, w.Body)
+	}
+	// While sign-in is on, the mode moves between local, oidc and both.
+	if w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "local"}`); w.Code != 200 {
+		t.Errorf("mode save while on = %d %s", w.Code, w.Body)
+	}
+}
+
+// With sign-in off in the running process the mode is not saved, so the
+// settings cannot claim a mode the process does not run, and the key export
+// stays refused.
+func TestModeSaveRefusedWhileOff(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "local"}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "Sign-in is off: set auth.mode in the config file or environment and restart") {
+		t.Fatalf("save while off = %d %s", w.Code, w.Body)
+	}
+	if rows, _ := r.db.SettingRows("auth.mode"); len(rows) != 0 {
+		t.Errorf("mode stored: %v", rows)
+	}
+	if w := r.doExport(`{"confirm": true}`, sameOrigin); w.Code != 403 || strings.Contains(w.Body.String(), secretKeyVal) {
+		t.Errorf("export after a save attempt = %d %s", w.Code, w.Body)
+	}
+	var d struct {
+		SecretsKey struct {
+			SignInRequired bool `json:"signInRequired"`
+		} `json:"secretsKey"`
+	}
+	if err := json.Unmarshal(r.do("GET", "/api/config", "").Body.Bytes(), &d); err != nil || !d.SecretsKey.SignInRequired {
+		t.Errorf("sign-in required not reported: %+v %v", d, err)
 	}
 }
 

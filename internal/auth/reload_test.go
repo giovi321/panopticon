@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -33,16 +34,42 @@ func TestReloadTakesNewValues(t *testing.T) {
 		t.Errorf("provider not discovered again: %v %v", p, err)
 	}
 	// The mode none of the file is not something a reload can set or clear.
-	if err := a.Reload(context.Background(), config.Auth{Mode: "none"}); err != nil {
+	keep := next
+	keep.Mode = "none"
+	if err := a.Reload(context.Background(), keep); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Enabled() || a.effMode() != "oidc" {
+	if !a.Enabled() || a.effMode() != "oidc" || a.oidcCfg() == nil {
 		t.Errorf("reload turned sign-in off: %v %q", a.Enabled(), a.effMode())
 	}
-	if err := a.Reload(context.Background(), config.Auth{TrustedProxies: []string{"nope"}}); err == nil {
+	// A reload that fails changes nothing.
+	bad := next
+	bad.TrustedProxies = []string{"nope"}
+	bad.SessionTTL = config.Duration{Duration: 7 * time.Hour}
+	if err := a.Reload(context.Background(), bad); err == nil {
 		t.Error("a bad proxy list was accepted")
 	}
-	if len(a.trustedNets()) != 0 && a.sessionTTL() == 0 {
-		t.Error("state lost")
+	if a.sessionTTL() != 2*time.Hour || len(a.trustedNets()) != 2 || a.effMode() != "oidc" {
+		t.Errorf("a failed reload changed the running values: %v %v %q", a.sessionTTL(), a.trustedNets(), a.effMode())
+	}
+}
+
+// Behind a TLS proxy a switch to local keeps Secure cookies: the https hint
+// does not depend on the mode.
+func TestSecureHintSurvivesSwitchToLocal(t *testing.T) {
+	https := &config.OIDC{Issuer: "https://idp.example.net", ClientID: "x", RedirectURL: "https://panopticon.example.net/auth/callback"}
+	a, err := New(context.Background(), config.Auth{Mode: "oidc", OIDC: https}, testStore(t), quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	if !a.secure(r) {
+		t.Fatal("not secure in oidc mode")
+	}
+	if err := a.Reload(context.Background(), config.Auth{Mode: "local", OIDC: https}); err != nil {
+		t.Fatal(err)
+	}
+	if a.oidcCfg() != nil || !a.secure(r) {
+		t.Errorf("after the switch: oidc %v secure %v", a.oidcCfg(), a.secure(r))
 	}
 }

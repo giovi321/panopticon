@@ -163,13 +163,17 @@ func (a *Authenticator) getProvider(ctx context.Context) (*oidc.Provider, error)
 		return nil, errors.New("oidc is not configured")
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.provider != nil && a.provFor == o.Issuer {
-		return a.provider, nil
+		p := a.provider
+		a.mu.Unlock()
+		return p, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	a.mu.Unlock()
+	// Discovery can take its whole timeout: it runs outside the lock, so
+	// sign-in, logout and a reload are not held up by a provider that is down.
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	p, err := oidc.NewProvider(ctx, o.Issuer)
+	p, err := oidc.NewProvider(dctx, o.Issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +181,11 @@ func (a *Authenticator) getProvider(ctx context.Context) (*oidc.Provider, error)
 		EndSession string `json:"end_session_endpoint"`
 	}
 	_ = p.Claims(&extra)
-	a.provider, a.provFor, a.endURL = p, o.Issuer, extra.EndSession
+	a.mu.Lock()
+	if cur := a.oidcCfg(); cur != nil && cur.Issuer == o.Issuer {
+		a.provider, a.provFor, a.endURL = p, o.Issuer, extra.EndSession
+	}
+	a.mu.Unlock()
 	return p, nil
 }
 
