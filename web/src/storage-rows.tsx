@@ -95,6 +95,7 @@ export function Health({ row }: { row: StorageRow }) {
   if (row.score === undefined && !row.state) return <Dash />
   return (
     <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
+      {row.score !== undefined && verdictText(verdict) && <VerdictChip verdict={verdict} />}
       {row.score !== undefined && (
         <span className={cn("inline-block text-right", STORAGE_SCORE_TEXT[sl])}>
           <span className="tabular font-mono text-[0.9375rem]">{row.score}</span>
@@ -102,11 +103,6 @@ export function Health({ row }: { row: StorageRow }) {
             <span className={LEVEL_FILL[sl]} style={{ width: `${Math.min(100, Math.max(0, row.score))}%` }} />
           </span>
           {LEVEL_WORD[sl] && <span className="sr-only"> ({LEVEL_WORD[sl]})</span>}
-          {verdictText(verdict) && (
-            <span className="mt-0.5 block font-sans">
-              <VerdictChip verdict={verdict} />
-            </span>
-          )}
         </span>
       )}
       {row.state && (
@@ -673,17 +669,15 @@ export function PhysicalSheet({
         return d.score === undefined ? (
           <Dash />
         ) : (
-          <span className={cn("inline-block text-right", STORAGE_SCORE_TEXT[d.level])}>
-            <span className="tabular font-mono text-[0.9375rem]">{d.score}</span>
-            <span className="meter" aria-hidden>
-              <span className={LEVEL_FILL[d.level]} style={{ width: `${Math.min(100, Math.max(0, d.score))}%` }} />
-            </span>
-            {LEVEL_WORD[d.level] && <span className="sr-only"> ({LEVEL_WORD[d.level]})</span>}
-            {verdictText(d.verdict) && (
-              <span className="mt-0.5 block">
-                <VerdictChip verdict={d.verdict} />
+          <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
+            <VerdictChip verdict={d.verdict} />
+            <span className={cn("inline-block text-right", STORAGE_SCORE_TEXT[d.level])}>
+              <span className="tabular font-mono text-[0.9375rem]">{d.score}</span>
+              <span className="meter" aria-hidden>
+                <span className={LEVEL_FILL[d.level]} style={{ width: `${Math.min(100, Math.max(0, d.score))}%` }} />
               </span>
-            )}
+              {LEVEL_WORD[d.level] && <span className="sr-only"> ({LEVEL_WORD[d.level]})</span>}
+            </span>
           </span>
         )
       case "temp":

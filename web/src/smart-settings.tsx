@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react"
+import { Fragment, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/input"
 import { CopyButton } from "@/components/copy-button"
 import { SignInAgain } from "@/components/sign-in-again"
 import { LoadFailure } from "@/components/load-failure"
 import { useJSON } from "@/lib/data"
+import { cn } from "@/lib/utils"
 import { when } from "@/lib/about"
 import { call, capNote, formOf, isType, type TargetView, type TaskView } from "@/lib/ai"
 import type { Disk } from "@/lib/disks"
@@ -98,11 +99,8 @@ function scheduleText(s: Sched | undefined): string {
   return [s.type, s.every, day, s.window, disks].filter(Boolean).join(", ")
 }
 
-function countsText(c: Record<string, number> | undefined): string {
-  return Object.entries(c ?? {})
-    .filter(([, n]) => n > 0)
-    .map(([k, n]) => `${k} ${n}`)
-    .join(", ")
+function countsOf(c: Record<string, number> | undefined): [string, number][] {
+  return Object.entries(c ?? {}).filter(([, n]) => n > 0)
 }
 
 const at = (iso: string | undefined) => (iso ? (when(iso, false) ?? iso) : "")
@@ -233,7 +231,7 @@ export function SmartHostView({ row, disks = [] }: { row: SmartHost; disks?: Dis
   // The feature in the manifest decides, not the config: a config with a
   // smart_tests block on an agent that cannot run it is not a set-up host.
   const runs = row.feature
-  const counts = countsText(row.lastRun?.counts)
+  const counts = countsOf(row.lastRun?.counts)
   const inProgress = row.run?.runState === "running" && (row.run.disks?.length ?? 0) > 0
   return (
     <li className="border-b border-rule px-4 py-3 last:border-b-0">
@@ -250,10 +248,21 @@ export function SmartHostView({ row, disks = [] }: { row: SmartHost; disks?: Dis
             <Fact label="Next run">{row.nextRun ? <span className={mono}>{at(row.nextRun)}</span> : none}</Fact>
             <Fact label="Last run">
               {row.lastRun?.startedAt ? (
-                <span className={mono}>
-                  {at(row.lastRun.startedAt)}
-                  {row.lastRun.endedAt ? ` to ${at(row.lastRun.endedAt)}` : ""}
-                  {counts ? `: ${counts}` : ""}
+                <span className="text-[0.8125rem]">
+                  <span className={mono}>{at(row.lastRun.startedAt)}</span>
+                  {row.lastRun.endedAt && (
+                    <>
+                      {" to "}
+                      <span className={mono}>{at(row.lastRun.endedAt)}</span>
+                    </>
+                  )}
+                  {counts.length > 0 && ": "}
+                  {counts.map(([k, n], i) => (
+                    <Fragment key={k}>
+                      {i > 0 && ", "}
+                      <span className={cn(mono, k === "failed" && "font-bold text-blaze")}>{`${k} ${n}`}</span>
+                    </Fragment>
+                  ))}
                 </span>
               ) : (
                 none
@@ -266,7 +275,7 @@ export function SmartHostView({ row, disks = [] }: { row: SmartHost; disks?: Dis
                 <ul className="space-y-0.5">
                   {row.groups.map((g) => (
                     <li key={g.name} className={mono}>
-                      {g.name}: first full cycle: {g.firstCycleDone ? "done" : "not yet"}
+                      {g.name}: first full cycle {g.firstCycleDone ? "done" : "not yet"}
                     </li>
                   ))}
                 </ul>

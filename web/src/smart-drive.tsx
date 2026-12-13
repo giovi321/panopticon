@@ -18,7 +18,7 @@ type Shown = "watch" | "replace_soon" | "replace_now"
 const CHIP: Record<Shown, { word: string; tone: string }> = {
   watch: { word: "watch", tone: "border-rule-strong text-ink-2" },
   replace_soon: { word: "replace soon", tone: "border-ochre font-semibold text-ochre" },
-  replace_now: { word: "replace now", tone: "border-blaze font-bold text-blaze" },
+  replace_now: { word: "replace now", tone: "border-blaze bg-blaze font-bold text-surface" },
 }
 
 const shown = (v: string | null | undefined): Shown | null => (v === "watch" || v === "replace_soon" || v === "replace_now" ? v : null)
@@ -74,6 +74,8 @@ export type SmartTest = {
   endedAt?: string
   detail?: string
 }
+
+export const TRIGGER_WORD: Record<string, string> = { test: "after a test", manual: "asked", score_drop: "after a score drop" }
 
 const STATE_WORD: Record<string, string> = { pending: "waiting to run", deferred: "deferred to the next day", failed: "failed" }
 
@@ -141,7 +143,13 @@ export function diskOfItem(itemKey: string): string {
   return DISK_ITEM.exec(itemKey)?.[1] ?? ""
 }
 
-type HostsAnswer = { hosts: { node: string; feature: boolean }[] }
+// useCanTest says whether the agent of the host can run a self-test, read
+// once from the host's disk rows (smartTests) when the block opens. It does
+// not follow the tick: the answer changes only with an agent update.
+function useCanTest(node: string, component: string): boolean {
+  const rows = useJSON<Pick<Disk, "id" | "smartTests">[]>(`/api/disks?host=${encodeURIComponent(node)}`, 0)
+  return rows.data?.find((d) => d.id === component)?.smartTests === true
+}
 
 // splitReviews keeps the last review with a verdict as the latest, and a newer
 // one that is waiting, deferred or failed apart, so a review in flight does
@@ -223,7 +231,7 @@ function PastReviews({ reviews }: { reviews: SmartReview[] }) {
           <li key={r.id} className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-mono text-xs text-ink-2">{when(r.finishedAt ?? r.createdAt, false)}</span>
             {r.state === "done" ? verdictText(r.verdict) ? <VerdictChip verdict={r.verdict} /> : <span>{r.verdict ?? "no verdict"}</span> : <span className="text-ink-2">{STATE_WORD[r.state] ?? r.state}</span>}
-            <span className="text-ink-2">{r.trigger}</span>
+            <span className="text-ink-2">{TRIGGER_WORD[r.trigger] ?? r.trigger}</span>
             {r.summary && <span className="min-w-0 max-w-[65ch] truncate" title={r.summary}>{r.summary}</span>}
           </li>
         ))}
@@ -241,14 +249,13 @@ function SmartDetail({ node, component, tick, full }: { node: string; component:
   const q = `component=${encodeURIComponent(component)}`
   const reviews = useJSON<SmartReview[]>(`/api/smart/reviews?${q}&limit=6`, n)
   const tests = useJSON<SmartTest[]>(`/api/smart/tests?node=${encodeURIComponent(node)}&${q}&limit=50`, n)
-  const hosts = useJSON<HostsAnswer>("/api/smart/hosts", tick)
+  const canTest = useCanTest(node, component)
   if (reviews.signedOut || tests.signedOut) return <SignInAgain />
   if (reviews.error || tests.error) return <p className="px-4 py-3 text-[0.8125rem] text-ink-2">SMART data could not be loaded</p>
   if (!reviews.data || !tests.data) return <span aria-hidden className="skeleton m-4 h-16!" />
   const { latest, newer } = splitReviews(reviews.data)
   const judged = latest?.testId !== undefined ? tests.data.find((t) => t.id === latest.testId) : undefined
   const last = judged ?? tests.data[0]
-  const canTest = hosts.data?.hosts.find((h) => h.node === node)?.feature === true
   return (
     <div className="space-y-3 px-4 py-3">
       {last ? (
@@ -265,8 +272,8 @@ function SmartDetail({ node, component, tick, full }: { node: string; component:
         </p>
       )}
       {latest ? <SmartReviewBlock review={latest} /> : <p className="text-[0.8125rem] text-ink-2">No review yet</p>}
-      {full && <PastTests tests={tests.data.slice(0, 12)} />}
-      {full && <PastReviews reviews={reviews.data} />}
+      {full && <PastTests tests={tests.data.filter((t) => t.id !== last?.id).slice(0, 12)} />}
+      {full && <PastReviews reviews={reviews.data.filter((r) => r.id !== latest?.id && r.id !== newer?.id)} />}
       <Actions node={node} component={component} canTest={canTest} onDone={() => setVersion((v) => v + 1)} />
     </div>
   )
@@ -296,7 +303,7 @@ export function SmartIssuePanel({ node, itemKey, tick }: { node: string; itemKey
       </h2>
       <SmartDetail node={node} component={component} tick={tick} full={false} />
       <p className="px-4 pb-3 text-[0.8125rem]">
-        <a href={smartHash(node, component)} className="font-mono underline underline-offset-2">
+        <a href={smartHash(node, component)} className="underline underline-offset-2">
           Open the drive in Storage
         </a>
       </p>

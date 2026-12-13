@@ -61,6 +61,8 @@ export type Disk = {
   verdict?: string
   verdict_at?: string
   last_test?: { type?: string; result?: string; at?: string }
+  // The host's agent can run self-tests (agent 1.7.0 with smart_tests on).
+  smartTests?: boolean
 }
 
 // The levels of the "Disk health low" rule: warning below 60, critical

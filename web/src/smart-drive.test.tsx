@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { VerdictChip, verdictText, DiskVerdict, SmartReviewBlock, SmartTestLine, SmartDriveBlock, VerdictsContext, diskOfItem, splitReviews } from "@/smart-drive"
+import { VerdictChip, verdictText, DiskVerdict, SmartReviewBlock, SmartTestLine, SmartDriveBlock, TRIGGER_WORD, VerdictsContext, diskOfItem, splitReviews } from "@/smart-drive"
 import { Health, PhysicalSheet, FlatDisks } from "@/storage-rows"
 import { DEFAULT_COLUMNS, columnsOf, hashWantsSmart, parseStorageHash, smartHash, type StorageRow } from "@/lib/storage"
 import { sortDisks, type Disk } from "@/lib/disks"
@@ -46,7 +46,11 @@ describe("verdict chip", () => {
     expect(html("replace_soon")).toContain(">replace soon<")
     expect(html("replace_soon")).toContain("text-ochre")
     expect(html("replace_now")).toContain(">replace now<")
-    expect(html("replace_now")).toContain("text-blaze")
+    // critical is a solid plate in the sans cut, as the critical badge is
+    expect(html("replace_now")).toContain("bg-blaze")
+    expect(html("replace_now")).toContain("text-surface")
+    expect(html("replace_now")).not.toContain("font-mono")
+    expect(html("replace_soon")).not.toContain("bg-blaze")
   })
   it("keeps the verdict word for a screen reader without colour", () => {
     expect(verdictText("replace_now")).toBe("replace now")
@@ -124,6 +128,14 @@ describe("reviews of a disk", () => {
   })
 })
 
+describe("past lists", () => {
+  it("words the trigger of a review", () => {
+    // PastReviews is internal to the block: the words are checked through the exported map
+    expect(TRIGGER_WORD.test).toBe("after a test")
+    expect(TRIGGER_WORD.manual).toBe("asked")
+  })
+})
+
 describe("verdict on stack rows", () => {
   const row = (component: string): StorageRow => ({ id: "r1", type: "disk", label: "sda", depth: 0, component, score: 70, scoreLevel: "ok" }) as unknown as StorageRow
   const render = (component: string, verdict?: string) =>
@@ -134,6 +146,11 @@ describe("verdict on stack rows", () => {
     )
   it("shows the chip of a disk with a replace soon verdict", () => {
     expect(render("disk-a", "replace_soon")).toContain("replace soon")
+  })
+  it("sets the chip beside the score, not under it", () => {
+    const out = render("disk-a", "replace_soon")
+    expect(out.indexOf("replace soon")).toBeLessThan(out.indexOf(">70<"))
+    expect(out).not.toContain("mt-0.5 block")
   })
   it("shows nothing for healthy or for a disk without a verdict", () => {
     expect(render("disk-a", "healthy")).not.toContain("healthy")
