@@ -40,3 +40,21 @@ describe("read-only fields", () => {
     expect(html).not.toContain("not set")
   })
 })
+
+describe("read-only text", () => {
+  const html = renderToStaticMarkup(
+    <ReadOnlyProvider value>
+      <Input id="p" value="TrueNAS" onChange={() => {}} />
+      <Input id="q" type="datetime-local" value="2026-12-13T09:30" onChange={() => {}} />
+      <Input id="r" type="password" value="hunter2hunter2" onChange={() => {}} />
+    </ReadOnlyProvider>,
+  )
+  it("keeps a capital T in plain text and spaces only a date-time", () => {
+    expect(html).toContain(">TrueNAS<")
+    expect(html).toContain(">2026-12-13 09:30<")
+  })
+  it("masks a password and never prints it", () => {
+    expect(html).not.toContain("hunter2")
+    expect(html).toContain("\u2022\u2022")
+  })
+})

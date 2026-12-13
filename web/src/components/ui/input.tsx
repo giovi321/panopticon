@@ -5,9 +5,17 @@ import { ReadValue, useReadOnly } from "@/components/read-only"
 const control =
   "h-9 w-full rounded-sm border border-rule-strong bg-surface px-2.5 text-[0.8125rem] text-ink placeholder:text-ink-3 hover:border-ink disabled:opacity-50 aria-[invalid=true]:border-blaze"
 
+// readText is the value a viewer reads: as stored, a date-time with a space in
+// place of its T, a password as a fixed mask and never its value.
+export function readText(props: React.ComponentProps<"input">): string {
+  const v = String(props.value ?? props.defaultValue ?? "")
+  if (props.type === "password") return v === "" ? "" : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
+  return props.type === "datetime-local" ? v.replace("T", " ") : v
+}
+
 export function Input({ className, mono = true, ...props }: React.ComponentProps<"input"> & { mono?: boolean }) {
   const ro = useReadOnly()
-  if (ro) return <ReadValue id={props.id} mono={mono} value={String(props.value ?? props.defaultValue ?? "").replace("T", " ")} />
+  if (ro) return <ReadValue id={props.id} mono={mono} value={readText(props)} />
   return <input className={cn(control, mono && "font-mono tabular", className)} {...props} />
 }
 

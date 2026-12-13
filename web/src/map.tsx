@@ -511,7 +511,7 @@ function Graph({
     )
 
   return (
-    <div className="map-canvas absolute inset-0 bg-background">
+    <div className={cn("map-canvas absolute inset-0 bg-background", !canWrite && "map-readonly")}>
       <Markers />
       {!auto && (
         <div aria-hidden className="absolute inset-0 grid place-content-center gap-2 p-6">
