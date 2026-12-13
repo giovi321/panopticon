@@ -6,6 +6,8 @@
 <meta name="color-scheme" content="light dark">
 <title>{{.Title}} - Panopticon</title>
 <style>
+@font-face { font-family: "Atkinson Hyperlegible Next Variable"; font-style: normal; font-display: swap; font-weight: 200 800; src: url(/auth/fonts/next.woff2) format("woff2-variations"); }
+@font-face { font-family: "Atkinson Hyperlegible Mono Variable"; font-style: normal; font-display: swap; font-weight: 200 800; src: url(/auth/fonts/mono.woff2) format("woff2-variations"); }
 :root {
   color-scheme: light;
   --ground: oklch(0.966 0.004 250);
@@ -48,7 +50,7 @@ body {
   min-height: 100vh;
   background: var(--ground);
   color: var(--ink);
-  font: 400 0.9375rem/1.45 "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
+  font: 400 0.9375rem/1.45 "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
 }
 ::selection { background: oklch(0.86 0.17 90 / 0.55); }
 header {
@@ -96,7 +98,7 @@ input[type=text], input[type=password] {
   color: var(--ink);
   font: inherit;
 }
-input.token { font-family: "Atkinson Hyperlegible Mono", ui-monospace, monospace; font-size: 0.8125rem; }
+input.token { font-family: "Atkinson Hyperlegible Mono Variable", "Atkinson Hyperlegible Mono", ui-monospace, monospace; font-size: 0.8125rem; }
 input:hover { border-color: var(--ink); }
 input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 button, .button {
@@ -151,11 +153,11 @@ button:hover { background: var(--ink-2); border-color: var(--ink-2); }
 {{else if eq .View "setup"}}
 <p class="hint">No administrator exists yet. The setup token is in the Panopticon log, at start.</p>
 <form method="post" action="/auth/setup">
-  <div class="field"><label for="t">Setup token</label><input id="t" class="token" name="token" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus></div>
+  <div class="field"><label for="t">Setup token</label><input id="t" class="token" name="token" type="text" value="{{.Token}}" autocomplete="off" autocapitalize="none" spellcheck="false" required{{if not .Token}} autofocus{{end}}></div>
   <div class="field"><label for="u">Username</label><input id="u" name="username" type="text" value="{{.Username}}" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
-  <div class="field"><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="new-password" minlength="12" required></div>
-  <div class="field"><label for="p2">Password again</label><input id="p2" name="password2" type="password" autocomplete="new-password" minlength="12" required></div>
-  <p class="hint">12 to 256 characters.</p>
+  <div class="field"><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required{{if .Token}} autofocus{{end}}></div>
+  <div class="field"><label for="p2">Password again</label><input id="p2" name="password2" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></div>
+  <p class="hint">{{.PasswordRule}}</p>
   <button type="submit">Create administrator</button>
 </form>
 {{else if eq .View "change"}}
@@ -163,9 +165,9 @@ button:hover { background: var(--ink-2); border-color: var(--ink-2); }
 <form method="post" action="/auth/change-password">
   <input type="hidden" name="next" value="{{.Next}}">
   <div class="field"><label for="c">Current password</label><input id="c" name="current" type="password" autocomplete="current-password" required autofocus></div>
-  <div class="field"><label for="p">New password</label><input id="p" name="password" type="password" autocomplete="new-password" minlength="12" required></div>
-  <div class="field"><label for="p2">New password again</label><input id="p2" name="password2" type="password" autocomplete="new-password" minlength="12" required></div>
-  <p class="hint">12 to 256 characters.</p>
+  <div class="field"><label for="p">New password</label><input id="p" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></div>
+  <div class="field"><label for="p2">New password again</label><input id="p2" name="password2" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></div>
+  <p class="hint">{{.PasswordRule}}</p>
   <button type="submit">Change password</button>
 </form>
 <form method="post" action="/auth/logout" class="out"><button type="submit" class="button outline">Sign out</button></form>

@@ -100,6 +100,7 @@ func (a *Authenticator) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	now := a.Now()
 	d := pageData{View: "setup", Title: "First run", Heading: "Create the administrator"}
 	d.Username = strings.TrimSpace(r.PostForm.Get("username"))
+	d.Token = strings.TrimSpace(r.PostForm.Get("token"))
 	refuse := func(code int, msg string) {
 		d.Error = msg
 		a.render(w, r, code, d)

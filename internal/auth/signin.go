@@ -3,7 +3,7 @@ package auth
 import (
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/base64"
 	"html/template"
 	"net/http"
@@ -45,7 +45,7 @@ var (
 		j := strings.Index(signinSrc, "</style>")
 		sum := sha256.Sum256([]byte(signinSrc[i+len("<style>") : j]))
 		return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
-			"'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+			"'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 	}()
 	usernameRe = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 )
@@ -57,6 +57,32 @@ type pageData struct {
 	Form, Local, SSO     bool
 	SSOName, SSOHref     string
 	Insecure             bool
+	// Token is the setup token as typed, shown again when the form is
+	// refused so a typo elsewhere does not cost a second look at the log.
+	Token string
+	// PasswordRule states the password rules the server enforces.
+	PasswordRule string
+}
+
+// passwordRule is the rule text under the password fields. It names what
+// CheckRules refuses.
+const passwordRule = "12 to 256 characters, not the username, not a common password."
+
+// fonts holds the console's typefaces, so the sign-in pages use the same
+// ones without reaching outside this origin. Latin subsets only.
+//
+//go:embed fonts/next.woff2 fonts/mono.woff2
+var fonts embed.FS
+
+func serveFont(w http.ResponseWriter, r *http.Request) {
+	b, err := fonts.ReadFile("fonts/" + r.PathValue("name"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", "public, max-age=604800")
+	w.Write(b)
 }
 
 const (
@@ -82,12 +108,14 @@ func (a *Authenticator) formRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/sign-in", a.signInPage)
 	mux.HandleFunc("POST /auth/sign-in", a.signIn)
 	mux.HandleFunc("GET /auth/setup", a.setupPage)
+	mux.HandleFunc("GET /auth/fonts/{name}", serveFont)
 	mux.HandleFunc("POST /auth/setup", a.setupSubmit)
 	mux.HandleFunc("GET /auth/change-password", a.changePage)
 	mux.HandleFunc("POST /auth/change-password", a.changeSubmit)
 }
 
 func (a *Authenticator) render(w http.ResponseWriter, r *http.Request, code int, d pageData) {
+	d.PasswordRule = passwordRule
 	d.Insecure = !isHTTPS(r, a.trustedNets()) && !ClientAddr(r, a.trustedNets()).IsLoopback()
 	var b bytes.Buffer
 	if err := pageTmpl.Execute(&b, d); err != nil {
