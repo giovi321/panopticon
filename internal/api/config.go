@@ -48,6 +48,10 @@ const (
 	configVia = "ui"
 	// importVia is the change source of a YAML import.
 	importVia = "import"
+	// adoptVia is the change source of copying the config file's values
+	// into the database: an import of the file (the audit table takes
+	// ui, api, import and cli only).
+	adoptVia = importVia
 
 	noSecretsKey      = "Secrets cannot be stored: " + sealing.KeyEnv + " is not set. Set it in the environment, or name a variable here"
 	badSecretsKey     = "Secrets cannot be stored: " + sealing.KeyEnv + " is too short. Use 32 bytes or more"
@@ -73,6 +77,7 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config", s.configGet)
 	mux.HandleFunc("GET /api/config/export", s.configExport)
 	mux.HandleFunc("POST /api/config/import", s.configImport)
+	mux.HandleFunc("POST /api/config/adopt", s.configAdopt)
 	mux.HandleFunc("PUT /api/config/secrets/{name}", s.secretPut)
 	mux.HandleFunc("DELETE /api/config/secrets/{name}", s.secretDelete)
 	mux.HandleFunc("POST /api/config/restart", s.configRestart)
@@ -644,6 +649,35 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	s.runImport(w, r, plan, dry, importVia)
+}
+
+// configAdopt copies the values the config file sets into the database
+// (settings.PlanAdopt), so the file's lines can be deleted without losing
+// them. The copies stay hidden behind the file until then; ?dry_run=1 shows
+// the plan. The answer lists, under "adopted", the keys and list items whose
+// lines can then be deleted from the file.
+func (s *Server) configAdopt(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	dry, ok := dryRun(w, r)
+	if !ok {
+		return
+	}
+	s.Config.Lock()
+	defer s.Config.Unlock()
+	plan, err := settings.PlanAdopt(*s.Config.Get())
+	if err != nil {
+		configError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	s.runImport(w, r, plan, dry, adoptVia)
+}
+
+// runImport applies an import plan, or with dry only reports it. The caller
+// holds the config lock.
+func (s *Server) runImport(w http.ResponseWriter, r *http.Request, plan settings.ImportPlan, dry bool, via string) {
 	for _, row := range plan.Rows {
 		if row.Key == "auth.mode" && !row.Delete && s.authOff() {
 			configError(w, http.StatusConflict, modeWhileOff, []string{"auth.mode"})
@@ -665,7 +699,7 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.Strings(pending)
 		if !dry {
-			if err := s.ConfigStore.PutConfig(plan.Rows, plan.Lists, who, importVia); err != nil {
+			if err := s.ConfigStore.PutConfig(plan.Rows, plan.Lists, who, via); err != nil {
 				configError(w, http.StatusInternalServerError, err.Error(), nil)
 				return
 			}
