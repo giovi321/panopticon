@@ -531,7 +531,8 @@ func listBody(w http.ResponseWriter, section string, draft map[string]json.RawMe
 }
 
 // configPutList saves the items of one list, all or none. The saved items of
-// the list become exactly rows; items the config file declares are read only.
+// the list become exactly rows; an item with the id of an item of a config
+// file that is not imported yet is stored hidden behind it.
 func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section string, draft map[string]json.RawMessage, dry bool) {
 	list, rows, ok := listBody(w, section, draft)
 	if !ok {
