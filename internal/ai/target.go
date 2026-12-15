@@ -95,6 +95,9 @@ type WebhookConfig struct {
 // MQTTConfig publishes the payload under a topic prefix.
 type MQTTConfig struct {
 	Prefix string
+	// Broker is the MQTT broker integration the target uses; empty is the
+	// default broker.
+	Broker string
 }
 
 // TasksAccept reports whether a task can use a target of targetType. An
@@ -132,7 +135,7 @@ func FromFile(t config.AITarget, managedBy string) TargetConfig {
 		out.Webhook = &WebhookConfig{URL: w.URL, SecretRef: w.SecretEnv}
 	}
 	if m := t.MQTT; m != nil {
-		out.MQTT = &MQTTConfig{Prefix: m.Prefix}
+		out.MQTT = &MQTTConfig{Prefix: m.Prefix, Broker: m.Broker}
 	}
 	return out
 }
@@ -155,7 +158,7 @@ func (t TargetConfig) ToFile() config.AITarget {
 		out.Webhook = &config.AIWebhook{URL: w.URL, SecretEnv: w.SecretRef}
 	}
 	if m := t.MQTT; m != nil {
-		out.MQTT = &config.AIMQTT{Prefix: m.Prefix}
+		out.MQTT = &config.AIMQTT{Prefix: m.Prefix, Broker: m.Broker}
 	}
 	return out
 }

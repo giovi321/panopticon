@@ -337,3 +337,17 @@ func TestSmartReviewModelDefaultVsEmpty(t *testing.T) {
 		t.Fatalf("explicit empty reads %v %v", v, ok)
 	}
 }
+
+// The old history source keys are read only to move them into integrations;
+// the order, retention and sampling stay on Settings.
+func TestHistoryKeysDeprecated(t *testing.T) {
+	for _, k := range Registry() {
+		if k.Section != "history" {
+			continue
+		}
+		old := strings.HasPrefix(k.Path, "history.home_assistant.") || strings.HasPrefix(k.Path, "history.openobserve.")
+		if old != k.Deprecated || Shown(k) == old {
+			t.Errorf("%s: deprecated %v shown %v", k.Path, k.Deprecated, Shown(k))
+		}
+	}
+}

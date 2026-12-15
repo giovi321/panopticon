@@ -84,6 +84,7 @@ export function formOf(cfg: Record<string, unknown>): Form {
     api_tools: text(api.tools) || "read",
     webhook_url: text(obj(cfg.webhook).url),
     mqtt_prefix: text(obj(cfg.mqtt).prefix),
+    mqtt_broker: text(obj(cfg.mqtt).broker),
   }
 }
 
@@ -138,6 +139,7 @@ export function rowOf(type: TargetType, base: Record<string, unknown>, f: Form):
   } else if (type === "mqtt") {
     const m = { ...obj(base.mqtt) }
     setText(m, "prefix", "mqtt_prefix")
+    setText(m, "broker", "mqtt_broker")
     row.mqtt = m
   }
   return row
@@ -295,6 +297,19 @@ export function targetHost(cfg: Record<string, unknown>): string {
 }
 
 // ---- network.allow ----
+
+export type Allow = { list: string[]; editable: boolean; source: string }
+
+// allowOf is network.allow as /api/config answers it: the list, and whether
+// this page may change it (it may when the value is stored or the default).
+export function allowOf(values: Record<string, { value?: unknown; source?: string } | undefined>): Allow {
+  const a = values["network.allow"]
+  return {
+    list: Array.isArray(a?.value) ? (a.value as unknown[]).map(String) : [],
+    editable: !a || a.source === "db" || a.source === "default",
+    source: a?.source ?? "default",
+  }
+}
 //
 // The outbound guard matches a host name exactly and an address by range. An
 // address that is loopback, link-local or unspecified is reached only through

@@ -96,6 +96,8 @@ type AIWebhook struct {
 // AIMQTT is the section of an mqtt target.
 type AIMQTT struct {
 	Prefix string `yaml:"prefix,omitempty"`
+	// Broker is the id of an MQTT broker integration; empty is the default.
+	Broker string `yaml:"broker,omitempty"`
 }
 
 // validate checks what can be checked on a target's shape: an id that is

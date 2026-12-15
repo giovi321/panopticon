@@ -328,18 +328,44 @@ Rules (`GET|POST /api/rules`, `PATCH /api/rules/{id}`) carry two more fields. Cl
 
 ### GET /api/channels
 
-The configured channels. No secrets: settings ending in `_env` are left out, and the API masks what could still be one: the value of a key that names a token, secret, password, key, auth or credential becomes `(hidden)`, a password in a URL and the values of URL query parameters become `xxxxx`. URLs in error messages (test answers, `lastError`, attempt errors) are masked the same way.
+The configured channels, from the config file and from the database. Each item has `source`: `file` for a channel the config file declares (read only in the editor) or `db` for a saved one. No secrets: settings ending in `_env` are left out, and the API masks what could still be one: the value of a key that names a token, secret, password, key, auth or credential becomes `(hidden)`, a password in a URL and the values of URL query parameters become `xxxxx`. URLs in error messages (test answers, `lastError`, attempt errors) are masked the same way.
 
 ```json
 [
-  {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false,
+  {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false, "source": "db",
    "settings": {"chat_id": "-1001234567890"}},
-  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "settings": {"prefix": "homelab"}},
-  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "settings": {}, "status": "ok"}
+  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "source": "file", "settings": {"prefix": "homelab"}},
+  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "source": "file", "settings": {}, "status": "ok"}
 ]
 ```
 
 `status` is only set for the vault: `ok` or `unavailable` (the issues directory is missing or not writable).
+
+### GET /api/channels/events
+
+The event names a channel's `events` list accepts, for the editor's picker. Viewers can read it. `all` comes first, then every routable kind and the kinds only the vault and MQTT channels get:
+
+```json
+[{"name": "all", "label": "Every event"}, {"name": "raised", "label": "Raised"}, {"name": "worse", "label": "Got worse"}]
+```
+
+### Saving channels
+
+Channels are saved as rows of the list setting `channels`: `PUT /api/config/channels` with `{"list": "channels", "rows": [...]}`, which replaces the saved rows, so send every row to keep. Administrators only. A row is `{"id", "type", "enabled", "events": [...], "settings": {...}}`.
+
+- `id`: lowercase letters, digits, `-` and `_`, up to 64, starting with a letter or digit
+- `type`: `telegram`, `webhook`, `mqtt` or `vault`
+- `events`: known event names or `all`
+- telegram settings: `chat_id` (required while on), `message_thread_id` (optional number), `token_env`. webhook: `url` (http or https, required while on), `secret_env`. mqtt: `prefix` (no `+` or `#`), `broker` (empty is the default broker)
+- `token_env` and `secret_env` hold a reference: `secret:list:channels/<id>/settings.token_env` (or `.secret_env`), stored first with `PUT /api/config/secrets/list:channels/<id>/settings.token_env` (or `.secret_env`), `env:PANOPTICON_INT_<NAME>`, or `file:<NAME>`. A secret is required while the channel is on
+
+A channel is checked when it is saved. A failure is a `400` whose `error` starts with the field path and whose body names the row and the field when known:
+
+```json
+{"error": "settings.chat_id: is required for a telegram channel", "item": "telegram", "field": "settings.chat_id"}
+```
+
+`field` is a dotted path relative to the row: `id`, `type`, `events`, `events[1]`, `settings.chat_id`, `settings.token_env`, `settings.url`, `settings.secret_env`, `settings.broker`, `settings.prefix`, `settings.message_thread_id`. `item` is the row id. The `400` of any list save that fails on one row carries the same two members, `field` only where the check names one.
 
 ### POST /api/channels/{id}/test
 
@@ -425,7 +451,7 @@ The number is one more than the highest of the leading numbers of the files in t
 | Type | Settings | Sends |
 |---|---|---|
 | `telegram` | `chat_id`, `message_thread_id` (optional forum topic), `token_env`, `api_url` (tests only) | Bot API `sendMessage`, HTML: severity, title, event kind, age, link to `<public_url>/#/issues/<ref>` labelled with the issue reference (`#256` or `L27`). A `400` from Telegram fails at once; other errors are retried |
-| `mqtt` | `prefix` (default `homelab`) | Retained issue state on `<prefix>/issues/<id>` (fields include `id`, `ref`, `local`, `number`, `note`, `noteLink`), cleared (empty retained message) when the issue resolves; every event, not retained, on `<prefix>/issues/events`. QoS 1, over the existing MQTT connection. The topic is keyed by the local id. At the first start with the broker connected, the old retained `<prefix>/problems/<id>` message of every unresolved issue is cleared once (meta key `mqtt_problem_topics_cleared`; a failure leaves it unset, so the next start retries) |
+| `mqtt` | `prefix` (default `homelab`), `broker` (id of an [MQTT broker integration](#mqtt-broker-mqtt); empty is the default broker; an id that is not an MQTT broker instance is refused when the channel is saved in Settings; a channel in the config file with such an id is built with a warning at start and its publishes fail with the broker error) | Retained issue state on `<prefix>/issues/<id>` (fields include `id`, `ref`, `local`, `number`, `note`, `noteLink`), cleared (empty retained message) when the issue resolves; every event, not retained, on `<prefix>/issues/events`. QoS 1, over the channel's broker connection. The topic is keyed by the local id. At the first start with the channel's broker connected, the old retained `<prefix>/problems/<id>` message of every unresolved issue is cleared once on that broker (meta key `mqtt_problem_topics_cleared` for the default broker, `mqtt_problem_topics_cleared:<broker id>` for a named one; a failure leaves it unset, so the next start retries) |
 | `webhook` | `url`, `secret_env` | `POST` JSON `{delivery, kind, event, issue}` (`issue` carries `ref`, `local`, `number`, `note` and `noteLink` as the MQTT state does); headers `X-Panopticon-Signature: sha256=<hex HMAC-SHA256 of the body>`, `X-Panopticon-Event`, `X-Panopticon-Delivery`. Any non-2xx answer is retried |
 | `vault` | none; `vault.issues_dir`, `vault.poll_every`, `vault.timezone`, `vault.grace`, `vault.note_link` at the top level | Issue notes, see [PLAN.md](PLAN.md) A7 |
 
@@ -475,7 +501,7 @@ Asks the node's agent to collect and publish at once: Panopticon publishes `1` t
 | `409` | The node is not reported by `server-status` |
 | `503` | MQTT is off or not connected |
 
-Works with every `server-status` version, with or without the contract: the refresh command predates it.
+The command goes to the broker the node's messages came from, under that broker's base topic; a node never seen on any broker uses the default broker. Works with every `server-status` version, with or without the contract: the refresh command predates it.
 
 ### Topic: panopticon/containers
 
@@ -537,6 +563,16 @@ From server-status v1.5.0. Panopticon reads it; what it does with it is in [Stor
 ### Health
 
 `GET /api/health` gains `"vault": "ok"` or `"vault": "unavailable"` when a vault channel is enabled. An unavailable vault does not make the status `degraded`: its deliveries wait and retry.
+
+### Health: MQTT brokers
+
+`mqtt` is `connected` when every enabled MQTT broker integration is connected, `disconnected` when any is not, and `off` when there is none (or in demo mode). `GET /api/health` also carries `mqttBrokers`, one entry per broker instance, left out when there are none:
+
+```json
+"mqttBrokers": [{"id": "mqtt", "name": "MQTT broker", "default": true, "status": "connected"}]
+```
+
+`status` is `connected`, `disconnected` or `disabled`. A disabled instance does not count against `mqtt`.
 
 ### Health: self-metrics (M7)
 
@@ -984,7 +1020,8 @@ The sign-in settings are the section `sign-in` of [the settings API](#settings):
 |---|---|---|
 | `panopticon_build_info` | `version` | Always 1 |
 | `panopticon_database_up` | | 1 when the database answers |
-| `panopticon_mqtt_connected` | | 1 or 0; absent when MQTT is off |
+| `panopticon_mqtt_connected` | | 1 when every enabled MQTT broker is connected, else 0; absent when no broker exists |
+| `panopticon_mqtt_broker_connected` | `broker` | 1 or 0 per MQTT broker instance (the instance id); a disabled instance has no sample |
 | `panopticon_ingest_age_seconds` | `source` | Seconds since the last value on that path; no sample for a path that never reported |
 | `panopticon_outbox_pending` | | Pending deliveries and notices |
 | `panopticon_outbox_oldest_pending_age_seconds` | | 0 when nothing is pending |
@@ -1363,17 +1400,17 @@ Replays a rule over the last days of history of the items it matches now, with t
 - `rule`: fields laid over the stored rule, as in the check, so the editor can test an edited rule before saving it; a full rule body works too, and fields left out stay. `overrides` inside it is ignored. It is validated like a saved rule, except that a missing name is allowed. A draft that breaks a stored override that is in force is a `400`, as on save
 - `override`, `removeOverrides`: as in the check: a draft override replaces the stored one of its node and key whole, and `removeOverrides` drops stored ones
 - `days`: 1 to 14, default 7
-- `source`: `auto` (default) asks the sources in the configured order (`history.sources`); `home_assistant`, `openobserve` or `own` forces that one source. A source that is not configured is a `400`
+- `source`: `auto` (default) asks the sources in the configured order (`history.sources`); an integration instance id, or `own`, forces that one source. A source that is not available (no such instance, switched off, or one that does not serve history) is a `400`. The type names `home_assistant` and `openobserve` are still accepted when the configured list uses them
 
 `POST /api/rules/test` tests a rule that is not saved yet; the body must carry `rule`, the whole rule.
 
 The rule is tested as if it were switched on. Each item's history comes from the first source in the order that is reachable and covers it:
 
-- `home_assistant`: the recorder, through `/api/history/period` with `minimal_response` and `no_attributes`. The source is served by every running `home_assistant` integration instance (by id), then by `history.home_assistant` when its `url` is set; per item the first that covers it wins, and the source is listed only while one of them exists. An instance covers the items it imports under its own key prefix (`ha/<entity>`, or `ha/<instance id>/<entity>` for a later instance) and agent items through its entity registry: the MQTT discovery `unique_id` the ingest saw, else `server-status-<node>-<key with / as ->`, MQTT platform only. `history.home_assistant` maps an item to its entity by the MQTT discovery config Panopticon ingests: the `unique_id` looked up in Home Assistant's entity registry (websocket `config/entity_registry/list`, cached for `registry_refresh`), else the config's `default_entity_id` or `<component>.<object_id>`. A value holds until the next recorded state; `unavailable` and `unknown` have no value, so they neither raise nor clear
-- `openobserve`: the PromQL `query_range` endpoint, with the query from `history.openobserve.map`. An item whose key matches no entry is not covered. A value counts as reporting for two steps
+- A `home_assistant` instance: the recorder, through `/api/history/period` with `minimal_response` and `no_attributes`. Its address and token are the instance's. An instance covers the items it imports under its own key prefix (`ha/<entity>`, or `ha/<instance id>/<entity>` for a later instance) and agent items found in the entity registry by their MQTT discovery `unique_id`. The source is named by the instance id
+- An `openobserve` instance: the PromQL `query_range` endpoint, with the query from the instance's key map. An item whose key matches no entry is not covered. A value counts as reporting for two steps. The source is named by the instance id
 - `own`: Panopticon's own rolling history. A value counts as reporting for `history.sample_every` after its row, so an item that stopped reporting goes stale as it would have live
 
-An item no source covers is listed with `source: "none"` and a note. Answer, `200`:
+An item no source covers is listed with `source: "none"` and a note. The answer also carries `labels`, a map from each source name in it to its label. Answer, `200`:
 
 ```json
 {
@@ -1406,7 +1443,29 @@ Errors: `400` for an invalid rule, an availability rule (node state has no histo
 
 ### GET /api/history/sources
 
-The configured sources in the order they are asked, for the source picker: `{"enabled": true, "order": ["home_assistant", "own"]}`. `enabled` is false when there is none; `home_assistant` is listed while a `home_assistant` instance runs or `history.home_assistant.url` is set.
+The configured sources, for the source pickers and Settings > History sources. Viewers can read it.
+
+```json
+{
+  "enabled": true,
+  "order": ["ha-main", "own"],
+  "labels": {"ha-main": "Home Assistant (ha-main)", "own": "own history"},
+  "configured": ["ha-main", "o2", "own"],
+  "missing": [{"id": "o2", "why": "is switched off"}],
+  "candidates": [
+    {"id": "ha-main", "name": "Home Assistant", "type": "home_assistant", "typeName": "Home Assistant", "enabled": true}
+  ],
+  "legacyKeys": [{"key": "history.home_assistant.url", "source": "file"}],
+  "notice": ""
+}
+```
+
+- `enabled` is false when there is no source
+- `order`: the available sources in the order they are asked. An entry is an instance id or `own`
+- `labels`: the words for each source name in `order` and in answers, so a client never has to guess
+- `configured`: the effective `history.sources`. `missing`: entries of it that were skipped, with `why` in words, for example "is not an integration", "is switched off", "does not serve history", "is not running; see Settings > Integrations", "is switched off (retention 0s)" for `own`, or "has no enabled integration that serves history" for a type name. Labels read `<name> (<id>)`. The arrays are always present
+- `candidates`: every integration instance whose type serves history, enabled or not. The own history is not listed; clients add it
+- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`file`, `env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys set in the file, the environment or the database, except the `history.home_assistant.*` keys while Home Assistant still runs from them and the `history.openobserve.*` keys while OpenObserve does (without `PANOPTICON_SECRETS_KEY`: they still drive history), plus `history.sources` (source `file`) when the file sets a type name and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
 
 ### GET /api/history/series
 
@@ -1418,7 +1477,7 @@ The values of items over a span, downsampled on the server, for the dashboard's 
 - `range`: a duration back from `to`, such as `1h`, `24h` or `7d` (default 24 h); or `from` as an RFC 3339 time. The span is at most 14 days
 - `to`: an RFC 3339 time, default now
 - `points`: buckets per series, 2 to 500, default 240
-- `source`: `auto` (default), or `home_assistant`, `openobserve` or `own` for that one source
+- `source`: `auto` (default), or an integration instance id, or `own`, for that one source
 
 Each series is cut into `points` equal buckets. A bucket holds the mean of the values in it as `v`, with `min` and `max`. A bucket without values carries the last value before it while that value still holds (for Home Assistant, which records changes only, until the next change; for the own history, `history.sample_every`; for OpenObserve, two steps); after that `v` is null, so a silent item draws a gap. `t` is the start of the bucket.
 
@@ -1436,7 +1495,7 @@ Each series is cut into `points` equal buckets. A bucket holds the mean of the v
 }
 ```
 
-`source` is the source each series came from, or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
+`labels` maps every source name in the answer to its label. `source` is the source each series came from (an instance id or `own`), or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
 
 Errors: `400` for a missing node or key, more than 32 items, a bad time, range or point count, a span over 14 days, or an unknown or unconfigured source; `503` when no history source is configured. Behind sign-in like every `/api` path.
 
@@ -1520,7 +1579,7 @@ Targets are AI targets now (see "AI targets and AI tasks" below). The table desc
 | `claudecode` | SSH to the triage host as `triage` with a dedicated key (`triage.claudecode.key_file`, host key pinned in `known_hosts`). Command `<triage home>/bin/triage-run.sh --panopticon <session>`, payload on stdin. That key's `authorized_keys` line forces the gate script with `--panopticon`, which runs Claude Code headless in `ops-notes` with Read, Grep, Glob, `ssh triage@<host>` and, when configured there, this MCP server | The gate's one JSON line: `status` `ok` gives the answer (`result`), anything else (`timeout`, `usage-limit`, `auth`, `bad-output`, `error`, `rejected`) is a failure. `total_cost_usd` counts toward the daily cap |
 | `claudeapi` | Off unless configured with a key, `tokens_per_issue` and `daily_cap_usd`. Anthropic Go SDK, Messages API (beta endpoint) streaming, model `claude-opus-5-5`, adaptive thinking, effort `high`, the bundle in the system prompt behind a cache breakpoint, server-side refusal fallback (`fallbacks: default`). Tools are the MCP read and write tools below, called in-process; its writes are audited as the actor `triage`. Its prompt is built from alert content, which is untrusted (see "Triage access" under the MCP server) | The final text. The run stops when its tokens reach `tokens_per_issue` |
 | `webhook` | `POST` of the payload with `X-Panopticon-Signature: sha256=<hex HMAC>` | `200` with `{"answer": "...", "cost_usd": 0.1}` or `{"error": "..."}`; `202` means the answer comes later through `POST /api/issues/{ref}/notes` |
-| `mqtt` | Publishes the payload on `<prefix>/requests/<issue id>` (the local number; prefix `homelab/triage`) | The first message on `<prefix>/replies/<session>`, same JSON as the webhook reply |
+| `mqtt` | Publishes the payload on `<prefix>/requests/<issue id>` (the local number; prefix `homelab/triage`) on the target's broker | The first message on `<prefix>/replies/<session>`, same JSON as the webhook reply |
 
 Guardrails: a timeout per target, a daily spend cap per Claude target (UTC days, from the cost each run reports; stored in `ai_spend`), a per-issue token budget for `claudeapi`, one run at a time per issue and at most one start per `min_interval`.
 
@@ -1555,7 +1614,7 @@ The `pin`, `generate-key` and `move-to-db` endpoints change credentials or read 
 | `ssh-agent` | `ssh` | `host`, `port` (default 22), `user`, `command`, `agent_label`, `model_hint`, `key_env`, `known_hosts_env`, `pinned_host` |
 | `anthropic`, `openai`, `openrouter`, `ollama`, `openai-compatible` | `api` | `endpoint`, `model`, `key_env`, `effort`, `tokens_per_run`, `in_usd_per_mtok`, `out_usd_per_mtok`, `tools` (`off`, `read` default, `read-write`) |
 | `webhook` | `webhook` | `url`, `secret_env` |
-| `mqtt` | `mqtt` | `prefix` |
+| `mqtt` | `mqtt` | `prefix`, `broker` (id of an MQTT broker instance; empty is the default broker; an id that is not an MQTT broker instance is a `400` when the target is saved; a target in the config file with such an id logs a warning when it is built, and each call fails with the broker error) |
 
 A `*_env` field holds a reference (`env:NAME`, `file:NAME` or `secret:NAME`), never a value. A saved target's `env:` references need the `PANOPTICON_INT_` prefix and its `file:` references read from `integrations.secrets_dir`; only the config file can name any variable.
 
@@ -1672,11 +1731,12 @@ A lamp state is `off`, `on` or `blink`. Red and yellow blink while an open issue
   "ackOnDecision": true,
   "hostRows": true,
   "greenOnHealthy": false,
+  "broker": "",
   "unlit": []
 }
 ```
 
-These are the defaults. `PUT` takes the whole object or only the fields it changes and answers the saved settings. `unlit` is read only: the signals given to blue or white whose lamp the chosen count leaves out (with 4 lamps, white's). `400` names the field (`white: "decision_waiting" is already on blue; give each lamp its own state`); an unknown field is a `400` too. The settings are stored as JSON in the generic `settings` table under the key `stacklight`.
+These are the defaults. `broker` is the MQTT broker instance the towers are published on (empty is the default broker). `PUT` takes the whole object or only the fields it changes and answers the saved settings. `unlit` is read only: the signals given to blue or white whose lamp the chosen count leaves out (with 4 lamps, white's). `400` names the field (`white: "decision_waiting" is already on blue; give each lamp its own state`); an unknown field is a `400` too. The settings are stored as JSON in the generic `settings` table under the key `stacklight`.
 
 | Field | Values |
 |---|---|
@@ -1695,7 +1755,7 @@ These are the defaults. `PUT` takes the whole object or only the fields it chang
 
 ### MQTT
 
-With an enabled `mqtt` channel, Panopticon publishes the towers retained through the broker connection it already holds, under that channel's `prefix` (default `homelab`):
+With an enabled `mqtt` channel, Panopticon publishes the towers retained through an MQTT broker, under that channel's `prefix` (default `homelab`). The broker is the `broker` setting of the stack light (`GET` and `PUT /api/settings/stacklight`, empty is the default broker; an id that is not an MQTT broker instance is a `400`):
 
 - `<prefix>/stacklight/estate`: the estate tower
 - `<prefix>/stacklight/<node>`: one per host of the fleet table, the node id lowercased with `/`, `+` and `#` replaced by `_`
@@ -1705,7 +1765,7 @@ With an enabled `mqtt` channel, Panopticon publishes the towers retained through
  "red": "on", "yellow": "off", "green": "off", "blue": "off", "white": "on"}
 ```
 
-The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is `off`, `on` or `blink`; lamps the tower does not have are left out, so a 3-lamp tower has no `blue` or `white` key. Messages go out at start and then only when a payload changes, checked on every issue, state, maintenance or settings change and every 15 s (a host going stale, a window starting). A failed publish is retried on the next check. A host that leaves the fleet table gets its retained message cleared with an empty payload. There is no config key of its own: no mqtt channel, no publishing.
+The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is `off`, `on` or `blink`; lamps the tower does not have are left out, so a 3-lamp tower has no `blue` or `white` key. Messages go out at start and then only when a payload changes, checked on every issue, state, maintenance or settings change and every 15 s (a host going stale, a window starting). A failed publish is retried on the next check. A host that leaves the fleet table gets its retained message cleared with an empty payload. The prefix comes from the channel and the broker from the stack light setting: no mqtt channel, no publishing. A stack light whose broker does not exist or is disabled logs that and retries on the next check.
 
 ## MCP server
 
@@ -1848,10 +1908,11 @@ A field of type `secret_ref` holds a reference, never a value:
 
 - `env:PANOPTICON_INT_<NAME>`: an environment variable of the Panopticon process. Only names with the `PANOPTICON_INT_` prefix are accepted, so an instance cannot send the MQTT password or the session key to a URL of its choosing. Read when the instance starts; a new variable needs a restart
 - `file:<name>`: the file `<secrets_dir>/integrations/<name>`, read through a rooted handle so neither `..`, an absolute path nor a symlink leaves that folder. Read on every start of the instance, so a new file works after Reload. A key pasted in the form (below) restarts the instances that use it by itself
+- `secret:<name>`: a key stored sealed in the database (name `^int\.[a-z0-9][a-z0-9._-]{0,123}$`). Only names that start with `int.` are integration secrets: a reference cannot name the Settings secrets or the AI target keys kept in the same table, and the Settings secret routes do not write `int.` names. It needs `PANOPTICON_SECRETS_KEY`; without it the instance reports "stored secrets need PANOPTICON_SECRETS_KEY". The form names these `int.<instance id>.<field>`. A key entered before the instance is first saved is stored as `int.new-<hex>.<field>`; creating the instance seals it again as `int.<instance id>.<field>`, rewrites the reference and deletes the temporary name. An edit that stops naming one of the instance's own `int.<instance id>.` secrets deletes it. Deleting an instance deletes the sealed secrets of its config under the `int.<instance id>.` prefix, and only those, once the instance is gone. At start, a temporary `int.new-*` secret that no instance names is deleted once it is more than a day old (a form that was cancelled)
 
 A secret is bound to the host of the instance's URL when it is saved. An edit that moves the URL to another host must send the secret field again (`400` otherwise), and a secret whose bound host differs from the URL's host is not resolved. No answer, error or log line carries a secret value; the answer of a connection test is scrubbed of the resolved values.
 
-A key can also be pasted in the form: every secret field has a "Paste key" button that sends the value once to `PUT /api/integration-secrets/{name}`, which writes `<secrets_dir>/integrations/<name>` and fills the field with `file:<name>`. The value never enters the database, the YAML export or the MCP tools, and nothing returns it afterwards. It needs `integrations.secrets_dir` to point at a writable folder.
+A key can also be pasted in the form: every secret field has a "Paste key" button ("Enter password" for a password) that sends the value once to `PUT /api/integration-secrets/{name}`. With the store `file` it writes `<secrets_dir>/integrations/<name>` and fills the field with `file:<name>`; it needs `integrations.secrets_dir` to point at a writable folder. With the store `sealed` it keeps the value sealed in the database and fills the field with `secret:<name>`; it needs `PANOPTICON_SECRETS_KEY`. The value never enters the YAML export or the MCP tools, and nothing returns it afterwards. The form picks `sealed` when `GET /api/integrations/secret-refs` says `"sealed": true`, and `file` otherwise.
 
 ### GET /api/integrations/types
 
@@ -1954,17 +2015,17 @@ Restarts the instance and reads its `file:` secrets again.
 
 ### PUT /api/integration-secrets/{name}
 
-Stores a pasted key as the file `<secrets_dir>/integrations/<name>` and answers with its reference. Needs a signed-in user: an MCP bearer token is refused (`401`: bearer tokens are accepted on `/mcp` only; `403` if one ever got through). The name is 1 to 128 letters, digits, `.`, `-` or `_`, starting with a letter or digit, without a path. The file is written to a temporary name, synced and renamed over the target, with mode `0600`; the folder is created with `0700` when missing. The value is never logged, echoed or returned. Instances whose secret field holds `file:<name>` are restarted, so the new key serves their next poll.
+Stores a pasted key, as the file `<secrets_dir>/integrations/<name>` (store `file`, the default) or sealed in the database (store `sealed`), and answers with its reference. Needs a signed-in user: an MCP bearer token is refused (`401`: bearer tokens are accepted on `/mcp` only; `403` if one ever got through). The name is 1 to 128 letters, digits, `.`, `-` or `_`, starting with a letter or digit, without a path. The file is written to a temporary name, synced and renamed over the target, with mode `0600`; the folder is created with `0700` when missing. The value is never logged, echoed or returned. Instances whose secret field holds `file:<name>` are restarted, so the new key serves their next poll.
 
 ```json
-{"value": "the key, at most 64 KiB"}
+{"value": "the key, at most 64 KiB", "store": "sealed"}
 ```
 
-Answer `200`: `{"ref": "file:<name>"}`. `400` for a bad name, an empty or oversize value or an unknown body field, and when `integrations.secrets_dir` is not set (the message says so). `500` when the folder is not writable.
+`store` is `file` or `sealed`; left out it means `file`. A sealed name is `int.` followed by 1 to 124 characters of `a-z`, `0-9`, `.`, `-` or `_`, starting with a letter or digit, lower case only. Answer `200`: `{"ref": "file:<name>"}` or `{"ref": "secret:<name>"}`. `400` for a bad name, an empty or oversize value, an unknown store or body field, when `integrations.secrets_dir` is not set (file) or when `PANOPTICON_SECRETS_KEY` is not set (sealed); the message says which. `500` when the folder is not writable.
 
 ### GET /api/integration-secrets/{name}
 
-Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. Never the key.
+Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`; a name that does not start with `int.` is a `400`. Never the key. Like the file check, it is open to a viewer.
 
 ### GET /api/integrations/export[?id=]
 
@@ -1972,10 +2033,10 @@ All instances, or one, as an `integrations.instances` block for the config file 
 
 ### GET /api/integrations/secret-refs
 
-The references the form can offer: every `PANOPTICON_INT_` variable that is set, every file in `secrets_dir/integrations`, and references in use that are missing. Names only.
+The references the form can offer: every `PANOPTICON_INT_` variable that is set, every file in `secrets_dir/integrations`, and references in use that are missing. Names only. `sealed` is true when `PANOPTICON_SECRETS_KEY` is set, so `secret:` references can be stored and read.
 
 ```json
-{"secretsDir": true, "envPrefix": "PANOPTICON_INT_", "refs": [{"ref": "env:PANOPTICON_INT_HA", "set": true}, {"ref": "file:pve_token", "set": false}]}
+{"secretsDir": true, "sealed": true, "envPrefix": "PANOPTICON_INT_", "refs": [{"ref": "env:PANOPTICON_INT_HA", "set": true}, {"ref": "file:pve_token", "set": false}]}
 ```
 
 ### GET /api/integrations/{id}/discovered
@@ -2204,15 +2265,68 @@ Item keys carry the prefix `rest/` (`rest/<instance id>/` for a second or later 
 
 ### MQTT JSON (`mqtt_json`)
 
-A push type on the broker Panopticon already uses (`mqtt` in the config file). See the [MQTT JSON page](../../integrations/mqtt-json/).
+A push type on an [MQTT broker integration](#mqtt-broker-mqtt). See the [MQTT JSON page](../../integrations/mqtt-json/).
 
 | Key | Type | Meaning |
 |---|---|---|
+| `broker` | string, widget `mqtt-broker` | Id of an MQTT broker instance; empty is the default broker. An id that is not an MQTT broker instance is refused (`400`) at create, edit, import and Test. A broker deleted or disabled later shows in the instance's health detail |
 | `topic` | string, required | A topic filter: `+` one level, `#` the rest |
 | `nodes` | object, required | The list of node blocks |
 | `gone_after` | duration | An object with no message for this long is gone; empty never |
 
-Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later instance). Test connection listens for 5 s and maps the first JSON message it sees; a quiet topic passes with a note. Without a broker the instance waits and the test fails with the reason.
+Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later instance). Test connection listens for 5 s and maps the first JSON message it sees; a quiet topic passes with a note. Without a broker the instance waits and the test fails with the reason (no broker is set up, or the named one does not exist or is disabled).
+
+### MQTT broker (`mqtt`)
+
+A push type, shown as "MQTT broker". Several instances are allowed; each owns one connection, opened when the instance is enabled, reconnected when it is saved and closed when it is disabled or deleted. Consumers (the `mqtt` channel, the stack light, `mqtt_json` instances, the MQTT AI target and the server-status agent ingest) name a broker by instance id, empty meaning the default broker. The instance reports no objects, so `auto_add`, `merge` and `forget_after` are not part of its schema. See the [MQTT broker page](../../integrations/mqtt-broker/).
+
+| Key | Type | Meaning |
+|---|---|---|
+| `broker` | url, required | `tcp://host:1883` or `ssl://host:8883`. Other schemes and a missing port are refused. TLS is verified |
+| `username` | string | Broker user. A password needs a user name |
+| `password` | secret_ref | `secret:<name>`, `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
+| `client_id` | string | Empty means `panopticon-<instance id>`. The effective client id must be unique across MQTT instances; the error names the other instance |
+| `agents` | bool, default true | Group "Server-status agents": subscribe to server-status topics on this broker |
+| `base_topic` | string, default `server-status` | Same group; no wildcards |
+| `discovery_prefix` | string, default `homeassistant` | Same group |
+| `shutdown_grace` | duration, default `10m` | Same group; an offline that follows an agent's shutdown event reads unknown, not down, for this long. `0s` switches it off. The default broker's value applies to every node |
+
+Test connection (`POST /api/integrations/test`, unsaved values) connects with the client id plus `-test`, reports whether the broker accepted the login (bad user name or password, not authorised, unreachable, TLS failure, in words) and, with `agents` on, waits up to 5 s for messages on `<base_topic>/#` and says how many arrived. A host the outbound allowlist refuses answers with a summary that names the host and says it is not in `network.allow`. The connection goes through the guarded dialer below.
+
+Health: `connected` comes from the connection, `lastError` is the last connect or subscribe error, and `health.lastMessageAt` (RFC 3339, left out when none) is the time of the last message received. An instance that never connected shows `degraded` for the first 2 minutes, then `error`.
+
+### GET /api/brokers
+
+Open to a viewer. The MQTT broker instances with their connection state, the default and what is left of the old `mqtt:` keys.
+
+```json
+{
+  "default": "mqtt",
+  "brokers": [
+    {"id": "mqtt", "name": "MQTT broker", "enabled": true, "default": true,
+     "broker": "tcp://host1:1883", "agents": true, "baseTopic": "server-status",
+     "connected": true, "lastMessageAt": "2026-12-13T10:00:00Z", "lastError": ""}
+  ],
+  "legacyKeys": [{"key": "mqtt.broker", "source": "file"}],
+  "notice": ""
+}
+```
+
+`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`file`, `env` or `database`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
+
+### PUT /api/brokers/default
+
+Administrators only. Body `{"id": "<instance id>"}` makes that instance the default. `400` when the id is not an MQTT broker instance or the body has an unknown field. An empty id clears the setting, which brings back the earliest-created instance. Answers with the same body as `GET /api/brokers`.
+
+### Migration from the old keys
+
+At start, when the old `mqtt.broker` is set (file, environment or database) and no `mqtt` instance exists, Panopticon creates the instance `mqtt` ("MQTT broker") from `mqtt.broker`, `mqtt.username`, `mqtt.client_id` (kept, so the broker session identity does not change) and `mqtt.server_status.*`.
+
+- With `PANOPTICON_SECRETS_KEY` set, the password (the variable `mqtt.password_env` names) is stored sealed as `int.mqtt.password` and the instance's `password` is `secret:int.mqtt.password`. It is never logged or returned. A broker without a password moves without the key
+- Without the key, no instance is created. The old keys keep driving one connection, served as the default broker under id `mqtt` (with `"legacy": true`), and `notice` says to set `PANOPTICON_SECRETS_KEY`, restart, or add the broker in Settings > Integrations by hand. That legacy connection is not checked against `network.allow`, as before. As soon as an `mqtt` instance exists (added by hand), the legacy connection stops without a restart, `notice` is cleared and `legacyKeys` lists the old keys as ignored
+- When the old broker host is one the outbound allowlist refuses (loopback, this host, an address outside `network.allow`), its addresses are added to the new instance's `allow_networks` as /32 or /128 so a working setup keeps working
+- When the instance cannot be created (for example the old address has no port), the old keys keep driving the broker and `notice` says why
+- Once an `mqtt` instance exists, the old `mqtt.*` keys are ignored: one log line at start names them, and `legacyKeys` lists them until they are deleted. The migration runs once: after it, or once any `mqtt` instance existed, the meta key `mqtt_keys_migrated` is set and the old keys stay ignored, so a migrated broker the user deleted does not come back at the next start. They are not shown on Settings > General and `GET /api/config/schema` does not serve them. The `record`, `replay` and `compare` commands use the default broker instance from the database and fall back to the old keys
 
 ### Outbound connections
 
@@ -2335,14 +2449,15 @@ The endpoints below read and write the settings described in Configuration (`doc
 |---|---|
 | `GET /api/config/schema` | The registry: `sections` and `keys` with `path`, `section`, `label`, `type`, `class` (`bootstrap`, `restart` or `hot`), `secret`, `envName`, `min`, `max`, `pattern`, `default`, `enum` |
 | `GET /api/config` | `values` (per key: `value`, `source` of `env`, `file`, `db` or `default`, `envName`, `filePath`, `updatedAt`, `updatedBy`, `restartPending`, `overridden`), `secrets` (per secret: `set`, `source`, `envName`, `updatedAt`, `updatedBy`, `unreadable`, `restartPending`), `lists` (items of each list setting, with their source), `secretsAvailable` and `secretsReason` (`unset` or `invalid` when secrets cannot be stored) |
-| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message; `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB. The `sign-in` section adds the checks of [Sign-in settings](#sign-in-settings-administrators) |
+| `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message (a list row that fails adds `item`, the row id, and `field`, the path inside the row, when they are known); `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB. The `sign-in` section adds the checks of [Sign-in settings](#sign-in-settings-administrators) |
 | `PUT /api/config/{section}` with `rows` | Saves a list setting. Body `{"rows": [...]}`, plus `"list": "<path>"` when the page has several lists (probes). The save replaces the saved rows of that list, so send every row to keep. Rows use the field names of the config file. Rows cannot be combined with scalar keys (`400`). Same answer and status codes as above |
 | `DELETE /api/config/{key}` | Clears the stored value of a key, back to the file, the environment or the default. For a list setting it removes every saved row (file rows stay). `204`; `404` for an unknown key |
-| `PUT /api/config/secrets/{name}` | Stores a secret. Body `{"value": "..."}`. `204`; `400` for an invalid name or an empty value; `412` when `PANOPTICON_SECRETS_KEY` is unset or shorter than 32 bytes; `413` over 64 KiB. Names are registry paths such as `triage.claudeapi.api_key_env`, or `list:<list>/<id>/<field>` for a row |
+| `PUT /api/config/secrets/{name}` | Stores a secret. Body `{"value": "..."}`. `204`; `400` for an invalid name or an empty value; `412` when `PANOPTICON_SECRETS_KEY` is unset or shorter than 32 bytes; `413` over 64 KiB. Names are registry paths such as `triage.claudeapi.api_key_env`, or `list:<list>/<id>/<field>` for a row. A name that starts with `int.` (an integration secret) is a `400`, for `DELETE` too |
 | `DELETE /api/config/secrets/{name}` | Clears a stored secret. `204`, also when none was stored |
 | `GET /api/config/audit` | Settings changes, newest first: `id`, `at`, `actor`, `via` (`ui`, `api`, `import` or `cli`), `key`, `old`, `new`, `note`. A secret shows only as set, replaced or cleared. Query `limit` (default 100, at most 500) and `before` (an id: older rows only) |
 | `GET /api/config/export` | The database values as one YAML document (`text/yaml`). `?section=` limits it to one page; `400` for an unknown section. Secret values are never exported |
 | `POST /api/config/import` | Body: a YAML document, at most 256 KiB. `?dry_run=1` plans without writing. Answers `{"dryRun", "added", "changed", "unchanged", "skipped", "skippedWhy", "restartPending"}`. `skippedWhy` maps a skipped key to `file`, `env`, `bootstrap`, or "config-file setting: name the variable in panopticon.yaml" for a `*_env` name. `400` for a document that holds a secret value, an unknown key or a duplicate key, with nothing written. List rows are merged by id and never deleted |
+| `POST /api/config/adopt` | No body. Copies every value the config file sets that the database can hold into the database, as an import of the file: scalar keys and the items of list settings. Left in the file: `*_env` variable names, bootstrap keys, `auth.mode: none`, AI targets (they move with "Move to database"), the file-only lists `auth.basic.users` and `history.openobserve.map`, and list rows whose `*_env` fields name a variable without the `PANOPTICON_INT_` prefix (`skippedWhy` says so). The copies stay hidden behind the file, so nothing in use changes; once a key's line is deleted from the file and Panopticon restarts, the copy applies. `?dry_run=1` plans without writing. Answers as `POST /api/config/import`. Administrators only |
 | `POST /api/config/restart` | Answers `200 {"restarting": true}`, then stops the services and exits with code 75 after 250 ms. Needs a container restart policy. `503` when restart is not wired |
 | `POST /api/config/secrets-key/export` | Body `{"confirm": true, "currentPassword": "..."}` (the password is needed for a local account or an environment user signed in at the form; an OIDC administrator needs a sign-in within 15 minutes; see [Session and sign-in](#session-and-sign-in)). Answers the secrets key as a `text/plain` attachment `panopticon-secrets-key-<key id>.txt` with `Cache-Control: no-store`. `400` without the flag, `403` unless Origin or Referer names the request's host (or the host of `public_url`) and when `auth.mode` is `none`, `405` for other methods, `412` without a usable key, `429` after three in an hour (`Retry-After`). Audited as `secrets-key-export`, never logged. `GET /api/config` carries `secretsKey` (`set`, `keyId`, `reason`, `lastBackup`, `signInRequired`), never the key |
 

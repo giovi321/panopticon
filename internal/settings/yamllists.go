@@ -254,7 +254,7 @@ func carryRefs(old, next map[string]any) {
 // item is Skipped when the config file declares its id, Unchanged when it
 // equals the saved item, Changed when it differs and Added when it is new.
 // Saved items the import does not name stay as they are.
-func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) error {
+func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, adopt bool) error {
 	k, _ := listKindOf(list)
 	fileIDs := map[string]bool{}
 	for _, f := range k.fileItems(cur.file) {
@@ -294,7 +294,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 		if err != nil {
 			return err
 		}
-		id, _, err := parseRow(k, i, raw)
+		id, _, err := parseRow(k, i, raw, nil)
 		if err != nil {
 			return err
 		}
@@ -303,7 +303,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 		}
 		seen[id] = true
 		label := listLabel(list, id)
-		if fileIDs[id] {
+		if fileIDs[id] && !adopt {
 			plan.skip(label, SkipFile)
 			continue
 		}
@@ -345,7 +345,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node) er
 	for _, id := range added {
 		all = append(all, addedRaw[id])
 	}
-	next, out, err := CandidateList(*cur, list, all)
+	next, out, err := candidateList(*cur, list, all, nil, adopt)
 	if err != nil {
 		return err
 	}

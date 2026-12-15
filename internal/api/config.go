@@ -12,9 +12,11 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/actor"
+	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
@@ -48,6 +50,10 @@ const (
 	configVia = "ui"
 	// importVia is the change source of a YAML import.
 	importVia = "import"
+	// adoptVia is the change source of copying the config file's values
+	// into the database: an import of the file (the audit table takes
+	// ui, api, import and cli only).
+	adoptVia = importVia
 
 	noSecretsKey      = "Secrets cannot be stored: " + sealing.KeyEnv + " is not set. Set it in the environment, or name a variable here"
 	badSecretsKey     = "Secrets cannot be stored: " + sealing.KeyEnv + " is too short. Use 32 bytes or more"
@@ -59,8 +65,12 @@ var secretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // validSecretName accepts the names of the registry's secrets and the names
 // of the secrets of list items (list:<list>/<id>/<field>, which carry the
-// item's id and so may hold other characters).
+// item's id and so may hold other characters). Names in the integration
+// namespace (int.) are refused: those are written by the integrations only.
 func validSecretName(name string) bool {
+	if strings.HasPrefix(name, integrations.SealedNamespace) {
+		return false
+	}
 	if settings.IsRowSecretName(name) {
 		return settings.ValidSecretName(name)
 	}
@@ -73,6 +83,7 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config", s.configGet)
 	mux.HandleFunc("GET /api/config/export", s.configExport)
 	mux.HandleFunc("POST /api/config/import", s.configImport)
+	mux.HandleFunc("POST /api/config/adopt", s.configAdopt)
 	mux.HandleFunc("PUT /api/config/secrets/{name}", s.secretPut)
 	mux.HandleFunc("DELETE /api/config/secrets/{name}", s.secretDelete)
 	mux.HandleFunc("POST /api/config/restart", s.configRestart)
@@ -83,9 +94,22 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 }
 
 func configError(w http.ResponseWriter, code int, msg string, keys []string) {
+	configItemError(w, code, msg, keys, "", "")
+}
+
+// configItemError is configError for an error about one item of a list
+// setting: item is its id and field the dotted path of the field, each left
+// out of the body when empty.
+func configItemError(w http.ResponseWriter, code int, msg string, keys []string, item, field string) {
 	body := map[string]any{"error": msg}
 	if keys != nil {
 		body["keys"] = keys
+	}
+	if item != "" {
+		body["item"] = item
+	}
+	if field != "" {
+		body["field"] = field
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -153,6 +177,9 @@ func (s *Server) configSchema(w http.ResponseWriter, r *http.Request) {
 	reg := settings.Registry()
 	keys := make([]schemaKey, 0, len(reg))
 	for _, k := range reg {
+		if !settings.Shown(k) {
+			continue
+		}
 		keys = append(keys, schemaKey{Path: k.Path, Section: k.Section, Label: k.Label, Type: k.Type,
 			Class: classNames[k.Class], Secret: k.Secret, EnvName: settings.EnvName(k), Min: k.Min, Max: k.Max,
 			Pattern: k.Pattern, Default: k.Default, Enum: k.Enum})
@@ -252,6 +279,10 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt: v.UpdatedAt, UpdatedBy: v.UpdatedBy, RestartPending: v.RestartPending, Overridden: v.Overridden}
 	}
 	for name := range stored {
+		if strings.HasPrefix(name, "int.") {
+			// Integration secrets belong to their instance, not to Settings.
+			continue
+		}
 		if _, ok := secrets[name]; !ok {
 			secrets[name] = secretState(name, "", "")
 		}
@@ -525,6 +556,11 @@ func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section s
 		configError(w, http.StatusConflict, err.Error(), blocked.Keys)
 		return
 	case err != nil:
+		var ie *settings.ItemError
+		if errors.As(err, &ie) {
+			configItemError(w, http.StatusBadRequest, err.Error(), nil, ie.Item, ie.Field)
+			return
+		}
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
@@ -644,6 +680,35 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		configError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	s.runImport(w, r, plan, dry, importVia)
+}
+
+// configAdopt copies the values the config file sets into the database
+// (settings.PlanAdopt), so the file's lines can be deleted without losing
+// them. The copies stay hidden behind the file until then; ?dry_run=1 shows
+// the plan. The answer lists, under "adopted", the keys and list items whose
+// lines can then be deleted from the file.
+func (s *Server) configAdopt(w http.ResponseWriter, r *http.Request) {
+	if !s.configReady(w) {
+		return
+	}
+	dry, ok := dryRun(w, r)
+	if !ok {
+		return
+	}
+	s.Config.Lock()
+	defer s.Config.Unlock()
+	plan, err := settings.PlanAdopt(*s.Config.Get())
+	if err != nil {
+		configError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	s.runImport(w, r, plan, dry, adoptVia)
+}
+
+// runImport applies an import plan, or with dry only reports it. The caller
+// holds the config lock.
+func (s *Server) runImport(w http.ResponseWriter, r *http.Request, plan settings.ImportPlan, dry bool, via string) {
 	for _, row := range plan.Rows {
 		if row.Key == "auth.mode" && !row.Delete && s.authOff() {
 			configError(w, http.StatusConflict, modeWhileOff, []string{"auth.mode"})
@@ -665,7 +730,7 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.Strings(pending)
 		if !dry {
-			if err := s.ConfigStore.PutConfig(plan.Rows, plan.Lists, who, importVia); err != nil {
+			if err := s.ConfigStore.PutConfig(plan.Rows, plan.Lists, who, via); err != nil {
 				configError(w, http.StatusInternalServerError, err.Error(), nil)
 				return
 			}

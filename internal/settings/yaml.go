@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/store"
 	"gopkg.in/yaml.v3"
 )
@@ -22,6 +23,9 @@ const (
 	SkipEnv       = "env"
 	SkipBootstrap = "bootstrap"
 	SkipVariable  = "config-file setting: name the variable in panopticon.yaml"
+	// SkipFileVariable: a file row that reads a secret from a variable
+	// outside PANOPTICON_INT_, which a saved row may not name.
+	SkipFileVariable = "reads a variable a saved row cannot name; keep it in the file, or rename the variable to PANOPTICON_INT_<NAME>"
 )
 
 // ImportPlan is what importing a YAML document would do. Added, Changed,
@@ -209,6 +213,141 @@ func jsonValue(v any) any {
 // values are refused before any other check; errors about other settings can
 // quote the offending value.
 func PlanImport(e Effective, data []byte) (ImportPlan, error) {
+	return planImport(e, data, false)
+}
+
+// PlanAdopt plans copying into the database every value the config file sets
+// that the database can hold: scalar settings and the items of the list
+// settings. Secrets (variable names), bootstrap keys and file-only settings
+// stay in the file. The copies are hidden behind the file until its lines are
+// deleted, so adopting changes nothing that is in use; it only lets the file
+// be trimmed without losing a value.
+func PlanAdopt(e Effective) (ImportPlan, error) {
+	doc, kept, err := adoptDoc(e)
+	if err != nil {
+		return ImportPlan{}, err
+	}
+	plan, err := planImport(e, doc, true)
+	for _, label := range kept {
+		plan.skip(label, SkipFileVariable)
+	}
+	return plan, err
+}
+
+// pruneEmpty drops the null and empty-collection fields that marshalling a
+// config item writes for fields the file left out.
+func pruneEmpty(m map[string]any) {
+	for k, v := range m {
+		switch x := v.(type) {
+		case nil:
+			delete(m, k)
+		case []any:
+			if len(x) == 0 {
+				delete(m, k)
+			}
+		case map[string]any:
+			pruneEmpty(x)
+			if len(x) == 0 {
+				delete(m, k)
+			}
+		}
+	}
+}
+
+// fileVariableOK says whether every *_env field of a file row names a
+// variable a saved row may use.
+func fileVariableOK(m map[string]any) bool {
+	for name, v := range m {
+		switch x := v.(type) {
+		case map[string]any:
+			if !fileVariableOK(x) {
+				return false
+			}
+		case string:
+			if strings.HasSuffix(name, "_env") && x != "" && !strings.HasPrefix(x, integrations.EnvPrefix) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// adoptDoc is the import document of the file's adoptable values, and the
+// labels of the file rows left in the file.
+func adoptDoc(e Effective) ([]byte, []string, error) {
+	var kept []string
+	root := map[string]any{}
+	set := func(path string, v any) {
+		parts := strings.Split(path, ".")
+		m := root
+		for _, name := range parts[:len(parts)-1] {
+			next, ok := m[name].(map[string]any)
+			if !ok {
+				next = map[string]any{}
+				m[name] = next
+			}
+			m = next
+		}
+		m[parts[len(parts)-1]] = v
+	}
+	for _, k := range Registry() {
+		if k.Type == "list" || k.Type == "map" || k.Secret || k.Class == Bootstrap || k.Deprecated {
+			continue
+		}
+		v, ok := e.Values[k.Path]
+		if !ok || v.Source != "file" {
+			continue
+		}
+		// Sign-in off is a decision only the file or the environment makes.
+		if k.Path == "auth.mode" && v.Value == "none" {
+			continue
+		}
+		b, err := json.Marshal(v.Value)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", k.Path, err)
+		}
+		var plain any
+		if err := json.Unmarshal(b, &plain); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", k.Path, err)
+		}
+		set(k.Path, plain)
+	}
+	for _, lk := range listKinds {
+		// AI targets move with their own "Move to database", which also
+		// stores the key and pins the host key.
+		if lk.path == "ai.targets" {
+			continue
+		}
+		items := lk.fileItems(e.file)
+		if len(items) == 0 {
+			continue
+		}
+		var out []any
+		for _, it := range items {
+			b, err := yaml.Marshal(it)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", lk.path, err)
+			}
+			var m map[string]any
+			if err := yaml.Unmarshal(b, &m); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", lk.path, err)
+			}
+			pruneEmpty(m)
+			if !fileVariableOK(m) {
+				kept = append(kept, listLabel(lk.path, lk.typedID(it)))
+				continue
+			}
+			out = append(out, m)
+		}
+		if len(out) > 0 {
+			set(lk.path, out)
+		}
+	}
+	b, err := yaml.Marshal(root)
+	return b, kept, err
+}
+
+func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
@@ -250,11 +389,18 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 	drafts := map[string]map[string]json.RawMessage{}
 	for _, p := range paths {
 		k, _ := Lookup(p)
-		if why := skipWhy(k, e.Values[p].Source); why != "" {
+		src := e.Values[p].Source
+		if adopt && src == "file" {
+			src = ""
+		}
+		if why := skipWhy(k, src); why != "" {
 			plan.skip(p, why)
 			continue
 		}
 		v, err := parseJSON(k, leaves[p])
+		if err == nil {
+			err = checkSaved(k, v)
+		}
 		if err != nil {
 			return ImportPlan{}, err
 		}
@@ -279,7 +425,7 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 	cur := e
 	for _, p := range ListPaths() {
 		if node := listNodes[p]; node != nil {
-			if err := planList(&plan, &cur, p, node); err != nil {
+			if err := planList(&plan, &cur, p, node, adopt); err != nil {
 				return ImportPlan{}, err
 			}
 		}
@@ -288,7 +434,7 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 	// section, each on top of the one before.
 	for _, section := range Sections {
 		if d := drafts[section]; len(d) > 0 {
-			next, err := Candidate(cur, section, d)
+			next, err := candidate(cur, section, d, adopt)
 			if err != nil {
 				return ImportPlan{}, err
 			}

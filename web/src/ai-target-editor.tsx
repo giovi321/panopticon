@@ -4,6 +4,7 @@ import { Dialog } from "@/components/ui/dialog"
 import { Field, Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { CopyButton } from "@/components/copy-button"
+import { BrokerPicker } from "@/components/broker-picker"
 import { NO_SECRETS_KEY, BAD_SECRETS_KEY } from "@/lib/config"
 import {
   TYPE_LABEL,
@@ -456,6 +457,9 @@ export function TargetEditor({ type, view, takenIds, secretsAvailable, secretsRe
 
       {type === "mqtt" && (
         <Section title="MQTT">
+          <Field id={fid("broker")} label="Broker" hint="The broker the payload is published on">
+            {(a) => <BrokerPicker id={a.id} value={String(form.mqtt_broker ?? "")} onChange={(v) => set("mqtt_broker", v)} describedBy={a["aria-describedby"]} invalid={a["aria-invalid"]} />}
+          </Field>
           <Field id={fid("prefix")} label="Topic prefix" hint="The payload is published under it">
             {(a) => <Input {...a} value={String(form.mqtt_prefix)} autoComplete="off" spellCheck={false} onChange={(e) => set("mqtt_prefix", e.target.value)} className="max-w-[20rem]" />}
           </Field>

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/giovi321/panopticon/internal/ai"
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/integrations"
@@ -81,6 +82,12 @@ type listKind struct {
 	// fields; nil when the list has none. A saved item it refuses is not
 	// saved and, at the start, not used.
 	check func(any) error
+	// saveCheck is an extra check of a row that is being saved, on its raw
+	// object, for a reference to something outside the settings (a broker
+	// integration). It does not run when saved rows are read again, so an
+	// integration deleted later does not make the row unreadable. nil when
+	// the list has none.
+	saveCheck func(m map[string]any) error
 	// fileItems are the config file's items.
 	fileItems func(c config.Config) []any
 	// merge adds the decoded database items to c's list and reports the ids
@@ -88,22 +95,26 @@ type listKind struct {
 	merge func(c *config.Config, db []any) []string
 }
 
+// decodeAs turns an item's JSON object into the config type T, refusing
+// fields T does not have.
+func decodeAs[T any](m map[string]any) (any, error) {
+	var t T
+	b, err := yaml.Marshal(jsonValue(m))
+	if err != nil {
+		return nil, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&t); err != nil {
+		return nil, errors.New(strings.ReplaceAll(strings.TrimPrefix(err.Error(), "yaml: unmarshal errors:\n  "), "\n  ", "; "))
+	}
+	return t, nil
+}
+
 func kindOf[T any](path, section string, id func(map[string]any) string, tid func(T) string, field func(*config.Config) *[]T) listKind {
 	return listKind{
 		path: path, section: section, id: id,
-		decode: func(m map[string]any) (any, error) {
-			var t T
-			b, err := yaml.Marshal(jsonValue(m))
-			if err != nil {
-				return nil, err
-			}
-			dec := yaml.NewDecoder(bytes.NewReader(b))
-			dec.KnownFields(true)
-			if err := dec.Decode(&t); err != nil {
-				return nil, errors.New(strings.ReplaceAll(strings.TrimPrefix(err.Error(), "yaml: unmarshal errors:\n  "), "\n  ", "; "))
-			}
-			return t, nil
-		},
+		decode:  decodeAs[T],
 		typedID: func(a any) string { return tid(a.(T)) },
 		fileItems: func(c config.Config) []any {
 			var out []any
@@ -130,13 +141,56 @@ func strField(m map[string]any, name string) string {
 	return s
 }
 
+// ItemError is an error about one item of a list setting, with the field of
+// the item when it is known (a dotted path relative to the item, such as
+// settings.chat_id). The message is Err's, which already names the item.
+type ItemError struct {
+	List, Item, Field string
+	Err               error
+}
+
+func (e *ItemError) Error() string { return e.Err.Error() }
+func (e *ItemError) Unwrap() error { return e.Err }
+
+// fieldNamer is an error that knows which field it is about.
+type fieldNamer interface{ FieldName() string }
+
+// fieldErr is an error about the field of an item.
+type fieldErr struct {
+	field string
+	err   error
+}
+
+func (e *fieldErr) Error() string     { return e.err.Error() }
+func (e *fieldErr) Unwrap() error     { return e.err }
+func (e *fieldErr) FieldName() string { return e.field }
+
+// itemError wraps err as an ItemError of list item id, with the field err
+// names, if any.
+func itemError(list, id string, err error) error {
+	ie := &ItemError{List: list, Item: id, Err: err}
+	var fn fieldNamer
+	if errors.As(err, &fn) {
+		ie.Field = fn.FieldName()
+	}
+	return ie
+}
+
 // listKinds are the list settings saved in the database, in the order the
 // Settings screen shows them.
 var listKinds = []listKind{
-	kindOf("channels", "channels",
+	withSaveCheck(kindOf("channels", "channels",
 		func(m map[string]any) string { return strField(m, "id") },
 		func(c config.Channel) string { return c.ID },
 		func(c *config.Config) *[]config.Channel { return &c.Channels }),
+		func(m map[string]any) error {
+			a, err := decodeAs[config.Channel](m)
+			if err != nil {
+				// The save reads the row again and names the problem.
+				return nil
+			}
+			return channels.ValidateRow(a.(config.Channel))
+		}),
 	kindOf("probes.checks", "probes",
 		func(m map[string]any) string {
 			if n, id := strField(m, "node"), strField(m, "id"); n != "" && id != "" {
@@ -154,11 +208,34 @@ var listKinds = []listKind{
 		func(m map[string]any) string { return strField(m, "name") },
 		func(s config.Sender) string { return s.Name },
 		func(c *config.Config) *[]config.Sender { return &c.Ingest.Senders }),
-	withCheck(kindOf("ai.targets", "ai-targets",
+	withSaveCheck(withCheck(kindOf("ai.targets", "ai-targets",
 		func(m map[string]any) string { return strField(m, "id") },
 		func(t config.AITarget) string { return t.ID },
 		func(c *config.Config) *[]config.AITarget { return &c.AI.Targets }),
 		func(a any) error { return ai.Validate(ai.FromFile(a.(config.AITarget), "ui")) }),
+		func(m map[string]any) error {
+			if strField(m, "type") != "mqtt" {
+				return nil
+			}
+			if err := brokerref.Check(brokerOf(m, "mqtt")); err != nil {
+				return fmt.Errorf("mqtt.broker: %w", err)
+			}
+			return nil
+		}),
+}
+
+func withSaveCheck(k listKind, check func(map[string]any) error) listKind {
+	k.saveCheck = check
+	return k
+}
+
+// brokerOf reads the broker id at m[section].broker (section "" for m itself).
+func brokerOf(m map[string]any, section string) string {
+	if section != "" {
+		sub, _ := m[section].(map[string]any)
+		m = sub
+	}
+	return strField(m, "broker")
 }
 
 func withCheck(k listKind, check func(any) error) listKind {
@@ -268,20 +345,20 @@ func checkRowSecrets(v any, path, ns, field string) error {
 				}
 				s, ok := val.(string)
 				if !ok {
-					return fmt.Errorf("%s: %w", p, errNotRef)
+					return &fieldErr{f, fmt.Errorf("%s: %w", p, errNotRef)}
 				}
 				if s == "" {
 					continue
 				}
 				kind, ref, err := parseRowRef(s)
 				if err != nil {
-					return fmt.Errorf("%s: %w", p, err)
+					return &fieldErr{f, fmt.Errorf("%s: %w", p, err)}
 				}
 				if kind == "secret" && ref != ns+f && !targetSecretName(ns, f, ref) {
-					return fmt.Errorf("%s: a stored secret of an item must be named %s%s", p, ns, f)
+					return &fieldErr{f, fmt.Errorf("%s: a stored secret of an item must be named %s%s", p, ns, f)}
 				}
 			case looksSecret(name) && !emptyValue(val):
-				return fmt.Errorf("%s: a secret value cannot be stored in a row; store it as a secret and name it with a reference (secret:NAME)", p)
+				return &fieldErr{f, fmt.Errorf("%s: a secret value cannot be stored in a row; store it as a secret and name it with a reference (secret:NAME)", p)}
 			default:
 				if err := checkRowSecrets(val, p, ns, f); err != nil {
 					return err
@@ -352,7 +429,7 @@ func emptyValue(v any) bool {
 // parseRow reads one submitted item: a JSON object with an id and no secret
 // value. It returns the id and the item in its stored form (compact, keys in
 // order, numbers as written).
-func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.RawMessage, err error) {
+func parseRow(k listKind, index int, raw json.RawMessage, saved []store.ListRow) (id string, norm json.RawMessage, err error) {
 	label := fmt.Sprintf("%s[%d]", k.path, index)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -368,13 +445,37 @@ func parseRow(k listKind, index int, raw json.RawMessage) (id string, norm json.
 		return "", nil, fmt.Errorf("%s: the row has no id (%s)", label, idFields(k))
 	}
 	if err := checkRowSecrets(m, listLabel(k.path, id), rowNS(k, id), ""); err != nil {
-		return "", nil, err
+		return "", nil, itemError(k.path, id, err)
+	}
+	if k.saveCheck != nil {
+		if err := k.saveCheck(m); err != nil && !sameFailure(k, id, err, saved) {
+			return "", nil, itemError(k.path, id, fmt.Errorf("%s: %w", listLabel(k.path, id), err))
+		}
 	}
 	norm, err = json.Marshal(m)
 	if err != nil {
 		return "", nil, err
 	}
 	return id, norm, nil
+}
+
+// sameFailure reports whether the saved row with this id already fails the
+// save check with the same message: the row names a value that went away
+// since it was saved, and this save did not change it, so it must not block
+// the other rows of the list.
+func sameFailure(k listKind, id string, err error, saved []store.ListRow) bool {
+	for _, r := range saved {
+		if r.ID != id {
+			continue
+		}
+		old, derr := decodeJSONObject(r.Config)
+		if derr != nil {
+			return false
+		}
+		oerr := k.saveCheck(old)
+		return oerr != nil && oerr.Error() == err.Error()
+	}
+	return false
 }
 
 // rowNS is the start of the names of an item's stored secrets.
@@ -636,6 +737,12 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 // the API key of the targets in freshKeys: only their rows may name a stored
 // key they did not hold before.
 func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, freshKeys []string) (Effective, []store.ListRow, error) {
+	return candidateList(cur, list, rows, freshKeys, false)
+}
+
+// candidateList is CandidateListWithKeys; with adopt, an item may share the id
+// of a config-file item (the saved copy stays hidden behind the file).
+func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys []string, adopt bool) (Effective, []store.ListRow, error) {
 	k, ok := listKindOf(list)
 	if !ok {
 		return Effective{}, nil, fmt.Errorf("%s: unknown list setting", list)
@@ -656,7 +763,7 @@ func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, f
 			items = append(items, parsed{id: id, norm: d.row.Config, dropped: &d})
 			continue
 		}
-		id, norm, err := parseRow(k, i, raw)
+		id, norm, err := parseRow(k, i, raw, cur.lists[list])
 		if err != nil {
 			return Effective{}, nil, err
 		}
@@ -690,7 +797,7 @@ func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, f
 	}
 	var blocked []string
 	for _, it := range items {
-		if _, had := old[it.id]; fileIDs[it.id] && !had {
+		if _, had := old[it.id]; fileIDs[it.id] && !had && !adopt {
 			blocked = append(blocked, listLabel(list, it.id))
 		}
 	}
@@ -985,8 +1092,10 @@ func checkSavedChannels(cfg config.Config, view map[string][]ListItem) error {
 		if !saved[c.ID] {
 			continue
 		}
-		if err := channels.Check(c, cfg.MQTT.Broker != ""); err != nil {
-			return err
+		// The broker is an integration resolved when the channel sends; a
+		// missing one is reported then, not refused here.
+		if err := channels.Check(c, true); err != nil {
+			return itemError("channels", c.ID, err)
 		}
 	}
 	return nil

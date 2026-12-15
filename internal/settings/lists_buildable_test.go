@@ -33,14 +33,15 @@ func TestCandidateListRefusesUnbuildableChannel(t *testing.T) {
 	if _, _, err := CandidateList(e, "channels", rawRows(`{"id":"off","type":"telegram","enabled":false}`)); err != nil {
 		t.Errorf("disabled channel: %v", err)
 	}
-	// An mqtt channel needs the broker the file names.
+	// The broker of an mqtt channel is an integration, resolved when the
+	// channel sends: no broker key in the file does not refuse the channel.
 	f, src := loadFile(t, "")
 	noBroker, err := Resolve(f, src, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := CandidateList(noBroker, "channels", rawRows(`{"id":"bus","type":"mqtt"}`)); err == nil || !strings.Contains(err.Error(), "bus") || !strings.Contains(err.Error(), "mqtt.broker") {
-		t.Errorf("mqtt without a broker: %v", err)
+	if _, _, err := CandidateList(noBroker, "channels", rawRows(`{"id":"bus","type":"mqtt"}`)); err != nil {
+		t.Errorf("mqtt without the old broker key: %v", err)
 	}
 }
 

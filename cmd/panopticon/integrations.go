@@ -20,6 +20,7 @@ import (
 	"github.com/giovi321/panopticon/internal/integrations/demotype"
 	"github.com/giovi321/panopticon/internal/integrations/homeassistant"
 	"github.com/giovi321/panopticon/internal/integrations/homeassistant/hafake"
+	_ "github.com/giovi321/panopticon/internal/integrations/mqttbroker"
 	"github.com/giovi321/panopticon/internal/integrations/proxmox/pvefake"
 	_ "github.com/giovi321/panopticon/internal/integrations/push"
 	"github.com/giovi321/panopticon/internal/integrations/unifi"
@@ -33,7 +34,7 @@ import (
 // instances. With -demo it registers the demo type and seeds two instances
 // made in the UI and one from the "config file" the first time.
 func startIntegrations(ctx context.Context, cfg config.Config, db *store.Store, st *state.State, mp *topo.Map,
-	eng *engine.Engine, dl *disklayout.Tracker, demoMode bool, log *slog.Logger) (*integrations.Manager, error) {
+	eng *engine.Engine, dl *disklayout.Tracker, demoMode bool, bh integrations.BrokerHost, sealed integrations.SealedStore, log *slog.Logger) (*integrations.Manager, error) {
 	allow, hosts, err := allowPrefixes(cfg)
 	if err != nil {
 		return nil, err
@@ -75,9 +76,10 @@ func startIntegrations(ctx context.Context, cfg config.Config, db *store.Store, 
 			return nil
 		},
 		Log:     log,
-		Secrets: &integrations.Secrets{Getenv: os.Getenv, Dir: cfg.Integrations.SecretsDir},
+		Secrets: &integrations.Secrets{Getenv: os.Getenv, Dir: cfg.Integrations.SecretsDir, Sealed: sealed},
 		Guard:   &integrations.Guard{Allow: allow, AllowHosts: hosts, Own: integrations.OwnAddresses()},
 		File:    file,
+		Brokers: bh,
 	})
 	if err := m.Start(ctx); err != nil {
 		return nil, err
@@ -160,14 +162,21 @@ func startDemoHA(ctx context.Context, log *slog.Logger) (string, error) {
 	return url, nil
 }
 
-// intHistory serves one home_assistant instance as a part of the Home
-// Assistant history group.
+// intHistory serves the history of one integration instance: as a part of
+// a type's group, or under the instance's id (instanceSource).
 type intHistory struct {
 	h    integrations.HistorySource
 	disc *history.Discovery
+	// name is the source name; the Home Assistant type name when empty.
+	name string
 }
 
-func (s intHistory) Name() string { return history.SourceHA }
+func (s intHistory) Name() string {
+	if s.name != "" {
+		return s.name
+	}
+	return history.SourceHA
+}
 
 func (s intHistory) Fetch(ctx context.Context, items []history.ItemRef, from, to time.Time) (map[string]history.Series, map[string]string, error) {
 	out := map[string]history.Series{}
@@ -177,6 +186,11 @@ func (s intHistory) Fetch(ctx context.Context, items []history.ItemRef, from, to
 	namer, _ := s.h.(interface {
 		HistoryRef(integrations.ItemRef) string
 	})
+	// A source that answers on a fixed step says how long a value holds.
+	var hold time.Duration
+	if hd, ok := s.h.(interface{ HistoryHold() time.Duration }); ok {
+		hold = hd.HistoryHold()
+	}
 	for _, it := range items {
 		ref := integrations.ItemRef{Node: it.Node, Key: it.Key}
 		if d, ok := s.disc.Lookup(it.ID); ok {
@@ -195,7 +209,7 @@ func (s intHistory) Fetch(ctx context.Context, items []history.ItemRef, from, to
 			reasons[it.ID] = "could not be read: " + err.Error()
 			continue
 		}
-		ser := history.Series{Points: make([]history.Point, len(pts))}
+		ser := history.Series{Points: make([]history.Point, len(pts)), Hold: hold}
 		if namer != nil {
 			ser.Ref = namer.HistoryRef(ref)
 		}

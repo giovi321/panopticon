@@ -41,6 +41,9 @@ type O2Config struct {
 	Step     time.Duration
 	Timeout  time.Duration
 	Map      []O2Map
+	// HTTP is the client to use, for a caller that must go through a
+	// guarded dialer. Nil means a plain client with Timeout.
+	HTTP *http.Client
 }
 
 // O2 reads metrics from OpenObserve through its PromQL-compatible
@@ -68,7 +71,11 @@ func NewO2(c O2Config) (*O2, error) {
 	if c.Timeout <= 0 {
 		c.Timeout = 15 * time.Second
 	}
-	o := &O2{c: c, base: u, client: &http.Client{Timeout: c.Timeout}}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: c.Timeout}
+	}
+	o := &O2{c: c, base: u, client: client}
 	switch {
 	case c.Token != "":
 		o.auth = "Basic " + c.Token
@@ -94,44 +101,110 @@ func (o *O2) query(it ItemRef) string {
 	return ""
 }
 
-// redact removes the credentials from an error.
-func (o *O2) redact(err error) error {
-	msg := err.Error()
-	for _, s := range []string{o.c.Token, o.c.Password, strings.TrimPrefix(o.auth, "Basic ")} {
-		if s != "" {
-			msg = strings.ReplaceAll(msg, s, "[secret]")
-		}
-	}
-	return errors.New(msg)
+// redacted is an error whose text has the credentials removed. It still
+// unwraps to the original, so errors.Is keeps working; errors.As for a
+// *StatusError yields a copy whose body is redacted too.
+type redacted struct {
+	msg    string
+	err    error
+	status *StatusError
 }
 
-func (o *O2) Fetch(ctx context.Context, items []ItemRef, from, to time.Time) (map[string]Series, map[string]string, error) {
-	out := map[string]Series{}
-	reasons := map[string]string{}
+func (r *redacted) Error() string { return r.msg }
+func (r *redacted) Unwrap() error { return r.err }
+
+// As hands out the redacted copy of the status error, so no caller can
+// reach the raw body through errors.As.
+func (r *redacted) As(target any) bool {
+	if p, ok := target.(**StatusError); ok && r.status != nil {
+		*p = r.status
+		return true
+	}
+	return false
+}
+
+// redact removes the credentials from an error.
+func (o *O2) redact(err error) error {
+	secrets := []string{o.c.Token, o.c.Password, strings.TrimPrefix(o.auth, "Basic ")}
+	scrub := func(msg string) string {
+		for _, s := range secrets {
+			if s != "" {
+				msg = strings.ReplaceAll(msg, s, "[secret]")
+			}
+		}
+		return msg
+	}
+	r := &redacted{msg: scrub(err.Error()), err: err}
+	var se *StatusError
+	if errors.As(err, &se) {
+		r.status = &StatusError{Code: se.Code, Status: scrub(se.Status), Body: scrub(se.Body)}
+	}
+	return r
+}
+
+// StatusError is an answer of OpenObserve other than 200.
+type StatusError struct {
+	Code   int
+	Status string
+	Body   string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("openobserve query_range answered %s: %s", e.Status, e.Body)
+}
+
+// Query returns the PromQL for an item, or "" when no map entry matches.
+func (o *O2) Query(it ItemRef) string { return o.query(it) }
+
+// Ping runs one tiny query over the last minute and returns an error
+// (credentials removed) when OpenObserve cannot answer it.
+func (o *O2) Ping(ctx context.Context) error {
+	now := time.Now()
+	if _, _, err := o.queryRange(ctx, "vector(1)", now.Add(-time.Minute), now, 30*time.Second); err != nil {
+		return o.redact(err)
+	}
+	return nil
+}
+
+// Series reads the history of one item. reason is non-empty, and the
+// series empty, when the item has no query or the query returned nothing.
+func (o *O2) Series(ctx context.Context, it ItemRef, from, to time.Time) (s Series, reason string, err error) {
+	q := o.query(it)
+	if q == "" {
+		return Series{}, "has no query mapped for this key", nil
+	}
 	step := o.c.Step
 	// Stay under the 11 000 points a Prometheus range answer allows.
 	if min := to.Sub(from) / 10000; step < min {
 		step = min.Round(time.Second) + time.Second
 	}
+	pts, n, err := o.queryRange(ctx, q, from, to, step)
+	if err != nil {
+		return Series{}, "", o.redact(err)
+	}
+	if len(pts) == 0 {
+		return Series{Ref: q}, "returned no data for its query", nil
+	}
+	s = Series{Ref: q, Points: pts, Hold: 2 * step}
+	if n > 1 {
+		s.Note = fmt.Sprintf("OpenObserve returned %d series; the first is used", n)
+	}
+	return s, "", nil
+}
+
+func (o *O2) Fetch(ctx context.Context, items []ItemRef, from, to time.Time) (map[string]Series, map[string]string, error) {
+	out := map[string]Series{}
+	reasons := map[string]string{}
 	for _, it := range items {
-		q := o.query(it)
-		if q == "" {
-			reasons[it.ID] = "has no query mapped for this key"
-			continue
-		}
-		pts, n, err := o.queryRange(ctx, q, from, to, step)
+		sr, why, err := o.Series(ctx, it, from, to)
 		if err != nil {
-			return nil, nil, o.redact(err)
+			return nil, nil, err
 		}
-		if len(pts) == 0 {
-			reasons[it.ID] = "returned no data for its query"
+		if why != "" {
+			reasons[it.ID] = why
 			continue
 		}
-		s := Series{Ref: q, Points: pts, Hold: 2 * step}
-		if n > 1 {
-			s.Note = fmt.Sprintf("OpenObserve returned %d series; the first is used", n)
-		}
-		out[it.ID] = s
+		out[it.ID] = sr
 	}
 	return out, reasons, nil
 }
@@ -172,7 +245,7 @@ func (o *O2) queryRange(ctx context.Context, q string, from, to time.Time, step 
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return nil, 0, fmt.Errorf("openobserve query_range answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return nil, 0, &StatusError{Code: resp.StatusCode, Status: resp.Status, Body: strings.TrimSpace(string(b))}
 	}
 	var a promAnswer
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<20)).Decode(&a); err != nil {

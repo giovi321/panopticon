@@ -371,6 +371,7 @@ var hotAppliers = []struct {
 	applier  string
 }{
 	{"ingest.senders", senderSections, "SetTokens on the ingest webhook (main)"},
+	{"mqtt.default_broker", brokerSections, "brokers.Manager.Changed (main)"},
 	{"maintenance.paging_channels", channelSections, "outbox.Reload paging list (followChannels)"},
 	{"maintenance.switch_for", maintSections, "followMaintenance: SetSwitchFor"},
 	{"digest.timezone", append(maintSections, storageSections...), "followMaintenance and followStorage: SetZone, SetOptions"},

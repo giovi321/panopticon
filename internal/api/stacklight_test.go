@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"strings"
 	"testing"
 	"time"
@@ -159,4 +160,17 @@ func TestStackLightOffWithoutService(t *testing.T) {
 	r := newRig(t, nil)
 	r.want(r.do("GET", "/api/settings/stacklight", ""), 503)
 	r.want(r.do("GET", "/api/stacklight", ""), 503)
+}
+
+// Saving a broker that is not an MQTT broker integration is refused with a
+// 400 that names the field.
+func TestStackLightSettingsRefuseAMissingBroker(t *testing.T) {
+	brokerref.SetCheck(func(id string) bool { return id == "edge" })
+	t.Cleanup(func() { brokerref.SetCheck(nil) })
+	r, _ := withLight(t)
+	w := r.do("PUT", "/api/settings/stacklight", `{"broker":"nope"}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "broker") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	r.want(r.do("PUT", "/api/settings/stacklight", `{"broker":"edge"}`), 200)
 }

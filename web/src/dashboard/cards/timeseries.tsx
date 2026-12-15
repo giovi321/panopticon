@@ -10,6 +10,7 @@ import { MAX_LINES, readSeries, type SeriesSettings } from "@/lib/cards"
 import { levelsFor } from "@/lib/gauge"
 import { level, type Rule, type RuleNode } from "@/lib/rules"
 import { sourceLabel, sourceOption, type HistorySources } from "@/lib/ruletest"
+import { sourceChoices } from "@/lib/history-sources"
 import { RANGES, fmt, rangeOf, seriesURL, stats, useSeries, type Series } from "@/lib/series"
 import { cn } from "@/lib/utils"
 import { CardPlate } from "@/dashboard/plate"
@@ -53,6 +54,7 @@ function SeriesView({ settings, data, headingId, preview }: { settings: SeriesSe
   const url = settings.key && settings.nodes.length ? seriesURL({ nodes: settings.nodes, keys: [settings.key], range: settings.range, points: POINTS, source: settings.source }) : ""
   const res = useSeries(url, settings.range, data.tick)
   const nodes = useJSON<RuleNode[]>("/api/nodes", data.tick)
+  const history = useJSON<HistorySources>("/api/history/sources", 0)
   const names = useMemo(() => new Map((nodes.data ?? []).map((n) => [n.id, n.name])), [nodes.data])
   const range = rangeOf(settings.range)
   const all = res.data?.series ?? []
@@ -78,7 +80,7 @@ function SeriesView({ settings, data, headingId, preview }: { settings: SeriesSe
       ) : res.signedOut ? (
         <SignInAgain />
       ) : res.off ? (
-        <p className="text-sm text-ink-2">No history source is configured, so there is nothing to draw. Set history.retention for the own history, or a Home Assistant or OpenObserve source.</p>
+        <p className="text-sm text-ink-2">No history source is configured, so there is nothing to draw. Keep the own history on under Settings &gt; History sources, or add a Home Assistant or OpenObserve integration under Settings &gt; Integrations and list it there.</p>
       ) : res.error && !res.data ? (
         <p className="text-sm text-blaze">Could not load the history: {res.error}</p>
       ) : !res.data ? (
@@ -99,7 +101,7 @@ function SeriesView({ settings, data, headingId, preview }: { settings: SeriesSe
           </div>
           <div className="mt-1 flex items-baseline gap-3 text-[0.6875rem] text-ink-3">
             <span className="min-w-0 truncate">
-              {sourceLine(lines.map((l) => l.series))}
+              {sourceLine(lines.map((l) => l.series), res.data?.labels ?? history.data?.labels)}
               {missing.length > 0 && `; nothing for ${missing.map((m) => names.get(m.node) ?? m.node).join(", ")}`}
             </span>
             <button type="button" className="ml-auto shrink-0 font-semibold text-ink underline decoration-rule-strong underline-offset-[0.2em] hover:decoration-ink" onClick={() => setTable(!table)}>
@@ -112,10 +114,10 @@ function SeriesView({ settings, data, headingId, preview }: { settings: SeriesSe
   )
 }
 
-function sourceLine(series: Series[]): string {
+function sourceLine(series: Series[], labels?: Record<string, string>): string {
   const by = new Map<string, number>()
   for (const s of series) by.set(s.source, (by.get(s.source) ?? 0) + 1)
-  const parts = [...by.keys()].map((k) => sourceLabel(k))
+  const parts = [...by.keys()].map((k) => sourceLabel(k, labels))
   return `From ${parts.join(" and ")}`
 }
 
@@ -162,6 +164,7 @@ function SeriesEditor({ idPrefix, settings, onChange, data }: { idPrefix: string
   const { catalog, loading, error } = usePickCatalog(0)
   const sources = useJSON<HistorySources>("/api/history/sources", 0)
   const order = sources.data?.order ?? []
+  const labels = sources.data?.labels
   const names = new Map(catalog.nodes.map((n) => [n.id, n.name]))
   const limit = chartLimit(rulesOf(data), settings.nodes, settings.key, catalog.nodes)
   const withKey = new Set(catalog.items.filter((i) => i.kind === "number" && i.key === settings.key).map((i) => i.node))
@@ -244,13 +247,13 @@ function SeriesEditor({ idPrefix, settings, onChange, data }: { idPrefix: string
       )}
       <div>
         <FieldLabel htmlFor={`${idPrefix}-source`}>History from</FieldLabel>
-        <Select id={`${idPrefix}-source`} value={settings.source} onChange={(e) => onChange({ ...settings, source: e.target.value as SeriesSettings["source"] })}>
-          {["auto", ...order].map((s) => (
+        <Select id={`${idPrefix}-source`} value={settings.source} onChange={(e) => onChange({ ...settings, source: e.target.value })}>
+          {sourceChoices(sources.data).map((s) => (
             <option key={s} value={s}>
-              {sourceOption(s, order)}
+              {sourceOption(s, order, labels)}
             </option>
           ))}
-          {settings.source !== "auto" && !order.includes(settings.source) && <option value={settings.source}>{sourceOption(settings.source, order)} (not configured)</option>}
+          {settings.source !== "auto" && !order.includes(settings.source) && <option value={settings.source}>{sourceOption(settings.source, order, labels)} (not configured)</option>}
         </Select>
         {sources.data && !sources.data.enabled && <p className="mt-1 text-[0.75rem] font-semibold text-blaze">No history source is configured on this Panopticon.</p>}
       </div>

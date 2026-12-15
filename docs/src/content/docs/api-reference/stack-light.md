@@ -55,6 +55,7 @@ A lamp state is `off`, `on` or `blink`. Red and yellow blink while an open issue
   "ackOnDecision": true,
   "hostRows": true,
   "greenOnHealthy": false,
+  "broker": "",
   "unlit": []
 }
 ```
@@ -69,6 +70,7 @@ These are the defaults. `PUT` takes the whole object or only the fields it chang
 | `blink.red`, `blink.yellow`, `blink.blue` | `until_seen` or `never` |
 | `rateHz` | 1 or 2 |
 | `ackOnOpen`, `ackOnDecision`, `hostRows`, `greenOnHealthy` | true or false |
+| `broker` | Id of the MQTT broker instance the towers are published on; empty is the default broker. An id that is not an MQTT broker instance is a `400` |
 
 ## GET /api/stacklight and POST /api/stacklight/preview
 
@@ -76,7 +78,7 @@ These are the defaults. `PUT` takes the whole object or only the fields it chang
 
 ## MQTT
 
-With an enabled `mqtt` channel, Panopticon publishes the towers retained through the broker connection it already holds, under that channel's `prefix` (default `homelab`):
+With an enabled `mqtt` channel, Panopticon publishes the towers retained through the stack light's MQTT broker (the `broker` setting, empty is the default broker), under that channel's `prefix` (default `homelab`):
 
 - `<prefix>/stacklight/estate`: the estate tower
 - `<prefix>/stacklight/<node>`: one per host of the fleet table, the node id lowercased with `/`, `+` and `#` replaced by `_`
@@ -86,4 +88,4 @@ With an enabled `mqtt` channel, Panopticon publishes the towers retained through
  "red": "on", "yellow": "off", "green": "off", "blue": "off", "white": "on"}
 ```
 
-The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is `off`, `on` or `blink`; lamps the tower does not have are left out, so a 3-lamp tower has no `blue` or `white` key. Messages go out at start and then only when a payload changes, checked on every issue, state, maintenance or settings change and every 15 s (a host going stale, a window starting). A failed publish is retried on the next check. A host that leaves the fleet table gets its retained message cleared with an empty payload. There is no config key of its own: no mqtt channel, no publishing.
+The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is `off`, `on` or `blink`; lamps the tower does not have are left out, so a 3-lamp tower has no `blue` or `white` key. Messages go out at start and then only when a payload changes, checked on every issue, state, maintenance or settings change and every 15 s (a host going stale, a window starting). A failed publish is retried on the next check. A host that leaves the fleet table gets its retained message cleared with an empty payload. The prefix comes from the channel and the broker from the stack light setting: no mqtt channel, no publishing. A stack light whose broker does not exist or is disabled logs that and retries on the next check.

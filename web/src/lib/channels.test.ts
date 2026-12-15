@@ -111,7 +111,7 @@ describe("readTest", () => {
   })
   it("names the session, a missing channel and other answers", () => {
     expect(readTest(401, null, at)).toMatchObject({ error: expect.stringContaining("session has ended") })
-    expect(readTest(404, { error: "not found" }, at)).toMatchObject({ error: "This channel is no longer in the config" })
+    expect(readTest(404, { error: "not found" }, at)).toMatchObject({ error: "This channel no longer exists. Reload the page" })
     expect(readTest(500, null, at)).toMatchObject({ error: "The server answered 500" })
   })
 })

@@ -202,3 +202,97 @@ func TestStoreAndReplace(t *testing.T) {
 		t.Error("FileExists")
 	}
 }
+
+type memSealed struct {
+	on   bool
+	vals map[string]string
+}
+
+func (m *memSealed) Available() bool { return m.on }
+func (m *memSealed) Open(name string) (string, bool, error) {
+	v, ok := m.vals[name]
+	return v, ok, nil
+}
+func (m *memSealed) Put(name, value, _ string) error { m.vals[name] = value; return nil }
+func (m *memSealed) Delete(name, _ string) error     { delete(m.vals, name); return nil }
+
+// secret:NAME reads a value sealed in the database; without the secrets key
+// it fails with a message that names the key.
+func TestSealedSecretRefs(t *testing.T) {
+	for _, s := range []string{"secret:int.mqtt.password", "secret:int.a", "secret:int.new-0a1b2c.token"} {
+		if _, err := ParseSecretRef(s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	for _, s := range []string{"secret:", "secret:Upper", "secret:../x", "secret:a/b", "secret:.x"} {
+		if _, err := ParseSecretRef(s); err == nil {
+			t.Errorf("%s: accepted", s)
+		}
+	}
+	off := &Secrets{}
+	if _, err := off.Resolve("secret:int.x.password"); err == nil || !strings.Contains(err.Error(), "stored secrets need PANOPTICON_SECRETS_KEY") {
+		t.Errorf("without a store: %v", err)
+	}
+	noKey := &Secrets{Sealed: &memSealed{vals: map[string]string{}}}
+	if _, err := noKey.Resolve("secret:int.x.password"); !errors.Is(err, ErrNoSealing) {
+		t.Errorf("without the key: %v", err)
+	}
+	if _, err := noKey.StoreSealed("int.x.password", "v", "ann"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("store without the key: %v", err)
+	}
+	st := &memSealed{on: true, vals: map[string]string{}}
+	s := &Secrets{Sealed: st}
+	ref, err := s.StoreSealed("int.x.password", "s3cret-value\n", "ann")
+	if err != nil || ref != "secret:int.x.password" {
+		t.Fatalf("store: %q %v", ref, err)
+	}
+	if v, err := s.Resolve(ref); err != nil || v != "s3cret-value" {
+		t.Errorf("resolve: %q %v", v, err)
+	}
+	if !s.SealedExists("int.x.password") || s.SealedExists("int.y.password") {
+		t.Error("exists")
+	}
+	if _, err := s.Resolve("secret:int.y.password"); err == nil || !strings.Contains(err.Error(), "not stored") {
+		t.Errorf("missing: %v", err)
+	}
+	if _, err := s.StoreSealed("Bad Name", "v", "ann"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("bad name: %v", err)
+	}
+	if _, err := s.StoreSealed("int.x.password", "", "ann"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("empty value: %v", err)
+	}
+}
+
+// TestSealedNamesStayInIntegrationNamespace: the secrets table also holds
+// the Settings secrets and the AI target keys, so a secret: reference may
+// only name int.* secrets, for parsing, resolving, storing and checking.
+func TestSealedNamesStayInIntegrationNamespace(t *testing.T) {
+	foreign := []string{"auth.oidc.client_secret_env", "ai.main.ssh_key", "mqtt.password_env", "a", "int", "int.", "intx.y"}
+	st := &memSealed{on: true, vals: map[string]string{}}
+	for _, n := range foreign {
+		st.vals[n] = "settings-secret-value"
+	}
+	s := &Secrets{Sealed: st}
+	for _, n := range foreign {
+		if _, err := ParseSecretRef("secret:" + n); err == nil {
+			t.Errorf("parse secret:%s: accepted", n)
+		}
+		if v, err := s.Resolve("secret:" + n); err == nil || v != "" {
+			t.Errorf("resolve secret:%s: %q %v", n, v, err)
+		}
+		if _, err := s.StoreSealed(n, "x", "ann"); !errors.Is(err, ErrInvalid) {
+			t.Errorf("store %s: %v", n, err)
+		}
+		if s.SealedExists(n) {
+			t.Errorf("exists %s: true", n)
+		}
+		if ValidSealedName(n) {
+			t.Errorf("valid %s: true", n)
+		}
+	}
+	for _, n := range foreign {
+		if st.vals[n] != "settings-secret-value" {
+			t.Errorf("%s was changed", n)
+		}
+	}
+}

@@ -39,13 +39,16 @@ func (mqttType) Manifest() integrations.Manifest {
 
 const (
 	fTopic     = "topic"
+	fBroker    = "broker"
 	fGoneAfter = "gone_after"
 )
 
 func (mqttType) Schema() integrations.Schema {
 	return integrations.Schema{Fields: []integrations.Field{
+		{Key: fBroker, Label: "MQTT broker", Type: integrations.FieldString, Widget: integrations.BrokerWidget,
+			Help: "The MQTT broker integration to listen on. Empty uses the default broker"},
 		{Key: fTopic, Label: "Topic", Type: integrations.FieldString, Required: true, Placeholder: "zigbee2mqtt/+",
-			Help: "An MQTT topic filter on the broker Panopticon already uses. + matches one level, # the rest"},
+			Help: "An MQTT topic filter on that broker. + matches one level, # the rest"},
 		{Key: fNodes, Label: "Mapping", Type: integrations.FieldObject, Required: true, Group: "Mapping", Placeholder: `[{"ext": "z2m-{{ index .topic 1 }}", "kind": "device", "items": [{"key": "temperature", "value": "temperature", "unit": "C"}]}]`,
 			Help: "A list of node blocks: ext, name, kind, parent, items. Templates see the message fields and .topic, the topic levels"},
 		{Key: fGoneAfter, Label: "Gone after silence of", Type: integrations.FieldDuration, Group: "Mapping", Advanced: true,
@@ -92,14 +95,38 @@ func topicData(topic string) map[string]any {
 	return map[string]any{"topic": levels, "topic_str": topic}
 }
 
-// sample waits for one message on filter, for at most wait.
-func sample(ctx context.Context, env integrations.Env, filter string, wait time.Duration) (topic string, payload []byte, err error) {
-	var bus integrations.MQTTBus
-	if env.MQTT != nil {
-		bus = env.MQTT()
+// busOf is the connection of the broker an instance names (empty is the
+// default broker), nil while there is none.
+func busOf(env integrations.Env, broker string) integrations.MQTTBus {
+	switch {
+	case env.MQTTBroker != nil:
+		return env.MQTTBroker(broker)
+	case broker == "" && env.MQTT != nil:
+		return env.MQTT()
 	}
+	return nil
+}
+
+// notConnected says why there is no usable connection: the broker is gone or
+// disabled, or it is not reachable now.
+func notConnected(bus integrations.MQTTBus, broker string) string {
+	if p, ok := bus.(integrations.BusProblem); ok {
+		if err := p.Problem(); err != nil {
+			return err.Error() + "; choose one in Settings > Integrations > MQTT broker"
+		}
+		return "the MQTT broker is not connected; check it in Settings > Integrations > MQTT broker"
+	}
+	if broker != "" {
+		return fmt.Sprintf("not connected to MQTT broker %q; check it in Settings > Integrations > MQTT broker", broker)
+	}
+	return "Panopticon is not connected to an MQTT broker; add one in Settings > Integrations > MQTT broker"
+}
+
+// sample waits for one message on filter, for at most wait.
+func sample(ctx context.Context, env integrations.Env, broker, filter string, wait time.Duration) (topic string, payload []byte, err error) {
+	bus := busOf(env, broker)
 	if bus == nil || !bus.Connected() {
-		return "", nil, errors.New("Panopticon is not connected to an MQTT broker; set mqtt.broker in the config file")
+		return "", nil, errors.New(notConnected(bus, broker))
 	}
 	type msg struct {
 		topic   string
@@ -139,7 +166,7 @@ func (mqttType) Test(ctx context.Context, cfg integrations.Config, env integrati
 		return integrations.TestResult{Summary: err.Error()}
 	}
 	m.Quiet = true
-	topic, doc, err := sample(ctx, env, cfg.String(fTopic), sampleWait)
+	topic, doc, err := sample(ctx, env, cfg.String(fBroker), cfg.String(fTopic), sampleWait)
 	if err != nil {
 		return integrations.TestResult{Summary: err.Error() + "."}
 	}
@@ -165,7 +192,7 @@ func (mqttType) Catalog(ctx context.Context, cfg integrations.Config, env integr
 		return integrations.Catalog{}, err
 	}
 	m.Quiet = true
-	topic, doc, err := sample(ctx, env, cfg.String(fTopic), sampleWait)
+	topic, doc, err := sample(ctx, env, cfg.String(fBroker), cfg.String(fTopic), sampleWait)
 	if err != nil {
 		return integrations.Catalog{}, err
 	}
@@ -182,12 +209,13 @@ func (mqttType) New(cfg integrations.Config, env integrations.Env) (integrations
 		return nil, err
 	}
 	m.Quiet = true
-	return &mqttInstance{m: m, env: env, filter: cfg.String(fTopic), goneAfter: cfg.Duration(fGoneAfter, 0), seen: map[string]time.Time{}}, nil
+	return &mqttInstance{m: m, env: env, broker: cfg.String(fBroker), filter: cfg.String(fTopic), goneAfter: cfg.Duration(fGoneAfter, 0), seen: map[string]time.Time{}}, nil
 }
 
 type mqttInstance struct {
 	m         *Compiled
 	env       integrations.Env
+	broker    string
 	filter    string
 	goneAfter time.Duration
 
@@ -204,9 +232,7 @@ const busPoll = 2 * time.Second
 func (i *mqttInstance) Run(ctx context.Context, sink integrations.Sink) error {
 	var bus integrations.MQTTBus
 	for bus == nil {
-		if i.env.MQTT != nil {
-			bus = i.env.MQTT()
-		}
+		bus = busOf(i.env, i.broker)
 		if bus != nil {
 			break
 		}
@@ -295,6 +321,13 @@ func (i *mqttInstance) Health() integrations.InstanceHealth {
 	bus, watching, problems := i.bus, i.watching, i.problems
 	i.mu.Unlock()
 	h := integrations.InstanceHealth{Connected: watching && bus != nil && bus.Connected()}
+	if p, ok := bus.(integrations.BusProblem); ok {
+		if err := p.Problem(); err != nil {
+			// The broker is gone or disabled: the watch waits for it.
+			h.Degraded, h.Detail = true, err.Error()
+			return h
+		}
+	}
 	if len(problems) > 0 {
 		h.Degraded, h.Detail = true, "not mapped: "+strings.Join(problems, "; ")
 	}

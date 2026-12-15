@@ -9,6 +9,9 @@ import (
 )
 
 // Source names, as written in history.sources and in rule test answers.
+// history.sources names integration instances by id, or own; the type names
+// SourceHA and SourceO2 are kept for older files and mean every enabled
+// instance of that type that serves history.
 const (
 	SourceHA   = "home_assistant"
 	SourceO2   = "openobserve"
@@ -16,10 +19,25 @@ const (
 	SourceNone = "none"
 )
 
-// Names lists the known sources.
-var Names = []string{SourceHA, SourceO2, SourceOwn}
+// Labeler is a source with a name for people of its own (an integration
+// instance: its name and id).
+type Labeler interface {
+	Label() string
+}
 
-// Label is a source's name for people.
+// SourceLabel is a source's name for people: its own label, else Label of
+// its name.
+func SourceLabel(s Source) string {
+	if l, ok := s.(Labeler); ok {
+		if v := l.Label(); v != "" {
+			return v
+		}
+	}
+	return Label(s.Name())
+}
+
+// Label is the name for people of a source name that has no source at
+// hand: the type names and own, else the name itself.
 func Label(name string) string {
 	switch name {
 	case SourceHA:
@@ -126,6 +144,27 @@ func (f *Fetcher) Configured() []string {
 	return out
 }
 
+// Label is the name for people of the source called name: its own label
+// when the fetcher has it, else Label(name).
+func (f *Fetcher) Label(name string) string {
+	for _, s := range f.sources() {
+		if s.Name() == name {
+			return SourceLabel(s)
+		}
+	}
+	return Label(name)
+}
+
+// Labels maps the name of every source the fetcher holds, available or
+// not, to its name for people.
+func (f *Fetcher) Labels() map[string]string {
+	out := map[string]string{}
+	for _, s := range f.sources() {
+		out[s.Name()] = SourceLabel(s)
+	}
+	return out
+}
+
 // Has reports whether a source of that name is configured and available.
 func (f *Fetcher) Has(name string) bool {
 	for _, s := range f.sources() {
@@ -159,10 +198,11 @@ func (f *Fetcher) Fetch(ctx context.Context, items []ItemRef, from, to time.Time
 		}
 		got, reasons, err := src.Fetch(ctx, left, from, to)
 		if err != nil {
-			notes = append(notes, fmt.Sprintf("%s could not be read: %s", Label(src.Name()), err.Error()))
+			label := SourceLabel(src)
+			notes = append(notes, fmt.Sprintf("%s could not be read: %s", label, err.Error()))
 			for i := range items {
 				if !done[i] {
-					why[i] = append(why[i], Label(src.Name())+" could not be read")
+					why[i] = append(why[i], label+" could not be read")
 				}
 			}
 			continue
@@ -181,7 +221,7 @@ func (f *Fetcher) Fetch(ctx context.Context, items []ItemRef, from, to time.Time
 			if r == "" {
 				r = "has nothing for this item"
 			}
-			why[i] = append(why[i], Label(src.Name())+" "+r)
+			why[i] = append(why[i], SourceLabel(src)+" "+r)
 		}
 	}
 	for i, it := range items {
@@ -192,7 +232,7 @@ func (f *Fetcher) Fetch(ctx context.Context, items []ItemRef, from, to time.Time
 		if note == "" {
 			note = "no history source is configured"
 			if only != "" {
-				note = Label(only) + " is not configured"
+				note = f.Label(only) + " is not configured"
 			}
 		}
 		out[i] = Series{Item: it.ID, Source: SourceNone, Note: capitalize(note)}
@@ -208,17 +248,28 @@ func capitalize(s string) string {
 }
 
 // Group is one named source served by several parts, asked in order: per
-// item the first part that covers it wins. The Home Assistant source is a
-// group of the running home_assistant integration instances, then
-// history.home_assistant. Parts is called per request, so instances added
-// or removed in Settings count at once.
+// item the first part that covers it wins. A type name in history.sources
+// (home_assistant, openobserve) is a group of the enabled integration
+// instances of that type, and in legacy mode the source of the old history
+// settings after them. Parts is called per request, so instances added or
+// removed in Settings count at once.
 type Group struct {
 	SourceName string
-	Parts      func() []Source
+	// Title is the group's name for people; Label(SourceName) when empty.
+	Title string
+	Parts func() []Source
 }
 
 // Name is the group's name in history.sources.
 func (g *Group) Name() string { return g.SourceName }
+
+// Label is the group's name for people.
+func (g *Group) Label() string {
+	if g.Title != "" {
+		return g.Title
+	}
+	return Label(g.SourceName)
+}
 
 // Available reports whether any part serves the group now.
 func (g *Group) Available() bool { return len(g.Parts()) > 0 }
