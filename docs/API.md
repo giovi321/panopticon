@@ -979,7 +979,7 @@ A user is `{id, username, source, role, disabled, mustChangePassword, locked, lo
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/users` | Database and environment users, sorted by name |
+| `GET /api/users` | Database and break-glass users, sorted by name |
 | `POST /api/users` | Body `{"username", "role": "admin" \| "viewer" (default viewer), "password" \| "generate": true, "mustChangePassword"}`. `201` with the user; with `generate` the answer carries `password` once (20 characters, `Cache-Control: no-store`) and the account must change it at first sign-in. `400` for a bad name or password, `409` for a taken name or an environment user's name |
 | `PATCH /api/users/{id}` | Body, any of `{"role", "disabled", "unlock": true}`. Changing the role or disabling ends the user's sessions. `409` when it would demote or disable the last administrator who can sign in under the current mode. Answers the user |
 | `DELETE /api/users/{id}` | Deletes the user and ends their sessions; audit rows stay. `409` for the last usable administrator. `{"deleted": true}` |
