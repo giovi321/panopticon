@@ -10,19 +10,12 @@ description: Send values to Panopticon over HTTP with a bearer token per sender.
 1. Generate a token of at least 16 characters, for example `openssl rand -hex 32`, and put it in `.env`:
 
    ```sh
-   PANOPTICON_TOKEN_BACKUP=3f0c...
+   PANOPTICON_INT_TOKEN_BACKUP=3f0c...
    ```
 
-2. Name it in the config:
+2. Add the sender in Settings > General > Ingest senders: name `backup`, token `env:PANOPTICON_INT_TOKEN_BACKUP` (or enter the token there to store it sealed)
 
-   ```yaml
-   ingest:
-     senders:
-       - name: backup
-         token_env: PANOPTICON_TOKEN_BACKUP
-   ```
-
-3. Restart. Items from this sender get the source `webhook:backup`.
+3. Restart once if you put the token in `.env`. Items from this sender get the source `webhook:backup`.
 
 Without any sender configured, the endpoint answers `404`.
 
