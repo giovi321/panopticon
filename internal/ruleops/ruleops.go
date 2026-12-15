@@ -87,7 +87,7 @@ func (o *Ops) Create(rule engine.Rule) (engine.Rule, error) {
 // says.
 func (o *Ops) Patch(id int64, patch json.RawMessage, actor string) (engine.Rule, error) {
 	var stored engine.Rule
-	saved, err := o.Engine.PatchRule(id, func(cur *engine.Rule) error {
+	saved, err := o.Engine.PatchRuleBy(id, actor, func(cur *engine.Rule) error {
 		// A deep copy of the rule as stored, before the patch decodes into it.
 		if raw, err := json.Marshal(cur); err == nil {
 			json.Unmarshal(raw, &stored)
@@ -163,7 +163,7 @@ func sameTime(a, b *time.Time) bool {
 }
 
 // Delete removes a rule; its open issues close.
-func (o *Ops) Delete(id int64) error { return o.Engine.DeleteRule(id) }
+func (o *Ops) Delete(id int64, actor string) error { return o.Engine.DeleteRuleBy(id, actor) }
 
 // TestRequest is what a rule test takes. For a stored rule, the fields Rule
 // carries go over the stored ones (as in the check); for a draft without an
