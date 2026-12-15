@@ -66,12 +66,10 @@ describe("notices", () => {
   it("says what to delete per place", () => {
     expect(
       legacyLines([
-        { key: "mqtt.broker", source: "file" },
-        { key: "mqtt.username", source: "file" },
-        { key: "mqtt.client_id", source: "env" },
+                { key: "mqtt.client_id", source: "env" },
         { key: "mqtt.server_status.base_topic", source: "db" },
       ]),
-    ).toEqual(["Delete the mqtt: block from the config file (mqtt.broker, mqtt.username).", "Remove the environment variables for mqtt.client_id.", "Clear the stored values of mqtt.server_status.base_topic."])
+    ).toEqual(["Remove the environment variables for mqtt.client_id.", "Clear the stored values of mqtt.server_status.base_topic."])
     expect(legacyLines(undefined)).toEqual([])
   })
   it("is empty when there is nothing to say", () => {

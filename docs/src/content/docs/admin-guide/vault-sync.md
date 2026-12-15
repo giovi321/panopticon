@@ -81,12 +81,7 @@ sudo systemctl enable --now panopticon-vault-sync.timer
 
 ### 5. Mount it into the container
 
-`compose.yaml` mounts `./vault` at `/vault`. Point `vault.issues_dir` at the issues folder inside it:
-
-```yaml
-vault:
-  issues_dir: /vault/Issues
-```
+`compose.yaml` mounts `./vault` at `/vault`. Set `vault.issues_dir` to `/vault/Issues` (the issues folder inside it) in Settings > Vault.
 
 ## Check it
 

@@ -9,7 +9,7 @@ Follow the order below. Do not skip the questions.
 Check these on the target host and tell the user what is missing:
 
 - Docker with the Compose plugin (`docker compose version`)
-- An MQTT broker the host can reach (for host metrics). Without one, Panopticon still starts but shows no hosts. The broker is added in Settings > Integrations after the first sign-in, not in the config file
+- An MQTT broker the host can reach (for host metrics). Without one, Panopticon still starts but shows no hosts. The broker is added in Settings > Integrations after the first sign-in, not in `.env`
 - server-status v1.5.0 or later on every host to monitor, with its `panopticon:` section enabled, so the manifests fill the map and the storage layout is published. Installing the agents is a separate task: see the server-status documentation
 - Shell access to the target host, and a user who may run `docker`
 
@@ -17,12 +17,12 @@ Check these on the target host and tell the user what is missing:
 
 Ask all of them in one message and wait for the answers.
 
-1. MQTT broker URL (for example `tcp://192.0.2.10:1883`), username and password. Empty if no broker yet. These go into Settings > Integrations after the first sign-in (see "First steps for the user"), not into `panopticon.yaml`
+1. MQTT broker URL (for example `tcp://192.0.2.10:1883`), username and password. Empty if no broker yet. These go into Settings > Integrations after the first sign-in (see "First steps for the user"), not into `.env`
 2. Public URL behind a reverse proxy with TLS (for example `https://panopticon.example.net`), or LAN-only on a private address and port?
-3. Sign-in: local accounts (the default; the first administrator is created at first sign-in with the setup token from the log, or with `panopticon user add`) or OIDC (issuer URL, client id, client secret, redirect URL, allowed groups). An environment user (a user name and a password hash in `.env`) can be added as a way in when everything else fails. If the install sits behind a reverse proxy, also ask for the proxy's address
+3. Sign-in: local accounts (the default; the first administrator is created at first sign-in with the setup token from the log, or with `panopticon user add`) or OIDC (issuer URL, client id, client secret, redirect URL, allowed groups; the issuer, client id and secret go in `.env`, the rest in Settings > Sign-in). A break-glass user (`PANOPTICON_BASIC_USER_<NAME>` with a password hash in `.env`) can be added as a way in when everything else fails. If the install sits behind a reverse proxy, also ask for the proxy's address
 4. Install folder (default `/opt/panopticon`)
 5. Vault folder path, if issue notes should be written as Markdown files (for example an Obsidian vault). Empty keeps the default empty `./vault` folder
-6. Is automatic triage wanted (a coding agent that reads an issue and posts a diagnosis)? If yes, point the user to the Triage section of the documentation and set it up after the base install works. Do not configure it now
+6. Is automatic triage wanted (a coding agent that reads an issue and posts a diagnosis)? If yes, point the user to the AI targets section of the documentation and set it up after the base install works. Do not configure it now
 
 ## Install
 
@@ -34,16 +34,16 @@ Ask all of them in one message and wait for the answers.
    sudo chown 65532:65532 data vault
    ```
 
-2. Fetch the example config and use it as the base:
+2. Fetch the example environment file and use it as `.env`:
 
    ```bash
-   curl -fsSLO https://raw.githubusercontent.com/giovi321/panopticon/main/deploy/panopticon.example.yaml
-   mv panopticon.example.yaml panopticon.yaml
+   curl -fsSLo .env https://raw.githubusercontent.com/giovi321/panopticon/main/deploy/.env.example
+   chmod 600 .env
    ```
 
-   Edit `panopticon.yaml`: set the `auth` block (leave it out for local accounts; add `oidc` for OIDC; add `basic` only for an environment user; set `trusted_proxies` to the reverse proxy's address when there is one), `public_url` when there is a reverse proxy, and `vault.issues_dir` when the user gave a vault folder. Every secret in the file is a variable name ending in `_env`, never a value
+   There is no config file. The image sets the listen address and the database path. Set the sign-in mode, the OIDC provider and the secrets key as variables in step 4. Everything else (`public_url`, `trusted_proxies`, the vault folder, probes, channels) is set in Settings after the first sign-in
 
-3. Only when the user wants an environment user: create a password hash. Use a password of at least 12 characters. Generate it for the user, show it once, and tell them to store it:
+3. Only when the user wants a break-glass user: create a password hash. Use a password of at least 12 characters. Generate it for the user, show it once, and tell them to store it:
 
    ```bash
    docker run --rm -i ghcr.io/giovi321/panopticon:main hash-password
@@ -51,19 +51,19 @@ Ask all of them in one message and wait for the answers.
 
    Skip this step for local accounts only
 
-4. Write `.env` and set mode 600. Replace the placeholders with real values; generate the secrets key with `openssl rand -hex 32`. It is recommended: it seals secrets saved in Settings, such as the OIDC client secret. Tell the user to keep a copy, because stored secrets cannot be read without it. A hash line is needed only for an environment user, and single quotes around it keep Compose from expanding the `$` signs:
+4. Write `.env` and set mode 600. Replace the placeholders with real values; generate the secrets key with `openssl rand -hex 32`. It is recommended: it seals secrets saved in Settings, such as the OIDC client secret. Tell the user to keep a copy, because stored secrets cannot be read without it. A hash line is needed only for a break-glass user (the name is the lower-cased suffix), and single quotes around it keep Compose from expanding the `$` signs:
 
    ```bash
    PANOPTICON_BIND=127.0.0.1:8080
    PANOPTICON_SECRETS_KEY=replace-with-32-or-more-random-characters
-   PANOPTICON_HASH_ALEX='$2a$12$replace-with-your-hash'
+   PANOPTICON_BASIC_USER_ALEX='$argon2id$v=19$m=65536,t=3,p=4$replace-with-your-hash'
    ```
 
    ```bash
    chmod 600 .env
    ```
 
-   The variable names must match the `*_env` keys in `panopticon.yaml`. For OIDC add the client secret variable the config names. Panopticon refuses to start when a named variable is empty
+   For OIDC add `PANOPTICON_AUTH_MODE`, `PANOPTICON_OIDC_ISSUER`, `PANOPTICON_OIDC_CLIENT_ID` and `PANOPTICON_OIDC_CLIENT_SECRET`. Panopticon refuses to start when a break-glass variable holds an invalid hash
 
 5. Write `compose.yaml`:
 
@@ -77,7 +77,6 @@ Ask all of them in one message and wait for the answers.
        ports:
          - "${PANOPTICON_BIND:-127.0.0.1:8080}:8080"
        volumes:
-         - ./panopticon.yaml:/config/panopticon.yaml:ro
          - ./data:/data
          - ./vault:/vault
        read_only: true
@@ -99,7 +98,7 @@ Ask all of them in one message and wait for the answers.
 ## Verify
 
 - `curl -fsS http://127.0.0.1:8080/api/health` answers 200. The container's own health status in `docker compose ps` uses the same endpoint
-- Open the console at the bind address (or the public URL) and sign in. With local accounts the first visit shows the setup page: the user enters the setup token from the log and chooses the administrator's name and password (12 to 256 characters). With a reverse proxy in front, check that `auth.trusted_proxies` holds the proxy's address
+- Open the console at the bind address (or the public URL) and sign in. With local accounts the first visit shows the setup page: the user enters the setup token from the log and chooses the administrator's name and password (12 to 256 characters). With a reverse proxy in front, check in Settings > Sign-in that `auth.trusted_proxies` holds the proxy's address
 - With an MQTT broker added in Settings > Integrations, server-status hosts appear on the Map within a minute. If none appear, use Test connection on the broker (it says whether the login was accepted and whether an agent message arrived), check the broker's last error in the Integrations list, and check that the agents publish under the broker's base topic
 
 ## First steps for the user
@@ -115,9 +114,8 @@ Pin the image instead of `main`: use a release tag such as `v0.1.0`, a `sha-<sho
 
 ## Never do this
 
-- Do not expose Panopticon to the internet without auth and TLS. Do not set `auth.mode: none` on any address except loopback
-- Do not commit `.env`, `data/` or `panopticon.yaml` with real values to a repository
-- Do not put a secret value in `panopticon.yaml`; use the `*_env` keys
+- Do not expose Panopticon to the internet without auth and TLS. Do not set `PANOPTICON_AUTH_MODE=none` on any address except loopback
+- Do not commit `.env` or `data/` with real values to a repository
 - Do not print the password, hash or secrets key back into chat logs beyond the one-time display above
 - Do not paste the setup token anywhere but the setup page, and do not store it
 - Do not run the container as root or add capabilities

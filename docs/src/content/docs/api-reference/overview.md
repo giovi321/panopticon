@@ -83,4 +83,4 @@ Every error is JSON with one field. The message names the field at fault:
 
 The sign-in form and first-run setup use `/auth/sign-in`, `/auth/setup` and `/auth/change-password`, and the OIDC flow uses `/auth/login` and `/auth/callback`, with `/auth/logout` for both, all outside `/api/`. See [Authentication](../../admin-guide/authentication/).
 
-`POST /api/channels` is not built: channels are set in the config file.
+`POST /api/channels` is not built: channels are saved through `PUT /api/config/channels` (Settings > Channels).

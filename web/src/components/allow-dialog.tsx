@@ -67,7 +67,7 @@ export function AllowDialogView({
           Panopticon calls out only to hosts in <span className="font-mono">network.allow</span>. {subject} talks to <span className="font-mono text-ink">{proposal?.host}</span>.
         </p>
         {proposal && proposal.entry !== proposal.host && <p>{proposal.reason}.</p>}
-        {allow.editable ? <p>Nothing is added unless you confirm. Calls to the host may be refused until it is listed.</p> : <p>network.allow is set in the {allow.source === "env" ? "environment" : "config file"}. Add the host there.</p>}
+        {allow.editable ? <p>Nothing is added unless you confirm. Calls to the host may be refused until it is listed.</p> : <p>network.allow is set in the environment. Add the host there.</p>}
         {error && (
           <p role="alert" className="font-semibold text-blaze">
             {error}

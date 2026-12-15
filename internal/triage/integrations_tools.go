@@ -51,12 +51,7 @@ func countObjects(bs []integrations.Binding) objectCounts {
 	return c
 }
 
-func managedLabel(by string) string {
-	if by == integrations.ManagedFile {
-		return "config file"
-	}
-	return by
-}
+func managedLabel(by string) string { return by }
 
 func tstr(t time.Time) string {
 	if t.IsZero() {

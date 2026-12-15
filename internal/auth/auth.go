@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 
 	"github.com/giovi321/panopticon/internal/config"
@@ -79,7 +78,7 @@ type Authenticator struct {
 	provider *oidc.Provider
 	provFor  string // the issuer provider was discovered for
 	endURL   string
-	okCache  map[[32]byte]time.Time // successful basic checks, so bcrypt runs once per 5 min
+	okCache  map[[32]byte]time.Time // successful basic checks, so the hash runs once per 5 min
 	dummy    []byte
 	flows    map[string]flowData  // OIDC sign-ins in progress, by state; lost on restart
 	tests    map[string]*oidcTest // provider tests, by id (see oidctest.go); lost on restart
@@ -121,13 +120,9 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 		a.basic[u.Name] = []byte(u.PasswordHash)
 	}
 	if len(a.basic) > 0 {
-		// The dummy costs what the configured hashes cost, so a failure for an
-		// environment user and one for any other name take the same time.
-		cost := 12
-		if c, err := bcrypt.Cost([]byte(c.Basic.Users[0].PasswordHash)); err == nil {
-			cost = c
-		}
-		d, err := bcrypt.GenerateFromPassword([]byte(random()[:32]), cost)
+		// The dummy costs what the most expensive configured hash costs, so a
+		// failure for any other name takes at least as long as a real check.
+		d, err := newDummy(c.Basic.Users)
 		if err != nil {
 			return nil, err
 		}
@@ -327,7 +322,7 @@ func (a *Authenticator) checkBasic(name, pw string) bool {
 	hash, ok := a.basic[name]
 	if !ok {
 		// Spend the same time as a real check so names cannot be probed.
-		bcrypt.CompareHashAndPassword(a.dummy, []byte(pw))
+		a.spendDummy(pw)
 		return false
 	}
 	k := sha256.Sum256(append(append([]byte(name), 0), append([]byte(pw), hash...)...))
@@ -338,7 +333,7 @@ func (a *Authenticator) checkBasic(name, pw string) bool {
 	if hit && now.Before(exp) {
 		return true
 	}
-	if bcrypt.CompareHashAndPassword(hash, []byte(pw)) != nil {
+	if good, _, err := Verify(string(hash), pw); err != nil || !good {
 		return false
 	}
 	a.mu.Lock()

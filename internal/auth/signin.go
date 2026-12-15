@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"strings"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/giovi321/panopticon/internal/store"
 )
 
@@ -220,12 +218,10 @@ func (a *Authenticator) parseForm(w http.ResponseWriter, r *http.Request) bool {
 // Tests use it to count how many guesses reach a real check.
 var realVerifyHook func()
 
-// fillCost spends the bcrypt time an environment user's failure takes, on the
+// fillCost spends the time an environment user's hash check takes, on the
 // paths that do not check an environment hash, so all failures cost alike.
 func (a *Authenticator) fillCost() {
-	if a.dummy != nil {
-		bcrypt.CompareHashAndPassword(a.dummy, []byte("not the password"))
-	}
+	a.spendDummy("not the password")
 }
 
 func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +263,7 @@ func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request) {
 			succeed("env", nil, "")
 			return
 		}
-		DummyVerify() // the other failures run an argon2id check; this one ran bcrypt
+		DummyVerify() // the other failures run an argon2id check and fillCost; this one ran the environment hash
 		fail("wrong_password")
 		return
 	}

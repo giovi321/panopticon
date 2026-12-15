@@ -92,11 +92,9 @@ export function brokerStatus(b: Pick<BrokerView, "enabled" | "connected" | "last
 export function legacyLines(keys: LegacyKey[] | undefined): string[] {
   const by = (src: string) => (keys ?? []).filter((k) => k.source === src).map((k) => k.key)
   const out: string[] = []
-  const file = by("file")
   const env = by("env")
   const db = by("db")
-  const other = (keys ?? []).filter((k) => !["file", "env", "db"].includes(k.source)).map((k) => k.key)
-  if (file.length) out.push(`Delete the mqtt: block from the config file (${file.join(", ")}).`)
+  const other = (keys ?? []).filter((k) => !["env", "db"].includes(k.source)).map((k) => k.key)
   if (env.length) out.push(`Remove the environment variables for ${env.join(", ")}.`)
   if (db.length) out.push(`Clear the stored values of ${db.join(", ")}.`)
   if (other.length) out.push(`Remove ${other.join(", ")}.`)

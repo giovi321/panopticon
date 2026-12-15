@@ -81,7 +81,7 @@ func (s *Server) channelInfos() []channels.Info {
 	if s.Demo && len(list) == 0 {
 		list = demo.Channels()
 		for i := range list {
-			list[i].Source = "file"
+			list[i].Source = "db"
 		}
 	}
 	for i := range list {

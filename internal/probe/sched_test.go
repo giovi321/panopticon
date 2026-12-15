@@ -393,22 +393,6 @@ func TestConfigValidation(t *testing.T) {
 	}
 }
 
-func TestExampleConfigLoads(t *testing.T) {
-	getenv := func(k string) string { return "0123456789abcdef0123456789abcdef$2" }
-	c, err := config.Load(filepath.Join("..", "..", "deploy", "panopticon.example.yaml"), func(k string) string {
-		if k == "PANOPTICON_HASH_ALEX" {
-			return "$2a$12$abcdefghijklmnopqrstuv"
-		}
-		return getenv(k)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !c.Probes.FromMap || len(c.Probes.Checks) != 3 || len(c.Probes.Groups) != 1 || c.Probes.Groups[0].MinDown != 1 {
-		t.Errorf("probes = %+v", c.Probes)
-	}
-}
-
 func TestSetConfigChangesTheChecksOfTheNextTick(t *testing.T) {
 	f := newFx(t, "  concurrency: 4\n")
 	f.host("alpha", "10.0.0.1")

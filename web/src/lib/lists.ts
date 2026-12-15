@@ -178,9 +178,9 @@ export async function saveList(f: typeof fetch, section: string, list: string, r
   return { kind: "failed", message }
 }
 
-// hiddenLine says a stored row is hidden by a file row.
+// hiddenLine says a stored row is hidden by an environment row.
 export function hiddenLine(id: string): string {
-  return `${id} is hidden by the row of the same id in the config file`
+  return `${id} is hidden by the row of the same id set in the environment`
 }
 
 // storedItems are the rows of a list that the database holds, in order.

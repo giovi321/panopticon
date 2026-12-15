@@ -94,7 +94,7 @@ The screen and its graph libraries load only when you open the Map tab.
 If you already keep host dependencies in a JSON file in the `outage-dependencies.json` format (version 1, with `hosts` and `groups`), import it once:
 
 ```sh
-panopticon -config panopticon.yaml -import-map outage-dependencies.json
+panopticon -import-map outage-dependencies.json
 ```
 
 or `POST /api/map/import` with the file as the body. Each entry is recorded by key and never applied twice, so a re-run neither duplicates nor overwrites edits made on the map since. See [Map API](../../api-reference/map/#post-apimapimport).

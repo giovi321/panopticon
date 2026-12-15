@@ -208,7 +208,7 @@ func parseJSON(k Key, raw json.RawMessage) (any, error) {
 	if k.Path == "auth.mode" && v == "none" {
 		// Switching sign-in off is a decision of the file or the environment:
 		// a saved value must not open the service to everyone.
-		return nil, fmt.Errorf("%s: none can be set in the config file or the environment only", k.Path)
+		return nil, fmt.Errorf("%s: none can be set in the environment only", k.Path)
 	}
 	return v, nil
 }

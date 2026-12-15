@@ -8,7 +8,6 @@ description: What to back up, how to copy the SQLite database safely, and how to
 | Path | Contents | Back up |
 |---|---|---|
 | `data/panopticon.db` (and `-wal`, `-shm` while running) | Rules, issues and their events, the map, deliveries, item last values | Yes |
-| `panopticon.yaml` | Config, no secrets | Yes, or keep it in a repository |
 | `.env` | Secrets | Yes, encrypted, separately from the rest |
 | `vault/` | Copy of your notes | No, the notes live in your vault |
 

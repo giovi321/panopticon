@@ -143,7 +143,7 @@ export function ListEditor({
     onDirty?.(k.path, dirty)
     return () => onDirty?.(k.path, false)
   }, [dirty, k.path, onDirty])
-  const fileRows = items.filter((i) => i.source === "file")
+  const envRows = items.filter((i) => i.source === "env")
   const patch = (key: string, fn: (r: Row) => Row) => setRows((rs) => rs.map((r) => (r.key === key ? fn(r) : r)))
 
   const save = async () => {
@@ -176,20 +176,20 @@ export function ListEditor({
           <p className="mt-0.5 break-all font-mono text-[0.6875rem] text-ink-3">{k.path}</p>
         </div>
         <p className="font-mono text-[0.75rem] text-ink-3 tabular">
-          {fileRows.length} in the file, {rows.filter((x) => !x.removed).length} stored
+          {envRows.length > 0 ? `${envRows.length} from the environment, ` : ""}{rows.filter((x) => !x.removed).length} stored
         </p>
       </div>
 
-      {fileRows.length > 0 && (
+      {envRows.length > 0 && (
         <ul className="mt-2 border border-rule">
-          {fileRows.map((i) => (
+          {envRows.map((i) => (
             <li key={i.id} className="grid gap-x-4 gap-y-1 border-b border-rule px-3 py-2 last:border-b-0 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,12rem)]">
               <span className="break-all font-mono text-[0.8125rem] font-semibold">{i.id}</span>
               <div className="min-w-0">
                 <p className="break-words font-mono text-[0.75rem] text-ink-2">{summary(spec, i.config ?? {})}</p>
-                <p className="mt-0.5 text-[0.8125rem] text-ink-2">Set in the config file ({k.path}). Change it there</p>
+                <p className="mt-0.5 text-[0.8125rem] text-ink-2">Set in the environment ({k.path}). Change it there</p>
               </div>
-              <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">file: {k.path}</p>
+              <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">env: {k.path}</p>
             </li>
           ))}
         </ul>
@@ -205,7 +205,7 @@ export function ListEditor({
                 <div className="grid gap-x-4 gap-y-1 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,12rem)]">
                   <span className={cn("break-all font-mono text-[0.8125rem] font-semibold", quiet && "text-ink-2")}>
                     {r.isNew ? spec.idOf(r.values) || `New ${spec.noun}` : r.id}
-                    {hidden && <span className="ml-2 border border-rule-strong px-1 align-middle font-normal text-[0.6875rem] text-ink-3">hidden by the file</span>}
+                    {hidden && <span className="ml-2 border border-rule-strong px-1 align-middle font-normal text-[0.6875rem] text-ink-3">hidden by the environment</span>}
                   </span>
                   <div className="min-w-0">
                     <p className={cn("break-words font-mono text-[0.75rem]", quiet ? "text-ink-3" : "text-ink-2")}>{summary(spec, r.isNew ? rowOf(spec, {}, r.values) : r.base)}</p>

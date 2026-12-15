@@ -23,12 +23,10 @@ describe("HistorySourcesView", () => {
     expect(html).toContain("Own history")
     expect(html).toContain("Move Main house later")
   })
-  it("calls a type name old only when the config file sets it", () => {
+  it("shows a type name as every instance of that type, with no file wording", () => {
     const def = renderToStaticMarkup(<HistorySourcesView {...props} raw="openobserve" answer={answer} />)
     expect(def).toContain("Every OpenObserve instance")
-    expect(def).not.toContain("Old name from the config file")
-    const file = renderToStaticMarkup(<HistorySourcesView {...props} raw="openobserve" answer={{ ...answer, legacyKeys: [{ key: "history.sources", source: "file" }] }} />)
-    expect(file).toContain("Old name from the config file")
+    expect(def).not.toContain("config file")
   })
   it("has no edit controls for a viewer", () => {
     const html = renderToStaticMarkup(
@@ -47,12 +45,12 @@ describe("HistorySourcesNotice", () => {
     expect(renderToStaticMarkup(<HistorySourcesNotice answer={answer} />)).toBe("")
   })
   it("shows the notice and what to delete", () => {
-    const html = renderToStaticMarkup(<HistorySourcesNotice answer={{ ...answer, notice: "Set the key.", legacyKeys: [{ key: "history.openobserve.url", source: "file" }] }} />)
+    const html = renderToStaticMarkup(<HistorySourcesNotice answer={{ ...answer, notice: "Set the key.", legacyKeys: [{ key: "history.openobserve.url", source: "db" }] }} />)
     expect(html).toContain("Set the key.")
-    expect(html).toContain("Delete these keys from the config file: history.openobserve.url.")
+    expect(html).toContain("Clear the stored values of history.openobserve.url.")
   })
   it("words the heading for a notice only, keys only and both", () => {
-    const key = [{ key: "history.openobserve.url", source: "file" }]
+    const key = [{ key: "history.openobserve.url", source: "db" }]
     const noticeOnly = renderToStaticMarkup(<HistorySourcesNotice answer={{ ...answer, notice: "Set the key." }} />)
     expect(noticeOnly).toContain("History sources setup")
     expect(noticeOnly).not.toContain("moved to Integrations")

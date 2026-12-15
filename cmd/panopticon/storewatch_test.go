@@ -24,7 +24,7 @@ const oidcFileYAML = `auth:
 // and a later save from the page does not bring the old mode back.
 func TestCLIModeReachesRunningServer(t *testing.T) {
 	r := newCLIRig(t, oidcFileYAML)
-	file, src, err := config.LoadFile(r.cfg)
+	file, _, err := config.LoadFile(r.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestCLIModeReachesRunningServer(t *testing.T) {
 		if err != nil {
 			return settings.Effective{}, err
 		}
-		return settings.Resolve(file, src, getenv, rows, nil, settings.WithLists(lists))
+		return settings.Resolve(file, getenv, rows, nil, settings.WithLists(lists))
 	}()
 	if err != nil {
 		t.Fatal(err)
@@ -59,14 +59,14 @@ func TestCLIModeReachesRunningServer(t *testing.T) {
 	f := &fakeSignIn{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	followSignIn(ctx, live, f, quietLog)
+	followSignIn(ctx, live, f, nil, quietLog)
 	followStore(ctx, r.db, live, read, 100*time.Millisecond, quietLog)
 
 	if _, err := r.run(cliPassword+"\n", "add", "alex", "--admin"); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := authCmd([]string{"mode", "local", "--config", r.cfg}, strings.NewReader(""), &out); err != nil {
+	if err := authCmd([]string{"mode", "local", "--database", r.dbPath}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "Restart") {
@@ -86,7 +86,7 @@ func TestCLIModeReachesRunningServer(t *testing.T) {
 // keeps the value the process runs on.
 func TestRefreshKeepsPendingRestartValue(t *testing.T) {
 	r := newCLIRig(t, oidcFileYAML)
-	file, src, err := config.LoadFile(r.cfg)
+	file, _, err := config.LoadFile(r.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestRefreshKeepsPendingRestartValue(t *testing.T) {
 		return rows, lists, err
 	}
 	rows, lists, _ := read()
-	eff, err := settings.Resolve(file, src, getenv, rows, nil, settings.WithLists(lists))
+	eff, err := settings.Resolve(file, getenv, rows, nil, settings.WithLists(lists))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestRefreshKeepsPendingRestartValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := authCmd([]string{"mode", "local", "--config", r.cfg}, strings.NewReader(""), &out); err != nil {
+	if err := authCmd([]string{"mode", "local", "--database", r.dbPath}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the refresh", func() bool { return live.Get().Config.Auth.Mode == "local" })

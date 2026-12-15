@@ -60,7 +60,7 @@ func TestFromLegacyKeepsIDs(t *testing.T) {
 		t.Fatalf("triage list = %v", got)
 	}
 	cc := targets[0]
-	if cc.Type != ai.TypeSSHAgent || !cc.Enabled || cc.ManagedBy != "file" || cc.DailyCapUSD != 4 ||
+	if cc.Type != ai.TypeSSHAgent || !cc.Enabled || cc.ManagedBy != ai.ManagedBase || cc.DailyCapUSD != 4 ||
 		cc.SSH.Host != "host1" || cc.SSH.Port != 22 || cc.SSH.User != "triage" || cc.SSH.KeyRef != "file:/secrets/triage_key" ||
 		cc.SSH.PinnedHostKey != "host1 ssh-ed25519 AAAA" || cc.SSH.ModelHint != "opus" {
 		t.Errorf("claudecode = %+v %+v", cc, cc.SSH)
@@ -96,7 +96,7 @@ func TestLegacyDisabledBlockMigratesDisabled(t *testing.T) {
 		t.Fatalf("targets = %+v", targets)
 	}
 	for id, x := range m {
-		if x.Enabled || x.ManagedBy != "file" {
+		if x.Enabled || x.ManagedBy != ai.ManagedBase {
 			t.Errorf("%s: enabled=%v managed_by=%s", id, x.Enabled, x.ManagedBy)
 		}
 	}
@@ -132,7 +132,7 @@ func TestLegacyDeprecationLine(t *testing.T) {
 }
 
 func TestFileRowHidesDBRow(t *testing.T) {
-	file := []ai.TargetConfig{{ID: "claudecode", Type: ai.TypeSSHAgent, ManagedBy: "file"}}
+	file := []ai.TargetConfig{{ID: "claudecode", Type: ai.TypeSSHAgent, ManagedBy: ai.ManagedBase}}
 	db := []ai.TargetConfig{
 		{ID: "claudecode", Type: ai.TypeAnthropic, ManagedBy: "ui"},
 		{ID: "extra", Type: ai.TypeOllama, ManagedBy: "ui"},
@@ -150,7 +150,7 @@ func TestFileRoundTrip(t *testing.T) {
 	c := loadTriage(t, legacyBlock, map[string]string{"LEGACY_KEY": "x"})
 	targets, _ := ai.FromLegacy(c.Triage)
 	for _, x := range targets {
-		back := ai.FromFile(x.ToFile(), "file")
+		back := ai.FromFile(x.ToFile(), ai.ManagedBase)
 		if !reflect.DeepEqual(back, x) {
 			t.Errorf("%s: %+v != %+v", x.ID, back, x)
 		}

@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +79,7 @@ type cfgRig struct {
 	t            *testing.T
 	db           *store.Store
 	live         *settings.Live
+	srv          *api.Server
 	h            http.Handler
 	env          map[string]string
 	exit         chan int
@@ -121,7 +121,7 @@ func newCfgRigFull(t *testing.T, yaml string, env map[string]string, db *store.S
 	}
 	// As the server starts: the file is read without resolving secrets, which
 	// settings.Resolve then takes from the environment or the database.
-	file, src, err := config.LoadFile(p)
+	file, _, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func newCfgRigFull(t *testing.T, yaml string, env map[string]string, db *store.S
 		t.Fatal(err)
 	}
 	sealer, _ := sealing.FromEnv(getenv)
-	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
+	eff, err := settings.Resolve(file, getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +159,7 @@ func newCfgRigFull(t *testing.T, yaml string, env map[string]string, db *store.S
 	if mk != nil {
 		srv.Brokers = mk(r.live)
 	}
+	r.srv = srv
 	inner := srv.Handler()
 	// The requests below carry their user directly, so the handler is built
 	// without the authenticator's middleware; the running authenticator is
@@ -197,7 +198,6 @@ type cfgValue struct {
 	Value          any    `json:"value"`
 	Source         string `json:"source"`
 	EnvName        string `json:"envName"`
-	FilePath       string `json:"filePath"`
 	UpdatedAt      string `json:"updatedAt"`
 	UpdatedBy      string `json:"updatedBy"`
 	RestartPending bool   `json:"restartPending"`
@@ -254,16 +254,17 @@ func TestConfigGetSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, _ := r.db.SettingRows("")
-	file, src := loadCfgFile(t, "storage: {retention: {resolved_days: 400}}\nmaintenance: {switch_for: 3h}\n", r.env)
-	eff, err := settings.Resolve(file, src, func(k string) string { return r.env[k] }, rows, nil)
+	file := loadCfgFile(t, "storage: {retention: {resolved_days: 400}}\nmaintenance: {switch_for: 3h}\n", r.env)
+	eff, err := settings.Resolve(file, func(k string) string { return r.env[k] }, rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.live.Swap(&eff, nil)
 
 	d := r.get()
-	if v := d.Values[resolvedKey]; v.Source != "file" || v.FilePath != resolvedKey || v.Value != float64(400) {
-		t.Errorf("file key with the default value: %+v", v)
+	// A value of the base (a config file not imported yet) reads as default.
+	if v := d.Values[resolvedKey]; v.Source != "default" || v.Value != float64(400) {
+		t.Errorf("base key: %+v", v)
 	}
 	if v := d.Values["digest.timezone"]; v.Source != "env" || v.EnvName != "PANOPTICON_DIGEST_TIMEZONE" || v.Value != "Europe/Zurich" {
 		t.Errorf("env key: %+v", v)
@@ -282,17 +283,17 @@ func TestConfigGetSources(t *testing.T) {
 	}
 }
 
-func loadCfgFile(t *testing.T, yaml string, env map[string]string) (config.Config, config.Sources) {
+func loadCfgFile(t *testing.T, yaml string, env map[string]string) config.Config {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "c.yaml")
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, src, err := config.LoadWithSources(p, func(k string) string { return env[k] })
+	c, err := config.Load(p, func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c, src
+	return c
 }
 
 func TestConfigSchema(t *testing.T) {
@@ -369,8 +370,8 @@ func TestPutSectionSavesAndSwaps(t *testing.T) {
 	}
 }
 
-func TestPutFileKey409(t *testing.T) {
-	r := newCfgRig(t, "storage: {retention: {resolved_days: 400}}\n", nil)
+func TestPutEnvKey409(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{"PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS": "400"})
 	w := r.do("PUT", "/api/config/data", `{"`+resolvedKey+`": 10, "`+keepKey+`": 30}`)
 	if w.Code != 409 {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
@@ -503,7 +504,7 @@ func TestSignInSettingsAreEditable(t *testing.T) {
 func TestModeSaveRefusedWhileOff(t *testing.T) {
 	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
 	w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "local"}`)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "Sign-in is off: set auth.mode in the config file or environment and restart") {
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "Sign-in is off: set PANOPTICON_AUTH_MODE in the environment and restart") {
 		t.Fatalf("save while off = %d %s", w.Code, w.Body)
 	}
 	if rows, _ := r.db.SettingRows("auth.mode"); len(rows) != 0 {
@@ -680,11 +681,11 @@ const webhookYAML = "triage: {webhook: {enabled: true, url: 'https://host1.examp
 // behind the opener, and publishes it.
 func (r *cfgRig) reopen(yaml string, fileEnv map[string]string) {
 	r.t.Helper()
-	file, src := loadCfgFile(r.t, yaml, fileEnv)
+	file := loadCfgFile(r.t, yaml, fileEnv)
 	getenv := func(k string) string { return r.env[k] }
 	sealer, _ := sealing.FromEnv(getenv)
 	rows, _ := r.db.SettingRows("")
-	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, r.db))
+	eff, err := settings.Resolve(file, getenv, rows, settings.StoreOpener(sealer, r.db))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -847,7 +848,7 @@ func TestSecretBodyRejectsTrailingData(t *testing.T) {
 	}
 }
 
-func TestEnvAndFileSecretsNeverInResponsesOrLogs(t *testing.T) {
+func TestEnvSecretsNeverInResponsesOrLogs(t *testing.T) {
 	const envVal, fileVal = "env-secret-777", "file-named-secret-888"
 	var logged bytes.Buffer
 	prev := slog.Default()
@@ -872,8 +873,11 @@ func TestEnvAndFileSecretsNeverInResponsesOrLogs(t *testing.T) {
 	if s := r.get().Secrets["mqtt.password_env"]; !s.Set || s.Source != "env" {
 		t.Errorf("env secret: %+v", s)
 	}
-	if s := r.get().Secrets["triage.webhook.secret_env"]; !s.Set || s.Source != "env" || s.EnvName != "WH" {
-		t.Errorf("file-named secret: %+v (want the variable the file names)", s)
+	// A variable a base config names (a config file not imported yet) is
+	// read by the loader; the page offers the fixed variable or a stored
+	// secret.
+	if s := r.get().Secrets["triage.webhook.secret_env"]; s.Source != "default" || s.EnvName != "PANOPTICON_TRIAGE_WEBHOOK_SECRET" {
+		t.Errorf("base-named secret: %+v", s)
 	}
 }
 
@@ -1017,14 +1021,14 @@ func TestImportInvalidRefusedWhole(t *testing.T) {
 	}
 }
 
-func TestImportSkipsFileKeys(t *testing.T) {
-	r := newCfgRig(t, "storage: {snapshot: {at: \"04:00\"}}\n", nil)
+func TestImportSkipsEnvKeys(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{"PANOPTICON_STORAGE_SNAPSHOT_AT": "04:00"})
 	w := r.do("POST", "/api/config/import", "storage:\n  snapshot:\n    at: \"05:00\"\n    keep: 30\n")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"skipped":["storage.snapshot.at"]`) {
 		t.Fatalf("import = %d %s", w.Code, w.Body)
 	}
-	if v := r.get().Values["storage.snapshot.at"]; v.Source != "file" {
-		t.Errorf("file key: %+v", v)
+	if v := r.get().Values["storage.snapshot.at"]; v.Source != "env" {
+		t.Errorf("env key: %+v", v)
 	}
 }
 
@@ -1080,35 +1084,19 @@ func TestImportAcceptsVariableNameForSecretKey(t *testing.T) {
 	}
 }
 
-func TestAdoptCopiesFileValuesHidden(t *testing.T) {
-	r := newCfgRig(t, "vault:\n  grace: 15m\nstale_after: 7m\n", nil)
-	w := r.do("POST", "/api/config/adopt?dry_run=1", "")
-	if w.Code != 200 {
-		t.Fatalf("dry run = %d %s", w.Code, w.Body)
+// GET /api/config carries the import notice while a config file is still
+// read, and leaves it out otherwise.
+func TestConfigGetImportNotice(t *testing.T) {
+	r := newCfgRig(t, "", nil)
+	if strings.Contains(r.do("GET", "/api/config", "").Body.String(), "importNotice") {
+		t.Error("notice without a pending import")
 	}
-	if rows, _ := r.db.SettingRows(""); len(rows) != 0 {
-		t.Errorf("rows after dry run: %v", rows)
+	const notice = "The config file /config/panopticon.yaml is still read and was not imported into the database: no key. Set PANOPTICON_SECRETS_KEY and restart to import it."
+	r.srv.ImportNotice = notice
+	var d struct {
+		ImportNotice string `json:"importNotice"`
 	}
-	var out struct{ Added []string }
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(out.Added, "vault.grace") || !slices.Contains(out.Added, "stale_after") {
-		t.Errorf("plan: %s", w.Body)
-	}
-	if w := r.do("POST", "/api/config/adopt", ""); w.Code != 200 {
-		t.Fatalf("adopt = %d %s", w.Code, w.Body)
-	}
-	rows, _ := r.db.SettingRows("")
-	got := map[string]string{}
-	for _, row := range rows {
-		got[row.Key] = string(row.Value)
-	}
-	if got["vault.grace"] == "" || got["stale_after"] == "" {
-		t.Errorf("stored rows: %v", got)
-	}
-	// The file still wins until its lines are deleted.
-	if v := r.get().Values["vault.grace"]; v.Source != "file" || !v.Overridden {
-		t.Errorf("vault.grace after adopt: %+v", v)
+	if err := json.Unmarshal(r.do("GET", "/api/config", "").Body.Bytes(), &d); err != nil || d.ImportNotice != notice {
+		t.Errorf("notice = %q %v", d.ImportNotice, err)
 	}
 }

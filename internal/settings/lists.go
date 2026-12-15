@@ -25,19 +25,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// MergeList joins the items a config file declares with the ones saved in the
-// database. Ids are unique across both: a file item with the id of a database
-// item hides the database item, and the ids of the hidden items are returned.
-// The result holds the file items first, then the database items that are not
-// hidden, each in its own order.
-func MergeList[T any](file []T, db []T, id func(T) string) (merged []T, hidden []string) {
-	fileIDs := make(map[string]bool, len(file))
-	for _, f := range file {
-		fileIDs[id(f)] = true
+// MergeList joins the items of the base config (a config file that could not
+// be imported yet; none otherwise) with the ones saved in the database. Ids
+// are unique across both: a base item with the id of a database item hides
+// the database item, and the ids of the hidden items are returned. The result
+// holds the base items first, then the database items that are not hidden,
+// each in its own order.
+func MergeList[T any](base []T, db []T, id func(T) string) (merged []T, hidden []string) {
+	baseIDs := make(map[string]bool, len(base))
+	for _, f := range base {
+		baseIDs[id(f)] = true
 	}
-	merged = append(merged, file...)
+	merged = append(merged, base...)
 	for _, d := range db {
-		if fileIDs[id(d)] {
+		if baseIDs[id(d)] {
 			hidden = append(hidden, id(d))
 			continue
 		}
@@ -46,14 +47,15 @@ func MergeList[T any](file []T, db []T, id func(T) string) (merged []T, hidden [
 	return merged, hidden
 }
 
-// ListItem is one item of a list setting as the page shows it: the file's
-// items first, then the saved ones. A saved item with the id of a file item is
-// Hidden. A saved item the loader refused carries Error and is not used.
+// ListItem is one item of a list setting as the page shows it: the saved
+// items. A saved item with the id of an item of the base config (a config
+// file that could not be imported yet) is Hidden. A saved item the loader
+// refused carries Error and is not used.
 // Config holds the item as JSON; a secret in it is a reference or the name of
 // a variable, never a value.
 type ListItem struct {
 	ID        string          `json:"id"`
-	Source    string          `json:"source"` // file or db
+	Source    string          `json:"source"` // db
 	Hidden    bool            `json:"hidden"`
 	Error     string          `json:"error,omitempty"`
 	Config    json.RawMessage `json:"config"`
@@ -88,10 +90,11 @@ type listKind struct {
 	// integration deleted later does not make the row unreadable. nil when
 	// the list has none.
 	saveCheck func(m map[string]any) error
-	// fileItems are the config file's items.
+	// fileItems are the items a config holds (the base's, or a config
+	// file's for the import).
 	fileItems func(c config.Config) []any
 	// merge adds the decoded database items to c's list and reports the ids
-	// the file hides.
+	// the base hides.
 	merge func(c *config.Config, db []any) []string
 }
 
@@ -631,12 +634,9 @@ func newRowEnv(open Opener, getenv func(string) string, secretsDir string, store
 // read (not an object, a literal secret, a reference that is malformed, an
 // unknown field, an id that does not match the row) is an error naming the
 // item; the loader's checks run afterwards on the whole config.
-func applyLists(cfg *config.Config, file config.Config, lists listSet, env *rowEnv) (map[string][]ListItem, error) {
+func applyLists(cfg *config.Config, lists listSet, env *rowEnv) (map[string][]ListItem, error) {
 	view := map[string][]ListItem{}
 	for _, k := range listKinds {
-		for _, f := range k.fileItems(file) {
-			view[k.path] = append(view[k.path], ListItem{ID: k.typedID(f), Source: "file", Config: fileItemJSON(f)})
-		}
 		rows := slices.Clone(lists[k.path])
 		if len(rows) == 0 {
 			continue
@@ -696,7 +696,7 @@ func decodeRow(k listKind, row store.ListRow, env *rowEnv) (any, error) {
 	return item, nil
 }
 
-// fileItemJSON shows an item of the config file, without the secrets the
+// fileItemJSON is an item of a config as JSON, without the secrets the
 // loader read (only variable names remain) and without empty fields.
 func fileItemJSON(item any) json.RawMessage {
 	b, err := yaml.Marshal(item)
@@ -723,10 +723,7 @@ func fileItemJSON(item any) json.RawMessage {
 
 // CandidateList returns the settings as they would be after replacing the
 // saved items of one list with rows (each a JSON object), and the rows to
-// store, in order. It changes nothing. Items the config file declares are
-// read only: a row with the id of a file item is refused with ErrNotEditable
-// (keys list[id]), unless a saved item with that id already exists and only
-// the file hides it. Every row is read on its own (id, no secret value,
+// store, in order. It changes nothing. Every row is read on its own (id, no secret value,
 // references), then the whole config goes through the loader's checks, so a
 // list that breaks a rule across keys is refused with the loader's message.
 func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effective, []store.ListRow, error) {
@@ -737,12 +734,11 @@ func CandidateList(cur Effective, list string, rows []json.RawMessage) (Effectiv
 // the API key of the targets in freshKeys: only their rows may name a stored
 // key they did not hold before.
 func CandidateListWithKeys(cur Effective, list string, rows []json.RawMessage, freshKeys []string) (Effective, []store.ListRow, error) {
-	return candidateList(cur, list, rows, freshKeys, false)
+	return candidateList(cur, list, rows, freshKeys)
 }
 
-// candidateList is CandidateListWithKeys; with adopt, an item may share the id
-// of a config-file item (the saved copy stays hidden behind the file).
-func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys []string, adopt bool) (Effective, []store.ListRow, error) {
+// candidateList is CandidateListWithKeys.
+func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys []string) (Effective, []store.ListRow, error) {
 	k, ok := listKindOf(list)
 	if !ok {
 		return Effective{}, nil, fmt.Errorf("%s: unknown list setting", list)
@@ -773,10 +769,6 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 		seen[id] = true
 		items = append(items, parsed{id: id, norm: norm})
 	}
-	fileIDs := map[string]bool{}
-	for _, f := range k.fileItems(cur.file) {
-		fileIDs[k.typedID(f)] = true
-	}
 	old := map[string]store.ListRow{}
 	for _, r := range cur.lists[list] {
 		old[r.ID] = r
@@ -786,6 +778,19 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 			old[d.row.ID] = d.row
 		}
 	}
+	// While a config file is still read, its items run and would hide a
+	// saved item of the same id: a new item may not take such an id.
+	baseIDs := baseItemIDs(k, cur.base)
+	var declared []string
+	for _, it := range items {
+		if _, had := old[it.id]; baseIDs[it.id] && !had {
+			declared = append(declared, listLabel(list, it.id))
+		}
+	}
+	if len(declared) > 0 {
+		sort.Strings(declared)
+		return Effective{}, nil, ErrDeclaredByFile{Keys: declared}
+	}
 	if list == "ai.targets" {
 		for _, it := range items {
 			if it.dropped == nil {
@@ -794,16 +799,6 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 				}
 			}
 		}
-	}
-	var blocked []string
-	for _, it := range items {
-		if _, had := old[it.id]; fileIDs[it.id] && !had && !adopt {
-			blocked = append(blocked, listLabel(list, it.id))
-		}
-	}
-	if len(blocked) > 0 {
-		sort.Strings(blocked)
-		return Effective{}, nil, ErrNotEditable{Keys: blocked}
 	}
 	now := time.Now().UTC()
 	out := make([]store.ListRow, 0, len(items))
@@ -842,6 +837,23 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 		return Effective{}, nil, err
 	}
 	return next, out, nil
+}
+
+// baseItemIDs are the ids of the items of list kind k the base config holds
+// (a config file that is still read; none for the defaults), the AI targets
+// of its old triage block included.
+func baseItemIDs(k listKind, base config.Config) map[string]bool {
+	ids := map[string]bool{}
+	for _, f := range k.fileItems(base) {
+		ids[k.typedID(f)] = true
+	}
+	if k.path == "ai.targets" {
+		legacy, _ := ai.FromLegacy(base.Triage)
+		for _, l := range legacy {
+			ids[l.ID] = true
+		}
+	}
+	return ids
 }
 
 // sameAsDropped finds the saved row the loader refuses that raw repeats: the
