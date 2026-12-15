@@ -415,12 +415,12 @@ Open to a viewer. The MQTT broker instances with their connection state, the def
      "broker": "tcp://host1:1883", "agents": true, "baseTopic": "server-status",
      "connected": true, "lastMessageAt": "2026-12-13T10:00:00Z", "lastError": ""}
   ],
-  "legacyKeys": [{"key": "mqtt.broker", "source": "file"}],
+  "legacyKeys": [{"key": "mqtt.broker", "source": "env"}],
   "notice": ""
 }
 ```
 
-`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`file` while an import is pending, `env` or `database`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
+`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`env` or `db`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
 
 ## PUT /api/brokers/default
 

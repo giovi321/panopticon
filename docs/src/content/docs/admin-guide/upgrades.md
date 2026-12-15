@@ -44,12 +44,29 @@ When the last write has succeeded Panopticon sets the marker `config_file_import
 
 ### What you must do first
 
-1. Set `PANOPTICON_SECRETS_KEY` in `.env` before the first start of this version. Without it, when the file holds a secret, the import stops before writing anything and says why in the log. The file keeps being read (its values report as defaults, its list rows are used but not shown in the editors) and Settings shows a notice, until a restart with the key. Back the key up afterwards: [Secrets](../configuration/#secrets)
+1. Set `PANOPTICON_SECRETS_KEY` in `.env` before the first start of this version. Without it, when the file holds a secret to store, the import stops before writing anything and says why in the log. The file keeps being read (its values report as defaults, its list rows are used but not shown in the editors) and Settings shows a notice, until a restart with the key. Back the key up afterwards: [Secrets](../configuration/#secrets)
 2. Make `listen` and `database` match. Panopticon does not import into a database other than the one the next start opens, so when the file sets `listen` or `database` to a value different from the effective one (environment, `-addr`, or the default), the import waits and the log and the notice name the `PANOPTICON_LISTEN` or `PANOPTICON_DATABASE` value to set. The image sets `PANOPTICON_LISTEN=:8080` and `PANOPTICON_DATABASE=/data/panopticon.db`. When they match, the import runs and logs that these two keys are now environment-only
 3. Set the break-glass users. Every entry of `auth.basic.users` needs a `PANOPTICON_BASIC_USER_<NAME>` variable holding its hash. The import writes nothing for them: it logs one line per user, `auth.basic.users <name>: set PANOPTICON_BASIC_USER_<NAME> to its hash`, without any value. Reuse the hash from the variable the entry named (`password_hash_env`), or make a new one with `panopticon hash-password`. See [Authentication](../authentication/#break-glass-users)
-4. Set `PANOPTICON_AUTH_MODE=none` yourself if you used `auth.mode: none`: the import does not carry it over, because only the environment switches sign-in off. A file with an `auth.oidc` block and no `auth.mode` is imported as `auth.mode: oidc`
+4. Set `PANOPTICON_AUTH_MODE=none` yourself if you used `auth.mode: none`: the import does not carry it over, because only the environment switches sign-in off. A file with an `auth.oidc` block and no `auth.mode` is imported as `auth.mode: oidc`, and a file with neither as `local`
 
 A config path that does not exist is not an error: the start logs `no config file at <path>: nothing to import` and goes on.
+
+### When the file is still read
+
+The import writes nothing and the file is read as the base under the environment and the database, with a warning `config file not imported, still read: <reason>` and a notice at the top of Settings, in three cases:
+
+- the file holds a secret to store and `PANOPTICON_SECRETS_KEY` is not set
+- the file sets `listen` or `database` to a value different from the effective one
+- the settings the file would store fail the same checks as a save in Settings; the notice carries the error, with secret values removed
+
+The next start with the cause removed imports the file. The marker is not set while the old `mqtt` or `history` keys still run from the file (for example while they wait for the secrets key); the log says `config file import not finished` and the next start imports again, without duplicating rows. While the file is read, its `auth.basic.users` stay usable next to the break-glass variables, so the way in is not lost.
+
+### Details of the import
+
+- A key the environment also sets is still stored, hidden behind the environment, so unsetting the variable later keeps the file's value
+- An AI target whose key or host key cannot be read on this host, or that the rules for saved targets refuse while switched on, is imported switched off, with a warning naming it. Complete it in Settings
+- Integration instances in the file become ordinary instances: created, or replaced when the id exists, never deleted. They can be edited in Settings
+- The old `triage:` block becomes AI targets and the task order
 
 ### What to delete afterwards
 

@@ -1455,7 +1455,7 @@ The configured sources, for the source pickers and Settings > History sources. V
   "candidates": [
     {"id": "ha-main", "name": "Home Assistant", "type": "home_assistant", "typeName": "Home Assistant", "enabled": true}
   ],
-  "legacyKeys": [{"key": "history.home_assistant.url", "source": "file"}],
+  "legacyKeys": [{"key": "history.home_assistant.url", "source": "env"}],
   "notice": ""
 }
 ```
@@ -1465,7 +1465,7 @@ The configured sources, for the source pickers and Settings > History sources. V
 - `labels`: the words for each source name in `order` and in answers, so a client never has to guess
 - `configured`: the effective `history.sources`. `missing`: entries of it that were skipped, with `why` in words, for example "is not an integration", "is switched off", "does not serve history", "is not running; see Settings > Integrations", "is switched off (retention 0s)" for `own`, or "has no enabled integration that serves history" for a type name. Labels read `<name> (<id>)`. The arrays are always present
 - `candidates`: every integration instance whose type serves history, enabled or not. The own history is not listed; clients add it
-- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`file` while a config file import is still pending, `env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys, except the `history.home_assistant.*` keys while Home Assistant still runs from them and the `history.openobserve.*` keys while OpenObserve does (without `PANOPTICON_SECRETS_KEY`: they still drive history), plus `history.sources` when it still names a type and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
+- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys, except the `history.home_assistant.*` keys while Home Assistant still runs from them and the `history.openobserve.*` keys while OpenObserve does (without `PANOPTICON_SECRETS_KEY`: they still drive history), plus `history.sources` when it still names a type and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
 
 ### GET /api/history/series
 
@@ -2302,12 +2302,12 @@ Open to a viewer. The MQTT broker instances with their connection state, the def
      "broker": "tcp://host1:1883", "agents": true, "baseTopic": "server-status",
      "connected": true, "lastMessageAt": "2026-12-13T10:00:00Z", "lastError": ""}
   ],
-  "legacyKeys": [{"key": "mqtt.broker", "source": "file"}],
+  "legacyKeys": [{"key": "mqtt.broker", "source": "env"}],
   "notice": ""
 }
 ```
 
-`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`file`, `env` or `database`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
+`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`env` or `db`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
 
 ### PUT /api/brokers/default
 
