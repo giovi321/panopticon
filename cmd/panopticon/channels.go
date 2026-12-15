@@ -2,28 +2,38 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/api"
+	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
-	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/tracker"
 )
 
+// brokerConn is the connection of one broker as a consumer uses it, resolved
+// at every use: an empty broker id is the default broker.
+type brokerConn interface {
+	Publish(topic string, payload []byte, retained bool) error
+	Connected() bool
+	WaitReplayed(ctx context.Context, quiet, max time.Duration) bool
+	Subscribe(topic string, fn func(payload []byte)) (func(), error)
+}
+
 // startChannels builds the configured channels, the vault issue notes and
 // the outbox, and runs them until ctx ends. Without channels nothing runs.
-func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mq *ingest.MQTT,
+func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, db *store.Store, eng *engine.Engine, mq func(broker string) brokerConn,
 	mm *maint.Manager, now func() time.Time, log *slog.Logger, srv *api.Server) error {
-	var pub channels.Publisher
+	var pubs channels.Publishers
 	if mq != nil {
-		pub = mq
+		pubs = func(broker string) channels.Publisher { return mq(broker) }
 	}
 	var vault *tracker.Vault
 	// build makes the specs of a config. At the start a channel of the config
@@ -53,16 +63,28 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 				}
 				vc = vault
 			}
-			s, ok, err := buildChannel(c, pub, vc, start, saved, log)
+			s, ok, err := buildChannel(c, pubs, vc, start, saved, log)
 			if err != nil {
 				return nil, err
 			}
 			if !ok {
 				continue
 			}
+			s.Source = "file"
+			if saved[c.ID] {
+				s.Source = "db"
+			}
 			specs = append(specs, s)
 			if start {
 				log.Info("channel", "id", s.ID, "type", s.Type, "enabled", s.Enabled, "events", s.Events)
+				if b, _ := s.Settings["broker"].(string); s.Type == "mqtt" && b != "" {
+					// Saved rows are checked when they are saved; a channel of
+					// the file is checked here, once the instances are loaded
+					// (the check is set before the channels start).
+					if err := brokerref.Check(b); err != nil {
+						log.Warn("channel names a broker that does not exist", "id", s.ID, "err", err)
+					}
+				}
 			}
 		}
 		return specs, nil
@@ -102,16 +124,25 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 	}
 	changed, _ := eng.Subscribe()
 	if mq != nil {
+		// Each broker an enabled mqtt channel publishes on is cleaned once
+		// per prefix, on that broker, resolved when the cleanup runs.
+		done := map[string]bool{}
 		for _, s := range specs {
-			if s.Type == "mqtt" && s.Enabled {
-				prefix, _ := s.Settings["prefix"].(string)
-				go func() {
-					if err := clearOldIssueTopics(ctx, db, mq, mq.Connected, prefix, time.Second, log); err != nil {
-						log.Warn("old issue topics not cleared", "err", err)
-					}
-				}()
-				break
+			if s.Type != "mqtt" || !s.Enabled {
+				continue
 			}
+			prefix, _ := s.Settings["prefix"].(string)
+			broker, _ := s.Settings["broker"].(string)
+			if done[broker+"\x00"+prefix] {
+				continue
+			}
+			done[broker+"\x00"+prefix] = true
+			conn := func() brokerConn { return mq(broker) }
+			go func() {
+				if err := clearOldIssueTopicsOn(ctx, db, oldTopicsKeyFor(broker), conn, prefix, time.Second, log); err != nil {
+					log.Warn("old issue topics not cleared", "err", err)
+				}
+			}()
 		}
 	}
 	var run vaultRunner
@@ -159,8 +190,8 @@ func savedChannelIDs(e *settings.Effective) map[string]bool {
 // built stops the start (an error); a channel saved in Settings that cannot
 // be built, at the start or in a reload, is left out and logged (ok false), so
 // a saved row never keeps Panopticon from starting.
-func buildChannel(c config.Channel, pub channels.Publisher, vc channels.Channel, start bool, saved map[string]bool, log *slog.Logger) (s channels.Spec, ok bool, err error) {
-	s, err = channels.Build(c, pub, vc)
+func buildChannel(c config.Channel, pubs channels.Publishers, vc channels.Channel, start bool, saved map[string]bool, log *slog.Logger) (s channels.Spec, ok bool, err error) {
+	s, err = channels.Build(c, pubs, vc)
 	switch {
 	case err == nil:
 		return s, true, nil
@@ -216,11 +247,40 @@ type oldTopicsStore interface {
 // and the next start tries again.
 func clearOldIssueTopics(ctx context.Context, db oldTopicsStore, pub channels.Publisher, connected func() bool,
 	prefix string, every time.Duration, log *slog.Logger) error {
-	done, err := db.MetaDone(oldTopicsKey)
+	return clearOldIssueTopicsOn(ctx, db, oldTopicsKey, func() brokerConn { return fixedConn{pub, connected} }, prefix, every, log)
+}
+
+// oldTopicsKeyFor is the meta key of a broker's cleanup: the plain key for the
+// default broker (as before), one per named broker otherwise.
+func oldTopicsKeyFor(broker string) string {
+	if broker == "" {
+		return oldTopicsKey
+	}
+	return oldTopicsKey + ":" + broker
+}
+
+// fixedConn is a publisher with a connected check, as brokerConn for the
+// cleanup of one connection.
+type fixedConn struct {
+	channels.Publisher
+	connected func() bool
+}
+
+func (f fixedConn) Connected() bool                                               { return f.connected() }
+func (fixedConn) WaitReplayed(context.Context, time.Duration, time.Duration) bool { return true }
+func (fixedConn) Subscribe(string, func([]byte)) (func(), error) {
+	return nil, errors.New("not supported")
+}
+
+// clearOldIssueTopicsOn is clearOldIssueTopics on the broker conn gives at each
+// use, under the meta key key.
+func clearOldIssueTopicsOn(ctx context.Context, db oldTopicsStore, key string, conn func() brokerConn,
+	prefix string, every time.Duration, log *slog.Logger) error {
+	done, err := db.MetaDone(key)
 	if err != nil || done {
 		return err
 	}
-	for !connected() {
+	for !conn().Connected() {
 		select {
 		case <-ctx.Done():
 			return nil
@@ -231,9 +291,9 @@ func clearOldIssueTopics(ctx context.Context, db oldTopicsStore, pub channels.Pu
 	if err != nil {
 		return err
 	}
-	if err := channels.ClearOldTopics(pub, prefix, ids); err != nil {
+	if err := channels.ClearOldTopics(conn(), prefix, ids); err != nil {
 		log.Warn("old issue topics not cleared", "err", err)
 		return nil
 	}
-	return db.SetMeta(oldTopicsKey, time.Now().UTC().Format(time.RFC3339))
+	return db.SetMeta(key, time.Now().UTC().Format(time.RFC3339))
 }

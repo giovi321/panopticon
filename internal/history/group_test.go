@@ -58,3 +58,28 @@ func TestGroupAsksPartsInOrder(t *testing.T) {
 		t.Fatalf("all parts down: %v", notes)
 	}
 }
+
+// labelled is a part named by an instance id with a label of its own.
+type labelled struct{ part }
+
+func (labelled) Name() string  { return "ha-main" }
+func (labelled) Label() string { return "Home (ha-main)" }
+
+func TestLabels(t *testing.T) {
+	f := &Fetcher{Sources: []Source{labelled{part{err: errors.New("refused")}}, &Group{SourceName: SourceO2, Parts: func() []Source { return nil }}}}
+	if l := f.Labels(); l["ha-main"] != "Home (ha-main)" || l[SourceO2] != "OpenObserve" {
+		t.Fatalf("labels %v", l)
+	}
+	if f.Label("ghost") != "ghost" || f.Label(SourceOwn) != "own history" {
+		t.Errorf("fallback labels")
+	}
+	got, notes := f.Fetch(context.Background(), []ItemRef{{ID: "n/k"}}, t0, t0.Add(time.Hour), "")
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "Home (ha-main) could not be read") || !strings.Contains(got[0].Note, "Home (ha-main)") {
+		t.Errorf("notes %v series %+v", notes, got[0])
+	}
+	_, _ = f.Fetch(context.Background(), nil, t0, t0, "")
+	only, _ := f.Fetch(context.Background(), []ItemRef{{ID: "n/k"}}, t0, t0.Add(time.Hour), SourceO2)
+	if only[0].Note != "OpenObserve is not configured" {
+		t.Errorf("only note %q", only[0].Note)
+	}
+}

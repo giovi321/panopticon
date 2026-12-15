@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/brokers"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/settings"
@@ -101,6 +103,13 @@ func newCfgRig(t *testing.T, yaml string, env map[string]string) *cfgRig {
 // one when db is nil.
 func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store.Store) *cfgRig {
 	t.Helper()
+	return newCfgRigFull(t, yaml, env, db, nil)
+}
+
+// newCfgRigFull is newCfgRigWithDB with a broker manager, when mk is set;
+// mk gets the rig's live settings to read the default broker from.
+func newCfgRigFull(t *testing.T, yaml string, env map[string]string, db *store.Store, mk func(*settings.Live) *brokers.Manager) *cfgRig {
+	t.Helper()
 	r := &cfgRig{t: t, env: env, exit: make(chan int, 4), user: "alex"}
 	if r.env == nil {
 		r.env = map[string]string{}
@@ -146,6 +155,9 @@ func newCfgRigWithDB(t *testing.T, yaml string, env map[string]string, db *store
 		Sealer: func() (*sealing.Sealer, error) { return sealing.FromEnv(getenv) },
 		Stop:   func() { r.mu.Lock(); r.stop++; r.mu.Unlock() },
 		Exit:   func(code int) { r.mu.Lock(); r.exits++; r.mu.Unlock(); r.exit <- code },
+	}
+	if mk != nil {
+		srv.Brokers = mk(r.live)
 	}
 	inner := srv.Handler()
 	// The requests below carry their user directly, so the handler is built
@@ -299,8 +311,14 @@ func TestConfigSchema(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Sections) == 0 || len(d.Keys) != len(settings.Registry()) {
-		t.Fatalf("sections %d keys %d", len(d.Sections), len(d.Keys))
+	shown := 0
+	for _, k := range settings.Registry() {
+		if settings.Shown(k) {
+			shown++
+		}
+	}
+	if len(d.Sections) == 0 || len(d.Keys) != shown {
+		t.Fatalf("sections %d keys %d, want %d", len(d.Sections), len(d.Keys), shown)
 	}
 	for _, k := range d.Keys {
 		if k.Path == resolvedKey && (k.Section != "data" || k.Class != "hot" || k.EnvName != "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS") {
@@ -522,6 +540,19 @@ func TestSecretWriteAndClear(t *testing.T) {
 	}
 	if s := r.get().Secrets[name]; s.Set {
 		t.Errorf("after clear: %+v", s)
+	}
+}
+
+// The settings secret routes leave the integration secrets (int.*) alone.
+func TestSecretRoutesRefuseIntegrationNames(t *testing.T) {
+	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
+	for _, name := range []string{"int.mqtt.password", "int.new-0a1b2c.password"} {
+		if w := r.do("PUT", "/api/config/secrets/"+name, `{"value":"`+secretVal+`"}`); w.Code != 400 {
+			t.Errorf("put %s = %d %s", name, w.Code, w.Body)
+		}
+		if w := r.do("DELETE", "/api/config/secrets/"+name, ""); w.Code != 400 {
+			t.Errorf("delete %s = %d %s", name, w.Code, w.Body)
+		}
 	}
 }
 
@@ -1046,5 +1077,38 @@ func TestImportAcceptsVariableNameForSecretKey(t *testing.T) {
 	w := r.do("POST", "/api/config/import", "triage:\n  claudeapi:\n    api_key_env: ANTHROPIC_API_KEY\nstorage: {snapshot: {keep: 30}}\n")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"skipped":["triage.claudeapi.api_key_env"]`) {
 		t.Errorf("import = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAdoptCopiesFileValuesHidden(t *testing.T) {
+	r := newCfgRig(t, "vault:\n  grace: 15m\nstale_after: 7m\n", nil)
+	w := r.do("POST", "/api/config/adopt?dry_run=1", "")
+	if w.Code != 200 {
+		t.Fatalf("dry run = %d %s", w.Code, w.Body)
+	}
+	if rows, _ := r.db.SettingRows(""); len(rows) != 0 {
+		t.Errorf("rows after dry run: %v", rows)
+	}
+	var out struct{ Added []string }
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(out.Added, "vault.grace") || !slices.Contains(out.Added, "stale_after") {
+		t.Errorf("plan: %s", w.Body)
+	}
+	if w := r.do("POST", "/api/config/adopt", ""); w.Code != 200 {
+		t.Fatalf("adopt = %d %s", w.Code, w.Body)
+	}
+	rows, _ := r.db.SettingRows("")
+	got := map[string]string{}
+	for _, row := range rows {
+		got[row.Key] = string(row.Value)
+	}
+	if got["vault.grace"] == "" || got["stale_after"] == "" {
+		t.Errorf("stored rows: %v", got)
+	}
+	// The file still wins until its lines are deleted.
+	if v := r.get().Values["vault.grace"]; v.Source != "file" || !v.Overridden {
+		t.Errorf("vault.grace after adopt: %+v", v)
 	}
 }

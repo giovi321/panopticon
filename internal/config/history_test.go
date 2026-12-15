@@ -40,10 +40,10 @@ history:
 		t.Fatalf("loaded %+v", c.History)
 	}
 	for _, bad := range []struct{ body, want string }{
-		{"history: {sources: [influx]}", "not a source"},
+		{"history: {sources: [Influx]}", "not a source"},
+		{"history: {sources: [\"ha main\"]}", "not a source"},
 		{"history: {sources: [own, own]}", "twice"},
-		{"history: {home_assistant: {url: \"http://ha:8123\"}}", "PANOPTICON_HA_TOKEN is empty"},
-		{"history: {openobserve: {url: \"http://o2:5080\", token_env: T}}", "T is empty"},
+		{"history: {sources: [ha-main, ha-main]}", "twice"},
 		{"history: {openobserve: {url: \"http://o2:5080\", user: u}}", "token_env, or user and password_env"},
 		{"history: {retention: 10m}", "at least 1h"},
 	} {
@@ -51,6 +51,12 @@ history:
 		if err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("%s: err %v, want %q", bad.body, err, bad.want)
 		}
+	}
+	// Instance ids are sources; an empty token variable is no error (the
+	// source moves into an integration without it).
+	c, err = load(t, "auth: {mode: none}\nhistory: {sources: [ha-main, o2_metrics, own], home_assistant: {url: \"http://ha:8123\"}}\n", nil)
+	if err != nil || strings.Join(c.History.Sources, ",") != "ha-main,o2_metrics,own" || c.History.HomeAssistant.Token != "" {
+		t.Fatalf("instance ids: %v %+v", err, c.History)
 	}
 	_, err = load(t, "auth: {mode: none}\nhistory: {openobserve: {url: \"http://o2:5080\", token_env: T}}\n", map[string]string{"T": "tok"})
 	if err == nil || !strings.Contains(err.Error(), "map") {

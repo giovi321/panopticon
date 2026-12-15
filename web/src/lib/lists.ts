@@ -153,7 +153,7 @@ export function rowSecretName(list: string, id: string, field: string): string {
 export type ListSave =
   | { kind: "saved"; changed: string[] }
   | { kind: "conflict"; message: string; keys: string[] }
-  | { kind: "invalid"; message: string }
+  | { kind: "invalid"; message: string; item?: string; field?: string }
   | { kind: "failed"; message: string }
 
 // saveList replaces the stored rows of one list with rows: every row that is
@@ -169,11 +169,12 @@ export async function saveList(f: typeof fetch, section: string, list: string, r
   } catch {
     return { kind: "failed", message: "Panopticon could not be reached" }
   }
-  const data = (await res.json().catch(() => ({}))) as { error?: string; keys?: string[]; changed?: string[] }
+  const data = (await res.json().catch(() => ({}))) as { error?: string; keys?: string[]; changed?: string[]; item?: string; field?: string }
   if (res.ok) return { kind: "saved", changed: data.changed ?? [] }
   const message = data.error || `the save answered ${res.status}`
   if (res.status === 409) return { kind: "conflict", message, keys: data.keys ?? [] }
-  if (res.status === 400) return { kind: "invalid", message }
+  // A refusal may name the row and the field (a dotted path in the row).
+  if (res.status === 400) return { kind: "invalid", message, ...(data.item ? { item: data.item } : {}), ...(data.field ? { field: data.field } : {}) }
   return { kind: "failed", message }
 }
 

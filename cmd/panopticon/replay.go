@@ -26,7 +26,7 @@ import (
 //	panopticon record -config panopticon.yaml -out week.jsonl
 func record(args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("record", flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file; its mqtt section is used")
+	cfgPath := fs.String("config", "", "config file; the default MQTT broker of its database is used, else its mqtt section")
 	out := fs.String("out", "", "recording to append to (JSON lines)")
 	clientID := fs.String("client-id", "", "MQTT client id; default the config's client_id plus -record")
 	until := fs.String("until", "", "stop at this time (RFC 3339) and exit 0; started after it, record nothing")
@@ -48,14 +48,15 @@ func record(args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if cfg.MQTT.Broker == "" {
-		return errors.New("the config has no mqtt.broker")
+	bc, err := recordBroker(cfg, os.Getenv, true)
+	if err != nil {
+		return err
 	}
 	id := *clientID
 	if id == "" {
-		id = cfg.MQTT.ClientID + "-record"
+		id = bc.ClientID + "-record"
 	}
-	if id == cfg.MQTT.ClientID {
+	if id == bc.ClientID {
 		return fmt.Errorf("client id %q is the live service's; the broker would drop one of the two", id)
 	}
 	f, err := os.OpenFile(*out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
@@ -65,7 +66,7 @@ func record(args []string, log *slog.Logger) error {
 	defer f.Close()
 	w := replay.NewWriter(f)
 	msgs := make(chan replay.Message, 4096)
-	ss := &ingest.ServerStatus{Base: cfg.MQTT.ServerStatus.BaseTopic, Discovery: cfg.MQTT.ServerStatus.DiscoveryPrefix}
+	ss := &ingest.ServerStatus{Base: bc.BaseTopic, Discovery: bc.DiscoveryPrefix}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if !end.IsZero() {
@@ -73,7 +74,7 @@ func record(args []string, log *slog.Logger) error {
 		ctx, cancel = context.WithDeadline(ctx, end)
 		defer cancel()
 	}
-	ingest.StartMQTT(ctx, ingest.MQTTOptions{Broker: cfg.MQTT.Broker, Username: cfg.MQTT.Username, Password: cfg.MQTT.Password,
+	ingest.StartMQTT(ctx, ingest.MQTTOptions{Broker: bc.Broker, Username: bc.Username, Password: bc.Password,
 		ClientID: id, Topics: ss.Topics()}, func(topic string, payload []byte, retained bool) {
 		select {
 		case msgs <- replay.NewMessage(time.Now(), topic, payload, retained):
@@ -150,7 +151,11 @@ func runReplay(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", *in, err)
 	}
-	o := replay.Options{BaseTopic: cfg.MQTT.ServerStatus.BaseTopic, DiscoveryPrefix: cfg.MQTT.ServerStatus.DiscoveryPrefix,
+	base, disco := cfg.MQTT.ServerStatus.BaseTopic, cfg.MQTT.ServerStatus.DiscoveryPrefix
+	if bc, err := recordBroker(cfg, os.Getenv, false); err == nil {
+		base, disco = bc.BaseTopic, bc.DiscoveryPrefix
+	}
+	o := replay.Options{BaseTopic: base, DiscoveryPrefix: disco,
 		StaleAfter: cfg.StaleAfter.Duration, Settle: cfg.SettleWindow.Duration, BootGrace: cfg.BootGrace.Duration, Tail: *tail}
 	if *rulesFrom != "" {
 		src, err := store.Open(*rulesFrom)

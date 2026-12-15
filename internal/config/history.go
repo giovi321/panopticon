@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"time"
 )
 
@@ -17,13 +18,19 @@ type History struct {
 	// value does not change. Default 5m.
 	SampleEvery Duration `yaml:"sample_every"`
 	// Sources is the order the sources are asked in; per item the first
-	// one that is reachable and covers it wins. Names: home_assistant,
-	// openobserve, own. A listed source that is not configured (no url, or
-	// own with retention 0s) is skipped. Default [home_assistant, own].
+	// one that is reachable and covers it wins. Names: the id of an
+	// integration instance that serves history, or own. The type names
+	// home_assistant and openobserve are kept for older files: each means
+	// every enabled instance of that type, by id. A listed source that
+	// serves nothing (no such instance, switched off, or own with retention
+	// 0s) is skipped. Default [home_assistant, own].
 	Sources []string `yaml:"sources"`
-	// HomeAssistant is the recorder source; on when its url is set.
+	// HomeAssistant is the old recorder source. It is read once to move it
+	// into a home_assistant integration instance, and serves history only
+	// while it cannot be moved (no PANOPTICON_SECRETS_KEY).
 	HomeAssistant HomeAssistantHistory `yaml:"home_assistant"`
-	// OpenObserve is the metrics source; on when its url is set.
+	// OpenObserve is the old metrics source, moved like HomeAssistant into
+	// an openobserve integration instance.
 	OpenObserve OpenObserveHistory `yaml:"openobserve"`
 }
 
@@ -63,6 +70,10 @@ type HomeAssistantHistory struct {
 	Timeout         Duration `yaml:"timeout"`
 	RegistryRefresh Duration `yaml:"registry_refresh"`
 }
+
+// historySourceName is the shape of a name in history.sources: an
+// integration instance id (the type names and own have the same shape).
+var historySourceName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 func (h *History) applyDefaults() {
 	if h.Retention == nil {
@@ -107,10 +118,8 @@ func (h *History) resolve(getenv func(string) string) error {
 	}
 	seen := map[string]bool{}
 	for _, n := range h.Sources {
-		switch n {
-		case "home_assistant", "openobserve", "own":
-		default:
-			return fmt.Errorf("history.sources: %q is not a source; use home_assistant, openobserve or own", n)
+		if !historySourceName.MatchString(n) {
+			return fmt.Errorf("history.sources: %q is not a source; use own or the id of an integration that serves history", n)
 		}
 		if seen[n] {
 			return fmt.Errorf("history.sources: %q appears twice", n)
@@ -134,10 +143,9 @@ func (h *History) resolve(getenv func(string) string) error {
 	if ha.RegistryRefresh.Duration < time.Minute {
 		return fmt.Errorf("history.home_assistant.registry_refresh: at least 1m")
 	}
+	// An empty token is no error: the source is moved into an integration
+	// without it, and the token is entered there.
 	ha.Token = getenv(ha.TokenEnv)
-	if ha.Token == "" {
-		return fmt.Errorf("history.home_assistant: environment variable %s is empty", ha.TokenEnv)
-	}
 	return nil
 }
 
@@ -158,14 +166,12 @@ func (o *OpenObserveHistory) resolve(getenv func(string) string) error {
 	switch {
 	case o.TokenEnv != "" && (o.User != "" || o.PasswordEnv != ""):
 		return fmt.Errorf("history.openobserve: set token_env, or user and password_env, not both")
+	// An empty variable is no error: the source is moved into an
+	// integration without the secret, which is entered there.
 	case o.TokenEnv != "":
-		if o.Token = getenv(o.TokenEnv); o.Token == "" {
-			return fmt.Errorf("history.openobserve: environment variable %s is empty", o.TokenEnv)
-		}
+		o.Token = getenv(o.TokenEnv)
 	case o.User != "" && o.PasswordEnv != "":
-		if o.Password = getenv(o.PasswordEnv); o.Password == "" {
-			return fmt.Errorf("history.openobserve: environment variable %s is empty", o.PasswordEnv)
-		}
+		o.Password = getenv(o.PasswordEnv)
 	default:
 		return fmt.Errorf("history.openobserve: set token_env, or user and password_env")
 	}

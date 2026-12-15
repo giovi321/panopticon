@@ -37,6 +37,13 @@ type Key struct {
 	Pattern                    string
 	Default                    any
 	Enum                       []string
+	// Deprecated keys are read only to move their values elsewhere (the
+	// old mqtt.* keys, now MQTT broker integrations, and the old
+	// history.home_assistant.* and history.openobserve.* keys, now history
+	// sources served by integrations); Hidden keys are set
+	// through their own endpoint. Neither is served to the Settings screen
+	// or copied from the file into the database.
+	Deprecated, Hidden bool
 }
 
 // Sections, in the order of the Settings screen.
@@ -107,6 +114,12 @@ func enum(v ...string) func(*Key)   { return func(k *Key) { k.Enum = v } }
 // secret marks a *_env key. Its value is a variable name, never the secret.
 func secret(k *Key) { k.Secret = true }
 
+func deprecated(k *Key) { k.Deprecated = true }
+func hidden(k *Key)     { k.Hidden = true }
+
+// Shown reports whether the Settings screen offers k.
+func Shown(k Key) bool { return !k.Deprecated && !k.Hidden }
+
 const (
 	hhmm = `^([01][0-9]|2[0-3]):[0-5][0-9]$`
 	hurl = `^https?://[^/\s]+`
@@ -121,13 +134,17 @@ var keys = []Key{
 	k("boot_grace", "general", "Boot grace", "duration", Restart, def("5m"), atLeast(0)),
 	k("public_url", "general", "Public URL", "string", Restart, pat(hurl)),
 
-	k("mqtt.broker", "general", "MQTT broker", "string", Bootstrap),
-	k("mqtt.username", "general", "MQTT user name", "string", Bootstrap),
-	k("mqtt.password_env", "general", "MQTT password", "secret", Restart, secret),
-	k("mqtt.client_id", "general", "MQTT client id", "string", Bootstrap, def("panopticon")),
-	k("mqtt.server_status.base_topic", "general", "Agent base topic", "string", Restart, def("server-status")),
-	k("mqtt.server_status.discovery_prefix", "general", "Home Assistant discovery prefix", "string", Restart, def("homeassistant")),
-	k("mqtt.server_status.shutdown_grace", "general", "Shutdown grace", "duration", Restart, def("10m"), atLeast(0)),
+	// The old broker keys: read at start to create the first MQTT broker
+	// integration, ignored once one exists.
+	k("mqtt.broker", "general", "MQTT broker", "string", Bootstrap, deprecated),
+	k("mqtt.username", "general", "MQTT user name", "string", Bootstrap, deprecated),
+	k("mqtt.password_env", "general", "MQTT password", "secret", Restart, secret, deprecated),
+	k("mqtt.client_id", "general", "MQTT client id", "string", Bootstrap, def("panopticon"), deprecated),
+	k("mqtt.server_status.base_topic", "general", "Agent base topic", "string", Restart, def("server-status"), deprecated),
+	k("mqtt.server_status.discovery_prefix", "general", "Home Assistant discovery prefix", "string", Restart, def("homeassistant"), deprecated),
+	k("mqtt.server_status.shutdown_grace", "general", "Shutdown grace", "duration", Restart, def("10m"), atLeast(0), deprecated),
+	// The default MQTT broker integration, set with PUT /api/brokers/default.
+	k("mqtt.default_broker", "general", "Default MQTT broker", "string", Hot, def(""), hidden),
 
 	k("auth.basic.users", "general", "Basic auth users", "list", Restart),
 
@@ -197,19 +214,19 @@ var keys = []Key{
 	k("history.retention", "history", "Own history retention", "duration", Hot, def("168h"), atLeast(0)),
 	k("history.sample_every", "history", "Sample at least every", "duration", Hot, def("5m"), atLeast(10)),
 	k("history.sources", "history", "Source order", "strings", Hot, def([]string{"home_assistant", "own"})),
-	k("history.home_assistant.url", "history", "Home Assistant URL", "string", Hot, pat(hurl)),
-	k("history.home_assistant.token_env", "history", "Home Assistant token", "secret", Hot, secret, env("PANOPTICON_HA_TOKEN")),
-	k("history.home_assistant.timeout", "history", "Home Assistant timeout", "duration", Hot, def("10s"), atLeast(1)),
-	k("history.home_assistant.registry_refresh", "history", "Home Assistant registry refresh", "duration", Hot, def("10m"), atLeast(60)),
-	k("history.openobserve.url", "history", "OpenObserve URL", "string", Hot, pat(hurl)),
-	k("history.openobserve.org", "history", "OpenObserve organisation", "string", Hot, def("default")),
-	k("history.openobserve.stream", "history", "OpenObserve stream", "string", Hot),
-	k("history.openobserve.user", "history", "OpenObserve user", "string", Hot),
-	k("history.openobserve.password_env", "history", "OpenObserve password", "secret", Hot, secret),
-	k("history.openobserve.token_env", "history", "OpenObserve token", "secret", Hot, secret),
-	k("history.openobserve.step", "history", "OpenObserve query step", "duration", Hot, def("1m"), atLeast(1)),
-	k("history.openobserve.timeout", "history", "OpenObserve timeout", "duration", Hot, def("15s"), atLeast(1)),
-	k("history.openobserve.map", "history", "OpenObserve key map", "list", Hot),
+	k("history.home_assistant.url", "history", "Home Assistant URL", "string", Hot, pat(hurl), deprecated),
+	k("history.home_assistant.token_env", "history", "Home Assistant token", "secret", Hot, secret, env("PANOPTICON_HA_TOKEN"), deprecated),
+	k("history.home_assistant.timeout", "history", "Home Assistant timeout", "duration", Hot, def("10s"), atLeast(1), deprecated),
+	k("history.home_assistant.registry_refresh", "history", "Home Assistant registry refresh", "duration", Hot, def("10m"), atLeast(60), deprecated),
+	k("history.openobserve.url", "history", "OpenObserve URL", "string", Hot, pat(hurl), deprecated),
+	k("history.openobserve.org", "history", "OpenObserve organisation", "string", Hot, def("default"), deprecated),
+	k("history.openobserve.stream", "history", "OpenObserve stream", "string", Hot, deprecated),
+	k("history.openobserve.user", "history", "OpenObserve user", "string", Hot, deprecated),
+	k("history.openobserve.password_env", "history", "OpenObserve password", "secret", Hot, secret, deprecated),
+	k("history.openobserve.token_env", "history", "OpenObserve token", "secret", Hot, secret, deprecated),
+	k("history.openobserve.step", "history", "OpenObserve query step", "duration", Hot, def("1m"), atLeast(1), deprecated),
+	k("history.openobserve.timeout", "history", "OpenObserve timeout", "duration", Hot, def("15s"), atLeast(1), deprecated),
+	k("history.openobserve.map", "history", "OpenObserve key map", "list", Hot, deprecated),
 
 	// integrations
 	k("integrations.secrets_dir", "integrations", "Secrets folder", "string", Restart),
@@ -246,6 +263,7 @@ var keys = []Key{
 
 	k("triage.mqtt.enabled", "ai-targets", "MQTT target on", "bool", Hot, def(false)),
 	k("triage.mqtt.prefix", "ai-targets", "MQTT target topic prefix", "string", Hot, def("homelab/triage")),
+	k("triage.mqtt.broker", "ai-targets", "MQTT target broker", "string", Hot, def("")),
 	k("triage.mqtt.timeout", "ai-targets", "MQTT target timeout", "duration", Hot, def("10m"), atLeast(1)),
 
 	k("ai.targets", "ai-targets", "AI targets", "list", Hot),

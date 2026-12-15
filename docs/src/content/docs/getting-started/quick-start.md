@@ -62,8 +62,6 @@ PANOPTICON_BIND=127.0.0.1:8080
 PANOPTICON_SECRETS_KEY=replace-with-32-or-more-random-characters
 # Optional: bcrypt hash from step 3. Single quotes, or Compose expands the $ signs.
 PANOPTICON_HASH_ADMIN1='$2a$12$replace.with.the.hash.from.step.3'
-# Only if MQTT is on and the broker needs a password
-PANOPTICON_MQTT_PASSWORD=change-me
 ```
 
 ```sh
@@ -77,11 +75,6 @@ Replace `panopticon.yaml` with this, then adjust:
 ```yaml
 listen: ":8080"
 database: /data/panopticon.db
-
-mqtt:
-  broker: tcp://192.0.2.10:1883   # leave empty ("") to run without MQTT
-  username: panopticon
-  password_env: PANOPTICON_MQTT_PASSWORD
 
 # Optional environment user. Leave the auth block out for local accounts only.
 auth:
@@ -106,7 +99,7 @@ docker compose up -d
 docker compose logs -f panopticon
 ```
 
-A healthy start logs `state loaded`, then `listening`. With MQTT configured, server-status hosts appear within a minute.
+A healthy start logs `state loaded`, then `listening`. The MQTT broker is not set in the file: after you sign in, add it in Settings > Integrations > Add integration > MQTT broker (see [MQTT broker](../../integrations/mqtt-broker/)). Once it is connected, server-status hosts appear within a minute.
 
 With no administrator yet, the log also holds a setup token (`no administrator: open /auth/setup and enter setup token ...`). Open `http://127.0.0.1:8080`, paste the token on the first-run page and create the administrator. When the config declares an environment user, there is no setup page: sign in with that user. Continue with [First sign-in](../first-sign-in/).
 

@@ -3,9 +3,33 @@ title: Channels
 description: Telegram, MQTT, webhook and vault outputs, routing per event kind, and test sends.
 ---
 
-A channel is an output. Every issue event becomes one delivery per channel it is routed to, and a worker per channel sends it and retries on failure. Channels are set in the config file; the API lists and tests them but does not create them.
+A channel is an output. Every issue event becomes one delivery per channel it is routed to, and a worker per channel sends it and retries on failure. Channels are added and edited in Settings > Channels, which stores them in the database, or declared in the config file. Both kinds are listed together.
 
 Until a channel is configured, issues stay in Panopticon.
+
+## The channel editor
+
+Settings > Channels lists every channel with its type, the event kinds it takes and its state. "Add channel" opens the editor; selecting a channel opens it for editing. An administrator can add, edit, switch on and off, delete and test a channel of every type: Telegram, MQTT, webhook and vault. A viewer sees the list and the test results but no editor.
+
+| Field | Meaning |
+|---|---|
+| Type | `telegram`, `webhook`, `mqtt` or `vault`. Changing it on an unsaved channel resets the settings |
+| Channel id | Lowercase letters, digits, `-` and `_`, up to 64, starting with a letter or digit. Rules route events by this id, so it is fixed once saved |
+| On | A switched-off channel takes nothing but can still send a test |
+| Events | The event kinds the channel takes. The choices come from `GET /api/channels/events`; `all` means every kind |
+| Settings | The fields of the type, described below |
+
+Channels saved here take effect at once, without a restart. Deleting a channel stops it at once; its stored secrets are kept. A save that fails shows the server's message under the field it names (`settings.chat_id`, `events[1]` and so on), and any other message above the buttons. A channel that is on needs its required settings; a switched-off channel may be saved incomplete.
+
+Channels declared in the config file are read only in the editor and carry a "config file" stamp. To change one, edit the file, or add it again in Settings with another id and remove it from the file. A file channel and a saved channel with the same id cannot both be used: the file wins and the saved one shows "file wins".
+
+### Secrets
+
+The Telegram token and the webhook secret are references, never values in the row. In the editor each has "Enter ..." for a new value, which stores it sealed in the database when `PANOPTICON_SECRETS_KEY` is set and fills in the reference `secret:list:channels/<id>/settings.token_env` (or `settings.secret_env`). The channel id must be filled in first. Alternatively type a reference to a variable, `env:PANOPTICON_INT_<NAME>`, or to a file, `file:<NAME>` in the secrets folder. A channel declared in the file may still name a plain environment variable, as in the examples below. The API and the editor never show a stored value; they say that a secret is stored, or which variable or file is read.
+
+### MQTT broker
+
+The MQTT channel picks its broker from the list of [MQTT broker](../../integrations/mqtt-broker/) integrations. Empty means the default broker.
 
 ## Routing
 
@@ -19,7 +43,7 @@ A rule can override this per kind with `routes`:
 
 A kind listed in `routes` goes to exactly the channels named there. A kind left out uses each channel's `events`. A disabled channel gets nothing.
 
-Event kinds: `raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`.
+Event kinds: `raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`. A channel's `events` may also name `noted` and `rule_changed`; `GET /api/channels/events` returns the full list with a label for each. An unknown name is refused on save.
 
 Two more rules apply:
 
@@ -50,7 +74,7 @@ Messages are HTML: severity, title, event kind, age, and a link to `<public_url>
 
 ## MQTT
 
-Publishes issues on the MQTT connection Panopticon already holds (`mqtt.broker`).
+Publishes issues through an [MQTT broker integration](../../integrations/mqtt-broker/). The `broker` setting names the integration instance; empty means the default broker. A `broker` that names no MQTT broker instance is refused when the channel is saved in Settings. A channel in this file with such a `broker` is built with a warning at start, and its publishes fail with the broker error until the broker exists.
 
 ```yaml
 channels:
@@ -59,6 +83,7 @@ channels:
     events: [all]
     settings:
       prefix: homelab
+      broker: ""       # MQTT broker integration id; empty is the default broker
 ```
 
 | Topic | Retained | Content |
@@ -136,4 +161,4 @@ Sends a test message at once, whether the channel is enabled or not, and stores 
 
 ## Not built yet
 
-Email (SMTP) and `POST /api/channels` are not built. Triage targets are set under `triage` in the config, see [Configuration](../configuration/#triage).
+Email (SMTP) is not built. Channels are saved through Settings > Channels or `PUT /api/config/channels`, see [Configuration](../configuration/#settings-in-the-ui). Triage targets are set under `triage` in the config, see [Configuration](../configuration/#triage).

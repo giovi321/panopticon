@@ -105,7 +105,9 @@ type MQTTTarget struct {
 	Enabled bool `yaml:"enabled"`
 	// Prefix: requests go to <prefix>/requests/<issue>, answers come on
 	// <prefix>/replies/<session>. Default homelab/triage.
-	Prefix  string   `yaml:"prefix"`
+	Prefix string `yaml:"prefix"`
+	// Broker is the id of an MQTT broker integration; empty is the default.
+	Broker  string   `yaml:"broker"`
 	Timeout Duration `yaml:"timeout"`
 }
 

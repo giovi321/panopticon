@@ -21,6 +21,7 @@ import {
   type HistorySources,
   type TestResult,
 } from "@/lib/ruletest"
+import { sourceChoices } from "@/lib/history-sources"
 import { cn } from "@/lib/utils"
 
 // Test against last 7 days: replays the draft rule over the history of the
@@ -84,6 +85,7 @@ export function RuleTest({
   const [source, setSource] = useState("auto")
   const [st, setSt] = useState<State>({ kind: "idle" })
   const order = sources.data?.order ?? []
+  const labels = sources.data?.labels
   const off = sources.data !== null && !sources.data.enabled
   const key = JSON.stringify([body, extra ?? null])
 
@@ -120,7 +122,7 @@ export function RuleTest({
         </p>
       ) : off ? (
         <p className="text-[0.8125rem] text-ink-2">
-          Tests are off: no history source is configured. Set <span className="font-mono">history.home_assistant</span>, <span className="font-mono">history.openobserve</span> or keep the own history on.
+          Tests are off: no history source is configured. Add a Home Assistant or OpenObserve integration under Settings &gt; Integrations and list it under Settings &gt; History sources, or keep the own history on.
         </p>
       ) : (
         <div className="flex flex-wrap items-end gap-2">
@@ -130,9 +132,9 @@ export function RuleTest({
                 Source
               </label>
               <Select id="rt-src" value={source} onChange={(e) => setSource(e.target.value)}>
-                {["auto", ...order].map((s) => (
+                {sourceChoices(sources.data).map((s) => (
                   <option key={s} value={s}>
-                    {sourceOption(s, order)}
+                    {sourceOption(s, order, labels)}
                   </option>
                 ))}
               </Select>
@@ -158,7 +160,7 @@ export function RuleTest({
           </div>
         )}
         {st.kind === "done" && (
-          <Outcome res={st.res} stale={st.body !== key} raise={raise} clear={clear} worse={worse} severity={severity} />
+          <Outcome res={st.res} labels={st.res.labels ?? labels} stale={st.body !== key} raise={raise} clear={clear} worse={worse} severity={severity} />
         )}
       </div>
     </section>
@@ -198,7 +200,7 @@ function fmtAxis(v: number): string {
   return Number.isInteger(v) ? String(v) : String(Math.round(v))
 }
 
-function Outcome({ res, stale, raise, clear, worse, severity }: { res: TestResult; stale: boolean; raise: string; clear: string; worse: string; severity: Severity }) {
+function Outcome({ res, labels, stale, raise, clear, worse, severity }: { res: TestResult; labels?: Record<string, string>; stale: boolean; raise: string; clear: string; worse: string; severity: Severity }) {
   const [box, width] = useWidth(520)
   const W = Math.max(300, width)
   const X1 = W - 6
@@ -233,8 +235,8 @@ function Outcome({ res, stale, raise, clear, worse, severity }: { res: TestResul
       <div className="border-b border-rule px-3 py-2.5">
         <p className="text-[0.9375rem] font-bold leading-snug">{outcome(res)}</p>
         <p className="mt-0.5 text-[0.8125rem] text-ink-2">
-          {sourceSentence(res)}{" "}
-          {res.requested !== "auto" && <>Only {sourceLabel(res.requested)} was asked. </>}
+          {sourceSentence(res, labels)}{" "}
+          {res.requested !== "auto" && <>Only {sourceLabel(res.requested, labels)} was asked. </>}
           Replayed from <span className="whitespace-nowrap font-mono tabular text-ink">{clock(res.from)}</span> to <span className="whitespace-nowrap font-mono tabular text-ink">{clock(res.to)}</span>, every <span className="whitespace-nowrap font-mono tabular">{tickText(res.tick)}</span>.
         </p>
         {stale && <p className="mt-1 text-[0.8125rem] font-semibold text-ink">The rule changed since this test. Test again to see the new levels.</p>}
@@ -306,7 +308,7 @@ function Outcome({ res, stale, raise, clear, worse, severity }: { res: TestResul
               const down = [...it.buckets].reverse().map((b) => `${(xt(b.t) + half).toFixed(1)},${y(b.min).toFixed(1)}`)
               return (
                 <g key={it.item}>
-                  <title>{`${it.node} ${it.key} (${sourceLabel(it.source)})`}</title>
+                  <title>{`${it.node} ${it.key} (${sourceLabel(it.source, labels)})`}</title>
                   <polygon points={[...up, ...down].join(" ")} fill="var(--ink-3)" fillOpacity="0.18" />
                   <polyline points={up.join(" ")} fill="none" stroke="var(--ink-2)" strokeWidth="1" strokeLinejoin="round" />
                 </g>
@@ -367,7 +369,7 @@ function Outcome({ res, stale, raise, clear, worse, severity }: { res: TestResul
             {res.items.map((it) => (
               <li key={it.item} className="min-w-0">
                 <span className="font-mono text-ink">{it.node} {it.key}</span>{" "}
-                <span className="text-ink-2">{sourceLabel(it.source)}</span>
+                <span className="text-ink-2">{sourceLabel(it.source, labels)}</span>
                 {it.ref && <span className="block truncate font-mono text-[0.75rem] text-ink-3" title={it.ref}>{it.ref}</span>}
                 {it.note && <span className="block text-[0.75rem] text-ink-3">{it.note}</span>}
               </li>

@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest"
 import {
   buildConfig,
   countsLine,
+  entryErrors,
+  entryProblems,
   fieldErrors,
+  formField,
+  mapRows,
+  mapText,
   healthLine,
   hostOf,
   initialValues,
@@ -158,5 +163,114 @@ describe("pasteKeyName", () => {
     expect(pasteKeyName("a..b", "t")).toBe("a.b_t")
     expect(pasteKeyName("_x", "t")).toBe("x_t")
     expect(pasteKeyName("a".repeat(200), "t").length).toBe(128)
+  })
+})
+
+describe("sealed secrets", () => {
+  it("chooses where a typed secret goes", async () => {
+    const { secretStore } = await import("@/lib/integrations")
+    expect(secretStore({ secretsDir: false, sealed: true })).toBe("sealed")
+    expect(secretStore({ secretsDir: true, sealed: true })).toBe("sealed")
+    expect(secretStore({ secretsDir: true, sealed: false })).toBe("file")
+    expect(secretStore({ secretsDir: true })).toBe("file")
+    expect(secretStore({ secretsDir: false, sealed: false })).toBeNull()
+    expect(secretStore(null)).toBeNull()
+  })
+  it("names the secret after the instance, or after a token before it is saved", async () => {
+    const { sealedSecretName, newToken } = await import("@/lib/integrations")
+    expect(sealedSecretName("mqtt", "password", "")).toBe("int.mqtt.password")
+    expect(sealedSecretName(undefined, "password", "a1b2c3")).toBe("int.new-a1b2c3.password")
+    expect(sealedSecretName("My Broker", "password", "")).toBe("int.my-broker.password")
+    expect(newToken(() => 0.5)).toBe("888888")
+    expect(newToken()).toMatch(/^[0-9a-f]{6}$/)
+    expect(sealedSecretName(undefined, "password", newToken())).toMatch(/^int\.new-[0-9a-f]{6}\.password$/)
+  })
+  it("calls a password a password", async () => {
+    const { secretNoun } = await import("@/lib/integrations")
+    expect(secretNoun("password", "sealed")).toBe("password")
+    expect(secretNoun("api_token", "sealed")).toBe("secret")
+    expect(secretNoun("api_token", "file")).toBe("key")
+  })
+  it("sends the store only for a sealed secret and reads the reference back", async () => {
+    const { storeSecret, secretUrl, refName } = await import("@/lib/integrations")
+    const bodies: string[] = []
+    const real = globalThis.fetch
+    globalThis.fetch = (async (_u: string, init?: RequestInit) => {
+      bodies.push(String(init?.body))
+      return new Response(JSON.stringify({ ref: "secret:int.mqtt.password" }), { status: 200 })
+    }) as typeof fetch
+    try {
+      expect(await storeSecret("int.mqtt.password", "pw", "sealed")).toEqual({ ok: true, ref: "secret:int.mqtt.password" })
+      await storeSecret("k", "pw")
+    } finally {
+      globalThis.fetch = real
+    }
+    expect(JSON.parse(bodies[0])).toEqual({ value: "pw", store: "sealed" })
+    expect(JSON.parse(bodies[1])).toEqual({ value: "pw" })
+    expect(secretUrl("int.mqtt.password", "sealed")).toBe("/api/integration-secrets/int.mqtt.password?store=sealed")
+    expect(secretUrl("k", "file")).toBe("/api/integration-secrets/k")
+    expect(refName("secret:a.b")).toEqual({ store: "sealed", name: "a.b" })
+    expect(refName("file:key")).toEqual({ store: "file", name: "key" })
+    expect(refName("env:X")).toBeNull()
+  })
+})
+
+describe("field groups", () => {
+  const fields = [
+    { key: "broker", label: "Broker", type: "url" as const },
+    { key: "agents", label: "Server-status agents", type: "bool" as const, group: "Server-status agents" },
+    { key: "base_topic", label: "Base topic", type: "string" as const, group: "Server-status agents" },
+    { key: "shutdown_grace", label: "Shutdown grace", type: "duration" as const, group: "Server-status agents" },
+  ]
+  it("splits ungrouped fields from a group and takes its switch out of the list", async () => {
+    const { fieldGroups } = await import("@/lib/integrations")
+    const r = fieldGroups(fields, { agents: true })
+    expect(r.plain.map((f) => f.key)).toEqual(["broker"])
+    expect(r.groups).toHaveLength(1)
+    expect(r.groups[0].gate?.key).toBe("agents")
+    expect(r.groups[0].fields.map((f) => f.key)).toEqual(["base_topic", "shutdown_grace"])
+    expect(r.groups[0].off).toBe(false)
+  })
+  it("turns the group off with its switch, and keeps the fields", async () => {
+    const { fieldGroups } = await import("@/lib/integrations")
+    const r = fieldGroups(fields, { agents: false })
+    expect(r.groups[0].off).toBe(true)
+    expect(r.groups[0].fields).toHaveLength(2)
+  })
+  it("draws only the broker widget of the fields that carry a widget", async () => {
+    const { formField } = await import("@/lib/integrations")
+    expect(formField({ key: "a", label: "A", type: "string" })).toBe(true)
+    expect(formField({ key: "b", label: "B", type: "string", widget: "mqtt-broker" })).toBe(true)
+    expect(formField({ key: "c", label: "C", type: "list", widget: "ha-entities" })).toBe(false)
+  })
+})
+
+describe("key map rows", () => {
+  it("reads and writes the form text", () => {
+    expect(mapRows("")).toEqual([])
+    expect(mapText([])).toBe("")
+    const rows = [{ key: "fs_usage/*", query: "up" }, { key: "", query: "" }]
+    expect(mapRows(mapText(rows))).toEqual(rows)
+    expect(mapRows('[{"key":"a"}]')).toEqual([{ key: "a", query: "" }])
+  })
+  it("leaves anything that is not a list of entries to the JSON box", () => {
+    expect(mapRows("{")).toBeNull()
+    expect(mapRows('{"key":"a"}')).toBeNull()
+    expect(mapRows('[1]')).toBeNull()
+    expect(mapRows('[{"key":2}]')).toBeNull()
+  })
+  it("draws the widget in the form", () => {
+    expect(formField({ key: "map", label: "Key map", type: "object", widget: "openobserve-map" } as never)).toBe(true)
+    expect(formField({ key: "x", label: "X", type: "object", widget: "other" } as never)).toBe(false)
+  })
+  it("maps server errors to entries", () => {
+    const f = fieldErrors("invalid: config.map[2].query: is required\nconfig.map[0].key: is required\nconfig.map[1]: is not an object\nconfig.map: at least one entry\nconfig.url: bad")
+    expect(f.rest).toEqual([])
+    expect(f.byField.map).toBe("at least one entry")
+    expect(f.byField.url).toBe("bad")
+    expect(entryErrors(f.byField, "map")).toEqual({ 2: { query: "is required" }, 0: { key: "is required" }, 1: { entry: "is not an object" } })
+    expect(entryProblems(entryErrors(f.byField, "map"))).toBe(3)
+    expect(entryProblems({ 0: {}, 1: { query: "is required" } })).toBe(1)
+    expect(entryErrors({ "other[1].key": "x" }, "map")).toEqual({})
   })
 })
