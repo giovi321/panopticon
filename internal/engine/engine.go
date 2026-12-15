@@ -624,13 +624,15 @@ func (e *Engine) eventLocked(p *Issue, ev Event) {
 	}
 }
 
-// closeLocked resolves an issue for a reason other than recovery.
+// closeLocked resolves an issue because a saved rule change ended its reason
+// to exist. It is reported as a recovery (decision 248), so channels route it
+// exactly as a normal recovery.
 func (e *Engine) closeLocked(p *Issue, now time.Time, who, why string) {
 	p.State = StateResolved
 	p.Resolved = now
 	p.SnoozedUntil = time.Time{}
 	e.updateLocked(p)
-	e.eventLocked(p, Event{At: now, Kind: EvClosed, Who: who, Text: "Closed: " + why})
+	e.eventLocked(p, Event{At: now, Kind: EvRecovered, Who: who, Text: "Recovered: " + why})
 	delete(e.active, p.Fingerprint)
 	delete(e.track, p.Fingerprint)
 }
