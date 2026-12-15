@@ -244,7 +244,7 @@ func TestOIDCForgedOrReplayedState(t *testing.T) {
 	idp := newIdP(t, []string{"monitoring-users"})
 	app, a := oidcApp(t, idp)
 	// Callback with no flow cookie.
-	if code, _ := get(t, browser(), app.URL+"/auth/callback?code=x&state=y"); code != 400 {
+	if code, _ := callbackStatus(t, app, "/auth/callback?code=x&state=y", nil); code != 302 {
 		t.Fatalf("callback without state cookie: %d", code)
 	}
 	// A cookie value the server never stored is refused.
