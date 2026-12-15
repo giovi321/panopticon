@@ -334,8 +334,8 @@ The configured channels, from the database. Each item has `source`, always `db`.
 [
   {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false, "source": "db",
    "settings": {"chat_id": "-1001234567890"}},
-  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "source": "file", "settings": {"prefix": "homelab"}},
-  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "source": "file", "settings": {}, "status": "ok"}
+  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "source": "db", "settings": {"prefix": "homelab"}},
+  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "source": "db", "settings": {}, "status": "ok"}
 ]
 ```
 
@@ -1613,7 +1613,7 @@ The `pin` and `generate-key` endpoints change credentials, so the request must c
 | `ssh-agent` | `ssh` | `host`, `port` (default 22), `user`, `command`, `agent_label`, `model_hint`, `key_env`, `known_hosts_env`, `pinned_host` |
 | `anthropic`, `openai`, `openrouter`, `ollama`, `openai-compatible` | `api` | `endpoint`, `model`, `key_env`, `effort`, `tokens_per_run`, `in_usd_per_mtok`, `out_usd_per_mtok`, `tools` (`off`, `read` default, `read-write`) |
 | `webhook` | `webhook` | `url`, `secret_env` |
-| `mqtt` | `mqtt` | `prefix`, `broker` (id of an MQTT broker instance; empty is the default broker; an id that is not an MQTT broker instance is a `400` when the target is saved; a target in the config file with such an id logs a warning when it is built, and each call fails with the broker error) |
+| `mqtt` | `mqtt` | `prefix`, `broker` (id of an MQTT broker instance; empty is the default broker; an id that is not an MQTT broker instance is a `400` when the target is saved) |
 
 A `*_env` field holds a reference (`env:NAME`, `file:NAME` or `secret:NAME`), never a value. A saved target's `env:` references need the `PANOPTICON_INT_` prefix and its `file:` references read from `integrations.secrets_dir`.
 
