@@ -318,7 +318,7 @@ func TestChannelEvents(t *testing.T) {
 func TestChannelsListSource(t *testing.T) {
 	r, _, _ := withChannels(t, nil)
 	for _, c := range decode[[]channels.Info](t, r.do("GET", "/api/channels", "")) {
-		if c.Source != "file" {
+		if c.Source != "db" {
 			t.Errorf("%s source %q", c.ID, c.Source)
 		}
 	}

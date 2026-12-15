@@ -41,7 +41,7 @@ func newDataRig(t *testing.T, yaml string) *dataRig {
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, src, err := config.LoadWithSources(p, getenv)
+	file, _, err := config.LoadWithSources(p, getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestDataStoresListed(t *testing.T) {
 		t.Fatalf("stores %v, want %s", ids, want)
 	}
 	n := by["notices"]
-	if n.Rows != 3 || n.Bytes <= 0 || n.Retention == nil || n.Retention.Source != "file" || n.Retention.Value != float64(30) {
+	if n.Rows != 3 || n.Bytes <= 0 || n.Retention == nil || n.Retention.Source != "default" || n.Retention.Value != float64(30) {
 		t.Errorf("notices %+v %+v", n, n.Retention)
 	}
 	if s := by["spend"]; s.Retention == nil || s.Retention.Source != "default" || s.Retention.Value != float64(0) {

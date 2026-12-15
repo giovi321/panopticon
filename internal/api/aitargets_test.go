@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/ai/aitest"
@@ -68,7 +67,7 @@ func newAIRigWith(t *testing.T, yaml string, saved map[string][]store.ListRow, s
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, src, err := config.LoadWithSources(p, getenv)
+	file, _, err := config.LoadWithSources(p, getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,104 +430,6 @@ func TestTargetsResponseHasNoSecret(t *testing.T) {
 	}
 }
 
-func TestMoveToDBReadsFiles(t *testing.T) {
-	dir := t.TempDir()
-	priv, pub, _ := ai.GenerateKey("")
-	keyFile := filepath.Join(dir, "id_triage")
-	os.WriteFile(keyFile, []byte(priv), 0o600)
-	_, hostPub, _ := ai.GenerateKey("")
-	hostKey, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(hostPub))
-	khFile := filepath.Join(dir, "known_hosts")
-	os.WriteFile(khFile, []byte(knownhosts.Line([]string{"host1.example.net"}, hostKey)+"\n"), 0o600)
-	_ = pub
-
-	yaml := fmt.Sprintf("ai:\n  targets:\n    - id: agent1\n      type: ssh-agent\n      ssh:\n        host: host1.example.net\n        user: triage\n        command: /home/triage/bin/run.sh\n        key_env: %q\n        known_hosts_env: %q\n",
-		"file:"+filepath.ToSlash(keyFile), "file:"+filepath.ToSlash(khFile))
-	r := newAIRig(t, yaml)
-	if tg := r.targets()["agent1"]; tg.Source != "file" {
-		t.Fatalf("agent1 = %+v", tg)
-	}
-	var out struct {
-		ID          string `json:"id"`
-		Fingerprint string `json:"fingerprint"`
-		Delete      string `json:"deleteFromConfigFile"`
-	}
-	body := r.ok("POST", "/api/ai/targets/agent1/move-to-db", `{}`)
-	if strings.Contains(body, "PRIVATE") {
-		t.Fatalf("response holds the key: %s", body)
-	}
-	json.Unmarshal([]byte(body), &out)
-	if got, _ := r.secret("ai.agent1.ssh_key"); got != strings.TrimRight(priv, "\r\n") {
-		t.Errorf("stored key differs from the file")
-	}
-	if want := ssh.FingerprintSHA256(hostKey); out.Fingerprint != want {
-		t.Errorf("fingerprint %s, want %s", out.Fingerprint, want)
-	}
-	for _, want := range []string{"ai:", "targets:", "id: agent1", "known_hosts_env", "key_env"} {
-		if !strings.Contains(out.Delete, want) {
-			t.Errorf("YAML lacks %q:\n%s", want, out.Delete)
-		}
-	}
-	var db *targetDoc
-	var d struct {
-		Targets []targetDoc `json:"targets"`
-	}
-	json.Unmarshal([]byte(r.ok("GET", "/api/ai/targets", "")), &d)
-	for i, tg := range d.Targets {
-		if tg.ID == "agent1" && tg.Source == "db" {
-			db = &d.Targets[i]
-		}
-	}
-	if db == nil {
-		t.Fatalf("no database row: %+v", d.Targets)
-	}
-	if !db.Hidden || !db.SSHKeySet || db.PinnedFingerprint != ssh.FingerprintSHA256(hostKey) {
-		t.Errorf("db row = %+v %s", db, db.Config)
-	}
-	if !strings.Contains(string(db.Config), `"key_env":"secret:ai.agent1.ssh_key"`) || strings.Contains(string(db.Config), "known_hosts_env") {
-		t.Errorf("db row config = %s", db.Config)
-	}
-	if rows, _ := r.db.ListRows("ai.targets"); len(rows) != 1 {
-		t.Errorf("rows = %d", len(rows))
-	}
-}
-
-func TestMoveToDBResolvesPinnedHostPath(t *testing.T) {
-	dir := t.TempDir()
-	priv, _, _ := ai.GenerateKey("")
-	keyFile := filepath.Join(dir, "id_triage")
-	os.WriteFile(keyFile, []byte(priv), 0o600)
-	_, hostPub, _ := ai.GenerateKey("")
-	hostKey, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(hostPub))
-	khFile := filepath.Join(dir, "triage_known_hosts")
-	os.WriteFile(khFile, []byte(knownhosts.Line([]string{"host1.example.net"}, hostKey)+"\n"), 0o600)
-
-	yaml := fmt.Sprintf("ai:\n  targets:\n    - id: agent1\n      type: ssh-agent\n      ssh:\n        host: host1.example.net\n        user: triage\n        command: /home/triage/bin/run.sh\n        key_env: %q\n        pinned_host: %q\n",
-		"file:"+filepath.ToSlash(keyFile), filepath.ToSlash(khFile))
-	r := newAIRig(t, yaml)
-	r.ok("POST", "/api/ai/targets/agent1/move-to-db", `{}`)
-	rows, _ := r.db.ListRows("ai.targets")
-	if len(rows) != 1 {
-		t.Fatalf("rows = %d", len(rows))
-	}
-	cfg := string(rows[0].Config)
-	if strings.Contains(cfg, khFile) || strings.Contains(cfg, filepath.ToSlash(khFile)) {
-		t.Errorf("the stored target still names the path: %s", cfg)
-	}
-	var row struct {
-		SSH struct {
-			Pinned string `json:"pinned_host"`
-		} `json:"ssh"`
-	}
-	json.Unmarshal(rows[0].Config, &row)
-	if ai.PinnedIsPath(row.SSH.Pinned) || ai.CheckPinned(row.SSH.Pinned) != nil {
-		t.Errorf("pinned_host is not a host key: %q", row.SSH.Pinned)
-	}
-	if !strings.Contains(row.SSH.Pinned, strings.Fields(hostPub)[1]) {
-		t.Errorf("pinned_host lacks the host key: %q", row.SSH.Pinned)
-	}
-}
-
 func TestSmartReviewTaskRejectsWebhook(t *testing.T) {
 	r := newAIRig(t, "")
 	r.ok("PUT", "/api/ai/targets/hook1", `{"type":"webhook","webhook":{"url":"https://hooks.example.net/in"}}`)
@@ -595,16 +496,6 @@ func TestDeleteRemovesKeysAndListEntry(t *testing.T) {
 	}
 	if w := r.do("DELETE", "/api/ai/targets/cloud1", ""); w.Code != 404 {
 		t.Errorf("second DELETE = %d", w.Code)
-	}
-}
-
-func TestFileTargetIsReadOnly(t *testing.T) {
-	r := newAIRig(t, "ai:\n  targets:\n    - {id: agent1, type: mqtt, mqtt: {prefix: example/triage}}\n")
-	if w := r.do("PUT", "/api/ai/targets/agent1", `{"type":"mqtt","mqtt":{"prefix":"x"}}`); w.Code != 409 {
-		t.Errorf("PUT over a file target = %d %s", w.Code, w.Body)
-	}
-	if w := r.do("DELETE", "/api/ai/targets/agent1", ""); w.Code != 404 {
-		t.Errorf("DELETE of a file target = %d", w.Code)
 	}
 }
 

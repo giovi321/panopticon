@@ -47,7 +47,7 @@ func TestStartWithSavedChannelThatCannotBeBuilt(t *testing.T) {
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\nmqtt: {broker: 'tcp://host1:1883'}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, src, err := config.LoadFile(p)
+	f, _, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}

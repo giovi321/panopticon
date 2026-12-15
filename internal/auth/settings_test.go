@@ -28,7 +28,7 @@ func start(t *testing.T, file string, env map[string]string, rows []store.Stored
 	if err := os.WriteFile(p, []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, src, err := config.LoadFile(p)
+	cfg, _, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,15 +114,23 @@ func TestEnvModeWins(t *testing.T) {
 	}
 }
 
-func TestFileNamedSecretVariableKept(t *testing.T) {
+// The client secret comes from the fixed variable, then the stored secret,
+// then the variable a base config names (a config file not imported yet).
+func TestClientSecretSourceOrder(t *testing.T) {
 	file := "auth:\n  oidc: {issuer: http://127.0.0.1:1, client_id: panopticon, client_secret_env: MY_CLIENT_SECRET, redirect_url: 'https://panopticon.example.net/auth/callback'}\n"
 	env := map[string]string{"MY_CLIENT_SECRET": "from-the-named-variable", "PANOPTICON_OIDC_CLIENT_SECRET": "from-the-fixed-variable"}
-	e := start(t, file, env, nil, map[string]string{"auth.oidc.client_secret_env": "from-the-database"})
-	if got := e.Config.Auth.OIDC.ClientSecret; got != "from-the-named-variable" {
-		t.Errorf("client secret = %q, want the variable the file names", got)
+	stored := map[string]string{"auth.oidc.client_secret_env": "from-the-database"}
+	e := start(t, file, env, nil, stored)
+	if got := e.Config.Auth.OIDC.ClientSecret; got != "from-the-fixed-variable" {
+		t.Errorf("client secret = %q, want the fixed variable", got)
 	}
-	if v := e.Values["auth.oidc.client_secret_env"]; v.Value != "MY_CLIENT_SECRET" {
-		t.Errorf("secret key: %+v", v)
+	e = start(t, file, map[string]string{"MY_CLIENT_SECRET": "from-the-named-variable"}, nil, stored)
+	if got := e.Config.Auth.OIDC.ClientSecret; got != "from-the-database" {
+		t.Errorf("client secret = %q, want the stored one", got)
+	}
+	e = start(t, file, map[string]string{"MY_CLIENT_SECRET": "from-the-named-variable"}, nil, nil)
+	if got := e.Config.Auth.OIDC.ClientSecret; got != "from-the-named-variable" {
+		t.Errorf("client secret = %q, want the base's variable", got)
 	}
 	// The file names no variable: the fixed one applies.
 	file = "auth:\n  oidc: {issuer: http://127.0.0.1:1, client_id: panopticon, redirect_url: 'https://panopticon.example.net/auth/callback'}\n"

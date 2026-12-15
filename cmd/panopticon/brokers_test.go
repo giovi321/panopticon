@@ -63,7 +63,7 @@ func newMigRig(t *testing.T, yaml string, env map[string]string) *migRig {
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, src, err := config.LoadFile(p)
+	file, _, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}

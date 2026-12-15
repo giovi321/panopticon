@@ -26,7 +26,7 @@ func routingFrom(t *testing.T, body string, env map[string]string) ai.Routing {
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, src, err := config.LoadFile(p)
+	f, _, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}

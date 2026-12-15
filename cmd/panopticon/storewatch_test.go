@@ -24,7 +24,7 @@ const oidcFileYAML = `auth:
 // and a later save from the page does not bring the old mode back.
 func TestCLIModeReachesRunningServer(t *testing.T) {
 	r := newCLIRig(t, oidcFileYAML)
-	file, src, err := config.LoadFile(r.cfg)
+	file, _, err := config.LoadFile(r.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestCLIModeReachesRunningServer(t *testing.T) {
 // keeps the value the process runs on.
 func TestRefreshKeepsPendingRestartValue(t *testing.T) {
 	r := newCLIRig(t, oidcFileYAML)
-	file, src, err := config.LoadFile(r.cfg)
+	file, _, err := config.LoadFile(r.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
