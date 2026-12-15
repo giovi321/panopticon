@@ -38,9 +38,9 @@ func idFieldNames(k listKind) []string {
 // set, an env: reference as that variable, a file: reference as itself. Items
 // that are not exported get a comment too.
 func exportList(e Effective, k listKind) (*yaml.Node, []string) {
-	fileIDs := map[string]bool{}
-	for _, f := range k.fileItems(e.file) {
-		fileIDs[k.typedID(f)] = true
+	baseIDs := map[string]bool{}
+	for _, f := range k.fileItems(e.base) {
+		baseIDs[k.typedID(f)] = true
 	}
 	rows := slices.Clone(e.lists[k.path])
 	sort.SliceStable(rows, func(a, b int) bool { return rows[a].Position < rows[b].Position })
@@ -48,8 +48,8 @@ func exportList(e Effective, k listKind) (*yaml.Node, []string) {
 	var notes []string
 	for _, row := range rows {
 		label := listLabel(k.path, row.ID)
-		if fileIDs[row.ID] {
-			notes = append(notes, "# "+label+": hidden by a row of the config file, not exported")
+		if baseIDs[row.ID] {
+			notes = append(notes, "# "+label+": hidden by an item of the config file that is not imported yet, not exported")
 			continue
 		}
 		m, err := decodeJSONObject(row.Config)
@@ -251,15 +251,11 @@ func carryRefs(old, next map[string]any) {
 }
 
 // planList adds the items of one list in an import to plan and to cur. An
-// item is Skipped when the config file declares its id, Unchanged when it
-// equals the saved item, Changed when it differs and Added when it is new.
-// Saved items the import does not name stay as they are.
-func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, adopt bool) error {
+// item is Unchanged when it equals the saved item, Changed when it differs
+// and Added when it is new. Saved items the import does not name stay as they
+// are.
+func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, freshKeys []string) error {
 	k, _ := listKindOf(list)
-	fileIDs := map[string]bool{}
-	for _, f := range k.fileItems(cur.file) {
-		fileIDs[k.typedID(f)] = true
-	}
 	existing := map[string]store.ListRow{}
 	rows := slices.Clone(cur.lists[list])
 	sort.SliceStable(rows, func(a, b int) bool { return rows[a].Position < rows[b].Position })
@@ -303,10 +299,6 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, ad
 		}
 		seen[id] = true
 		label := listLabel(list, id)
-		if fileIDs[id] && !adopt {
-			plan.skip(label, SkipFile)
-			continue
-		}
 		old, had := existing[id]
 		if had {
 			if om, err := decodeJSONObject(old.Config); err == nil {
@@ -345,7 +337,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, ad
 	for _, id := range added {
 		all = append(all, addedRaw[id])
 	}
-	next, out, err := candidateList(*cur, list, all, nil, adopt)
+	next, out, err := candidateList(*cur, list, all, freshKeys)
 	if err != nil {
 		return err
 	}

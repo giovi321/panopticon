@@ -50,10 +50,6 @@ const (
 	configVia = "ui"
 	// importVia is the change source of a YAML import.
 	importVia = "import"
-	// adoptVia is the change source of copying the config file's values
-	// into the database: an import of the file (the audit table takes
-	// ui, api, import and cli only).
-	adoptVia = importVia
 
 	noSecretsKey      = "Secrets cannot be stored: " + sealing.KeyEnv + " is not set. Set it in the environment, or name a variable here"
 	badSecretsKey     = "Secrets cannot be stored: " + sealing.KeyEnv + " is too short. Use 32 bytes or more"
@@ -83,7 +79,6 @@ func (s *Server) configRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config", s.configGet)
 	mux.HandleFunc("GET /api/config/export", s.configExport)
 	mux.HandleFunc("POST /api/config/import", s.configImport)
-	mux.HandleFunc("POST /api/config/adopt", s.configAdopt)
 	mux.HandleFunc("PUT /api/config/secrets/{name}", s.secretPut)
 	mux.HandleFunc("DELETE /api/config/secrets/{name}", s.secretDelete)
 	mux.HandleFunc("POST /api/config/restart", s.configRestart)
@@ -191,7 +186,6 @@ type configValue struct {
 	Value          any    `json:"value"`
 	Source         string `json:"source"`
 	EnvName        string `json:"envName,omitempty"`
-	FilePath       string `json:"filePath,omitempty"`
 	UpdatedAt      string `json:"updatedAt,omitempty"`
 	UpdatedBy      string `json:"updatedBy,omitempty"`
 	RestartPending bool   `json:"restartPending"`
@@ -208,8 +202,10 @@ type configSecret struct {
 	RestartPending bool   `json:"restartPending"`
 }
 
-// GET /api/config answers the effective value and source of every setting,
-// and whether each secret is set. A secret value is never part of it.
+// GET /api/config answers the effective value and source (env, db or
+// default) of every setting, and whether each secret is set. A secret value
+// is never part of it. importNotice is there while a config file is still
+// read because the one-time import could not run.
 func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	if !s.configReady(w) {
 		return
@@ -227,14 +223,9 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 		stored[m.Name] = m
 	}
 	sealer, keyErr := s.sealer()
-	secretState := func(name, envName, fileVar string) configSecret {
+	secretState := func(name, envName string) configSecret {
 		out := configSecret{Source: "default", EnvName: envName}
-		switch {
-		case fileVar != "" && s.getenv(fileVar) != "":
-			// The variable the file names is the one read.
-			out.Set, out.Source, out.EnvName = true, "env", fileVar
-			return out
-		case envName != "" && s.getenv(envName) != "":
+		if envName != "" && s.getenv(envName) != "" {
 			out.Set, out.Source = true, "env"
 			return out
 		}
@@ -266,16 +257,12 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 	for _, k := range settings.Registry() {
 		v := eff.Values[k.Path]
 		if k.Secret {
-			fileVar := ""
-			if v.Source == "file" {
-				fileVar, _ = v.Value.(string)
-			}
-			st := secretState(k.Path, v.EnvName, fileVar)
+			st := secretState(k.Path, v.EnvName)
 			st.RestartPending = v.RestartPending
 			secrets[k.Path] = st
 			continue
 		}
-		values[k.Path] = configValue{Value: v.Value, Source: v.Source, EnvName: v.EnvName, FilePath: v.FilePath,
+		values[k.Path] = configValue{Value: v.Value, Source: v.Source, EnvName: v.EnvName,
 			UpdatedAt: v.UpdatedAt, UpdatedBy: v.UpdatedBy, RestartPending: v.RestartPending, Overridden: v.Overridden}
 	}
 	for name := range stored {
@@ -284,15 +271,19 @@ func (s *Server) configGet(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if _, ok := secrets[name]; !ok {
-			secrets[name] = secretState(name, "", "")
+			secrets[name] = secretState(name, "")
 		}
 	}
 	lists := eff.Lists
 	if lists == nil {
 		lists = map[string][]settings.ListItem{}
 	}
-	writeJSON(w, map[string]any{"values": values, "secrets": secrets, "lists": lists, "secretsAvailable": keyErr == nil, "secretsReason": secretsReason(keyErr),
-		"secretsKey": s.secretsKeyState(sealer, keyErr)})
+	out := map[string]any{"values": values, "secrets": secrets, "lists": lists, "secretsAvailable": keyErr == nil, "secretsReason": secretsReason(keyErr),
+		"secretsKey": s.secretsKeyState(sealer, keyErr)}
+	if s.ImportNotice != "" {
+		out["importNotice"] = s.ImportNotice
+	}
+	writeJSON(w, out)
 }
 
 // PUT /api/config/{section} saves the keys of one page, all or none.
@@ -683,29 +674,6 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 	s.runImport(w, r, plan, dry, importVia)
 }
 
-// configAdopt copies the values the config file sets into the database
-// (settings.PlanAdopt), so the file's lines can be deleted without losing
-// them. The copies stay hidden behind the file until then; ?dry_run=1 shows
-// the plan. The answer lists, under "adopted", the keys and list items whose
-// lines can then be deleted from the file.
-func (s *Server) configAdopt(w http.ResponseWriter, r *http.Request) {
-	if !s.configReady(w) {
-		return
-	}
-	dry, ok := dryRun(w, r)
-	if !ok {
-		return
-	}
-	s.Config.Lock()
-	defer s.Config.Unlock()
-	plan, err := settings.PlanAdopt(*s.Config.Get())
-	if err != nil {
-		configError(w, http.StatusBadRequest, err.Error(), nil)
-		return
-	}
-	s.runImport(w, r, plan, dry, adoptVia)
-}
-
 // runImport applies an import plan, or with dry only reports it. The caller
 // holds the config lock.
 func (s *Server) runImport(w http.ResponseWriter, r *http.Request, plan settings.ImportPlan, dry bool, via string) {
@@ -838,7 +806,7 @@ func (s *Server) secretPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if k, ok := settings.Lookup(name); ok && k.Class == settings.Bootstrap {
-		configError(w, http.StatusBadRequest, "this secret is set in the config file or the environment only", []string{name})
+		configError(w, http.StatusBadRequest, "this secret is set in the environment only", []string{name})
 		return
 	}
 	sealer, err := s.sealer()

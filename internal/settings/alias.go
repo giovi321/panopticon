@@ -13,13 +13,11 @@ var aliasPairs = []struct{ old, new string }{
 	{"triage.max_bundle_bytes", "ai.tasks.triage.max_bundle_bytes"},
 }
 
-// sourceRank orders where a value came from: the environment beats the file,
-// the file beats the database, the database beats the default.
+// sourceRank orders where a value came from: the environment beats the
+// database, the database beats the default.
 func sourceRank(s string) int {
 	switch s {
 	case "env":
-		return 3
-	case "file":
 		return 2
 	case "db":
 		return 1
@@ -72,7 +70,7 @@ func aliasTriageLimits(cfg *config.Config, vals map[string]Resolved) {
 			win, lose, loser = newV, oldV, p.old
 		}
 		if lose.Source != win.Source {
-			lose.Source, lose.FilePath = win.Source, win.FilePath
+			lose.Source = win.Source
 			lose.Error = ""
 			vals[loser] = lose
 		}

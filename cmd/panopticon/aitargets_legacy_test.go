@@ -117,7 +117,7 @@ func TestOldTriageBlockWithKnownHostsFile(t *testing.T) {
 	}
 	c := e.Cfg
 	s := c.SSH
-	if !c.Enabled || c.Type != ai.TypeSSHAgent || c.ManagedBy != "file" {
+	if !c.Enabled || c.Type != ai.TypeSSHAgent || c.ManagedBy != ai.ManagedBase {
 		t.Errorf("target %+v", c)
 	}
 	if s.Host != f.Host || s.Port != f.Port || s.User != "triage" {

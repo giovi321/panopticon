@@ -41,8 +41,9 @@ type TargetConfig struct {
 	// its tasks; 0 is no cap.
 	DailyCapUSD float64
 	Notes       string
-	// ManagedBy is "file" for a target the config file declares and "ui" for
-	// one saved in Settings.
+	// ManagedBy is ManagedBase for a target of the base config (a config
+	// file the start could not import yet, or the old triage block) and "ui"
+	// for one saved in Settings.
 	ManagedBy string
 
 	SSH     *SSHConfig

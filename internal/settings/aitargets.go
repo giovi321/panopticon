@@ -11,30 +11,26 @@ import (
 	"github.com/giovi321/panopticon/internal/store"
 )
 
-// mergeLegacyTargets puts the targets of the old triage block on the file's
-// side of the ai.targets list and checks every file-side target.
+// mergeLegacyTargets puts the targets of the old triage block next to the
+// base config's ai.targets and checks every base-side target.
 //
-// cfg.AI.Targets holds the file's nFile targets followed by the saved ones
-// the loader merged. A target made from the old block keeps its old id
-// (claudecode, claudeapi, webhook, mqtt) and counts as declared by the file,
-// so a saved target with the same id is hidden; a target the file declares
-// under ai.targets with the same id wins over the old block. A file-side
-// target that fails ai.Validate is left out and its page item carries the
-// error, so the start goes on without it.
-func mergeLegacyTargets(cfg *config.Config, nFile int, view map[string][]ListItem) {
+// cfg.AI.Targets holds the base's nBase targets (a config file that could not
+// be imported yet; none otherwise) followed by the saved ones the loader
+// merged. A target made from the old block keeps its old id (claudecode,
+// claudeapi, webhook, mqtt), so a saved target with the same id is hidden; a
+// base target under ai.targets with the same id wins over the old block. A
+// base-side target that fails ai.Validate is left out, so the start goes on
+// without it. Base-side targets are not shown in the list: only saved items
+// are.
+func mergeLegacyTargets(cfg *config.Config, nBase int, view map[string][]ListItem) {
 	const path = "ai.targets"
-	if nFile > len(cfg.AI.Targets) {
-		nFile = len(cfg.AI.Targets)
+	if nBase > len(cfg.AI.Targets) {
+		nBase = len(cfg.AI.Targets)
 	}
-	items := view[path]
-	if nFile > len(items) {
-		nFile = len(items)
-	}
-	fileRows, dbRows := slices.Clone(cfg.AI.Targets[:nFile]), cfg.AI.Targets[nFile:]
-	fileItems, dbItems := slices.Clone(items[:nFile]), items[nFile:]
+	baseRows, dbRows := slices.Clone(cfg.AI.Targets[:nBase]), cfg.AI.Targets[nBase:]
 
 	declared := map[string]bool{}
-	for _, t := range fileRows {
+	for _, t := range baseRows {
 		declared[t.ID] = true
 	}
 	legacy, _ := ai.FromLegacy(cfg.Triage)
@@ -45,47 +41,44 @@ func mergeLegacyTargets(cfg *config.Config, nFile int, view map[string][]ListIte
 		}
 		t := l.ToFile()
 		legacyIDs[t.ID] = true
-		fileRows = append(fileRows, t)
-		fileItems = append(fileItems, ListItem{ID: t.ID, Source: "file", Config: fileItemJSON(t)})
+		baseRows = append(baseRows, t)
 	}
 
-	for i := range fileRows {
-		fileRows[i].ManagedBy = "file"
+	for i := range baseRows {
+		baseRows[i].ManagedBy = ai.ManagedBase
 	}
 	dbRows = slices.Clone(dbRows)
 	for i := range dbRows {
 		dbRows[i].ManagedBy = "ui"
 	}
 	var keep []config.AITarget
-	var shown []ListItem
-	for i, t := range fileRows {
-		it := fileItems[i]
-		if err := ai.Validate(ai.FromFile(t, "file")); err != nil {
-			it.Error = err.Error()
-		} else {
+	for _, t := range baseRows {
+		if err := ai.Validate(ai.FromFile(t, ai.ManagedBase)); err == nil {
 			keep = append(keep, t)
 		}
-		shown = append(shown, it)
 	}
-	// A saved item the loader hid behind a file item of the same id is in
-	// the view but not in dbRows, so the two are matched by id.
-	inRows := map[string]config.AITarget{}
-	for _, t := range dbRows {
-		inRows[t.ID] = t
+	keep = append(keep, dbRows...)
+	items := view[path]
+	if len(items) == 0 {
+		cfg.AI.Targets = keep
+		return
 	}
-	for _, it := range dbItems {
-		t, in := inRows[it.ID]
-		if legacyIDs[it.ID] {
-			it.Hidden = true
-		} else if in {
-			keep = append(keep, t)
+	shown := slices.Clone(items)
+	for i := range shown {
+		if legacyIDs[shown[i].ID] {
+			shown[i].Hidden = true
 		}
-		shown = append(shown, it)
 	}
-	cfg.AI.Targets = keep
-	if len(shown) > 0 {
-		view[path] = shown
+	// A saved target the old block hides is not used.
+	var used []config.AITarget
+	for _, t := range keep {
+		if t.ManagedBy == "ui" && legacyIDs[t.ID] {
+			continue
+		}
+		used = append(used, t)
 	}
+	cfg.AI.Targets = used
+	view[path] = shown
 }
 
 // ReadableRef turns the name the loader holds for the secret reference of a

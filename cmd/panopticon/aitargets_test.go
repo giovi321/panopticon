@@ -106,7 +106,7 @@ func TestWarnsForFileTargetOutsideAllow(t *testing.T) {
 	g.SetAllowList(nil, nil)
 	cfg := config.Config{}
 	cfg.AI.Targets = []config.AITarget{
-		{ID: "a1", Type: "anthropic", Enabled: true, ManagedBy: "file", API: &config.AIAPI{}},
+		{ID: "a1", Type: "anthropic", Enabled: true, ManagedBy: ai.ManagedBase, API: &config.AIAPI{}},
 		{ID: "a2", Type: "anthropic", Enabled: true, ManagedBy: "ui", API: &config.AIAPI{Endpoint: "https://other.example.net"}},
 	}
 	warnOutsideAllow(cfg, aiDeps{Log: log, Guard: g})
@@ -137,7 +137,7 @@ func TestWarnsOncePerTargetAndHost(t *testing.T) {
 	g := &integrations.Guard{Resolver: fixedAddr{netip.MustParseAddr("203.0.113.10")}}
 	g.SetAllowList(nil, nil)
 	cfg := config.Config{}
-	cfg.AI.Targets = []config.AITarget{{ID: "a1", Type: "anthropic", Enabled: true, ManagedBy: "file", API: &config.AIAPI{}}}
+	cfg.AI.Targets = []config.AITarget{{ID: "a1", Type: "anthropic", Enabled: true, ManagedBy: ai.ManagedBase, API: &config.AIAPI{}}}
 	d := aiDeps{Log: log, Guard: g}
 	for i := 0; i < 3; i++ {
 		warnOutsideAllow(cfg, d)

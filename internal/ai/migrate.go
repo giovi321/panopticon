@@ -6,6 +6,11 @@ import (
 	"github.com/giovi321/panopticon/internal/config"
 )
 
+// ManagedBase marks a target of the base config: a config file the start
+// could not import yet, or the old triage block. Its key and host key
+// references may name any variable or path.
+const ManagedBase = "base"
+
 // Ids of the targets that come from the old triage block.
 const (
 	LegacyClaudeCode = "claudecode"
@@ -24,7 +29,7 @@ func FromLegacy(t config.Triage) ([]TargetConfig, map[string][]string) {
 	var out []TargetConfig
 	have := map[string]bool{}
 	add := func(x TargetConfig) {
-		x.ManagedBy = "file"
+		x.ManagedBy = ManagedBase
 		out = append(out, x)
 		have[x.ID] = true
 	}

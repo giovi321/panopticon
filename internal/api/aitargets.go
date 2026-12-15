@@ -9,16 +9,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-	"gopkg.in/yaml.v3"
 
 	"github.com/giovi321/panopticon/internal/actor"
 	"github.com/giovi321/panopticon/internal/ai"
@@ -81,7 +77,6 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/ai/targets/{id}/test", s.aiTargetTest)
 	mux.HandleFunc("POST /api/ai/targets/{id}/pin", s.aiTargetPin)
 	mux.HandleFunc("POST /api/ai/targets/{id}/generate-key", s.aiTargetGenerateKey)
-	mux.HandleFunc("POST /api/ai/targets/{id}/move-to-db", s.aiTargetMoveToDB)
 	mux.HandleFunc("GET /api/ai/tasks/{task}", s.aiTaskGet)
 	mux.HandleFunc("PUT /api/ai/tasks/{task}", s.aiTaskPut)
 }
@@ -124,8 +119,8 @@ func str(m map[string]any, name string) string {
 	return s
 }
 
-// GET /api/ai/targets lists the targets (the config file's, then the saved
-// ones) with whether their keys are stored. No key is part of it.
+// GET /api/ai/targets lists the saved targets with whether their keys are
+// stored. No key is part of it.
 func (s *Server) aiTargetsGet(w http.ResponseWriter, r *http.Request) {
 	if !s.configReady(w) {
 		return
@@ -227,7 +222,7 @@ func (s *Server) commitRows(r *http.Request, cur *settings.Effective, ch rowChan
 	var blocked settings.ErrNotEditable
 	switch {
 	case errors.As(err, &blocked):
-		return settings.Effective{}, http.StatusConflict, errors.New("this target is declared in the config file and is read only here")
+		return settings.Effective{}, http.StatusConflict, err
 	case err != nil:
 		return settings.Effective{}, http.StatusBadRequest, err
 	}
@@ -493,7 +488,8 @@ func (s *Server) dropTargetSecrets(r *http.Request, id string) {
 }
 
 // DELETE /api/ai/targets/{id} removes a saved target, its stored keys and its
-// place in the task lists. A target the config file declares stays.
+// place in the task lists. A target of a config file that is not imported
+// yet stays.
 func (s *Server) aiTargetDelete(w http.ResponseWriter, r *http.Request) {
 	if !s.configReady(w) {
 		return
@@ -518,11 +514,11 @@ func (s *Server) aiTargetDelete(w http.ResponseWriter, r *http.Request) {
 	who := actor.From(r.Context())
 	s.dropTargetSecrets(r, id)
 	s.aiPins.drop(id)
-	// A file target with this id stays in use, so it keeps its place in the
-	// task lists.
+	// A target of the base config with this id stays in use, so it keeps its
+	// place in the task lists.
 	fileStays := false
-	for _, it := range next.Lists[aiTargetsList] {
-		fileStays = fileStays || (it.ID == id && it.Source == "file")
+	for _, t := range next.Config.AI.Targets {
+		fileStays = fileStays || (t.ID == id && t.ManagedBy == ai.ManagedBase)
 	}
 	if s.AITasks != nil && !fileStays {
 		if lists, err := s.AITasks.TaskTargets(); err == nil {
@@ -673,12 +669,6 @@ func (s *Server) savedSSHTarget(w http.ResponseWriter, cur *settings.Effective, 
 		}
 		return row, true
 	}
-	for _, it := range cur.Lists[aiTargetsList] {
-		if it.ID == id && it.Source == "file" {
-			configError(w, http.StatusConflict, "this target is declared in the config file; change it there, or move it to the database first", nil)
-			return nil, false
-		}
-	}
 	configError(w, http.StatusNotFound, "no saved target with this id", nil)
 	return nil, false
 }
@@ -828,180 +818,6 @@ func (s *Server) aiTargetGenerateKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"publicKey": pub, "fingerprint": fp, "authorizedKeysLine": line})
 }
 
-// POST /api/ai/targets/{id}/move-to-db reads the key file and the known_hosts
-// of a target the config file declares, stores the key sealed as
-// ai.<id>.ssh_key and pins the host key, and answers the lines to delete from
-// the file. Until they are deleted the file's target is the one in use.
-func (s *Server) aiTargetMoveToDB(w http.ResponseWriter, r *http.Request) {
-	if !s.configReady(w) {
-		return
-	}
-	if !s.sameOrigin(r) {
-		configError(w, http.StatusForbidden, "the request must come from this Panopticon's own page", nil)
-		return
-	}
-	id := r.PathValue("id")
-	s.Config.Lock()
-	defer s.Config.Unlock()
-	cur := s.Config.Get()
-	var fileItem *settings.ListItem
-	for _, it := range cur.Lists[aiTargetsList] {
-		if it.ID == id && it.Source == "file" {
-			it := it
-			fileItem = &it
-		}
-	}
-	if fileItem == nil {
-		configError(w, http.StatusNotFound, "no target with this id is declared in the config file", nil)
-		return
-	}
-	row := decodeObject(fileItem.Config)
-	if str(row, "type") != ai.TypeSSHAgent {
-		configError(w, http.StatusBadRequest, "only an ssh-agent target has a key file to move", nil)
-		return
-	}
-	sshm := ensureSub(row, "ssh")
-	keys := s.fileKeyResolver()
-	key, err := keys.Resolve(str(sshm, "key_env"))
-	if err != nil || key == nil {
-		configError(w, http.StatusBadRequest, "the key of the target cannot be read on the Panopticon host", nil)
-		return
-	}
-	if _, err := parseKeyCheck(key.Reveal()); err != nil {
-		configError(w, http.StatusBadRequest, "the key file does not hold an unencrypted private key", nil)
-		return
-	}
-	pin := strings.TrimSpace(str(sshm, "pinned_host"))
-	ref := str(sshm, "known_hosts_env")
-	if ai.PinnedIsPath(pin) {
-		// The pinned host key names a file (the old known_hosts setting); a
-		// saved target may not name a path, so it becomes the key itself.
-		ref = pin
-		if !strings.HasPrefix(ref, "file:") {
-			ref = "file:" + ref
-		}
-		pin = ""
-	}
-	if pin == "" {
-		if ref == "" {
-			configError(w, http.StatusBadRequest, "the target has neither a pinned host key nor a known_hosts file", nil)
-			return
-		}
-		content, err := keys.Resolve(ref)
-		if err != nil || content == nil {
-			configError(w, http.StatusBadRequest, "the known_hosts of the target cannot be read on the Panopticon host", nil)
-			return
-		}
-		port := 22
-		if p, ok := sshm["port"].(json.Number); ok {
-			if n, err := p.Int64(); err == nil && n > 0 {
-				port = int(n)
-			}
-		}
-		if pin, err = ai.HostKeyFromKnownHosts(content.Reveal(), str(sshm, "host"), port); err != nil {
-			configError(w, http.StatusBadRequest, err.Error(), nil)
-			return
-		}
-	}
-	name := ai.SecretName(id, ai.SSHKeySecret)
-	undo := s.rememberSecret(name)
-	if !s.storeSecret(w, r, name, key.Reveal()) {
-		return
-	}
-	sshm["key_env"] = "secret:" + name
-	delete(sshm, "known_hosts_env")
-	sshm["pinned_host"] = pin
-
-	// The row repeats the id of the file's target, which a normal save
-	// refuses; it is stored as it is and stays hidden behind the file's
-	// target until the file's lines are deleted.
-	who := actor.From(r.Context())
-	b, err := json.Marshal(row)
-	if err != nil {
-		s.undoSecret(undo, who)
-		configError(w, http.StatusInternalServerError, "the target could not be stored", nil)
-		return
-	}
-	stored, err := s.ConfigStore.ListRows(aiTargetsList)
-	if err != nil {
-		s.undoSecret(undo, who)
-		configError(w, http.StatusInternalServerError, "the saved targets could not be read", nil)
-		return
-	}
-	now := time.Now().UTC()
-	newRow := store.ListRow{ID: id, Config: b, ManagedBy: "ui", UpdatedAt: now}
-	var all, inUse []store.ListRow
-	replaced := false
-	for _, sr := range stored {
-		if sr.ID == id {
-			newRow.Position = sr.Position
-			sr = newRow
-			replaced = true
-		}
-		all = append(all, sr)
-	}
-	if !replaced {
-		newRow.Position = len(stored)
-		all = append(all, newRow)
-	}
-	for _, sr := range cur.SavedItems(aiTargetsList) {
-		if sr.ID != id {
-			inUse = append(inUse, sr)
-		}
-	}
-	inUse = append(inUse, newRow)
-	next, err := settings.WithSavedItems(*cur, aiTargetsList, inUse)
-	if err == nil {
-		err = s.ConfigStore.PutConfig(nil, []store.ListPut{{List: aiTargetsList, Rows: all, Redact: settings.RedactListRow(aiTargetsList)}}, who, configVia)
-	}
-	if err != nil {
-		s.undoSecret(undo, who)
-		configError(w, http.StatusBadRequest, "the target could not be stored: "+aiMessage(err), nil)
-		return
-	}
-	next = next.WithListActor(aiTargetsList, who)
-	s.Config.Swap(&next, []string{"ai-targets"})
-	fp, _ := ai.Fingerprint(pin)
-	s.audit(r, "ai.targets["+id+"].ssh_key", "moved to the database from the config file")
-	s.audit(r, "ai.targets["+id+"].pinned_host", "pinned "+fp+" from the config file")
-	writeJSON(w, map[string]any{"id": id, "fingerprint": fp, "deleteFromConfigFile": s.fileLinesFor(cur, id, fileItem.Config)})
-}
-
-func parseKeyCheck(pem string) (ssh.Signer, error) { return ssh.ParsePrivateKey([]byte(pem)) }
-
-// fileKeyResolver reads the key and known_hosts references of a target the
-// config file declares, which may name any variable or path.
-func (s *Server) fileKeyResolver() ai.KeyResolver {
-	dir := s.Config.Get().Config.Integrations.SecretsDir
-	return ai.KeyResolver{Trusted: true, Getenv: s.getenv, SecretsDir: dir,
-		ReadFile: func(p string) ([]byte, error) {
-			if !filepath.IsAbs(p) && dir != "" {
-				p = filepath.Join(dir, p)
-			}
-			return os.ReadFile(p)
-		}}
-}
-
-// fileLinesFor answers the lines of the config file the target comes from, to
-// delete once its key and host key are in the database.
-func (s *Server) fileLinesFor(cur *settings.Effective, id string, fileJSON json.RawMessage) string {
-	switch id {
-	case "claudecode", "claudeapi", "webhook", "mqtt":
-		if cur.Config.Triage.Has(id) {
-			return "triage:\n  " + id + ":   # delete this whole block\n"
-		}
-	}
-	var m map[string]any
-	if json.Unmarshal(fileJSON, &m) != nil {
-		return ""
-	}
-	out, err := yaml.Marshal(map[string]any{"ai": map[string]any{"targets": []any{m}}})
-	if err != nil {
-		return ""
-	}
-	return "# delete this entry from ai.targets:\n" + string(out)
-}
-
 // ---- tasks ----
 
 func (s *Server) aiTaskReady(w http.ResponseWriter, task string) bool {
@@ -1058,9 +874,15 @@ func (s *Server) aiTaskPut(w http.ResponseWriter, r *http.Request) {
 	s.Config.Lock()
 	defer s.Config.Unlock()
 	types := map[string]string{}
-	for _, it := range s.Config.Get().Lists[aiTargetsList] {
-		if it.Error == "" && (it.Source == "file" || !it.Hidden) {
+	cur := s.Config.Get()
+	for _, it := range cur.Lists[aiTargetsList] {
+		if it.Error == "" && !it.Hidden {
 			types[it.ID] = str(decodeObject(it.Config), "type")
+		}
+	}
+	for _, t := range cur.Config.AI.Targets {
+		if t.ManagedBy == ai.ManagedBase {
+			types[t.ID] = t.Type
 		}
 	}
 	for _, id := range in.Targets {

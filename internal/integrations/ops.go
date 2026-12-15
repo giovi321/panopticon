@@ -194,11 +194,6 @@ func (m *Manager) Create(in Input, who string) (View, error) {
 	if taken {
 		return View{}, fmt.Errorf("%w: an integration with id %q exists already", ErrConflict, in.ID)
 	}
-	for _, f := range m.file {
-		if f.ID == in.ID {
-			return View{}, fmt.Errorf("%w: id %q is declared in the config file", ErrConflict, in.ID)
-		}
-	}
 	now := m.clock.Now()
 	enabled := in.Enabled == nil || *in.Enabled
 	scoped, err := m.scopedKeys(in.Type, in.ID)
@@ -275,9 +270,6 @@ func (m *Manager) Update(id string, p Patch, who string) (View, error) {
 	rec := r.rec
 	r.mu.Unlock()
 	old := rec.Config
-	if rec.ManagedBy == ManagedFile {
-		return View{}, fmt.Errorf("%w: %s is managed by the config file; edit it there", ErrConflict, id)
-	}
 	if !r.known {
 		return View{}, fmt.Errorf("%w: type %q is not built into this Panopticon", ErrConflict, rec.Type)
 	}
@@ -358,12 +350,6 @@ func (m *Manager) Delete(id string, forget bool, who string) error {
 	r, err := m.get(id)
 	if err != nil {
 		return err
-	}
-	r.mu.Lock()
-	managed := r.rec.ManagedBy
-	r.mu.Unlock()
-	if managed == ManagedFile {
-		return fmt.Errorf("%w: %s is managed by the config file; remove it there", ErrConflict, id)
 	}
 	r.stop()
 	r.mu.Lock()
