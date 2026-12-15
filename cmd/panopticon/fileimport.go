@@ -75,7 +75,7 @@ type metaReader interface {
 // is not parsed. A file whose listen or database differs from boot's is
 // read as the fallback base: importing into another database than the next
 // start opens would lose data.
-func openConfigFile(path, addr string, boot config.Config, getenv func(string) string, log *slog.Logger) (*configFile, error) {
+func openConfigFile(path, addr string, boot config.Config, log *slog.Logger) (*configFile, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -97,21 +97,20 @@ func openConfigFile(path, addr string, boot config.Config, getenv func(string) s
 	if err != nil {
 		return nil, err
 	}
+	// The file's own listen and database against the effective ones (the
+	// environment, -addr, the defaults).
+	var set []string
+	if src.InFile("listen") && cfg.Listen != boot.Listen {
+		set = append(set, "PANOPTICON_LISTEN="+cfg.Listen)
+	}
+	if src.InFile("database") && filepath.Clean(cfg.Database) != filepath.Clean(boot.Database) {
+		set = append(set, "PANOPTICON_DATABASE="+cfg.Database)
+	}
 	if addr != "" {
+		// As before, the flag wins over the file while the file is read.
 		cfg.Listen = addr
 	}
 	cf := &configFile{path: path, mode: importRun, cfg: cfg, src: src}
-	fileBoot, err := settings.ApplyBootstrapEnv(cfg, getenv)
-	if err != nil {
-		return nil, fmt.Errorf("settings: %w", err)
-	}
-	var set []string
-	if src.InFile("listen") && fileBoot.Listen != boot.Listen {
-		set = append(set, "PANOPTICON_LISTEN="+fileBoot.Listen)
-	}
-	if src.InFile("database") && filepath.Clean(fileBoot.Database) != filepath.Clean(boot.Database) {
-		set = append(set, "PANOPTICON_DATABASE="+fileBoot.Database)
-	}
 	if len(set) > 0 {
 		cf.fallback(log, "its listen or database differs from the environment's (or the default)",
 			"Set "+strings.Join(set, " and ")+" and restart to import it")
@@ -500,11 +499,20 @@ func (mv *mover) targets(c config.Config) ([]map[string]any, []string, error) {
 			ok = mv.apiKey(t, sub(m, "api"), keys)
 		}
 		mv.moveRefs("ai.targets", t.ID, m, "")
-		if !ok && t.Enabled {
+		switch {
+		case !t.Enabled:
+		case !ok:
 			delete(m, "enabled")
 			mv.log.Warn("AI target imported switched off: its key or host key could not be read; complete it in Settings", "target", t.ID)
-		} else if t.Enabled {
-			enabled = append(enabled, t.ID)
+		default:
+			// A target a saved row could not hold switched on (the start
+			// left it out) is imported switched off, with the reason.
+			if err := ai.Validate(ai.FromFile(t, "ui")); err != nil {
+				delete(m, "enabled")
+				mv.log.Warn("AI target imported switched off: complete it in Settings", "target", t.ID, "reason", err.Error())
+			} else {
+				enabled = append(enabled, t.ID)
+			}
 		}
 		out = append(out, m)
 	}

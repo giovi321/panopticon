@@ -184,7 +184,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	var cf *configFile
 	if !demoMode {
-		if cf, err = openConfigFile(cfgPath, addr, boot, os.Getenv, log); err != nil {
+		if cf, err = openConfigFile(cfgPath, addr, boot, log); err != nil {
 			return err
 		}
 	} else if cfgPath != "" {
