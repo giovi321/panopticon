@@ -455,7 +455,10 @@ type historyBuilder struct {
 	disc *history.Discovery
 	im   *integrations.Manager
 	mig  historyMigration
-	log  *slog.Logger
+	// legacy, when set, holds the old history keys a source left on them
+	// runs from (the settings the start migration read); else c's.
+	legacy *config.History
+	log    *slog.Logger
 }
 
 // build returns the sources in the order of c.Sources. An instance id is
@@ -482,6 +485,9 @@ func (b historyBuilder) build(c config.History) []history.Source {
 // group is the source of a type name.
 func (b historyBuilder) group(name string, c config.History) *history.Group {
 	var legacy history.Source
+	if b.legacy != nil {
+		c = *b.legacy
+	}
 	switch {
 	case name == history.SourceHA && b.mig.LegacyHA && c.HomeAssistant.URL != "":
 		h := c.HomeAssistant

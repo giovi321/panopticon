@@ -79,6 +79,10 @@ type Options struct {
 	// created, or replaces the stored instance of the same id. Nothing is
 	// deleted.
 	File []FileInstance
+	// FileKeepStored leaves a stored instance alone when a File instance
+	// has its id: only new ids are created (a config file that is still
+	// read must not overwrite an instance edited in Settings).
+	FileKeepStored bool
 	// Brokers owns the MQTT broker connections the mqtt type runs; nil
 	// leaves that type unable to connect.
 	Brokers BrokerHost
@@ -99,6 +103,7 @@ type Manager struct {
 	secrets *Secrets
 	guard   *Guard
 	file    []FileInstance
+	keep    bool
 	jitter  func(time.Duration) time.Duration
 	brokers BrokerHost
 	mqtt    atomic.Pointer[busHolder]
@@ -135,7 +140,7 @@ func New(o Options) *Manager {
 		}
 	}
 	return &Manager{repo: o.Repo, st: o.State, mp: o.Map, forget: o.Forget, clock: o.Clock, log: o.Log,
-		secrets: o.Secrets, guard: o.Guard, file: o.File, jitter: o.Jitter, brokers: o.Brokers,
+		secrets: o.Secrets, guard: o.Guard, file: o.File, keep: o.FileKeepStored, jitter: o.Jitter, brokers: o.Brokers,
 		inst: map[string]*runner{}, subs: map[chan struct{}]struct{}{}, lastTest: map[string]time.Time{}}
 }
 
@@ -188,7 +193,7 @@ func (m *Manager) Wait() {
 const legacyManagedFile = "file"
 
 // applyFile stores the config file's instances as instances made in the UI:
-// a new id is created, a stored id is replaced. An instance stored as
+// a new id is created, a stored id is replaced (left alone with keep). An instance stored as
 // managed by the file in an earlier version becomes an ordinary one.
 func (m *Manager) applyFile() error {
 	recs, err := m.repo.Integrations()
@@ -202,6 +207,10 @@ func (m *Manager) applyFile() error {
 	now := m.clock.Now()
 	declared := map[string]bool{}
 	for i, f := range m.file {
+		if _, stored := byID[f.ID]; stored && m.keep {
+			declared[f.ID] = true
+			continue
+		}
 		where := fmt.Sprintf("integrations.instances[%d]", i)
 		if !instanceID.MatchString(f.ID) {
 			return fmt.Errorf("%s: id %q: lower case letters, digits, - and _, at most 32", where, f.ID)

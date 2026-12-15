@@ -941,3 +941,50 @@ func TestFailingFlagOnAttachedNode(t *testing.T) {
 		t.Fatal("an instance node was made although the instance is attached")
 	}
 }
+
+// With FileKeepStored (a config file that is still read) a file instance
+// whose id is stored leaves the stored one as it is, an edit in Settings
+// included; a new id is still created. Without it the file's version
+// replaces the stored one (the import start).
+func TestFileKeepStoredLeavesEditedInstance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.PutIntegration(integrations.Record{ID: "lab", Type: "fake", Name: "Edited", Enabled: true, Config: integrations.Config{"url": "http://edited.lan"},
+		SchemaVersion: 1, ManagedBy: integrations.ManagedUI, CreatedAt: t0, UpdatedAt: t0})
+	file := []integrations.FileInstance{
+		{ID: "lab", Type: "fake", Name: "From file", Enabled: true, Config: integrations.Config{"url": "http://file.lan"}},
+		{ID: "new", Type: "fake", Name: "New", Enabled: true, Config: integrations.Config{"url": "http://new.lan"}},
+	}
+	start := func(keep bool) map[string]integrations.Record {
+		st := state.New(func() time.Time { return t0 }, time.Minute)
+		mp, _ := topo.New(db, st, func() time.Time { return t0 })
+		m := integrations.New(integrations.Options{Repo: db, State: st, Map: mp, Clock: integrations.NewFakeClock(t0), File: file, FileKeepStored: keep})
+		ctx, cancel := context.WithCancel(context.Background())
+		if err := m.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		m.Wait()
+		recs, _ := db.Integrations()
+		out := map[string]integrations.Record{}
+		for _, r := range recs {
+			out[r.ID] = r
+		}
+		return out
+	}
+	got := start(true)
+	if r := got["lab"]; r.Name != "Edited" || r.Config.String("url") != "http://edited.lan" {
+		t.Errorf("kept: %+v", r)
+	}
+	if _, ok := got["new"]; !ok {
+		t.Error("a new id was not created")
+	}
+	got = start(false)
+	if r := got["lab"]; r.Name != "From file" || r.Config.String("url") != "http://file.lan" {
+		t.Errorf("replaced: %+v", r)
+	}
+}

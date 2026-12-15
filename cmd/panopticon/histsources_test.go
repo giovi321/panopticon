@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/history"
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/integrations/homeassistant"
@@ -464,5 +465,31 @@ func TestOverviewKeepsLegacyKeysThatStillDriveHistory(t *testing.T) {
 	}
 	if ov := historyOverview(&r.eff, r.im, f, historyMigration{}); len(ov.LegacyKeys) != 0 {
 		t.Errorf("keys of a config file listed: %+v", ov.LegacyKeys)
+	}
+}
+
+// On a start that reads the config file's history block only for the start
+// migration (the running settings do not hold it), a source left on the old
+// keys is built from the block the migration read.
+func TestLegacyHistorySourceFromMigrationSettings(t *testing.T) {
+	r := newMigRig(t, haYAML, map[string]string{"HA_TOK": histToken})
+	mig := historyMigration{LegacyHA: true}
+	running := config.History{Sources: []string{history.SourceHA}}
+	parts := func(hb historyBuilder) int {
+		srcs := hb.build(running)
+		if len(srcs) != 1 {
+			t.Fatalf("sources %d", len(srcs))
+		}
+		return len(srcs[0].(*history.Group).Parts())
+	}
+	without := historyBuilder{db: r.db, now: time.Now, disc: &history.Discovery{}, im: r.im, mig: mig, log: r.log}
+	if n := parts(without); n != 0 {
+		t.Fatalf("without the migration's settings: %d parts", n)
+	}
+	read := r.eff.Config.History
+	with := without
+	with.legacy = &read
+	if n := parts(with); n != 1 {
+		t.Errorf("with the migration's settings: %d parts, want the old source", n)
 	}
 }

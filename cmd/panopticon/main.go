@@ -241,28 +241,12 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		}
 		return rows, lists, nil
 	}
-	if cf != nil {
-		cf.logAuth(os.Getenv, log)
-		var usable *sealing.Sealer
-		if sealErr == nil {
-			usable = sealer
-		}
-		if err := cf.prepare(os.Getenv, usable, db, log); err != nil {
-			return err
-		}
-		if cf.mode == importRun {
-			rows, lists, err := readStored()
-			if err != nil {
-				return err
-			}
-			cur, err := settings.Resolve(def, os.Getenv, rows, cf.opener(settings.StoreOpener(sealer, db)), settings.WithLists(lists))
-			if err != nil {
-				return fmt.Errorf("settings: %w", err)
-			}
-			if err := cf.write(cur, db, usable, log); err != nil {
-				return err
-			}
-		}
+	var usable *sealing.Sealer
+	if sealErr == nil {
+		usable = sealer
+	}
+	if err := cf.run(def, os.Getenv, db, settings.StoreOpener(sealer, db), usable, log); err != nil {
+		return err
 	}
 	rows, lists, err := readStored()
 	if err != nil {
@@ -513,27 +497,31 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			}
 		})
 	}
-	im, err = startIntegrations(ctx, cfg, cf.instances(), db, st, mp, eng, dl, demoMode, mgr, sealed, log)
+	im, err = startIntegrations(ctx, cfg, cf.instances(), cf.keepStored(), db, st, mp, eng, dl, demoMode, mgr, sealed, log)
 	if err != nil {
 		return fmt.Errorf("integrations: %w", err)
 	}
+	// Settings, lists, secrets and instances are written: the file's
+	// settings are not read again, whatever the migrations below do.
+	cf.markImported(db, log)
 	imRef.Store(im)
 	mgr.Changed()
 	srv.Integrations = im
 	srv.Brokers = mgr
 	// The start migrations of the old mqtt.* and history keys read the
-	// config file's blocks while it is imported.
+	// config file's blocks while it is imported, and on later starts until
+	// they finish.
 	migEff := eff
-	if cf != nil && cf.mode == importRun {
+	if cf != nil && (cf.mode == importRun || cf.mode == importMigrate) {
 		if migEff, err = settings.Resolve(cf.migrationBase(def), os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists)); err != nil {
 			return fmt.Errorf("config file %s: %w", cf.path, err)
 		}
 	}
 	var legacy *legacyRun
-	migrationsDone := true
+	mqttLegacy := false
 	if !demoMode {
 		mig := migrateMQTT(migEff, im, sealed, im.Guard(), db, log)
-		migrationsDone = !mig.Legacy
+		mqttLegacy = mig.Legacy
 		mgr.SetExtra(mig.Extra)
 		if mig.Legacy {
 			legacy = startLegacy(ctx, mgr, migEff.Config.MQTT)
@@ -565,7 +553,6 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	var histMig historyMigration
 	if !demoMode {
 		histMig = migrateHistory(migEff, im, sealed, im.Guard(), db, db, log)
-		migrationsDone = migrationsDone && !histMig.LegacyHA && !histMig.LegacyO2
 		if histMig.Rewrote {
 			refreshStored(live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
 				rows, err := db.SettingRows("")
@@ -577,9 +564,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			}, log)
 		}
 	}
-	if cf != nil && cf.mode == importRun {
-		cf.finish(db, migrationsDone, log)
-	}
+	cf.logMigrations(mqttLegacy, histMig.LegacyHA || histMig.LegacyO2, usable != nil, log)
 	applyShutdownGrace(st, im, mgr)
 	// The default broker setting is read at every use; a change moves the
 	// watches that follow it.
@@ -624,7 +609,10 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	// later, and until then the endpoints answer that none is configured.
 	// Instance sources look their instance up per request, so instances
 	// added or changed in Settings count without a rebuild.
-	hb := historyBuilder{db: db, now: now, disc: disc, im: im, mig: histMig, log: log}
+	// A source left on the old keys runs from the settings the migration
+	// read: the config file's history block while it is still read.
+	legacyHistory := migEff.Config.History
+	hb := historyBuilder{db: db, now: now, disc: disc, im: im, mig: histMig, legacy: &legacyHistory, log: log}
 	buildSources := func(h config.History) ([]history.Source, error) { return hb.build(h), nil }
 	fetch := &history.Fetcher{}
 	fetch.SetSources(hb.build(live.Get().Config.History))

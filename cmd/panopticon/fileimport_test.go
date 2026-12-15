@@ -42,9 +42,10 @@ type importRig struct {
 	// show.
 	secrets []string
 	sshKey  string
-	// unfinished makes the start migrations report that they did not
-	// finish, so the marker is not set.
-	unfinished bool
+	// stopBeforeMarker makes the start stop after the settings are
+	// written and before the integration instances are, so the marker is
+	// not set.
+	stopBeforeMarker bool
 }
 
 func newImportRig(t *testing.T, withKey bool) *importRig {
@@ -187,40 +188,23 @@ func (r *importRig) start() (*configFile, *store.Store, settings.Effective) {
 	if sealErr == nil {
 		usable = sealer
 	}
-	read := func() ([]store.StoredSetting, map[string][]store.ListRow) {
-		rows, err := db.SettingRows("")
-		if err != nil {
-			r.t.Fatal(err)
-		}
-		lists, err := settings.StoredLists(db)
-		if err != nil {
-			r.t.Fatal(err)
-		}
-		return rows, lists
+	if err := cf.run(def, r.getenv, db, settings.StoreOpener(sealer, db), usable, r.log); err != nil {
+		r.t.Fatal(err)
 	}
-	if cf != nil {
-		cf.logAuth(r.getenv, r.log)
-		if err := cf.prepare(r.getenv, usable, db, r.log); err != nil {
-			r.t.Fatal(err)
-		}
-		if cf.mode == importRun {
-			rows, lists := read()
-			cur, err := settings.Resolve(def, r.getenv, rows, cf.opener(settings.StoreOpener(sealer, db)), settings.WithLists(lists))
-			if err != nil {
-				r.t.Fatal(err)
-			}
-			if err := cf.write(cur, db, usable, r.log); err != nil {
-				r.t.Fatal(err)
-			}
-		}
+	rows, err := db.SettingRows("")
+	if err != nil {
+		r.t.Fatal(err)
 	}
-	rows, lists := read()
+	lists, err := settings.StoredLists(db)
+	if err != nil {
+		r.t.Fatal(err)
+	}
 	eff, err := settings.Resolve(cf.base(def), r.getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if cf != nil && cf.mode == importRun {
-		cf.finish(db, !r.unfinished, r.log)
+	if !r.stopBeforeMarker {
+		cf.markImported(db, r.log)
 	}
 	return cf, db, eff
 }
@@ -411,14 +395,15 @@ func TestImportRunsOnce(t *testing.T) {
 	}
 }
 
-// An import that did not finish (no marker) runs again at the next start and
-// stores the same rows and secrets: nothing is duplicated.
+// An import that stopped before the marker (the instances not written) runs
+// again at the next start and stores the same rows and secrets: nothing is
+// duplicated.
 func TestImportRepeatsWithoutMarker(t *testing.T) {
 	r := newImportRig(t, true)
-	r.unfinished = true
+	r.stopBeforeMarker = true
 	_, db, _ := r.start()
 	if done, _ := db.MetaDone(configImportedKey); done {
-		t.Fatal("marker set although the migrations did not finish")
+		t.Fatal("marker set although the start stopped before it")
 	}
 	count := func(db *store.Store) (n int) {
 		for _, list := range settings.ListPaths() {
@@ -431,7 +416,7 @@ func TestImportRepeatsWithoutMarker(t *testing.T) {
 	}
 	first := count(db)
 	db.Close()
-	r.unfinished = false
+	r.stopBeforeMarker = false
 	cf, db, eff := r.start()
 	if cf == nil || cf.mode != importRun {
 		t.Fatalf("second start not imported: %s", cf.importNotice())
@@ -479,8 +464,9 @@ func TestImportWithoutSecretsKeyFallsBack(t *testing.T) {
 	if len(eff.Config.Channels) != 2 || len(eff.Lists["channels"]) != 0 {
 		t.Errorf("channels: %d in use, %d listed", len(eff.Config.Channels), len(eff.Lists["channels"]))
 	}
-	if in := cf.instances(); len(in) != 1 {
-		t.Errorf("instances: %+v", in)
+	// The file's instances run, but never over a stored one of the same id.
+	if in := cf.instances(); len(in) != 1 || !cf.keepStored() {
+		t.Errorf("instances: %+v, keep stored %v", in, cf.keepStored())
 	}
 	r.noSecrets("the log", r.logs.String())
 	// With the key set at the next start, the import runs.
@@ -565,16 +551,170 @@ func TestImportDatabaseMismatchFallsBack(t *testing.T) {
 	if _, err := os.Stat(other); err == nil {
 		t.Error("a database was created at the environment's path before the start")
 	}
-	// The listen address the same way; -addr counts as the effective one.
-	r.env["PANOPTICON_DATABASE"] = r.dbPath
-	_, boot = r.boot()
+}
+
+// A listen address that differs from the effective one (the environment,
+// -addr, the default) does not hold the import back: the log names the
+// variable to set.
+func TestImportListenMismatchOnlyLogs(t *testing.T) {
+	r := newImportRig(t, true)
+	_, boot := r.boot()
 	boot.Listen = "127.0.0.1:9999"
-	cf, err = openConfigFile(r.path, "", boot, r.log)
+	cf, err := openConfigFile(r.path, "", boot, r.log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cf.mode != importFallback || !strings.Contains(cf.importNotice(), "PANOPTICON_LISTEN=127.0.0.1:8080") {
-		t.Fatalf("listen: mode %v notice %q", cf.mode, cf.importNotice())
+	if cf.mode != importRun || cf.importNotice() != "" {
+		t.Fatalf("mode %v notice %q", cf.mode, cf.importNotice())
+	}
+	if !strings.Contains(r.logs.String(), "set PANOPTICON_LISTEN=127.0.0.1:8080") {
+		t.Errorf("log: %s", r.logs.String())
+	}
+}
+
+// A file user whose name cannot form a break-glass variable is told to
+// rename it; the hash variable is named, never its value.
+func TestImportLogsUnusableBasicUserName(t *testing.T) {
+	r := newImportRig(t, true)
+	if err := os.WriteFile(r.path, []byte("auth:\n  basic:\n    users:\n      - {name: ops-admin, password_hash_env: OLD_HASH}\n      - {name: ops, password_hash_env: OLD_HASH}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	logs := r.logs.String()
+	if !strings.Contains(logs, "auth.basic.users ops-admin: rename the user to letters, digits and underscores") ||
+		strings.Contains(logs, "PANOPTICON_BASIC_USER_OPS-ADMIN") {
+		t.Errorf("log:\n%s", logs)
+	}
+	if !strings.Contains(logs, "auth.basic.users ops: set PANOPTICON_BASIC_USER_OPS to its hash") {
+		t.Errorf("log:\n%s", logs)
+	}
+	r.noSecrets("the log", logs)
+}
+
+// The old mqtt and history blocks the start migrations move.
+const oldBlocksYAML = `mqtt:
+  broker: tcp://127.0.0.1:1883
+  username: panopticon
+history:
+  home_assistant:
+    url: http://127.0.0.1:1/
+    token_env: HA_TOK
+`
+
+// The marker is set once the settings, lists, secrets and instances are
+// written, whether or not the start migrations of the old mqtt and history
+// blocks finished. While one of them has not, later starts read only those
+// blocks: a setting changed, a list item deleted and a secret replaced in
+// Settings stay as they are.
+func TestImportMarkerNotHeldByMigrations(t *testing.T) {
+	r := newImportRig(t, true)
+	body, _ := os.ReadFile(r.path)
+	if err := os.WriteFile(r.path, append(body, []byte(oldBlocksYAML)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.env["PANOPTICON_MQTT_PASSWORD"] = migPassword
+	r.env["HA_TOK"] = histToken
+	r.secrets = append(r.secrets, migPassword, histToken)
+	cf, db, _ := r.start()
+	if cf.mode != importRun {
+		t.Fatalf("mode %v: %s", cf.mode, cf.importNotice())
+	}
+	if done, _ := db.MetaDone(configImportedKey); !done {
+		t.Fatal("marker not set")
+	}
+	if v, _, _ := db.Meta(configBlocksKey); v != "mqtt,history" {
+		t.Errorf("blocks %q", v)
+	}
+	// Edits in Settings after the import.
+	if err := db.PutSettings([]store.SettingRow{{Key: "stale_after", Value: []byte(`"47m"`)}}, "alex", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := db.ListRows("channels")
+	var keep []store.ListRow
+	for _, row := range rows {
+		if row.ID != "tg" {
+			keep = append(keep, row)
+		}
+	}
+	if err := db.PutConfig(nil, []store.ListPut{{List: "channels", Rows: keep, Redact: settings.RedactListRow("channels")}}, "alex", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	sealer, err := sealing.FromEnv(r.getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretName := settings.RowSecretName("channels", "tg", "settings.token_env")
+	sealed, err := sealer.Seal(secretName, []byte("rotated-in-settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutSecret(secretName, sealed, "alex", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := db.SettingsAudit(500, 0)
+	db.Close()
+
+	// The rig runs no migration, so both stay pending.
+	cf, db, eff := r.start()
+	if cf == nil || cf.mode != importMigrate {
+		t.Fatalf("second start: %+v", cf)
+	}
+	if b := cf.migrationBase(config.Default()); b.MQTT.Broker != "tcp://127.0.0.1:1883" || b.History.HomeAssistant.URL == "" {
+		t.Errorf("migration base: %+v %+v", b.MQTT, b.History.HomeAssistant)
+	}
+	if cf.importNotice() != "" || len(cf.instances()) != 0 || cf.base(config.Default()).StaleAfter.Duration == 7*60e9 {
+		t.Error("the file's settings are still read")
+	}
+	if v := eff.Values["stale_after"]; v.Source != "db" || v.Value != "47m0s" {
+		t.Errorf("stale_after: %+v", v)
+	}
+	if rows, _ := db.ListRows("channels"); len(rows) != 1 || rows[0].ID == "tg" {
+		t.Errorf("channels: %+v", rows)
+	}
+	if v, _ := secretOf(t, db, r.getenv, secretName); v != "rotated-in-settings" {
+		t.Error("the secret was replaced")
+	}
+	if after, _ := db.SettingsAudit(500, 0); len(after) != len(before) {
+		t.Errorf("audit grew from %d to %d", len(before), len(after))
+	}
+	if done, _ := db.MetaDone(configImportedKey); !done {
+		t.Error("marker gone")
+	}
+	// Once both migrations have finished, the file is ignored.
+	db.SetMeta(migratedKey, "1")
+	db.SetMeta(historyMigratedKey, "1")
+	db.Close()
+	if cf, _, _ := r.start(); cf != nil {
+		t.Errorf("third start read the file: mode %v", cf.mode)
+	}
+	r.noSecrets("the log", r.logs.String())
+}
+
+// Whether the start migrations need the secrets key follows from the
+// secrets they will read, a fixed variable included: an mqtt block without
+// password_env whose password is in PANOPTICON_MQTT_PASSWORD, or a history
+// token in PANOPTICON_HA_TOKEN, holds the import back without the key.
+func TestImportMigrationKeyFromResolvedSecrets(t *testing.T) {
+	for name, c := range map[string]struct{ yaml, env string }{
+		"mqtt":    {"mqtt: {broker: 'tcp://127.0.0.1:1883', username: panopticon}\n", "PANOPTICON_MQTT_PASSWORD"},
+		"history": {"history:\n  home_assistant: {url: 'http://127.0.0.1:1/'}\n", "PANOPTICON_HA_TOKEN"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newImportRig(t, false)
+			if err := os.WriteFile(r.path, []byte(c.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.env[c.env] = migPassword
+			r.secrets = append(r.secrets, migPassword)
+			cf, db, _ := r.start()
+			if cf.mode != importFallback || !strings.Contains(cf.importNotice(), sealing.KeyEnv) {
+				t.Fatalf("mode %v: %s", cf.mode, cf.importNotice())
+			}
+			if done, _ := db.MetaDone(configImportedKey); done {
+				t.Error("marker set")
+			}
+			r.noSecrets("the log", r.logs.String())
+		})
 	}
 }
 

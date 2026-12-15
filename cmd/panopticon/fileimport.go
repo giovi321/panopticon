@@ -24,6 +24,12 @@ import (
 // imported into the database. From then on the file is not read.
 const configImportedKey = "config_file_imported"
 
+// configBlocksKey lists, set with the marker, the old blocks of the imported
+// file that a start migration reads (mqtt, history; comma separated). While
+// the migration of one of them has not finished, starts read that block of
+// the file and nothing else.
+const configBlocksKey = "config_file_blocks"
+
 // importVia is the change source the import records in the settings audit.
 const importVia = "import"
 
@@ -38,6 +44,10 @@ const (
 	// importFallback: the import cannot run yet; the file is read as the
 	// base under the environment and the database, and nothing is written.
 	importFallback
+	// importMigrate: the file was imported, but a start migration of its
+	// old mqtt or history block has not finished; only those blocks are
+	// read, to feed it. Nothing else of the file is read or written.
+	importMigrate
 )
 
 // configFile is the config file a start was given and what the start does
@@ -67,14 +77,16 @@ type metaReader interface {
 }
 
 // openConfigFile reads the config file at path for the one-time import,
-// before the database opens. base is the config of a start without the file
-// (defaults, -addr applied) and boot that config with the bootstrap
-// variables applied: its database is where the import would write. An
-// empty path, a path that does not exist and a file already imported (the
-// marker in boot's database) give nil; the last is logged once, and the file
-// is not parsed. A file whose listen or database differs from boot's is
-// read as the fallback base: importing into another database than the next
-// start opens would lose data.
+// before the database opens. boot is the config of a start without the file
+// (defaults, -addr applied) with the bootstrap variables applied: its
+// database is where the import would write. An empty path, a path that does
+// not exist and a file already imported (the marker in boot's database) give
+// nil; the last is logged once, and the file is not parsed. An imported file
+// whose old mqtt or history block still waits for its start migration is
+// read for that block only (importMigrate). A file whose database differs
+// from boot's is read as the fallback base: importing into another database
+// than the next start opens would lose data. A different listen address is
+// only logged.
 func openConfigFile(path, addr string, boot config.Config, log *slog.Logger) (*configFile, error) {
 	if path == "" {
 		return nil, nil
@@ -83,26 +95,40 @@ func openConfigFile(path, addr string, boot config.Config, log *slog.Logger) (*c
 		log.Info("no config file at " + path + ": nothing to import")
 		return nil, nil
 	}
+	var mk markers
 	if fileExists(boot.Database) {
-		done, err := markerSet(boot.Database)
-		if err != nil {
+		var err error
+		if mk, err = readMarkers(boot.Database); err != nil {
 			return nil, err
 		}
-		if done {
-			log.Info("config file " + path + " is ignored: its settings were imported into the database; it can be deleted")
-			return nil, nil
-		}
+	}
+	ignored := func() (*configFile, error) {
+		log.Info("config file " + path + " is ignored: its settings were imported into the database; it can be deleted")
+		return nil, nil
+	}
+	if mk.imported && !mk.pending() {
+		return ignored()
 	}
 	cfg, src, err := config.LoadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	// The file's own listen and database against the effective ones (the
-	// environment, -addr, the defaults).
-	var set []string
-	if src.InFile("listen") && cfg.Listen != boot.Listen {
-		set = append(set, "PANOPTICON_LISTEN="+cfg.Listen)
+	if mk.imported {
+		// Imported: only a start migration of the old mqtt or history
+		// block that has not finished still reads the file, and only that
+		// block. The settings are never written again.
+		if addr != "" {
+			cfg.Listen = addr
+		}
+		return &configFile{path: path, mode: importMigrate, cfg: cfg, src: src}, nil
 	}
+	// The file's own listen and database against the effective ones (the
+	// environment, -addr, the defaults). A different listen address only
+	// needs the variable: the import goes on.
+	if src.InFile("listen") && cfg.Listen != boot.Listen {
+		log.Warn("config file listen is not imported: set PANOPTICON_LISTEN=" + cfg.Listen + " to keep it")
+	}
+	var set []string
 	if src.InFile("database") && filepath.Clean(cfg.Database) != filepath.Clean(boot.Database) {
 		set = append(set, "PANOPTICON_DATABASE="+cfg.Database)
 	}
@@ -112,20 +138,64 @@ func openConfigFile(path, addr string, boot config.Config, log *slog.Logger) (*c
 	}
 	cf := &configFile{path: path, mode: importRun, cfg: cfg, src: src}
 	if len(set) > 0 {
-		cf.fallback(log, "its listen or database differs from the environment's (or the default)",
+		cf.fallback(log, "its database differs from the environment's (or the default)",
 			"Set "+strings.Join(set, " and ")+" and restart to import it")
 	}
 	return cf, nil
 }
 
-// markerSet reports whether the database at path holds the import marker.
-func markerSet(path string) (bool, error) {
+// markers are the meta keys of the import and of the start migrations of
+// the old mqtt and history keys.
+type markers struct {
+	imported, mqtt, history bool
+	// blocks are the old blocks the imported file holds (configBlocksKey).
+	blocks []string
+}
+
+// pending reports whether a block of the imported file still waits for its
+// start migration.
+func (mk markers) pending() bool {
+	for _, b := range mk.blocks {
+		if b == "mqtt" && !mk.mqtt || b == "history" && !mk.history {
+			return true
+		}
+	}
+	return false
+}
+
+// oldBlocks are the old blocks of c that a start migration reads.
+func oldBlocks(c config.Config) []string {
+	var out []string
+	if c.MQTT.Broker != "" {
+		out = append(out, "mqtt")
+	}
+	if h := c.History; h.HomeAssistant.URL != "" || h.OpenObserve.URL != "" {
+		out = append(out, "history")
+	}
+	return out
+}
+
+// readMarkers reads the markers of the database at path.
+func readMarkers(path string) (markers, error) {
+	var mk markers
 	db, err := store.Open(path)
 	if err != nil {
-		return false, err
+		return mk, err
 	}
 	defer db.Close()
-	return db.MetaDone(configImportedKey)
+	for key, set := range map[string]*bool{configImportedKey: &mk.imported, migratedKey: &mk.mqtt, historyMigratedKey: &mk.history} {
+		if *set, err = db.MetaDone(key); err != nil {
+			return mk, err
+		}
+	}
+	v, _, err := db.Meta(configBlocksKey)
+	if err != nil {
+		return mk, err
+	}
+	if v != "" {
+		mk.blocks = strings.Split(v, ",")
+	}
+	return mk, nil
 }
 
 // fallback makes the start read the file as the base and write nothing,
@@ -146,19 +216,32 @@ func (cf *configFile) base(def config.Config) config.Config {
 }
 
 // instances are the file's integration instances, stored by the
-// integrations manager at start (imported, or still read in fallback).
+// integrations manager at start: on the import start every one is written;
+// in fallback (keepStored) only those whose id is not stored yet, so an
+// instance edited in Settings is never overwritten.
 func (cf *configFile) instances() []config.IntegrationInstance {
-	if cf == nil || cf.mode == importNone {
+	if cf == nil || cf.mode != importRun && cf.mode != importFallback {
 		return nil
 	}
 	return cf.cfg.Integrations.Instances
+}
+
+// keepStored reports whether the file's instances leave stored instances of
+// the same id alone (fallback).
+func (cf *configFile) keepStored() bool {
+	return cf != nil && cf.mode == importFallback
 }
 
 // logAuth logs what the file sets that only the environment can set now.
 // No value of a secret is logged.
 func (cf *configFile) logAuth(getenv func(string) string, log *slog.Logger) {
 	for _, u := range cf.cfg.Auth.Basic.Users {
-		v := auth.BasicUserPrefix + strings.ToUpper(u.Name)
+		v, ok := auth.BasicUserVar(u.Name)
+		if !ok {
+			log.Warn("auth.basic.users " + u.Name + ": rename the user to letters, digits and underscores (at most 64), then set " +
+				auth.BasicUserPrefix + "<NAME> to its hash (the variable " + u.PasswordHashEnv + " holds it)")
+			continue
+		}
 		log.Warn("auth.basic.users " + u.Name + ": set " + v + " to its hash (the variable " + u.PasswordHashEnv + " holds it)")
 	}
 	if cf.src.InFile("auth.mode") && cf.cfg.Auth.Mode == "none" && getenv("PANOPTICON_AUTH_MODE") != "none" {
@@ -173,8 +256,8 @@ func (cf *configFile) logAuth(getenv func(string) string, log *slog.Logger) {
 // moved, the AI targets with their keys and host keys, the secrets of the
 // registry keys. It writes nothing. When a secret must be stored and there
 // is no usable secrets key, or the start migrations of the old MQTT and
-// history keys would need one, the start falls back.
-func (cf *configFile) prepare(getenv func(string) string, sealer *sealing.Sealer, meta metaReader, log *slog.Logger) error {
+// history keys would need one (migNeedsKey), the start falls back.
+func (cf *configFile) prepare(getenv func(string) string, sealer *sealing.Sealer, migNeedsKey bool, log *slog.Logger) error {
 	if cf == nil || cf.mode != importRun {
 		return nil
 	}
@@ -216,7 +299,7 @@ func (cf *configFile) prepare(getenv func(string) string, sealer *sealing.Sealer
 			log.Warn("config file secret not imported: its variable is empty", "key", k.Path, "variable", name)
 		}
 	}
-	need := len(cf.secrets) > 0 || cf.migrationNeedsKey(getenv, meta)
+	need := len(cf.secrets) > 0 || migNeedsKey
 	if need && sealer == nil {
 		cf.fallback(log, "it holds secrets that the database stores sealed, and "+sealing.KeyEnv+" is not set or not usable",
 			"Set "+sealing.KeyEnv+" and restart to import it")
@@ -236,10 +319,11 @@ func fileSecretVar(c config.Config, path string) string {
 }
 
 // migrationNeedsKey reports whether the start migrations of the old MQTT and
-// history keys would store a secret: they then need the secrets key, and
-// without it they leave the old keys in charge, which only a file that is
-// still read can do.
-func (cf *configFile) migrationNeedsKey(getenv func(string) string, meta metaReader) bool {
+// history keys would store a secret, judged on the settings they read (eff:
+// the file's blocks under the environment and the database, with the secrets
+// resolved, fixed variables such as PANOPTICON_MQTT_PASSWORD included). They
+// then need the secrets key; without it they leave the old keys in charge.
+func migrationNeedsKey(eff settings.Effective, meta metaReader) bool {
 	done := func(key string) bool {
 		if meta == nil {
 			return false
@@ -247,24 +331,23 @@ func (cf *configFile) migrationNeedsKey(getenv func(string) string, meta metaRea
 		ok, _ := meta.MetaDone(key)
 		return ok
 	}
-	m := cf.cfg.MQTT
-	if !done(migratedKey) && m.Broker != "" && m.Username != "" && m.PasswordEnv != "" && getenv(m.PasswordEnv) != "" {
+	m := eff.Config.MQTT
+	if !done(migratedKey) && m.Broker != "" && m.Username != "" && m.Password != "" {
 		return true
 	}
 	if done(historyMigratedKey) {
 		return false
 	}
-	h := cf.cfg.History
-	if h.HomeAssistant.URL != "" && h.HomeAssistant.TokenEnv != "" && getenv(h.HomeAssistant.TokenEnv) != "" {
+	h := eff.Config.History
+	if h.HomeAssistant.URL != "" && h.HomeAssistant.Token != "" {
 		return true
 	}
-	o := h.OpenObserve
-	if o.URL != "" {
-		for _, v := range []string{o.TokenEnv, o.PasswordEnv} {
-			if v != "" && getenv(v) != "" {
-				return true
-			}
+	if o := h.OpenObserve; o.URL != "" {
+		// As o2Move: the token when the block names one, else the password.
+		if o.TokenEnv != "" {
+			return o.Token != ""
 		}
+		return o.Password != ""
 	}
 	return false
 }
@@ -648,19 +731,107 @@ type metaWriter interface {
 	SetMeta(key, value string) error
 }
 
-// finish sets the import marker once every part of the import is written,
-// the start migrations of the old MQTT and history keys included. Until then
-// the next start imports the file again.
-func (cf *configFile) finish(db metaWriter, migrationsDone bool, log *slog.Logger) {
-	if !migrationsDone {
-		log.Warn("config file import not finished: the old mqtt or history settings still run from the file; the next start imports it again", "file", cf.path)
+// importDB is the database the import part of a start reads and writes.
+type importDB interface {
+	importStore
+	metaReader
+	SettingRows(prefix string) ([]store.StoredSetting, error)
+	settings.ListSource
+}
+
+// run is the import part of a start, before the settings resolve for the
+// running config: on the import start it logs what only the environment
+// sets now, collects what to store and writes it, or falls back. In
+// fallback it only logs. sealer is the usable secrets key, or nil.
+func (cf *configFile) run(def config.Config, getenv func(string) string, db importDB, open settings.Opener, sealer *sealing.Sealer, log *slog.Logger) error {
+	if cf == nil || cf.mode == importNone || cf.mode == importMigrate {
+		return nil
+	}
+	cf.logAuth(getenv, log)
+	if cf.mode != importRun {
+		return nil
+	}
+	read := func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
+		rows, err := db.SettingRows("")
+		if err != nil {
+			return nil, nil, fmt.Errorf("read stored settings: %w", err)
+		}
+		lists, err := settings.StoredLists(db)
+		if err != nil {
+			return nil, nil, fmt.Errorf("settings: %w", err)
+		}
+		return rows, lists, nil
+	}
+	rows, lists, err := read()
+	if err != nil {
+		return err
+	}
+	// The start migrations read the file's mqtt and history blocks with
+	// their secrets resolved: whether they need the key follows from that.
+	mig, err := settings.Resolve(cf.migrationBase(def), getenv, rows, open, settings.WithLists(lists))
+	if err != nil {
+		return fmt.Errorf("config file %s: %w", cf.path, err)
+	}
+	if err := cf.prepare(getenv, sealer, migrationNeedsKey(mig, db), log); err != nil {
+		return err
+	}
+	if cf.mode != importRun {
+		return nil
+	}
+	cur, err := settings.Resolve(def, getenv, rows, cf.opener(open), settings.WithLists(lists))
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	return cf.write(cur, db, sealer, log)
+}
+
+// markImported sets the import marker on the import start, once the
+// settings, lists, secrets and integration instances are written. It does
+// not wait for the start migrations of the old mqtt and history keys: they
+// keep their own markers, and until they finish later starts read only
+// those blocks of the file (importMigrate).
+func (cf *configFile) markImported(db metaWriter, log *slog.Logger) {
+	if cf == nil || cf.mode != importRun {
 		return
+	}
+	if blocks := oldBlocks(cf.cfg); len(blocks) > 0 {
+		if err := db.SetMeta(configBlocksKey, strings.Join(blocks, ",")); err != nil {
+			log.Warn("config file import marker not stored; the next start imports the file again", "err", err)
+			return
+		}
 	}
 	if err := db.SetMeta(configImportedKey, "1"); err != nil {
 		log.Warn("config file import marker not stored; the next start imports the file again", "err", err)
 		return
 	}
-	log.Info("config file imported: it is no longer read and can be deleted", "file", cf.path)
+	log.Info("config file imported into the database: its settings are no longer read from it", "file", cf.path)
+}
+
+// logMigrations logs, after the start migrations ran, whether the file can
+// be deleted or which of its blocks are still read.
+func (cf *configFile) logMigrations(mqttLegacy, historyLegacy, keyUsable bool, log *slog.Logger) {
+	if cf == nil || cf.mode != importRun && cf.mode != importMigrate {
+		return
+	}
+	var blocks []string
+	if mqttLegacy {
+		blocks = append(blocks, "mqtt")
+	}
+	if historyLegacy {
+		blocks = append(blocks, "history")
+	}
+	if len(blocks) == 0 {
+		if cf.mode == importRun {
+			log.Info("config file imported: it is no longer read and can be deleted", "file", cf.path)
+		}
+		return
+	}
+	what := "config file " + cf.path + ": its " + strings.Join(blocks, " and ") + " block is still read"
+	if !keyUsable {
+		log.Warn(what + " until " + sealing.KeyEnv + " is set; keep the file until then")
+		return
+	}
+	log.Warn(what + " until it moves into Settings > Integrations (see the notice there); keep the file until then")
 }
 
 // withFileUsers are the break-glass users of the environment, and while a

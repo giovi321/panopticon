@@ -32,10 +32,11 @@ import (
 
 // startIntegrations builds the integrations manager and starts the
 // instances. fileInstances are the instances of a config file the start
-// imports (or still reads): they are stored like instances made in the UI.
+// imports (or still reads): they are stored like instances made in the UI;
+// with keepStored (the file is still read) only those whose id is not stored.
 // With -demo it registers the demo type and seeds the demo instances the
 // first time.
-func startIntegrations(ctx context.Context, cfg config.Config, fileInstances []config.IntegrationInstance, db *store.Store, st *state.State, mp *topo.Map,
+func startIntegrations(ctx context.Context, cfg config.Config, fileInstances []config.IntegrationInstance, keepStored bool, db *store.Store, st *state.State, mp *topo.Map,
 	eng *engine.Engine, dl *disklayout.Tracker, demoMode bool, bh integrations.BrokerHost, sealed integrations.SealedStore, log *slog.Logger) (*integrations.Manager, error) {
 	allow, hosts, err := allowPrefixes(cfg)
 	if err != nil {
@@ -81,7 +82,10 @@ func startIntegrations(ctx context.Context, cfg config.Config, fileInstances []c
 		Secrets: &integrations.Secrets{Getenv: os.Getenv, Dir: cfg.Integrations.SecretsDir, Sealed: sealed},
 		Guard:   &integrations.Guard{Allow: allow, AllowHosts: hosts, Own: integrations.OwnAddresses()},
 		File:    file,
-		Brokers: bh,
+		// The demo's own instance is not affected: keepStored is never set
+		// with -demo.
+		FileKeepStored: keepStored,
+		Brokers:        bh,
 	})
 	if err := m.Start(ctx); err != nil {
 		return nil, err
