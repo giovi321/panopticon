@@ -504,7 +504,7 @@ func TestSignInSettingsAreEditable(t *testing.T) {
 func TestModeSaveRefusedWhileOff(t *testing.T) {
 	r := newCfgRig(t, "", map[string]string{sealing.KeyEnv: secretKeyVal})
 	w := r.do("PUT", "/api/config/sign-in", `{"auth.mode": "local"}`)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "Sign-in is off: set auth.mode in the config file or environment and restart") {
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "Sign-in is off: set PANOPTICON_AUTH_MODE in the environment and restart") {
 		t.Fatalf("save while off = %d %s", w.Code, w.Body)
 	}
 	if rows, _ := r.db.SettingRows("auth.mode"); len(rows) != 0 {
