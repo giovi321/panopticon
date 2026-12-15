@@ -147,23 +147,18 @@ func TestMigrationWithSecretsKey(t *testing.T) {
 	if r.mgr.DefaultID() != legacyBrokerID {
 		t.Errorf("default = %q", r.mgr.DefaultID())
 	}
-	var keys []string
-	for _, k := range mig.Extra.LegacyKeys {
-		keys = append(keys, k.Key+"="+k.Source)
-	}
-	if !strings.Contains(strings.Join(keys, ","), "mqtt.broker=file") {
-		t.Errorf("legacy keys %v", keys)
+	// Keys of a config file are not listed: the file is imported whole
+	// (or still read whole); only the environment and the database can
+	// still hold an old key.
+	if len(mig.Extra.LegacyKeys) != 0 {
+		t.Errorf("legacy keys %v", mig.Extra.LegacyKeys)
 	}
 	r.mustNotLeak(t)
 
-	// The next start: the instance exists, so the old keys are ignored and
-	// listed once.
+	// The next start: the instance exists, so the old keys are ignored.
 	again := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log)
-	if again.Legacy || len(again.Extra.LegacyKeys) == 0 || len(r.im.RecordsOf(mqttbroker.ID)) != 1 {
+	if again.Legacy || len(r.im.RecordsOf(mqttbroker.ID)) != 1 {
 		t.Errorf("second start: %+v", again)
-	}
-	if !strings.Contains(r.logs.String(), "old mqtt settings ignored") {
-		t.Error("ignored keys not logged")
 	}
 	r.mustNotLeak(t)
 }
@@ -281,7 +276,7 @@ func TestMigratedBrokerDeletedStaysDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := migrateMQTT(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.log)
-	if again.Legacy || again.Extra.Notice != "" || len(again.Extra.LegacyKeys) == 0 {
+	if again.Legacy || again.Extra.Notice != "" {
 		t.Errorf("after the delete: %+v", again)
 	}
 	if n := len(r.im.RecordsOf(mqttbroker.ID)); n != 0 {
@@ -320,9 +315,6 @@ func TestLegacyBrokerStopsWhenAnInstanceExists(t *testing.T) {
 	ov := r.mgr.Overview()
 	if len(ov.Brokers) != 1 || ov.Brokers[0].ID != "edge" || ov.Brokers[0].Legacy || ov.Default != "edge" || ov.Notice != "" {
 		t.Errorf("overview after the instance %+v", ov)
-	}
-	if len(ov.LegacyKeys) == 0 {
-		t.Error("the old keys are not listed as ignored")
 	}
 	if legacy.retire(r.eff, r.im, r.mgr, r.db, r.log) {
 		t.Error("retired twice")

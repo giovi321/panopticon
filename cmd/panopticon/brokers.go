@@ -93,7 +93,7 @@ const legacyBrokerID = "mqtt"
 const legacyPasswordRef = "secret:int.mqtt.password"
 
 // legacyNotice is shown while the old keys drive the broker.
-const legacyNotice = "The MQTT broker still comes from the mqtt settings of the config file. Set PANOPTICON_SECRETS_KEY and restart to move it into Settings > Integrations, or add it there by hand."
+const legacyNotice = "The MQTT broker still comes from the old mqtt settings. Set PANOPTICON_SECRETS_KEY and restart to move it into Settings > Integrations, or add it there by hand."
 
 // deprecatedMQTTKeys are the old broker keys, in registry order.
 func deprecatedMQTTKeys() []string {
@@ -106,13 +106,13 @@ func deprecatedMQTTKeys() []string {
 	return out
 }
 
-// legacyKeys lists the old keys set in the file, the environment or the
-// database, with where.
+// legacyKeys lists the old keys set in the environment or the database,
+// with where.
 func legacyKeys(eff settings.Effective) []brokers.LegacyKey {
 	var out []brokers.LegacyKey
 	for _, p := range deprecatedMQTTKeys() {
 		switch src := eff.Values[p].Source; src {
-		case "file", "env", "db":
+		case "env", "db":
 			out = append(out, brokers.LegacyKey{Key: p, Source: src})
 		}
 	}
@@ -166,7 +166,7 @@ func ignoredKeys(eff settings.Effective, log *slog.Logger) brokers.Extra {
 		for i, k := range keys {
 			names[i] = k.Key + " (" + k.Source + ")"
 		}
-		log.Info("old mqtt settings ignored: MQTT brokers are integrations now; delete the mqtt block from the config file and clear the stored values",
+		log.Info("old mqtt settings ignored: MQTT brokers are integrations now; unset the variables and clear the stored values",
 			"keys", names)
 	}
 	return brokers.Extra{LegacyKeys: keys}
@@ -370,7 +370,7 @@ func legacyBroker(cfg config.MQTT) (brokers.Instance, integrations.BrokerConfig)
 }
 
 // errNoDefaultBroker is returned by record when no broker is known.
-var errNoDefaultBroker = errors.New("no MQTT broker: add one in Settings > Integrations, or set mqtt.broker in the config file")
+var errNoDefaultBroker = errors.New("no MQTT broker: add one in Settings > Integrations")
 
 // recordBroker is the broker record and replay use: the default mqtt
 // instance in the database the config names, with its password resolved,

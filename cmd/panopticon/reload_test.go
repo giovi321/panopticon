@@ -261,26 +261,6 @@ func TestAllowHostsKeepPrivateDefaults(t *testing.T) {
 	}
 }
 
-// The old name in the file is reported once, naming network.allow, and is the
-// effective list with source file.
-func TestAllowNetworksAlias(t *testing.T) {
-	live, src := liveFrom(t, "integrations: {allow_networks: [198.51.100.0/24]}\n")
-	var buf bytes.Buffer
-	logDeprecated(slog.New(slog.NewTextHandler(&buf, nil)), src)
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 1 || !strings.Contains(lines[0], "network.allow") {
-		t.Fatalf("log lines: %q", lines)
-	}
-	eff := live.Get()
-	if eff.Values["network.allow"].Source != "file" {
-		t.Errorf("source %q", eff.Values["network.allow"].Source)
-	}
-	allow, _, err := allowPrefixes(eff.Config)
-	if err != nil || len(allow) != 1 || allow[0] != netip.MustParsePrefix("198.51.100.0/24") {
-		t.Errorf("allow %v %v", allow, err)
-	}
-}
-
 type namedTarget struct{ name string }
 
 func (n namedTarget) ID() string          { return n.name }
@@ -652,14 +632,15 @@ func (f *fakeSignIn) Reload(_ context.Context, c config.Auth) error {
 }
 func (f *fakeSignIn) get() (config.Auth, int) { f.mu.Lock(); defer f.mu.Unlock(); return f.got, f.n }
 
-// The sign-in values reach the authenticator without a restart, and the
-// mode none of the file stays out of the database's reach.
+// The sign-in values reach the authenticator without a restart, with the
+// break-glass users of the environment on every reload.
 func TestSignInHotReload(t *testing.T) {
 	live, _ := liveFrom(t, "")
 	f := &fakeSignIn{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	followSignIn(ctx, live, f, quietLog)
+	basic := []config.BasicUser{{Name: "rescue", PasswordHash: "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHQ$aGFzaGhhc2g", PasswordHashEnv: "PANOPTICON_BASIC_USER_RESCUE"}}
+	followSignIn(ctx, live, f, basic, quietLog)
 	save(t, live, "sign-in", map[string]string{"auth.session_ttl": `"2h"`, "auth.trusted_proxies": `["192.0.2.1"]`,
 		"auth.oidc.name": `"Example"`})
 	waitUntil(t, "the sign-in values", func() bool { _, n := f.get(); return n > 0 })
@@ -668,6 +649,9 @@ func TestSignInHotReload(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 	if a.Mode != "none" {
-		t.Errorf("mode %q: the file's none must stay", a.Mode)
+		t.Errorf("mode %q: the base's none must stay", a.Mode)
+	}
+	if len(a.Basic.Users) != 1 || a.Basic.Users[0].Name != "rescue" {
+		t.Errorf("break-glass users on reload: %+v", a.Basic.Users)
 	}
 }

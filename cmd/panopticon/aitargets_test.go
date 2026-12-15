@@ -78,8 +78,9 @@ func TestTriageOrderSkipsOldBlockTargetsNotListed(t *testing.T) {
 	}
 }
 
-// The config file's targets, and the old block's, are stamped "file" and read
-// keys with the config file's rules; saved ones are stamped "ui" and read them
+// The targets of a base config (a config file not imported yet), and the old
+// block's, are stamped ai.ManagedBase and read keys with the config file's
+// rules; saved ones are stamped "ui" and read them
 // with the integrations' rules (PANOPTICON_INT_ variables only).
 func TestKeyRulesFollowTheStamp(t *testing.T) {
 	t.Setenv("PLAIN_KEY_VAR", "sk-one")
@@ -88,8 +89,8 @@ func TestKeyRulesFollowTheStamp(t *testing.T) {
 		return ai.TargetConfig{ID: "t1", Type: ai.TypeOpenAICompatible, Enabled: true, ManagedBy: by,
 			API: &ai.APIConfig{Endpoint: "http://127.0.0.1:9/v1", Model: "m", KeyRef: "env:PLAIN_KEY_VAR"}}
 	}
-	if _, err := buildTarget(mk("file"), d.resolver(""), d, ""); err != nil {
-		t.Errorf("file target with a plain variable: %v", err)
+	if _, err := buildTarget(mk(ai.ManagedBase), d.resolver(""), d, ""); err != nil {
+		t.Errorf("base target with a plain variable: %v", err)
 	}
 	if _, err := buildTarget(mk("ui"), d.resolver(""), d, ""); err == nil || !strings.Contains(err.Error(), "may only read variables named PANOPTICON_INT_") {
 		t.Errorf("a saved target read a variable outside PANOPTICON_INT_: %v", err)
@@ -175,8 +176,8 @@ func TestSavedKnownHostsFollowsKeyRule(t *testing.T) {
 			t.Errorf("%s on a saved row: %v", ref, err)
 		}
 	}
-	_, err := buildTarget(mk("file", "file:/etc/known_hosts"), d.resolver("/srv/secrets"), d, "/srv/secrets")
+	_, err := buildTarget(mk(ai.ManagedBase, "file:/etc/known_hosts"), d.resolver("/srv/secrets"), d, "/srv/secrets")
 	if err != nil && strings.Contains(err.Error(), "may only name a file") {
-		t.Errorf("a file target was held to the saved-row rule: %v", err)
+		t.Errorf("a base target was held to the saved-row rule: %v", err)
 	}
 }

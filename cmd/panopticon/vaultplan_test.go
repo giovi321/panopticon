@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
@@ -47,17 +48,19 @@ func TestVaultPlanCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(tmp, "p.db")
-	cfgPath := filepath.Join(tmp, "panopticon.yaml")
-	cfg := "auth: {mode: none}\npublic_url: https://panopticon.example\ndatabase: " + filepath.ToSlash(dbPath) +
-		"\nchannels:\n  - {id: vault, type: vault}\nvault:\n  issues_dir: " + filepath.ToSlash(dir) + "\n"
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	// The grace is real time in the command, so the issues are opened long ago.
 	now := time.Now().UTC().Add(-3 * time.Hour)
 	clock := func() time.Time { return now }
 	db, err := store.Open(dbPath)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The settings the command reads come from the database.
+	if err := db.PutSetting("public_url", []byte(`"https://panopticon.example"`)); err != nil {
+		t.Fatal(err)
+	}
+	issues, _ := json.Marshal(filepath.ToSlash(dir))
+	if err := db.PutSetting("vault.issues_dir", issues); err != nil {
 		t.Fatal(err)
 	}
 	st := state.New(clock, time.Hour)
@@ -130,7 +133,7 @@ func TestVaultPlanCommand(t *testing.T) {
 	_ = os.Chmod(dir, 0o555) // a read-only folder where the system enforces it
 	defer os.Chmod(dir, 0o755)
 	var out bytes.Buffer
-	if err := vaultPlan([]string{"-config", cfgPath}, &out); err != nil {
+	if err := vaultPlan([]string{"-db", dbPath}, &out); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("output:\n%s", out.String())
@@ -164,12 +167,8 @@ func TestVaultPlanCommand(t *testing.T) {
 
 func TestVaultPlanNeedsDatabase(t *testing.T) {
 	tmp := t.TempDir()
-	cfgPath := filepath.Join(tmp, "p.yaml")
-	if err := os.WriteFile(cfgPath, []byte("auth: {mode: none}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	missing := filepath.Join(tmp, "none.db")
-	err := vaultPlan([]string{"-config", cfgPath, "-db", missing, "-issues-dir", tmp}, io.Discard)
+	err := vaultPlan([]string{"-db", missing, "-issues-dir", tmp}, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "database") {
 		t.Fatalf("err %v", err)
 	}

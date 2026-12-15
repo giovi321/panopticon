@@ -59,14 +59,14 @@ func TestCLIModeReachesRunningServer(t *testing.T) {
 	f := &fakeSignIn{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	followSignIn(ctx, live, f, quietLog)
+	followSignIn(ctx, live, f, nil, quietLog)
 	followStore(ctx, r.db, live, read, 100*time.Millisecond, quietLog)
 
 	if _, err := r.run(cliPassword+"\n", "add", "alex", "--admin"); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := authCmd([]string{"mode", "local", "--config", r.cfg}, strings.NewReader(""), &out); err != nil {
+	if err := authCmd([]string{"mode", "local", "--database", r.dbPath}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "Restart") {
@@ -126,7 +126,7 @@ func TestRefreshKeepsPendingRestartValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := authCmd([]string{"mode", "local", "--config", r.cfg}, strings.NewReader(""), &out); err != nil {
+	if err := authCmd([]string{"mode", "local", "--database", r.dbPath}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the refresh", func() bool { return live.Get().Config.Auth.Mode == "local" })
