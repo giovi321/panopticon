@@ -12,7 +12,7 @@ Panopticon signs people in itself. No authentication is needed at the reverse pr
 | `both` | Either | The sign-in page offers the form and a "Sign in with ..." button |
 | `none` | Nobody: sign-in is off | Allowed only on a loopback listen address |
 
-Without `auth.mode` in the environment or the database, the mode is `local`.
+Without `PANOPTICON_AUTH_MODE` in the environment and without a mode stored in the database, the mode is `local`. Only `PANOPTICON_AUTH_MODE=none` switches sign-in off. Demo mode (`-demo`) keeps it off.
 
 Whatever the mode, scripts can send HTTP basic credentials of a break-glass user (below) or a bearer token where one is accepted: MCP tokens on `/mcp`, and ingest sender tokens on the maintenance switch, `/metrics` and the integration push.
 

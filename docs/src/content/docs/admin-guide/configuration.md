@@ -17,7 +17,7 @@ In the container these go in `.env` next to `compose.yaml` (mode 600), which Com
 | `PANOPTICON_DATABASE` | `panopticon.db` | SQLite file. The image sets `/data/panopticon.db` |
 | `PANOPTICON_SECRETS_KEY` | none | Seals secrets saved in Settings: 32 bytes or more, random. See [Secrets](#secrets) |
 | `PANOPTICON_BASIC_USER_<NAME>` | none | One break-glass user per variable. The user name is `<NAME>` lower-cased; the value is an argon2id hash from `panopticon hash-password`. See [Authentication](../authentication/#break-glass-users) |
-| `PANOPTICON_AUTH_MODE` | `local` | `local`, `oidc`, `both` or `none`. `none` switches sign-in off and is allowed only on a loopback listen address |
+| `PANOPTICON_AUTH_MODE` | `local` | `local`, `oidc`, `both` or `none`. With no variable and no stored mode, sign-in uses local accounts; only `none` switches it off, and it is allowed only on a loopback listen address. `-demo` keeps sign-in off |
 | `PANOPTICON_OIDC_ISSUER` | none | Issuer URL of the identity provider |
 | `PANOPTICON_OIDC_CLIENT_ID` | none | Client id |
 | `PANOPTICON_OIDC_CLIENT_SECRET` | none | Client secret. Without it, a secret stored sealed in Settings is used |
@@ -45,9 +45,9 @@ panopticon health [url]       exits 0 when /api/health answers 200
 | `-addr` | Listen address, overrides `PANOPTICON_LISTEN` |
 | `-demo` | Serve fixed sample hosts and issues; probes do not run. Needs no database and no file |
 | `-import-map` | Import an `outage-dependencies.json` into the map at start, then serve. Safe to repeat |
-| `-config` | An old config file, read only for the one-time import. A path that does not exist is not an error: Panopticon logs that there is nothing to import and starts |
+| `-config` | An old config file, read only for the one-time import; the default is `PANOPTICON_CONFIG`. A path that does not exist is not an error: Panopticon logs that there is nothing to import and starts. `-demo` never reads it |
 
-`hash-password` refuses passwords shorter than 12 characters and prints an argon2id hash. `health` defaults to `http://127.0.0.1:8080/api/health` and is the image's container health check. The subcommands `record`, `replay`, `vault-plan`, `user` and `auth` open the database named by `PANOPTICON_DATABASE` (default `panopticon.db`), or a `-database <path>` flag where they have flags.
+`hash-password` refuses passwords shorter than 12 characters and prints an argon2id hash. `health` defaults to `http://127.0.0.1:8080/api/health` and is the image's container health check. The subcommands take the database from `PANOPTICON_DATABASE` (default `panopticon.db`) unless a flag names it: `user` and `auth` take `--database <path>`, `record` and `replay` take `-database <path>`, and `vault-plan` takes `-db <path>` or `-database <path>`. `compare` reads files only. None of them reads `-config` or `PANOPTICON_CONFIG`.
 
 ## Settings in the UI
 
