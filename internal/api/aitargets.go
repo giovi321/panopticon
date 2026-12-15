@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-
 	"github.com/giovi321/panopticon/internal/actor"
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/sealing"

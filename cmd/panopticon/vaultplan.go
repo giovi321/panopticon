@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
-	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
@@ -23,27 +22,22 @@ import (
 // vault folder and stores nothing in the outbox. It opens the database, which
 // runs the migrations, so point -db at a copy of the live database.
 //
-//	panopticon vault-plan -config panopticon.yaml -db copy.db -issues-dir Issues
+//	panopticon vault-plan -db copy.db -issues-dir Issues
 func vaultPlan(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("vault-plan", flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file")
-	dbPath := fs.String("db", "", "database to read, meant for a copy; default the config's database")
-	issuesDir := fs.String("issues-dir", "", "the Issues folder; default the config's vault.issues_dir")
+	dbPath := fs.String("db", "", "database to read, meant for a copy; default PANOPTICON_DATABASE, else panopticon.db")
+	fs.StringVar(dbPath, "database", "", "the same as -db")
+	issuesDir := fs.String("issues-dir", "", "the Issues folder; default the database's vault.issues_dir")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *cfgPath == "" {
-		return errors.New("vault-plan needs -config")
-	}
-	cfg, err := config.Load(*cfgPath, os.Getenv)
-	if err != nil {
-		return err
-	}
-	if *dbPath == "" {
-		*dbPath = cfg.Database
-	}
+	*dbPath = databasePath(*dbPath, os.Getenv)
 	if _, err := os.Stat(*dbPath); err != nil {
 		return fmt.Errorf("database %s: %w (vault-plan reads a copy of the live database and does not create one)", *dbPath, err)
+	}
+	cfg, err := storedConfig(*dbPath, os.Getenv)
+	if err != nil {
+		return err
 	}
 	if *issuesDir == "" {
 		*issuesDir = cfg.Vault.IssuesDir
