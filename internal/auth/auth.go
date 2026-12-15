@@ -11,6 +11,7 @@ package auth
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -38,8 +39,8 @@ import (
 const (
 	sessionCookie = "panopticon_session"
 	flowCookie    = "panopticon_oidc"
-	flowTTL       = 10 * time.Minute
-	maxFlows      = 5000
+	flowTTL       = 10 * time.Minute // provider tests only; a sign-in has no limit of its own
+	maxFlows      = 5000             // provider tests only
 	basicCacheTTL = 5 * time.Minute
 )
 
@@ -74,13 +75,16 @@ type Authenticator struct {
 	// "local". -demo sets it to a sample name.
 	AnonymousName string
 
+	keyMu   sync.Mutex
+	flowKey cipher.AEAD // seals the flow cookie; see flowAEAD
+
 	mu       sync.Mutex
 	provider *oidc.Provider
 	provFor  string // the issuer provider was discovered for
 	endURL   string
 	okCache  map[[32]byte]time.Time // successful basic checks, so the hash runs once per 5 min
 	dummy    []byte
-	flows    map[string]flowData  // OIDC sign-ins in progress, by state; lost on restart
+	flows    map[string]flowData  // provider tests in progress, by state; lost on restart. Sign-ins live in the flow cookie
 	tests    map[string]*oidcTest // provider tests, by id (see oidctest.go); lost on restart
 
 	addrs  addrLimiter
@@ -347,13 +351,13 @@ func (a *Authenticator) checkBasic(name, pw string) bool {
 	return true
 }
 
+// flowData is a provider test in progress, kept in memory (see oidctest.go).
 type flowData struct {
 	Nonce    string
 	Verifier string
 	Next     string
 	Exp      time.Time
-	// Test is the id of the provider test this flow belongs to; empty for a
-	// sign-in.
+	// Test is the id of the provider test this flow belongs to.
 	Test string
 }
 
@@ -399,25 +403,22 @@ func (a *Authenticator) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The identity provider at "+o.Issuer+" cannot be reached. Basic auth still works for the API.", http.StatusBadGateway)
 		return
 	}
-	now := a.Now()
-	state := random()
-	f := flowData{Nonce: random(), Verifier: oauth2.GenerateVerifier(), Next: safeNext(r.URL.Query().Get("next")), Exp: now.Add(flowTTL)}
-	a.mu.Lock()
-	for k, v := range a.flows {
-		if now.After(v.Exp) {
-			delete(a.flows, k)
+	if r.URL.Query().Get("retry") != "1" {
+		if _, err := r.Cookie(retryCookie); err == nil {
+			a.clearCookie(w, r, retryCookie)
 		}
 	}
-	if len(a.flows) >= maxFlows {
-		a.mu.Unlock()
-		http.Error(w, "Too many sign-ins in progress. Try again in a few minutes.", http.StatusServiceUnavailable)
+	state := random()
+	f := signInFlow{State: state, Nonce: random(), Verifier: oauth2.GenerateVerifier(), Next: safeNext(r.URL.Query().Get("next"))}
+	sealed, err := a.sealFlow(f)
+	if err != nil {
+		a.log.Error("oidc flow cookie", "err", err)
+		http.Error(w, "Sign-in could not be started", http.StatusInternalServerError)
 		return
 	}
-	a.flows[state] = f
-	a.mu.Unlock()
-	// The cookie ties the flow to this browser; the rest stays on the server.
-	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: state, Path: "/", MaxAge: int(flowTTL.Seconds()),
-		HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
+	// The cookie holds the whole flow, sealed, and has no expiry: the identity
+	// provider decides how long a sign-in may take.
+	a.setFlowCookie(w, r, sealed)
 	http.Redirect(w, r, oauthConfig(p, o).AuthCodeURL(state, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
 }
 
@@ -434,8 +435,10 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	state := q.Get("state")
 	a.mu.Lock()
-	f, known := a.flows[state]
-	delete(a.flows, state) // one use
+	f, known := a.flows[state] // provider tests only; a sign-in is in the flow cookie
+	if known {
+		delete(a.flows, state) // one use
+	}
 	a.mu.Unlock()
 	// A test flow runs with the draft values it was started with, whatever
 	// the mode is; a sign-in runs with the configured provider.
@@ -467,10 +470,31 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 		a.page(w, code, "Sign-in failed", msg, `<p><a href="/auth/login">Start again</a></p>`)
 	}
 	c, cerr := r.Cookie(flowCookie)
-	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.secure(r), SameSite: http.SameSiteLaxMode})
-	if state == "" || !known || a.Now().After(f.Exp) || cerr != nil || subtleNe(c.Value, state) || o == nil {
-		fail(http.StatusBadRequest, "Sign-in expired, start again", nil)
-		return
+	a.clearCookie(w, r, flowCookie) // one use from the browser's side
+	if isTest {
+		if cerr != nil || subtleNe(c.Value, state) || a.Now().After(f.Exp) {
+			fail(http.StatusBadRequest, "Sign-in expired, start again", nil)
+			return
+		}
+	} else {
+		var sf signInFlow
+		err := errors.New("no flow cookie")
+		if cerr == nil {
+			if !strings.HasPrefix(c.Value, flowSealedTag) {
+				// Not a sign-in cookie (an unknown test, or junk): no new sign-in.
+				fail(http.StatusBadRequest, "Sign-in could not be completed, start again", nil)
+				return
+			}
+			if sf, err = a.openFlow(c.Value); err == nil && (state == "" || subtleNe(state, sf.State)) {
+				err = errors.New("state does not match")
+			}
+		}
+		if err != nil {
+			a.log.Warn("oidc callback", "reason", "flow cookie refused", "err", err)
+			a.restartSignIn(w, r, sf.Next)
+			return
+		}
+		f = flowData{Nonce: sf.Nonce, Verifier: sf.Verifier, Next: sf.Next}
 	}
 	own = true
 	if e := q.Get("error"); e != "" {
@@ -566,6 +590,9 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.log.Info("signed in", "user", u.Username, "method", "oidc")
+	if _, err := r.Cookie(retryCookie); err == nil {
+		a.clearCookie(w, r, retryCookie)
+	}
 	http.Redirect(w, r, f.Next, http.StatusFound)
 }
 

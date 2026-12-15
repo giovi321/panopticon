@@ -187,8 +187,8 @@ When `allowed_groups` is set and none of the person's groups is in it, the answe
 ### How a sign-in works
 
 1. The browser asks for a page without a session and is sent to `/auth/login?next=<page>`
-2. Panopticon sends it to the provider with a PKCE challenge, a state value and a nonce; the state is kept in a short-lived cookie
-3. The provider sends it back to `/auth/callback`. Panopticon checks the state, exchanges the code, verifies the ID token and its nonce, and reads `preferred_username`, `email` and `groups`. After a restart in the middle of a flow, the callback says the sign-in expired and to start again
+2. Panopticon sends it to the provider with a PKCE challenge, a state value and a nonce; the whole flow (state, nonce, PKCE verifier and the page to return to) is kept in a sealed browser-session cookie, and the server stores nothing
+3. The provider sends it back to `/auth/callback`. Panopticon checks the state against the cookie, exchanges the code, verifies the ID token and its nonce, and reads `preferred_username`, `email` and `groups`. A restart in the middle of a flow does not matter, and Panopticon sets no time limit: the identity provider's login and authorization-code lifetimes decide how long a sign-in may take. When the cookie is missing, altered or belongs to another sign-in (a second tab started its own), the callback starts one new sign-in on its own; a second failure in a row shows "Sign-in could not be completed, start again"
 4. Panopticon creates the session and redirects to the page
 
 `GET /auth/logout` shows a one-button page and does not sign out, so a link on another site cannot end a session. The button posts to `/auth/logout`, which ends the session and clears the cookie.

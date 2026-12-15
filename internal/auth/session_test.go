@@ -171,6 +171,8 @@ func TestSecureCookieHostPrefix(t *testing.T) {
 	}
 }
 
+// A sign-in started before a restart finishes after it: the flow is in the
+// browser, sealed with a key kept in the database.
 func TestCallbackAfterRestart(t *testing.T) {
 	idp := newIdP(t, []string{"monitoring-users"})
 	app, a := oidcApp(t, idp)
@@ -199,14 +201,17 @@ func TestCallbackAfterRestart(t *testing.T) {
 	for _, c := range noFollow.Jar.Cookies(mustURL(t, app.URL)) {
 		req.AddCookie(c)
 	}
-	resp, err = http.DefaultClient.Do(req)
+	resp, err = http.DefaultTransport.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 400 || !strings.Contains(string(b), "Sign-in expired, start again") {
+	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/" {
 		t.Fatalf("%d %q", resp.StatusCode, b)
+	}
+	if l, _ := a.store.UserSessions("alex", "oidc"); len(l) != 1 {
+		t.Fatalf("%d sessions after the restart", len(l))
 	}
 }
 
