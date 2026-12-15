@@ -197,7 +197,7 @@ func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.ruleOps().Delete(id); err != nil {
+	if err := s.ruleOps().Delete(id, who(r)); err != nil {
 		writeErr(w, err)
 		return
 	}

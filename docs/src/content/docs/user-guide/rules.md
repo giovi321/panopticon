@@ -91,6 +91,10 @@ A rule can give one node, or one item on a node, its own limits. An override set
 
 Most overrides are made on the issue page (see [Issues](../issues/)). The Rules screen shows them: a row says "2 nodes with their own limits", and the editor has a "Per-node limits" list with the node, the item key when set, the fields that differ ("raise > 95 (rule > 90)"), who set it and when. An override whose node the rule no longer selects is marked "node not selected" and has no effect until the node is selected again. Edit opens the issue page of that node when the rule has an open issue there, else a small form; Remove asks first, then the node follows the rule again. Changing the rule so that an override would no longer hold is refused until the override is changed or removed.
 
+## When a rule changes
+
+Saving a change to a rule re-checks its open issues at once. An issue closes with the reason "rule changed" when the new raise condition no longer holds on the item's current value, whether the rule or one node's own limit changed. It also closes when the rule is deleted or switched off, or when a new selector no longer takes its node or item. The event names the person who saved the change. An item with no current value stays open, and changing only the clear level, a duration or the severity closes nothing. A closed item opens a new issue only after the new raise condition has held for its full duration.
+
 ## Muting a rule
 
 A rule has a **Mute until...** button in the Rules list and in its editor. The choices are 10 min, 30 min, 1 h, 5 h, 1 day, 1 week, until tomorrow 08:00 or a date and time you pick, in your browser's time zone. While a rule is muted:

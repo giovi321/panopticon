@@ -808,3 +808,27 @@ func TestRouteSummary(t *testing.T) {
 		t.Fatalf("nil outbox = %v", got)
 	}
 }
+
+// A rule change that closes an open issue reaches the channels that take
+// every kind, as the resolve event of the issue.
+func TestRuleChangeCloseIsDelivered(t *testing.T) {
+	p := newParity(t)
+	rule := p.rule("disk", engine.SevWarning, engine.TrackNever, nil)
+	p.feed("a", "disk", "85")
+	p.feed("a", "disk", "95")
+	p.step()
+	if _, err := p.eng.PatchRuleBy(rule.ID, "alex", func(ru *engine.Rule) error { ru.Raise = "[VALUE] > 99"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	p.step()
+	if got := p.mq.kinds(); got != "raised,closed" {
+		t.Fatalf("mqtt got %q, want the raise then the close", got)
+	}
+	ps := p.issues()
+	if len(ps) != 1 || ps[0].State != engine.StateResolved {
+		t.Fatalf("issues = %+v", ps)
+	}
+	if ev := ps[0].Events[len(ps[0].Events)-1]; ev.Who != "alex" {
+		t.Fatalf("who = %q", ev.Who)
+	}
+}
