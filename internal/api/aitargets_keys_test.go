@@ -151,7 +151,7 @@ func TestGenericListSaveAuditsReadWrite(t *testing.T) {
 	}
 }
 
-func TestDeleteHiddenRowKeepsBaseTargetInTasks(t *testing.T) {
+func TestSaveTargetWithBaseIDRefused(t *testing.T) {
 	dir := t.TempDir()
 	priv, _, _ := ai.GenerateKey("")
 	keyFile := filepath.Join(dir, "id_triage")
@@ -164,14 +164,14 @@ func TestDeleteHiddenRowKeepsBaseTargetInTasks(t *testing.T) {
 		"file:"+filepath.ToSlash(keyFile), "file:"+filepath.ToSlash(khFile))
 	r := newAIRig(t, yaml)
 	r.ok("PUT", "/api/ai/tasks/triage", `{"targets":["host1"]}`)
-	// A saved target with the id of the base's (a config file not imported
-	// yet) is stored, hidden behind it.
-	r.ok("PUT", "/api/ai/targets/host1", sshRow("host1.example.net", 22, ""))
-	if w := r.do("DELETE", "/api/ai/targets/host1", ""); w.Code != 204 {
-		t.Fatalf("DELETE = %d %s", w.Code, w.Body)
+	// A target with the id of the base's (a config file that is still
+	// read) is refused: the file's target would hide it.
+	w := r.do("PUT", "/api/ai/targets/host1", sshRow("host1.example.net", 22, ""))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "config file still declares ai.targets[host1]") {
+		t.Fatalf("PUT = %d %s", w.Code, w.Body)
 	}
-	if _, ok := r.secret("ai.host1.ssh_key"); ok {
-		t.Error("key stays")
+	if rows, _ := r.db.ListRows("ai.targets"); len(rows) != 0 {
+		t.Errorf("rows stored: %+v", rows)
 	}
 	if lists, _ := r.db.TaskTargets(); len(lists["triage"]) != 1 || lists["triage"][0] != "host1" {
 		t.Errorf("task list = %v", lists)

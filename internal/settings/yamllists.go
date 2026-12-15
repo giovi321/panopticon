@@ -272,6 +272,7 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, fr
 		existing[r.ID] = r
 		nextPos = max(nextPos, r.Position+1)
 	}
+	baseIDs := baseItemIDs(k, cur.base)
 	replaced := map[string]json.RawMessage{}
 	var added []string
 	addedRaw := map[string]json.RawMessage{}
@@ -310,6 +311,8 @@ func planList(plan *ImportPlan, cur *Effective, list string, node *yaml.Node, fr
 			return err
 		}
 		switch {
+		case !had && baseIDs[id]:
+			plan.skip(label, SkipDeclared)
 		case !had:
 			plan.Added = append(plan.Added, label)
 			added = append(added, id)

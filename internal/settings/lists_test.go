@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -488,3 +489,44 @@ func TestListKinds(t *testing.T) {
 }
 
 var _ = config.Config{}
+
+// While a config file is still read (the base), a new item may not take the
+// id of one of its items: the error names the item and says the file still
+// declares it. An item saved before keeps being savable, and other ids are
+// accepted.
+func TestCandidateListRefusesIDTheFileDeclares(t *testing.T) {
+	cur := mustStart(t, fileChannel, tgEnv, nil, nil)
+	_, _, err := CandidateList(cur, "channels", rawRows(`{"id":"tg","type":"mqtt"}`))
+	var declared ErrDeclaredByFile
+	if !errors.As(err, &declared) || len(declared.Keys) != 1 || declared.Keys[0] != "channels[tg]" ||
+		!strings.Contains(err.Error(), "config file still declares channels[tg]") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, _, err := CandidateList(cur, "channels", rawRows(`{"id":"other","type":"mqtt"}`)); err != nil {
+		t.Errorf("another id: %v", err)
+	}
+	saved := mustStart(t, fileChannel, tgEnv, map[string][]store.ListRow{"channels": {lrowOf("tg", `{"id":"tg","type":"mqtt"}`)}}, nil)
+	if _, _, err := CandidateList(saved, "channels", rawRows(`{"id":"tg","type":"mqtt","enabled":false}`)); err != nil {
+		t.Errorf("an item saved before: %v", err)
+	}
+	// Without a file the same id is free.
+	plain, err := Resolve(config.Default(), envOf(nil), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CandidateList(plain, "probes.checks", rawRows(`{"id":"ssh","node":"host1","type":"tcp","target":"192.0.2.10:22"}`)); err != nil {
+		t.Errorf("no file: %v", err)
+	}
+}
+
+// The AI targets of the file's old triage block count as declared too.
+func TestCandidateListRefusesLegacyTargetID(t *testing.T) {
+	env := map[string]string{"LEGACY_KEY": "x", "PANOPTICON_INT_A": "a"}
+	cur := mustStart(t, legacyTriage, env, nil, nil)
+	row := `{"id":"claudeapi","type":"anthropic","enabled":false,"api":{"model":"m","key_env":"env:PANOPTICON_INT_A"}}`
+	_, _, err := CandidateList(cur, "ai.targets", rawRows(row))
+	var declared ErrDeclaredByFile
+	if !errors.As(err, &declared) || declared.Keys[0] != "ai.targets[claudeapi]" {
+		t.Fatalf("err = %v", err)
+	}
+}

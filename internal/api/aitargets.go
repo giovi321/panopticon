@@ -219,8 +219,9 @@ func (s *Server) commitRows(r *http.Request, cur *settings.Effective, ch rowChan
 	}
 	next, out, err := settings.CandidateListWithKeys(*cur, aiTargetsList, raws, ch.freshKeys)
 	var blocked settings.ErrNotEditable
+	var declared settings.ErrDeclaredByFile
 	switch {
-	case errors.As(err, &blocked):
+	case errors.As(err, &blocked), errors.As(err, &declared):
 		return settings.Effective{}, http.StatusConflict, err
 	case err != nil:
 		return settings.Effective{}, http.StatusBadRequest, err

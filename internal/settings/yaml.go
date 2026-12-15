@@ -21,6 +21,9 @@ const (
 	SkipEnv       = "env"
 	SkipBootstrap = "bootstrap"
 	SkipVariable  = "secret: store it as a secret, or set its environment variable"
+	// SkipDeclared: a list item whose id the config file that is still read
+	// declares.
+	SkipDeclared = "the config file still declares this id: it is read until it can be imported"
 )
 
 // ImportPlan is what importing a YAML document would do. Added, Changed,

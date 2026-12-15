@@ -532,7 +532,7 @@ func listBody(w http.ResponseWriter, section string, draft map[string]json.RawMe
 
 // configPutList saves the items of one list, all or none. The saved items of
 // the list become exactly rows; an item with the id of an item of a config
-// file that is not imported yet is stored hidden behind it.
+// file that is still read (not imported yet) is refused.
 func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section string, draft map[string]json.RawMessage, dry bool) {
 	list, rows, ok := listBody(w, section, draft)
 	if !ok {
@@ -543,9 +543,13 @@ func (s *Server) configPutList(w http.ResponseWriter, r *http.Request, section s
 	cur := s.Config.Get()
 	next, out, err := settings.CandidateList(*cur, list, rows)
 	var blocked settings.ErrNotEditable
+	var declared settings.ErrDeclaredByFile
 	switch {
 	case errors.As(err, &blocked):
 		configError(w, http.StatusConflict, err.Error(), blocked.Keys)
+		return
+	case errors.As(err, &declared):
+		configError(w, http.StatusConflict, err.Error(), declared.Keys)
 		return
 	case err != nil:
 		var ie *settings.ItemError

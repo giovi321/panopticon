@@ -89,6 +89,16 @@ func (e ErrNotEditable) Error() string {
 	return "not editable here (set in the environment): " + strings.Join(e.Keys, ", ")
 }
 
+// ErrDeclaredByFile is returned for a list item whose id an item of a config
+// file that is still read (not imported yet) uses: the file's item would hide
+// the saved one.
+type ErrDeclaredByFile struct{ Keys []string }
+
+func (e ErrDeclaredByFile) Error() string {
+	return "the config file still declares " + strings.Join(e.Keys, ", ") +
+		": it is read until it can be imported (see the notice at the top of Settings); use another id"
+}
+
 // derived are keys whose default is taken from another key at load time. A
 // value the loader derived from the other keys must be derived again when a
 // stored value changes those.

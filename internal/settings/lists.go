@@ -778,6 +778,19 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 			old[d.row.ID] = d.row
 		}
 	}
+	// While a config file is still read, its items run and would hide a
+	// saved item of the same id: a new item may not take such an id.
+	baseIDs := baseItemIDs(k, cur.base)
+	var declared []string
+	for _, it := range items {
+		if _, had := old[it.id]; baseIDs[it.id] && !had {
+			declared = append(declared, listLabel(list, it.id))
+		}
+	}
+	if len(declared) > 0 {
+		sort.Strings(declared)
+		return Effective{}, nil, ErrDeclaredByFile{Keys: declared}
+	}
 	if list == "ai.targets" {
 		for _, it := range items {
 			if it.dropped == nil {
@@ -824,6 +837,23 @@ func candidateList(cur Effective, list string, rows []json.RawMessage, freshKeys
 		return Effective{}, nil, err
 	}
 	return next, out, nil
+}
+
+// baseItemIDs are the ids of the items of list kind k the base config holds
+// (a config file that is still read; none for the defaults), the AI targets
+// of its old triage block included.
+func baseItemIDs(k listKind, base config.Config) map[string]bool {
+	ids := map[string]bool{}
+	for _, f := range k.fileItems(base) {
+		ids[k.typedID(f)] = true
+	}
+	if k.path == "ai.targets" {
+		legacy, _ := ai.FromLegacy(base.Triage)
+		for _, l := range legacy {
+			ids[l.ID] = true
+		}
+	}
+	return ids
 }
 
 // sameAsDropped finds the saved row the loader refuses that raw repeats: the

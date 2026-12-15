@@ -151,12 +151,13 @@ probes:
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An item with the id of a base item is stored too, hidden behind it.
-	if got := strings.Join(plan.Added, " "); got != "channels[tg] channels[mq] channels[tg9] probes.checks[host1/web]" {
+	// An item with the id of a base item (a config file still read) is
+	// skipped, with the reason.
+	if got := strings.Join(plan.Added, " "); got != "channels[mq] channels[tg9] probes.checks[host1/web]" {
 		t.Errorf("added = %v", plan.Added)
 	}
-	if len(plan.Skipped) != 0 {
-		t.Errorf("skipped = %v", plan.Skipped)
+	if len(plan.Skipped) != 1 || plan.SkippedWhy["channels[tg]"] != SkipDeclared {
+		t.Errorf("skipped = %v %v", plan.Skipped, plan.SkippedWhy)
 	}
 	if len(plan.Lists) != 2 {
 		t.Fatalf("lists = %+v", plan.Lists)

@@ -270,7 +270,7 @@ func TestUnreadableRowSecretDoesNotBreakThePage(t *testing.T) {
 func TestImportListRows(t *testing.T) {
 	r := listRig(t)
 	r.setUser("sam")
-	in := "channels:\n  - id: tg\n    type: mqtt\n  - id: mq\n    type: mqtt\n  - id: off\n    type: telegram\n    enabled: false\n    settings:\n      chat_id: '2'\n      token_env: secret:list:channels/off/settings.token_env\n"
+	in := "channels:\n  - id: tg2\n    type: mqtt\n  - id: mq\n    type: mqtt\n  - id: off\n    type: telegram\n    enabled: false\n    settings:\n      chat_id: '2'\n      token_env: secret:list:channels/off/settings.token_env\n"
 	w := r.do("POST", "/api/config/import?dry_run=1", in)
 	if w.Code != 200 {
 		t.Fatalf("dry = %d %s", w.Code, w.Body)
@@ -278,7 +278,7 @@ func TestImportListRows(t *testing.T) {
 	var plan struct {
 		Added, Skipped []string
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil || strings.Join(plan.Added, " ") != "channels[tg] channels[mq] channels[off]" || len(plan.Skipped) != 0 {
+	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil || strings.Join(plan.Added, " ") != "channels[tg2] channels[mq] channels[off]" || len(plan.Skipped) != 0 {
 		t.Errorf("plan = %s", w.Body)
 	}
 	if rows, _ := r.db.ListRows("channels"); len(rows) != 0 {
@@ -301,7 +301,8 @@ func TestImportListRows(t *testing.T) {
 			t.Errorf("audit row %+v", a)
 		}
 	}
-	if got := r.live.Get().Config.Channels; len(got) != 3 {
+	// The file's tg and the three imported ones.
+	if got := r.live.Get().Config.Channels; len(got) != 4 {
 		t.Errorf("channels = %+v", got)
 	}
 	// Export shows the rows, with the reference as a comment only.
