@@ -174,6 +174,12 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	// and the database. A config file is imported into the database once;
 	// until that can run it is read as the base under those.
 	def := config.Default()
+	if !demoMode {
+		// With no mode in the environment or the database, sign-in uses
+		// local accounts. Only PANOPTICON_AUTH_MODE=none switches it off;
+		// the demo keeps it off.
+		def.Auth.Mode = ""
+	}
 	if addr != "" {
 		// PANOPTICON_LISTEN, when set, wins over the flag.
 		def.Listen = addr

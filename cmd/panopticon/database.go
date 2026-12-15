@@ -46,7 +46,10 @@ func storedSettings(db *store.Store, path string, getenv func(string) string) (s
 		return settings.Effective{}, fmt.Errorf("read stored settings: %w", err)
 	}
 	sealer, _ := sealing.FromEnv(getenv)
-	eff, err := settings.Resolve(config.Default(), getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
+	// As the server: with no mode set, sign-in uses local accounts.
+	base := config.Default()
+	base.Auth.Mode = ""
+	eff, err := settings.Resolve(base, getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		return settings.Effective{}, fmt.Errorf("settings: %w", err)
 	}
