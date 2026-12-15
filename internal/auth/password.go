@@ -137,11 +137,15 @@ var (
 // DummyVerify spends the time of a real check against a fixed hash, so an
 // unknown user is not faster than a known one.
 func DummyVerify() {
+	Verify(dummyArgonHash(), "not the password")
+}
+
+func dummyArgonHash() string {
 	dummyOnce.Do(func() {
 		salt := []byte("panopticon-dummy")
 		dummyHash = encodeArgon(salt, argonKey("dummy", salt, argonTime, argonMemory, argonThreads, argonKeyLen), argonMemory, argonTime, argonThreads)
 	})
-	Verify(dummyHash, "not the password")
+	return dummyHash
 }
 
 //go:embed common-passwords.txt
