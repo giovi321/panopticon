@@ -5,7 +5,7 @@ description: What you see the first time, the default rules, and the first thing
 
 ## Signing in
 
-Panopticon shows its own sign-in page. With local accounts and no administrator yet, it sends you to the first-run page: paste the setup token from the log (`no administrator: open /auth/setup and enter setup token ...`) and choose the administrator's username and password. With OIDC configured, the browser is sent to the identity provider and comes back with a session cookie. An environment user (`auth.basic`) signs in at the form and works for scripts. See [Authentication](../../admin-guide/authentication/).
+Panopticon shows its own sign-in page. With local accounts and no administrator yet, it sends you to the first-run page: paste the setup token from the log (`no administrator: open /auth/setup and enter setup token ...`) and choose the administrator's username and password. With OIDC configured, the browser is sent to the identity provider and comes back with a session cookie. A break-glass user (`PANOPTICON_BASIC_USER_<NAME>`) signs in at the form and works for scripts. See [Authentication](../../admin-guide/authentication/).
 
 Add people in Settings > Accounts, as administrators or viewers. A viewer reads every screen and changes nothing.
 
@@ -32,6 +32,6 @@ The item keys match what server-status publishes. Edit, switch off or delete the
 ## First things to set up
 
 1. **Dependencies.** Open the Map and drag a link from each VM to the host it runs on. Without links, a host outage opens one issue per VM. See [Map and dependencies](../../user-guide/map/)
-2. **Probes.** With `probes.from_map: true`, every map node with an address gets a TCP check on port 22. Add HTTP and certificate checks for your services. See [Probes](../../admin-guide/probes/)
+2. **Probes.** With `probes.from_map` switched on in Settings > Probes, every map node with an address gets a TCP check on port 22. Add HTTP and certificate checks for your services. See [Probes](../../admin-guide/probes/)
 3. **A channel.** Until a channel is configured, issues stay in Panopticon. MQTT is the simplest first channel; add Telegram for paging. See [Channels](../../admin-guide/channels/)
 4. **A health check from outside.** Point an external watcher at `GET /api/health` so you learn when Panopticon itself is down. See [Ingest and health](../../api-reference/ingest-health/)

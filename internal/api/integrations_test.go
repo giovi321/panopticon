@@ -115,7 +115,6 @@ func TestIntegrationsAPI(t *testing.T) {
 	if v := decode[integrations.View](t, w); v.Name != "Lab 2" || v.SecretHosts["token"] != "other.lan" {
 		t.Fatalf("patched %+v", v)
 	}
-	r.want(r.do("PATCH", "/api/integrations/filed", `{"name":"x"}`), http.StatusConflict)
 	r.want(r.do("PATCH", "/api/integrations/nosuch", `{"name":"x"}`), http.StatusNotFound)
 
 	// Test connection, unsaved and saved, rate-limited per client.
@@ -139,7 +138,7 @@ func TestIntegrationsAPI(t *testing.T) {
 	}
 
 	r.want(r.do("DELETE", "/api/integrations/lab?nodes=maybe", ""), http.StatusBadRequest)
-	r.want(r.do("DELETE", "/api/integrations/filed", ""), http.StatusConflict)
+	r.want(r.do("DELETE", "/api/integrations/filed", ""), http.StatusNoContent)
 	r.want(r.do("DELETE", "/api/integrations/lab?nodes=forget", ""), http.StatusNoContent)
 	r.want(r.do("GET", "/api/integrations/lab", ""), http.StatusNotFound)
 }

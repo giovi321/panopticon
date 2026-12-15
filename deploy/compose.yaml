@@ -1,9 +1,15 @@
 # Panopticon on its host, in /opt/panopticon next to this file:
-#   panopticon.yaml   config, no secrets (copy of panopticon.example.yaml)
-#   .env              secrets named by the config, mode 600 (see .env.example)
+#   .env              startup variables and secrets, mode 600 (see .env.example)
 #   data/             SQLite database, owned by uid 65532 (the image's nonroot user)
 #   vault/            two-way vault copy, mounted at /vault (issue notes)
 #   secrets/          triage_ed25519 and triage_known_hosts, mounted read-only at /secrets
+#
+# There is no config file: startup values come from .env (PANOPTICON_LISTEN and
+# PANOPTICON_DATABASE are set by the image, PANOPTICON_SECRETS_KEY,
+# PANOPTICON_BASIC_USER_<NAME>, PANOPTICON_AUTH_MODE and the OIDC variables
+# from .env) and everything else is edited in Settings. To import an old
+# panopticon.yaml once, mount it at /config/panopticon.yaml for one start and
+# remove the mount afterwards (see the upgrade guide).
 #
 # The port is published on the LAN address only, so the reverse proxy on the
 # same network reaches it and nothing else does.
@@ -16,7 +22,6 @@ services:
     ports:
       - "${PANOPTICON_BIND:-10.0.0.20:8090}:8080"
     volumes:
-      - ./panopticon.yaml:/config/panopticon.yaml:ro
       - ./data:/data
       # Two-way vault copy; issue notes are written in
       # ops-notes/Issues, so it must be writable by uid 65532.
@@ -25,8 +30,8 @@ services:
       # readable by uid 65532. Only these two files: secrets/ holds others.
       - ./secrets/triage_ed25519:/secrets/triage_ed25519:ro
       - ./secrets/triage_known_hosts:/secrets/triage_known_hosts:ro
-      # Keys pasted in Settings > Integrations (integrations.secrets_dir:
-      # /int-secrets). Writable, mode 700, owned by uid 65532, and outside
+      # Keys pasted in Settings > Integrations (Settings > Integrations,
+      # secrets folder /int-secrets). Writable, mode 700, owned by uid 65532, and outside
       # /data so database backups never contain keys.
       - ./int-secrets:/int-secrets
     read_only: true

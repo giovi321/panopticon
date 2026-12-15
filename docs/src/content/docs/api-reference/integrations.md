@@ -3,9 +3,9 @@ title: Integrations
 description: Integration types, instances, connection tests, secret references, the YAML export and the discovery inbox.
 ---
 
-An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Instances made in Settings > Integrations are stored in the database; instances declared under `integrations.instances` in the config file are read-only here (see [Configuration](../../admin-guide/configuration/#integrations)). Every endpoint sits behind the sign-in.
+An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Instances made in Settings > Integrations are stored in the database; every instance is stored in the database (see [Configuration](../../admin-guide/configuration/#integrations)). Every endpoint sits behind the sign-in.
 
-Errors are `{"error": "..."}`: `400` for a refused body or config (one line per field, `config.<key>: <why>`), `404` for an unknown id, `409` for an instance managed by the config file or an id that exists, `429` for a second connection test within 5 s.
+Errors are `{"error": "..."}`: `400` for a refused body or config (one line per field, `config.<key>: <why>`), `404` for an unknown id, `409` for an id that exists, `429` for a second connection test within 5 s.
 
 ## Secrets
 
@@ -97,7 +97,7 @@ One instance; `health.errors` holds its newest 50 errors, newest first.
 
 ## PATCH /api/integrations/{id}
 
-`name`, `enabled` and `config`. Config keys present replace the saved ones; `null` removes one. A secret field sent again is bound to the current URL host. The instance restarts. Instances from the config file answer `409`.
+`name`, `enabled` and `config`. Config keys present replace the saved ones; `null` removes one. A secret field sent again is bound to the current URL host. The instance restarts.
 
 ## DELETE /api/integrations/{id}?nodes=keep|forget
 
@@ -134,7 +134,7 @@ Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": 
 
 ## GET /api/integrations/export[?id=]
 
-All instances, or one, as an `integrations.instances` block for the config file (`application/yaml`). Secrets stay references.
+All instances, or one, as an `integrations.instances` block (`application/yaml`), a record of the instances. Secrets stay references.
 
 ## GET /api/integrations/secret-refs
 
@@ -415,12 +415,12 @@ Open to a viewer. The MQTT broker instances with their connection state, the def
      "broker": "tcp://host1:1883", "agents": true, "baseTopic": "server-status",
      "connected": true, "lastMessageAt": "2026-12-13T10:00:00Z", "lastError": ""}
   ],
-  "legacyKeys": [{"key": "mqtt.broker", "source": "file"}],
+  "legacyKeys": [{"key": "mqtt.broker", "source": "env"}],
   "notice": ""
 }
 ```
 
-`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`file`, `env` or `database`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
+`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`env` or `db`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
 
 ## PUT /api/brokers/default
 
@@ -428,7 +428,7 @@ Administrators only. Body `{"id": "<instance id>"}` makes that instance the defa
 
 ## Migration from the old keys
 
-At start, when the old `mqtt.broker` is set (file, environment or database) and no `mqtt` instance exists, Panopticon creates the instance `mqtt` ("MQTT broker") from `mqtt.broker`, `mqtt.username`, `mqtt.client_id` (kept, so the broker session identity does not change) and `mqtt.server_status.*`.
+In the one-time import of an old config file, when the old `mqtt.broker` is set and no `mqtt` instance exists, Panopticon creates the instance `mqtt` ("MQTT broker") from `mqtt.broker`, `mqtt.username`, `mqtt.client_id` (kept, so the broker session identity does not change) and `mqtt.server_status.*`.
 
 - With `PANOPTICON_SECRETS_KEY` set, the password (the variable `mqtt.password_env` names) is stored sealed as `int.mqtt.password` and the instance's `password` is `secret:int.mqtt.password`. It is never logged or returned. A broker without a password moves without the key
 - Without the key, no instance is created. The old keys keep driving one connection, served as the default broker under id `mqtt` (with `"legacy": true`), and `notice` says to set `PANOPTICON_SECRETS_KEY`, restart, or add the broker in Settings > Integrations by hand. That legacy connection is not checked against `network.allow`, as before. As soon as an `mqtt` instance exists (added by hand), the legacy connection stops without a restart, `notice` is cleared and `legacyKeys` lists the old keys as ignored
@@ -441,7 +441,7 @@ At start, when the old `mqtt.broker` is set (file, environment or database) and 
 Every connection an instance makes goes through one guarded dialer:
 
 - The resolved address is checked at dial time and the checked address itself is dialled, so a DNS answer that changes between check and connect cannot reach another address; the socket's control hook checks again
-- Allowed: addresses in `network.allow` (old name `integrations.allow_networks`, still read from the file with a deprecation log line; default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
+- Allowed: addresses in `network.allow` (default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
 - Refused unless the instance lists them itself: loopback, link-local (including `169.254.169.254`), unspecified and multicast addresses, the host's own interface addresses and its default gateway (the Docker bridge in a container)
 - No proxy from the environment. Redirects only to the same host and port, at most 3
 - Connect timeout 5 s, request timeout 15 s, response bodies capped at 4 MiB; websocket clients cap a message at 16 MiB (`integrations.MaxMessage`)

@@ -9,14 +9,7 @@ When no built-in type fits and the REST and MQTT types cannot reach the source, 
 
 ## Set it up
 
-1. Declare a sender in the config file under `ingest.senders`, with its token from the environment, and restart Panopticon:
-
-   ```yaml
-   ingest:
-     senders:
-       - name: nas-reporter
-         token_env: PANOPTICON_TOKEN_NAS
-   ```
+1. Add a sender in Settings > General > Ingest senders, with its token from the environment (`env:PANOPTICON_INT_TOKEN_NAS`, set in `.env` and picked up at a restart) or entered there to be stored sealed. Name it `nas-reporter`
 
 2. Settings > Integrations > Add integration > Push. Set "Sender" to `nas-reporter`. "Expect a push every" is optional: after that long without a push the instance shows degraded
 3. Post to `/api/integrations/<id>/push` with `Authorization: Bearer <token>`

@@ -271,7 +271,7 @@ export function ChannelsSection({ tick }: { tick: number }) {
                         >
                           {c.id}
                         </a>
-                        {(origin === "file" || origin === "hidden") && <SourceStamp origin={origin} />}
+                        {origin === "env" && <SourceStamp />}
                         <span className="block text-xs text-ink-2">
                           {TYPE_WORD[c.type] ?? c.type}
                           <span className="sm:hidden">
@@ -316,7 +316,7 @@ export function ChannelsSection({ tick }: { tick: number }) {
           </p>
         )}
         <p className="mt-2 text-xs text-ink-3">
-          Channels added here take effect at once, without a restart. Channels from the config file are read only here. A switched-off channel gets nothing but can still send a test.
+          Channels added here take effect at once, without a restart. Channels set in the environment are read only here. A switched-off channel gets nothing but can still send a test.
         </p>
       </section>
 
@@ -367,11 +367,11 @@ export function ChannelsSection({ tick }: { tick: number }) {
 }
 
 // SourceStamp marks a channel the page cannot change: it comes from the
-// config file.
-function SourceStamp({ origin }: { origin: Origin }) {
+// environment.
+function SourceStamp() {
   return (
     <span className="ml-2 border border-rule-strong px-1 align-middle font-mono text-[0.6875rem] text-ink-3">
-      {origin === "hidden" ? "file wins" : "config file"}
+      environment
     </span>
   )
 }
@@ -387,7 +387,7 @@ function Triage({ t }: { t: ReturnType<typeof useJSON<TriageState>> }) {
       </h3>
       <div className="px-4 py-3 text-sm">
         {targets.length === 0 ? (
-          <p className="text-ink-2">No triage target is set up, so Ask the agent is off. Targets are set in the config file.</p>
+          <p className="text-ink-2">No triage target is set up, so Ask the agent is off. Targets are set up in Settings, under AI targets.</p>
         ) : (
           <>
             <p>
@@ -477,7 +477,7 @@ export function Detail({
 }) {
   const canWrite = useCanWrite()
   const ob = useJSON<ChannelOutbox>(c.error ? null : `/api/channels/${encodeURIComponent(c.id)}/deliveries?limit=${DETAIL_LIMIT}`, tick)
-  const fromWhere = originLine(origin ?? (c.source === "file" ? "file" : "unknown"))
+  const fromWhere = originLine(origin ?? (c.source === "env" ? "env" : "unknown"))
   const changes = useMemo(() => routeChanges(c, Array.isArray(rules) ? rules : []), [c, rules])
   const t = takes(c)
   const brokers = useJSON<BrokersAnswer>("/api/brokers", tick)

@@ -139,7 +139,7 @@ func (tb *Toolbox) Tools() []Tool {
 		},
 		{
 			Name:        "list_integrations",
-			Description: "List the integration instances: id, type, name, enabled, managed by (ui or config file), health status and message, last poll time, last error, object counts (known external objects, with how many are active, in the inbox, gone or dismissed), and the item key prefix. Read only.",
+			Description: "List the integration instances: id, type, name, enabled, managed by, health status and message, last poll time, last error, object counts (known external objects, with how many are active, in the inbox, gone or dismissed), and the item key prefix. Read only.",
 			Run:         tb.listIntegrations,
 		},
 		{

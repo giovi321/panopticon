@@ -52,8 +52,8 @@ const (
 	okWriteEvery = time.Minute
 )
 
-// FileInstance is an instance declared under integrations.instances in the
-// config file. It is read-only in the UI.
+// FileInstance is an instance declared under integrations.instances in a
+// config file. Start stores it as an instance like one made in the UI.
 type FileInstance struct {
 	ID      string
 	Type    string
@@ -74,7 +74,15 @@ type Options struct {
 	Log     *slog.Logger
 	Secrets *Secrets
 	Guard   *Guard
-	File    []FileInstance
+	// File are the instances of a config file that Start stores (the
+	// one-time import, or a start that still reads the file): each is
+	// created, or replaces the stored instance of the same id. Nothing is
+	// deleted.
+	File []FileInstance
+	// FileKeepStored leaves a stored instance alone when a File instance
+	// has its id: only new ids are created (a config file that is still
+	// read must not overwrite an instance edited in Settings).
+	FileKeepStored bool
 	// Brokers owns the MQTT broker connections the mqtt type runs; nil
 	// leaves that type unable to connect.
 	Brokers BrokerHost
@@ -95,6 +103,7 @@ type Manager struct {
 	secrets *Secrets
 	guard   *Guard
 	file    []FileInstance
+	keep    bool
 	jitter  func(time.Duration) time.Duration
 	brokers BrokerHost
 	mqtt    atomic.Pointer[busHolder]
@@ -131,13 +140,13 @@ func New(o Options) *Manager {
 		}
 	}
 	return &Manager{repo: o.Repo, st: o.State, mp: o.Map, forget: o.Forget, clock: o.Clock, log: o.Log,
-		secrets: o.Secrets, guard: o.Guard, file: o.File, jitter: o.Jitter, brokers: o.Brokers,
+		secrets: o.Secrets, guard: o.Guard, file: o.File, keep: o.FileKeepStored, jitter: o.Jitter, brokers: o.Brokers,
 		inst: map[string]*runner{}, subs: map[chan struct{}]struct{}{}, lastTest: map[string]time.Time{}}
 }
 
 var instanceID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
-// Start applies the config file's instances, loads every instance, starts
+// Start stores the config file's instances, loads every instance, starts
 // the enabled ones and the forget sweep. It returns once they are started;
 // they stop when ctx ends (Wait waits for them).
 func (m *Manager) Start(ctx context.Context) error {
@@ -179,9 +188,13 @@ func (m *Manager) Wait() {
 	}
 }
 
-// applyFile writes the config file's instances to the store as
-// file-managed, and deletes file-managed instances the file no longer
-// declares (their nodes are kept as manual nodes).
+// legacyManagedFile is how an instance declared in the config file was
+// marked before the file was discontinued.
+const legacyManagedFile = "file"
+
+// applyFile stores the config file's instances as instances made in the UI:
+// a new id is created, a stored id is replaced (left alone with keep). An instance stored as
+// managed by the file in an earlier version becomes an ordinary one.
 func (m *Manager) applyFile() error {
 	recs, err := m.repo.Integrations()
 	if err != nil {
@@ -194,6 +207,10 @@ func (m *Manager) applyFile() error {
 	now := m.clock.Now()
 	declared := map[string]bool{}
 	for i, f := range m.file {
+		if _, stored := byID[f.ID]; stored && m.keep {
+			declared[f.ID] = true
+			continue
+		}
 		where := fmt.Sprintf("integrations.instances[%d]", i)
 		if !instanceID.MatchString(f.ID) {
 			return fmt.Errorf("%s: id %q: lower case letters, digits, - and _, at most 32", where, f.ID)
@@ -217,13 +234,10 @@ func (m *Manager) applyFile() error {
 		if name == "" {
 			name = t.Manifest().Name
 		}
-		rec := Record{ID: f.ID, Type: f.Type, Name: name, Enabled: f.Enabled, Config: cfg, ManagedBy: ManagedFile,
+		rec := Record{ID: f.ID, Type: f.Type, Name: name, Enabled: f.Enabled, Config: cfg, ManagedBy: ManagedUI,
 			SchemaVersion: t.Manifest().SchemaVersion, CreatedAt: now, UpdatedAt: now, SecretHosts: bindAll(FullSchema(t), cfg)}
 		if old, ok := byID[f.ID]; ok {
 			rec.CreatedAt, rec.ScopedKeys = old.CreatedAt, old.ScopedKeys
-			if old.ManagedBy != ManagedFile {
-				m.log.Warn("integration from the config file replaces one made in the UI", "id", f.ID)
-			}
 		} else if rec.ScopedKeys, err = m.scopedKeys(f.Type, f.ID); err != nil {
 			return err
 		}
@@ -232,10 +246,9 @@ func (m *Manager) applyFile() error {
 		}
 	}
 	for _, r := range recs {
-		if r.ManagedBy == ManagedFile && !declared[r.ID] {
-			m.log.Warn("integration no longer in the config file: deleted, its nodes kept as manual nodes", "id", r.ID)
-			m.keepNodes(r.ID, nil)
-			if err := m.repo.DeleteIntegration(r.ID); err != nil {
+		if r.ManagedBy == legacyManagedFile && !declared[r.ID] {
+			r.ManagedBy = ManagedUI
+			if err := m.repo.PutIntegration(r); err != nil {
 				return err
 			}
 		}
@@ -292,7 +305,7 @@ func (m *Manager) checkConfig(t Type, cfg Config) (Config, error) {
 
 // checkPeers runs a type's checks against the other instances of the type
 // (PeerValidator); id is the instance being saved, "" for a test. A broker
-// field is checked only when checkBroker is set: a config-file instance may
+// field is checked only when checkBroker is set: an imported instance may
 // name a broker that is declared later or gone, and reports it in its health.
 func (m *Manager) checkPeers(t Type, id string, cfg Config, checkBroker bool) error {
 	pv, isPeer := t.(PeerValidator)

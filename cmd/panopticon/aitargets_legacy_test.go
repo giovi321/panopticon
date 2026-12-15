@@ -26,11 +26,11 @@ func routingFrom(t *testing.T, body string, env map[string]string) ai.Routing {
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, src, err := config.LoadFile(p)
+	f, _, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	eff, err := settings.Resolve(f, src, func(k string) string { return env[k] }, nil, nil)
+	eff, err := settings.Resolve(f, func(k string) string { return env[k] }, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestOldTriageBlockWithKnownHostsFile(t *testing.T) {
 	}
 	c := e.Cfg
 	s := c.SSH
-	if !c.Enabled || c.Type != ai.TypeSSHAgent || c.ManagedBy != "file" {
+	if !c.Enabled || c.Type != ai.TypeSSHAgent || c.ManagedBy != ai.ManagedBase {
 		t.Errorf("target %+v", c)
 	}
 	if s.Host != f.Host || s.Port != f.Port || s.User != "triage" {

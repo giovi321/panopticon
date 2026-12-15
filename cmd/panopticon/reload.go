@@ -241,9 +241,13 @@ type signInReloader interface {
 // followSignIn applies the sign-in settings to the authenticator: the OIDC
 // values, the session limits and the trusted proxies. Discovery of the
 // provider is done again when the issuer changed; sessions that exist stay.
-func followSignIn(ctx context.Context, live *settings.Live, a signInReloader, log *slog.Logger) {
+func followSignIn(ctx context.Context, live *settings.Live, a signInReloader, basic []config.BasicUser, log *slog.Logger) {
 	onChange(ctx, live, func(cfg config.Config) {
-		if err := a.Reload(ctx, cfg.Auth); err != nil {
+		c := cfg.Auth
+		// The break-glass users come from the environment, read once at
+		// start.
+		c.Basic.Users = basic
+		if err := a.Reload(ctx, c); err != nil {
 			log.Error("sign-in settings not applied; the running ones stay", "err", err)
 		}
 	}, signInSections...)
@@ -266,11 +270,4 @@ func followTriage(ctx context.Context, live *settings.Live, svc *triage.Service,
 		svc.SetMinInterval(cfg.AI.Tasks.Triage.MinInterval.Duration)
 		b.SetMaxBytes(cfg.AI.Tasks.Triage.MaxBundleBytes)
 	}, triageSections...)
-}
-
-// logDeprecated logs, once each, the old names the config file uses.
-func logDeprecated(log *slog.Logger, src config.Sources) {
-	for _, d := range src.Deprecated() {
-		log.Warn("deprecated setting", "note", d)
-	}
 }

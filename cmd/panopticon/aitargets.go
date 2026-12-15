@@ -135,8 +135,8 @@ var outsideAllowWarned = struct {
 // an unreachable resolver cannot hold a routing rebuild for long.
 const outsideAllowBudget = 5 * time.Second
 
-// warnOutsideAllow logs, once for each enabled target the config file
-// declares (or the old triage block makes) and each host it connects to, the
+// warnOutsideAllow logs, once for each enabled target of the base config
+// (or the old triage block) and each host it connects to, the
 // host when network.allow does not let it through, naming the entry to add.
 // Such a target is refused when it runs, like a saved one. All the lookups of
 // a pass share one time budget; a host not checked in time is checked at the
@@ -148,7 +148,7 @@ func warnOutsideAllow(cfg config.Config, d aiDeps) {
 	ctx, cancel := context.WithTimeout(context.Background(), outsideAllowBudget)
 	defer cancel()
 	for _, t := range cfg.AI.Targets {
-		if !t.Enabled || t.ManagedBy != "file" {
+		if !t.Enabled || t.ManagedBy != ai.ManagedBase {
 			continue
 		}
 		host := targetHost(t)
@@ -196,9 +196,9 @@ func targetHost(t config.AITarget) string {
 
 func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir string) (ai.Target, error) {
 	// A target saved in Settings follows the rules of the integrations'
-	// secret references; one the config file declares (or the old triage
-	// block) may name any variable or path.
-	if tc.ManagedBy == "file" {
+	// secret references; one of the base config (or the old triage block)
+	// may name any variable or path.
+	if tc.ManagedBy == ai.ManagedBase {
 		keys = keys.Trusting()
 	}
 	resolve := func(ref string) (ai.Secret, error) { return keys.Resolve(settings.ReadableRef(ref)) }
@@ -229,7 +229,7 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 			s = &ai.SSHConfig{}
 			*s = *tc.SSH
 			tc.SSH = s
-			if path := strings.TrimPrefix(ref, "file:"); tc.ManagedBy == "file" && ai.IsKnownHostsText(text) {
+			if path := strings.TrimPrefix(ref, "file:"); tc.ManagedBy == ai.ManagedBase && ai.IsKnownHostsText(text) {
 				// A known_hosts file of the operator's own is checked as the
 				// old block checked it: host names, [host]:port, hashed
 				// entries and @revoked.
@@ -249,7 +249,7 @@ func buildTarget(tc ai.TargetConfig, keys ai.KeyResolver, d aiDeps, secretsDir s
 		}
 		if ref := settings.ReadableRef(s.KnownHostsRef); ref != "" && s.PinnedHostKey == "" && known == "" {
 			if p, ok := strings.CutPrefix(ref, "file:"); ok {
-				if tc.ManagedBy == "file" {
+				if tc.ManagedBy == ai.ManagedBase {
 					if !filepath.IsAbs(p) {
 						p = filepath.Join(secretsDir, p)
 					}

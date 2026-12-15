@@ -95,11 +95,9 @@ Install with a coding agent: give it this repository's URL, and it follows [AGEN
 sudo mkdir -p /opt/panopticon/data /opt/panopticon/vault
 cd /opt/panopticon
 sudo chown 65532:65532 data vault
-curl -fsSLO https://raw.githubusercontent.com/giovi321/panopticon/main/deploy/panopticon.example.yaml
-mv panopticon.example.yaml panopticon.yaml
 ```
 
-Write `.env` (mode 600). `PANOPTICON_SECRETS_KEY` seals secrets saved in Settings; generate it with `openssl rand -hex 32` and keep a copy:
+Write `.env` (mode 600). There is no config file: startup values come from the environment and everything else is set in Settings. `PANOPTICON_SECRETS_KEY` seals secrets saved in Settings; generate it with `openssl rand -base64 48` and keep a copy:
 
 ```bash
 PANOPTICON_BIND=127.0.0.1:8080
@@ -118,7 +116,6 @@ services:
     ports:
       - "${PANOPTICON_BIND:-127.0.0.1:8080}:8080"
     volumes:
-      - ./panopticon.yaml:/config/panopticon.yaml:ro
       - ./data:/data
       - ./vault:/vault
     read_only: true
@@ -126,15 +123,13 @@ services:
     security_opt: ["no-new-privileges:true"]
 ```
 
-Edit `panopticon.yaml`: delete the whole `auth` block for local accounts (the example names every key; the full reference is in the docs). With the example's `basic` or `oidc` entries left in, setup stays closed and the environment variable each one names must be set. Then:
-
 ```bash
 docker compose up -d
 ```
 
-The MQTT broker is not set in the file. After signing in, add it in Settings > Integrations > Add integration > MQTT broker.
+The MQTT broker is set in the web UI. After signing in, add it in Settings > Integrations > Add integration > MQTT broker.
 
-Open <http://127.0.0.1:8080>. With the default sign-in (local accounts) the log holds a setup token: `docker compose logs panopticon | grep "setup token"`. Paste it on the first-run page and create the administrator. An environment user in `panopticon.yaml` (`auth.basic`, with a hash from `docker run --rm -i ghcr.io/giovi321/panopticon:main hash-password`) is optional and works for scripts and as a way in when everything else fails. For a pinned deployment, use the image digest or a `sha-<short>` tag instead of `main`. The step-by-step version is in [Quick start](https://giovi321.github.io/panopticon/getting-started/quick-start/).
+Open <http://127.0.0.1:8080>. With the default sign-in (local accounts) the log holds a setup token: `docker compose logs panopticon | grep "setup token"`. Paste it on the first-run page and create the administrator. A break-glass user (`PANOPTICON_BASIC_USER_<NAME>` in `.env`, with a hash from `docker run --rm -i ghcr.io/giovi321/panopticon:main hash-password`) is optional and works for scripts and as a way in when everything else fails. For a pinned deployment, use the image digest or a `sha-<short>` tag instead of `main`. The step-by-step version is in [Quick start](https://giovi321.github.io/panopticon/getting-started/quick-start/).
 
 ### Try the demo
 
@@ -149,14 +144,14 @@ make build
 
 ## Configuration
 
-`deploy/panopticon.example.yaml` lists every key with its default and a comment. Secrets are never values in the file: each `*_env` key names a variable in `.env`. The [configuration reference](https://giovi321.github.io/panopticon/admin-guide/configuration/) explains each section.
+Panopticon has no config file. A few startup variables (`PANOPTICON_LISTEN`, `PANOPTICON_DATABASE`, `PANOPTICON_SECRETS_KEY`, `PANOPTICON_BASIC_USER_<NAME>`, `PANOPTICON_AUTH_MODE` and the OIDC variables) come from the environment; `deploy/.env.example` lists them with comments. Everything else is edited in Settings and stored in the database. An install that still has a `panopticon.yaml` imports it once: see the upgrade guide. The [configuration reference](https://giovi321.github.io/panopticon/admin-guide/configuration/) lists the variables and every setting.
 
 ## Before you self-host
 
 Panopticon is built for one operator on a trusted network.
 
 - Keep it off the public internet. Publish the port on a loopback or private address and reach it through a TLS reverse proxy that only your LAN or VPN can reach
-- Sign-in is by local accounts, OIDC or both, with administrator and viewer roles. Five wrong passwords lock an account for 15 minutes and twenty from one address block it. Behind a reverse proxy set `auth.trusted_proxies` to the proxy's address. Keep an environment user (`auth.basic`) as a way in when the identity provider is down
+- Sign-in is by local accounts, OIDC or both, with administrator and viewer roles. Five wrong passwords lock an account for 15 minutes and twenty from one address block it. Behind a reverse proxy set `auth.trusted_proxies` in Settings to the proxy's address. Keep a break-glass user (`PANOPTICON_BASIC_USER_<NAME>`) as a way in when the identity provider is down
 - `/api/health` and `/api/ingest` are open by design: the first for an external watchdog, the second behind per-sender tokens
 - Panopticon cannot report its own outage. Point a watcher on another machine at `/api/health`
 

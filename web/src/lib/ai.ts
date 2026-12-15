@@ -33,8 +33,8 @@ export const TASKS = [
 
 export type TargetView = {
   id: string
-  source: "file" | "db"
-  hidden: boolean
+  source: "db"
+  hidden?: boolean
   error?: string
   config: Record<string, unknown>
   apiKeySet: boolean
@@ -91,7 +91,7 @@ export function formOf(cfg: Record<string, unknown>): Form {
 const t = (f: Form, name: string) => String(f[name] ?? "").trim()
 const num = (f: Form, name: string): number => Number(t(f, name))
 
-// rowOf is the target as the config file writes it: the stored row with the
+// rowOf is the target as it is stored: the stored row with the
 // form applied, so fields the form does not know (the key reference, a pinned
 // host key) stay, an emptied field is left out and the sections of other
 // types are dropped.
@@ -485,14 +485,13 @@ export function move<T>(list: T[], i: number, dir: -1 | 1): T[] {
   return out
 }
 
-// candidates are the targets a task may add: in use (no error, not hidden by
-// a file target), of an accepted type and not listed yet.
+// candidates are the targets a task may add: in use (no error), of an accepted type and not listed yet.
 export function candidates(targets: TargetView[], accepts: string[], listed: string[]): TargetView[] {
-  return targets.filter((x) => !x.error && !(x.source === "db" && x.hidden) && accepts.includes(text(x.config.type)) && !listed.includes(x.id))
+  return targets.filter((x) => !x.error && accepts.includes(text(x.config.type)) && !listed.includes(x.id))
 }
 
 export function typeOf(targets: TargetView[], id: string): string {
-  return text(targets.find((x) => x.id === id && !(x.source === "db" && x.hidden))?.config.type)
+  return text(targets.find((x) => x.id === id)?.config.type)
 }
 
 // ---- requests ----
@@ -500,7 +499,7 @@ export function typeOf(targets: TargetView[], id: string): string {
 export type Answer<T> = { ok: true; data: T } | { ok: false; status: number; message: string }
 
 // call sends one request to the AI routes. The browser adds Origin to a POST,
-// which the pin, key and move routes require.
+// which the pin and key routes require.
 export async function call<T>(f: typeof fetch, method: string, url: string, body?: unknown): Promise<Answer<T>> {
   let res: Response
   try {
@@ -556,10 +555,10 @@ export const LIMIT_ALIASES: { old: string; now: string }[] = [
   { old: "triage.max_bundle_bytes", now: "ai.tasks.triage.max_bundle_bytes" },
 ]
 
-type Val = { value: unknown; source: string; envName?: string; filePath?: string }
+type Val = { value: unknown; source: string; envName?: string }
 
 // aliasNotes are the lines for a limit whose value comes from its old name:
-// the page shows the task key, the config file or environment still sets the
+// the page shows the task key, the environment still sets the
 // old one. A stored value has no old name: saving writes both keys alike.
 export function aliasNotes(values: Record<string, Val | undefined>): Record<string, string> {
   const out: Record<string, string> = {}
@@ -567,7 +566,8 @@ export function aliasNotes(values: Record<string, Val | undefined>): Record<stri
     const o = values[old]
     const n = values[now]
     if (!o || !n || o.source === "default" || o.source !== n.source || o.source === "db" || JSON.stringify(o.value) !== JSON.stringify(n.value)) continue
-    const where = o.source === "env" ? `the environment (${o.envName || old})` : `the config file (${o.filePath || old})`
+    if (o.source !== "env") continue
+    const where = `the environment (${o.envName || old})`
     out[now] = `This value comes from its old name ${old}, set in ${where}`
   }
   return out

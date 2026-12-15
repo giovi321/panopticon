@@ -2,7 +2,7 @@
 
 The full endpoint list is in [PLAN.md](PLAN.md) A11. This file holds the contracts a screen is built against.
 
-Every endpoint under `/api/` except `/api/health` and `/api/ingest` sits behind the sign-in: a session cookie (local account or OIDC) or HTTP basic credentials of an environment user. Without credentials the answer is `401`. Roles, the cross-site check and the content-type rule are described under [Session and sign-in](#session-and-sign-in). `GET /metrics` sits behind the sign-in too, and also accepts an ingest sender's bearer token, see [Metrics](#metrics).
+Every endpoint under `/api/` except `/api/health` and `/api/ingest` sits behind the sign-in: a session cookie (local account or OIDC) or HTTP basic credentials of a break-glass user (`PANOPTICON_BASIC_USER_<NAME>`). Without credentials the answer is `401`. Roles, the cross-site check and the content-type rule are described under [Session and sign-in](#session-and-sign-in). `GET /metrics` sits behind the sign-in too, and also accepts an ingest sender's bearer token, see [Metrics](#metrics).
 
 ## Map API
 
@@ -328,14 +328,14 @@ Rules (`GET|POST /api/rules`, `PATCH /api/rules/{id}`) carry two more fields. Cl
 
 ### GET /api/channels
 
-The configured channels, from the config file and from the database. Each item has `source`: `file` for a channel the config file declares (read only in the editor) or `db` for a saved one. No secrets: settings ending in `_env` are left out, and the API masks what could still be one: the value of a key that names a token, secret, password, key, auth or credential becomes `(hidden)`, a password in a URL and the values of URL query parameters become `xxxxx`. URLs in error messages (test answers, `lastError`, attempt errors) are masked the same way.
+The configured channels, from the database. Each item has `source`, always `db`. No secrets: settings ending in `_env` are left out, and the API masks what could still be one: the value of a key that names a token, secret, password, key, auth or credential becomes `(hidden)`, a password in a URL and the values of URL query parameters become `xxxxx`. URLs in error messages (test answers, `lastError`, attempt errors) are masked the same way.
 
 ```json
 [
   {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false, "source": "db",
    "settings": {"chat_id": "-1001234567890"}},
-  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "source": "file", "settings": {"prefix": "homelab"}},
-  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "source": "file", "settings": {}, "status": "ok"}
+  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "source": "db", "settings": {"prefix": "homelab"}},
+  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "source": "db", "settings": {}, "status": "ok"}
 ]
 ```
 
@@ -451,7 +451,7 @@ The number is one more than the highest of the leading numbers of the files in t
 | Type | Settings | Sends |
 |---|---|---|
 | `telegram` | `chat_id`, `message_thread_id` (optional forum topic), `token_env`, `api_url` (tests only) | Bot API `sendMessage`, HTML: severity, title, event kind, age, link to `<public_url>/#/issues/<ref>` labelled with the issue reference (`#256` or `L27`). A `400` from Telegram fails at once; other errors are retried |
-| `mqtt` | `prefix` (default `homelab`), `broker` (id of an [MQTT broker integration](#mqtt-broker-mqtt); empty is the default broker; an id that is not an MQTT broker instance is refused when the channel is saved in Settings; a channel in the config file with such an id is built with a warning at start and its publishes fail with the broker error) | Retained issue state on `<prefix>/issues/<id>` (fields include `id`, `ref`, `local`, `number`, `note`, `noteLink`), cleared (empty retained message) when the issue resolves; every event, not retained, on `<prefix>/issues/events`. QoS 1, over the channel's broker connection. The topic is keyed by the local id. At the first start with the channel's broker connected, the old retained `<prefix>/problems/<id>` message of every unresolved issue is cleared once on that broker (meta key `mqtt_problem_topics_cleared` for the default broker, `mqtt_problem_topics_cleared:<broker id>` for a named one; a failure leaves it unset, so the next start retries) |
+| `mqtt` | `prefix` (default `homelab`), `broker` (id of an [MQTT broker integration](#mqtt-broker-mqtt); empty is the default broker; an id that is not an MQTT broker instance is refused when the channel is saved in Settings) | Retained issue state on `<prefix>/issues/<id>` (fields include `id`, `ref`, `local`, `number`, `note`, `noteLink`), cleared (empty retained message) when the issue resolves; every event, not retained, on `<prefix>/issues/events`. QoS 1, over the channel's broker connection. The topic is keyed by the local id. At the first start with the channel's broker connected, the old retained `<prefix>/problems/<id>` message of every unresolved issue is cleared once on that broker (meta key `mqtt_problem_topics_cleared` for the default broker, `mqtt_problem_topics_cleared:<broker id>` for a named one; a failure leaves it unset, so the next start retries) |
 | `webhook` | `url`, `secret_env` | `POST` JSON `{delivery, kind, event, issue}` (`issue` carries `ref`, `local`, `number`, `note` and `noteLink` as the MQTT state does); headers `X-Panopticon-Signature: sha256=<hex HMAC-SHA256 of the body>`, `X-Panopticon-Event`, `X-Panopticon-Delivery`. Any non-2xx answer is retried |
 | `vault` | none; `vault.issues_dir`, `vault.poll_every`, `vault.timezone`, `vault.grace`, `vault.note_link` at the top level | Issue notes, see [PLAN.md](PLAN.md) A7 |
 
@@ -933,7 +933,7 @@ The signed-in user's saved preference under `key`, as JSON. `GET` answers the st
 
 ### Roles, cross-site check and content type
 
-A signed-in request runs as an `admin` or a `viewer`. Environment users (`auth.basic`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens`, `GET /api/integrations/export` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
+A signed-in request runs as an `admin` or a `viewer`. Break-glass users (`PANOPTICON_BASIC_USER_<NAME>`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens`, `GET /api/integrations/export` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
 
 Every mutating request is checked against cross-site use: one that a browser marks as cross-site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not the request's host or the origin of `public_url`) answers `403`. A request with neither header passes. A `POST`, `PUT` or `PATCH` under `/api/` that has a body must send `Content-Type: application/json`, else `415`. No content type is needed without a body. Exempt: requests with an `Authorization: Bearer` header, `POST /api/ingest`, `POST /api/integrations/{id}/push` and `POST /api/config/import` (YAML). HTTP basic is not exempt.
 
@@ -953,7 +953,7 @@ Sign-in answers are the same for an unknown name, a disabled or locked account a
 | Route | Does |
 |---|---|
 | `GET /auth/sign-in`, `POST /auth/sign-in` | The form. Fields `username`, `password`, `next`. `?local=1` shows the form in mode `oidc` |
-| `GET /auth/setup`, `POST /auth/setup` | First run: `token`, `username`, `password`, `password2`. Open only while no administrator can sign in and no provider or environment user exists |
+| `GET /auth/setup`, `POST /auth/setup` | First run: `token`, `username`, `password`, `password2`. Open only while no administrator can sign in and no provider or break-glass user exists |
 | `GET /auth/change-password`, `POST /auth/change-password` | Forced or voluntary change for a local session: `current`, `password`, `password2` |
 | `GET /auth/login`, `GET /auth/callback` | The OIDC flow. The callback of a provider test records the result and creates no session |
 | `GET /auth/logout`, `POST /auth/logout` | `GET` shows a confirmation page and ends nothing; `POST` ends the session and clears the cookie |
@@ -962,7 +962,7 @@ The session cookie is `panopticon_session` (`__Host-panopticon_session` when `Se
 
 A session belongs to a name and a sign-in method (`local`, `oidc`, `env`). `GET /api/me/sessions`, the end calls and every account action (disable, role change, reset, delete, sign out everywhere) touch only the sessions of the account's own method, and names match without regard to case. A provider user named like an environment user is allowed, and the two never share sessions. A session the current mode refuses is answered `401`, and provider sessions end when the issuer, client id, `allowed_groups` or `admin_groups` change.
 
-HTTP basic is for environment users only; database accounts get `401`. A failed basic request counts against the client address like a failed form sign-in and writes a sign-in event (`event: sign_in`, `outcome: failed`, `method: env`, `detail` starting `http basic`). Twenty failures in 15 minutes block the address for 15 minutes, and a blocked address is answered `401` without a password check. Environment users are never locked, and a good request is not counted.
+HTTP basic is for break-glass users only; database accounts get `401`. A failed basic request counts against the client address like a failed form sign-in and writes a sign-in event (`event: sign_in`, `outcome: failed`, `method: env`, `detail` starting `http basic`). Twenty failures in 15 minutes block the address for 15 minutes, and a blocked address is answered `401` without a password check. Break-glass users are never locked, and a good request is not counted.
 
 ### Your account
 
@@ -975,11 +975,11 @@ HTTP basic is for environment users only; database accounts get `401`. A failed 
 
 ### Users (administrators)
 
-A user is `{id, username, source, role, disabled, mustChangePassword, locked, lockedUntil, readOnly, hasPassword, createdAt, createdBy, passwordChangedAt, lastSignInAt, lastSignInMethod}`. `source` is `local`, `oidc` or `environment`. `id` is a string: `"7"` for a database user, `"env:admin1"` for an environment user, which is `readOnly` and answers `409` to every change. No answer holds a password hash.
+A user is `{id, username, source, role, disabled, mustChangePassword, locked, lockedUntil, readOnly, hasPassword, createdAt, createdBy, passwordChangedAt, lastSignInAt, lastSignInMethod}`. `source` is `local`, `oidc` or `environment` (a break-glass user). `id` is a string: `"7"` for a database user, `"env:admin1"` for an environment user, which is `readOnly` and answers `409` to every change. No answer holds a password hash.
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/users` | Database and environment users, sorted by name |
+| `GET /api/users` | Database and break-glass users, sorted by name |
 | `POST /api/users` | Body `{"username", "role": "admin" \| "viewer" (default viewer), "password" \| "generate": true, "mustChangePassword"}`. `201` with the user; with `generate` the answer carries `password` once (20 characters, `Cache-Control: no-store`) and the account must change it at first sign-in. `400` for a bad name or password, `409` for a taken name or an environment user's name |
 | `PATCH /api/users/{id}` | Body, any of `{"role", "disabled", "unlock": true}`. Changing the role or disabling ends the user's sessions. `409` when it would demote or disable the last administrator who can sign in under the current mode. Answers the user |
 | `DELETE /api/users/{id}` | Deletes the user and ends their sessions; audit rows stay. `409` for the last usable administrator. `{"deleted": true}` |
@@ -993,12 +993,12 @@ The sign-in settings are the section `sign-in` of [the settings API](#settings):
 
 `PUT /api/config/sign-in`, `DELETE /api/config/{key}` for a sign-in key and `PUT` or `DELETE /api/config/secrets/auth.oidc.client_secret_env` run the checks of a safe switch whenever the effective mode or provider values would change:
 
-- Re-authentication: the header `X-Current-Password: <the signed-in person's password>` for a local account or an environment user signed in at the form (a header, so `DELETE` can carry it; a reverse proxy must not log it); an OIDC administrator needs a sign-in within the last 15 minutes; HTTP basic needs nothing more. `403` with `{"error": "..."}` for a missing or wrong password or a stale sign-in, `429` for a blocked address or account. A wrong password counts toward the lockouts
+- Re-authentication: the header `X-Current-Password: <the signed-in person's password>` for a local account or a break-glass user signed in at the form (a header, so `DELETE` can carry it; a reverse proxy must not log it); an OIDC administrator needs a sign-in within the last 15 minutes; HTTP basic needs nothing more. `403` with `{"error": "..."}` for a missing or wrong password or a stale sign-in, `429` for a blocked address or account. A wrong password counts toward the lockouts
 - `409 {"error": "...", "rule": "draft" | "test" | "way_back"}` for a draft that is incomplete or has a bad address (`draft`), a provider draft with no passed test of the same values by the person saving (`test`), or a switch that leaves nobody able to sign in (`way_back`)
 - `?dry_run=1` runs the rules and asks for no password
 - The body of a section save may carry `auth.oidc.client_secret` (a string): the checks judge it with the other values, it is sealed and stored in the same save and never echoed. `412` without `PANOPTICON_SECRETS_KEY`
-- While sign-in is off, `auth.mode` cannot be saved: `409` with the message that it is set in the file or the environment and needs a restart
-- Saving `auth.mode: none` is refused with `400`: none can be set in the config file or the environment only
+- While sign-in is off, `auth.mode` cannot be saved: `409` with the message that it is set in the environment and needs a restart
+- Saving `auth.mode: none` is refused with `400`: none can be set in the environment only (`PANOPTICON_AUTH_MODE=none`)
 - A save that carries `auth.oidc.client_secret` and fails after the secret was stored puts the stored secret back as it was (or deletes it when there was none) before it answers `500`
 - When the mode changes, the answer adds `"revokedSessions": n` and `"signedOut": bool`, because sessions of the method the new mode refuses end
 
@@ -1010,7 +1010,7 @@ The sign-in settings are the section `sign-in` of [the settings API](#settings):
 
 ### Secrets key export
 
-`POST /api/config/secrets-key/export` takes `{"confirm": true, "currentPassword": "..."}`. A local administrator gives the current password, an environment user signed in at the form too, an OIDC administrator needs a sign-in within 15 minutes, and HTTP basic needs nothing more. Errors as for the sign-in settings above.
+`POST /api/config/secrets-key/export` takes `{"confirm": true, "currentPassword": "..."}`. A local administrator gives the current password, a break-glass user signed in at the form too, an OIDC administrator needs a sign-in within 15 minutes, and HTTP basic needs nothing more. Errors as for the sign-in settings above.
 
 ## Metrics
 
@@ -1455,7 +1455,7 @@ The configured sources, for the source pickers and Settings > History sources. V
   "candidates": [
     {"id": "ha-main", "name": "Home Assistant", "type": "home_assistant", "typeName": "Home Assistant", "enabled": true}
   ],
-  "legacyKeys": [{"key": "history.home_assistant.url", "source": "file"}],
+  "legacyKeys": [{"key": "history.home_assistant.url", "source": "env"}],
   "notice": ""
 }
 ```
@@ -1465,7 +1465,7 @@ The configured sources, for the source pickers and Settings > History sources. V
 - `labels`: the words for each source name in `order` and in answers, so a client never has to guess
 - `configured`: the effective `history.sources`. `missing`: entries of it that were skipped, with `why` in words, for example "is not an integration", "is switched off", "does not serve history", "is not running; see Settings > Integrations", "is switched off (retention 0s)" for `own`, or "has no enabled integration that serves history" for a type name. Labels read `<name> (<id>)`. The arrays are always present
 - `candidates`: every integration instance whose type serves history, enabled or not. The own history is not listed; clients add it
-- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`file`, `env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys set in the file, the environment or the database, except the `history.home_assistant.*` keys while Home Assistant still runs from them and the `history.openobserve.*` keys while OpenObserve does (without `PANOPTICON_SECRETS_KEY`: they still drive history), plus `history.sources` (source `file`) when the file sets a type name and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
+- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys, except the `history.home_assistant.*` keys while Home Assistant still runs from them and the `history.openobserve.*` keys while OpenObserve does (without `PANOPTICON_SECRETS_KEY`: they still drive history), plus `history.sources` when it still names a type and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
 
 ### GET /api/history/series
 
@@ -1585,21 +1585,20 @@ Guardrails: a timeout per target, a daily spend cap per Claude target (UTC days,
 
 ## AI targets and AI tasks
 
-An AI target is a place an AI task can run: a coding agent reached over SSH, a model API, a webhook or an MQTT topic. An AI task (`triage`, `smart-review`) keeps an ordered list of targets and tries them in that order. Targets come from two places: the config file (`ai.targets`, or the old `triage:` block, which is read as targets with one deprecation line) and the database (saved from Settings or through the API). The two share one id space. A target of the file wins over a saved one with the same id; the saved one is listed as `hidden`. All endpoints sit behind auth and answer `503` when settings are off. Errors are JSON, `{"error": "..."}`. No key, signing secret or private key is part of any response.
+An AI target is a place an AI task can run: a coding agent reached over SSH, a model API, a webhook or an MQTT topic. An AI task (`triage`, `smart-review`) keeps an ordered list of targets and tries them in that order. Targets are stored in the database (saved from Settings or through the API). The `ai.targets` list and the old `triage:` block of a config file are moved into the database by the one-time import ([Upgrades](https://giovi321.github.io/panopticon/admin-guide/upgrades/)). All endpoints sit behind auth and answer `503` when settings are off. Errors are JSON, `{"error": "..."}`. No key, signing secret or private key is part of any response.
 
-The `pin`, `generate-key` and `move-to-db` endpoints change credentials or read host files, so the request must carry an `Origin` or `Referer` that names the request's host (or the host of `public_url`); otherwise `403`. Browsers send it. Bodies are at most 64 KiB (`413`).
+The `pin` and `generate-key` endpoints change credentials, so the request must carry an `Origin` or `Referer` that names the request's host (or the host of `public_url`); otherwise `403`. Browsers send it. Bodies are at most 64 KiB (`413`).
 
 ### GET /api/ai/targets
 
-`{"targets": [...]}`, the file's targets first, then the saved ones. Each:
+`{"targets": [...]}`. Each:
 
 | Field | Meaning |
 |---|---|
 | `id` | The target id |
-| `source` | `file` or `db` |
-| `hidden` | `true` for a saved target hidden behind a file target with the same id |
+| `source` | `db` |
 | `error` | Why the target cannot be used (failed validation), else absent |
-| `config` | The target as the config file writes it (see "Target fields"). References to secrets (`*_env`) appear as written, never their values |
+| `config` | The target as stored (see "Target fields"). References to secrets (`*_env`) appear as written, never their values |
 | `apiKeySet`, `sshKeySet` | Whether a key is stored sealed for the target (`ai.<id>.api_key`, `ai.<id>.ssh_key`) |
 | `pinnedFingerprint` | `SHA256:...` of the pinned host key of an `ssh-agent` target, if any |
 | `updatedAt`, `updatedBy` | Of the saved row |
@@ -1614,9 +1613,9 @@ The `pin`, `generate-key` and `move-to-db` endpoints change credentials or read 
 | `ssh-agent` | `ssh` | `host`, `port` (default 22), `user`, `command`, `agent_label`, `model_hint`, `key_env`, `known_hosts_env`, `pinned_host` |
 | `anthropic`, `openai`, `openrouter`, `ollama`, `openai-compatible` | `api` | `endpoint`, `model`, `key_env`, `effort`, `tokens_per_run`, `in_usd_per_mtok`, `out_usd_per_mtok`, `tools` (`off`, `read` default, `read-write`) |
 | `webhook` | `webhook` | `url`, `secret_env` |
-| `mqtt` | `mqtt` | `prefix`, `broker` (id of an MQTT broker instance; empty is the default broker; an id that is not an MQTT broker instance is a `400` when the target is saved; a target in the config file with such an id logs a warning when it is built, and each call fails with the broker error) |
+| `mqtt` | `mqtt` | `prefix`, `broker` (id of an MQTT broker instance; empty is the default broker; an id that is not an MQTT broker instance is a `400` when the target is saved) |
 
-A `*_env` field holds a reference (`env:NAME`, `file:NAME` or `secret:NAME`), never a value. A saved target's `env:` references need the `PANOPTICON_INT_` prefix and its `file:` references read from `integrations.secrets_dir`; only the config file can name any variable.
+A `*_env` field holds a reference (`env:NAME`, `file:NAME` or `secret:NAME`), never a value. A saved target's `env:` references need the `PANOPTICON_INT_` prefix and its `file:` references read from `integrations.secrets_dir`.
 
 Cap rules. A paid target (`anthropic`, `openai`, `openrouter`, and `openai-compatible` with prices) needs `daily_cap_usd` above 0 and `tokens_per_run` above 0 before it can be enabled, and prices unless the provider reports cost (`openrouter`) or the model has a built-in price (only `claude-opus-5-5`, USD 4 in and 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: they are allowed without a cap and count runs only, so a cap on them is not enforced (an `ssh-agent` target is metered only when its runner reports `total_cost_usd`). A capped target whose spend cannot be read is skipped, not run.
 
@@ -1645,15 +1644,11 @@ Body `{"fingerprint": "SHA256:..."}`: the fingerprint the test showed. Stores th
 | `400` | `fingerprint` missing, or the target is not an `ssh-agent` target |
 | `403` | No same-origin `Origin` or `Referer` |
 | `404` | No saved target with the id |
-| `409` | No test since the start ("test the connection first"), the host or port changed since the test, the host now presents another key than the `fingerprint` sent, or the target is declared in the config file |
+| `409` | No test since the start ("test the connection first"), the host or port changed since the test, the host now presents another key than the `fingerprint` sent |
 
 ### POST /api/ai/targets/{id}/generate-key
 
 For a saved `ssh-agent` target with a `command` set. Makes an ed25519 key, stores the private half sealed as `ai.<id>.ssh_key`, sets `ssh.key_env` to it and answers `{"publicKey", "fingerprint", "authorizedKeysLine"}` with `Cache-Control: no-store`. The line restricts the key to the target's command; it is shown once and never stored in plain form. Generating again replaces the key. `400` for a missing command or one with control characters or line breaks, `403` without same origin, `409` for a file target, `412` without `PANOPTICON_SECRETS_KEY`.
-
-### POST /api/ai/targets/{id}/move-to-db
-
-Moves an `ssh-agent` target the config file declares into the database. Panopticon reads the key file and the known_hosts of the target on its own host, stores the key sealed, pins the host key (from `pinned_host`, else the known_hosts line for host and port) and saves a row with the same id. Answers `{"id", "fingerprint", "deleteFromConfigFile"}`, where `deleteFromConfigFile` is the text to delete from the file (the `triage:` block of an old target, else the `ai.targets` entry). Until those lines are deleted the file's target stays in use and the saved row stays hidden. `400` for a target that is not `ssh-agent`, a key that cannot be read or is encrypted, or no known_hosts line for the host; `403` without same origin; `404` for an id the file does not declare.
 
 ### GET /api/ai/tasks/{task}
 
@@ -1671,7 +1666,7 @@ Every run writes its cost to `ai_spend` (UTC day, target, task, USD, runs, token
 
 ### Network policy
 
-Every AI target connection, from the file or saved, goes through `network.allow`: the private ranges unless a CIDR or single address is listed (which replaces them), plus the host names listed there. A provider API host (for example `api.anthropic.com`) must be listed. Loopback, link-local and this host's own addresses are reachable only through a single-address entry (`127.0.0.1`) never a range or a host name. A webhook target's receiver must be listed the same way. At start, a file or legacy target whose host is outside `network.allow` logs one warning naming the host to add, once per target and host. An `ssh-agent` target's SSH connection is not checked against `network.allow`.
+Every AI target connection goes through `network.allow`: the private ranges unless a CIDR or single address is listed (which replaces them), plus the host names listed there. A provider API host (for example `api.anthropic.com`) must be listed. Loopback, link-local and this host's own addresses are reachable only through a single-address entry (`127.0.0.1`) never a range or a host name. A webhook target's receiver must be listed the same way. An `ssh-agent` target's SSH connection is not checked against `network.allow`.
 
 ### GET /api/agents/configs and GET /api/agents/{node}/config
 
@@ -1780,7 +1775,7 @@ The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is
 | `get_items` | `node` | Last values with units, seen times and attributes |
 | `read_doc` | `path`, `offset` | A markdown note of the vault copy by vault-relative path, 50000 bytes per call. `..`, absolute paths, hidden parts and non-`.md` files are refused |
 | `search_docs` | `query` | Up to 50 matching lines of the vault's notes, `path:line: text`, ignoring case |
-| `list_integrations` | none | Every integration instance: id, type, name, enabled, managed by (`ui` or `config file`), health status and message, last poll, last error, item key prefix, object counts |
+| `list_integrations` | none | Every integration instance: id, type, name, enabled, managed by (`ui`), health status and message, last poll, last error, item key prefix, object counts |
 | `get_integration` | `id` | One instance: the same, plus health detail, recent errors, objects by state (active, inbox, gone, dismissed) and the config with secret fields as references (`env:NAME`, `file:NAME`) only |
 | `get_storage_layout` | `node` (optional) | Without `node`: one summary per host (disks, stacks, mounts, worst disk score, stacks needing attention, as of). With `node` (an id as `list_issues` or `get_map` gives it): that host's stacks (arrays, pools, volume groups, lone disks) with member disks, health scores, states, ZFS error counts, filesystems, mount points and links to guests and network mounts. An unknown node is the error `unknown node "<id>"`; without a layout tracker the answer is "storage layouts are not available". Read only, so it is not written to the MCP activity log. |
 
@@ -1898,9 +1893,9 @@ For the headless triage runs on the triage host the same server goes into `/etc/
 
 ## Integrations
 
-An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Instances made in Settings > Integrations are stored in the database; instances declared under `integrations.instances` in the config file are read-only here (see [Configuration](../deploy/panopticon.example.yaml)). Every endpoint sits behind the sign-in.
+An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Instances made in Settings > Integrations are stored in the database; every instance is stored in the database. Every endpoint sits behind the sign-in.
 
-Errors are `{"error": "..."}`: `400` for a refused body or config (one line per field, `config.<key>: <why>`), `404` for an unknown id, `409` for an instance managed by the config file or an id that exists, `429` for a second connection test within 5 s.
+Errors are `{"error": "..."}`: `400` for a refused body or config (one line per field, `config.<key>: <why>`), `404` for an unknown id, `409` for an id that exists, `429` for a second connection test within 5 s.
 
 ### Secrets
 
@@ -1992,7 +1987,7 @@ One instance; `health.errors` holds its newest 50 errors, newest first.
 
 ### PATCH /api/integrations/{id}
 
-`name`, `enabled` and `config`. Config keys present replace the saved ones; `null` removes one. A secret field sent again is bound to the current URL host. The instance restarts. Instances from the config file answer `409`.
+`name`, `enabled` and `config`. Config keys present replace the saved ones; `null` removes one. A secret field sent again is bound to the current URL host. The instance restarts.
 
 ### DELETE /api/integrations/{id}?nodes=keep|forget
 
@@ -2029,7 +2024,7 @@ Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": 
 
 ### GET /api/integrations/export[?id=]
 
-All instances, or one, as an `integrations.instances` block for the config file (`application/yaml`). Secrets stay references.
+All instances, or one, as an `integrations.instances` block (`application/yaml`), a record of the instances. Secrets stay references.
 
 ### GET /api/integrations/secret-refs
 
@@ -2307,12 +2302,12 @@ Open to a viewer. The MQTT broker instances with their connection state, the def
      "broker": "tcp://host1:1883", "agents": true, "baseTopic": "server-status",
      "connected": true, "lastMessageAt": "2026-12-13T10:00:00Z", "lastError": ""}
   ],
-  "legacyKeys": [{"key": "mqtt.broker", "source": "file"}],
+  "legacyKeys": [{"key": "mqtt.broker", "source": "env"}],
   "notice": ""
 }
 ```
 
-`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`file`, `env` or `database`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
+`default` is the id of the default broker: the `mqtt.default_broker` setting when it names an existing instance, otherwise the earliest-created instance (so the first one created is the default, and deleting the default falls back the same way). `lastMessageAt` is left out until a message arrived. A broker served from the old keys (see below) has `"legacy": true`. `legacyKeys` lists old `mqtt.*` keys that are still set, with where they are set (`env` or `db`); the console tells the user to delete them. `notice` is a sentence for the user, empty normally.
 
 ### PUT /api/brokers/default
 
@@ -2333,7 +2328,7 @@ At start, when the old `mqtt.broker` is set (file, environment or database) and 
 Every connection an instance makes goes through one guarded dialer:
 
 - The resolved address is checked at dial time and the checked address itself is dialled, so a DNS answer that changes between check and connect cannot reach another address; the socket's control hook checks again
-- Allowed: addresses in `network.allow` (old name `integrations.allow_networks`, still read from the file with a deprecation log line; default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
+- Allowed: addresses in `network.allow` (default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and in the instance's own `allow_networks`
 - Refused unless the instance lists them itself: loopback, link-local (including `169.254.169.254`), unspecified and multicast addresses, the host's own interface addresses and its default gateway (the Docker bridge in a container)
 - No proxy from the environment. Redirects only to the same host and port, at most 3
 - Connect timeout 5 s, request timeout 15 s, response bodies capped at 4 MiB; websocket clients cap a message at 16 MiB (`integrations.MaxMessage`)
@@ -2448,18 +2443,17 @@ The endpoints below read and write the settings described in Configuration (`doc
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/config/schema` | The registry: `sections` and `keys` with `path`, `section`, `label`, `type`, `class` (`bootstrap`, `restart` or `hot`), `secret`, `envName`, `min`, `max`, `pattern`, `default`, `enum` |
-| `GET /api/config` | `values` (per key: `value`, `source` of `env`, `file`, `db` or `default`, `envName`, `filePath`, `updatedAt`, `updatedBy`, `restartPending`, `overridden`), `secrets` (per secret: `set`, `source`, `envName`, `updatedAt`, `updatedBy`, `unreadable`, `restartPending`), `lists` (items of each list setting, with their source), `secretsAvailable` and `secretsReason` (`unset` or `invalid` when secrets cannot be stored) |
+| `GET /api/config` | `values` (per key: `value`, `source` of `env`, `db` or `default`, `envName`, `updatedAt`, `updatedBy`, `restartPending`, `overridden`), `secrets` (per secret: `set`, `source`, `envName`, `updatedAt`, `updatedBy`, `unreadable`, `restartPending`), `lists` (items of each list setting, with their source), `secretsAvailable` and `secretsReason` (`unset` or `invalid` when secrets cannot be stored), and `importNotice`: a sentence saying why an old config file is still read and what to do, left out or empty when nothing is pending. The Settings page shows it at the top |
 | `PUT /api/config/{section}` | Saves the keys of one page, all or none. Body: a flat JSON object of path to value. `?dry_run=1` validates and writes nothing. Answers `{"dryRun", "changed", "restartPending"}`. `400` for a value that fails its checks or a cross-field check, with the loader's message (a list row that fails adds `item`, the row id, and `field`, the path inside the row, when they are known); `409` when a key is set by the file, the environment or is a bootstrap key (`keys` lists them); `404` for an unknown section; `413` over 256 KiB. The `sign-in` section adds the checks of [Sign-in settings](#sign-in-settings-administrators) |
 | `PUT /api/config/{section}` with `rows` | Saves a list setting. Body `{"rows": [...]}`, plus `"list": "<path>"` when the page has several lists (probes). The save replaces the saved rows of that list, so send every row to keep. Rows use the field names of the config file. Rows cannot be combined with scalar keys (`400`). Same answer and status codes as above |
-| `DELETE /api/config/{key}` | Clears the stored value of a key, back to the file, the environment or the default. For a list setting it removes every saved row (file rows stay). `204`; `404` for an unknown key |
+| `DELETE /api/config/{key}` | Clears the stored value of a key, back to the environment or the default. For a list setting it removes every saved row. `204`; `404` for an unknown key |
 | `PUT /api/config/secrets/{name}` | Stores a secret. Body `{"value": "..."}`. `204`; `400` for an invalid name or an empty value; `412` when `PANOPTICON_SECRETS_KEY` is unset or shorter than 32 bytes; `413` over 64 KiB. Names are registry paths such as `triage.claudeapi.api_key_env`, or `list:<list>/<id>/<field>` for a row. A name that starts with `int.` (an integration secret) is a `400`, for `DELETE` too |
 | `DELETE /api/config/secrets/{name}` | Clears a stored secret. `204`, also when none was stored |
 | `GET /api/config/audit` | Settings changes, newest first: `id`, `at`, `actor`, `via` (`ui`, `api`, `import` or `cli`), `key`, `old`, `new`, `note`. A secret shows only as set, replaced or cleared. Query `limit` (default 100, at most 500) and `before` (an id: older rows only) |
 | `GET /api/config/export` | The database values as one YAML document (`text/yaml`). `?section=` limits it to one page; `400` for an unknown section. Secret values are never exported |
-| `POST /api/config/import` | Body: a YAML document, at most 256 KiB. `?dry_run=1` plans without writing. Answers `{"dryRun", "added", "changed", "unchanged", "skipped", "skippedWhy", "restartPending"}`. `skippedWhy` maps a skipped key to `file`, `env`, `bootstrap`, or "config-file setting: name the variable in panopticon.yaml" for a `*_env` name. `400` for a document that holds a secret value, an unknown key or a duplicate key, with nothing written. List rows are merged by id and never deleted |
-| `POST /api/config/adopt` | No body. Copies every value the config file sets that the database can hold into the database, as an import of the file: scalar keys and the items of list settings. Left in the file: `*_env` variable names, bootstrap keys, `auth.mode: none`, AI targets (they move with "Move to database"), the file-only lists `auth.basic.users` and `history.openobserve.map`, and list rows whose `*_env` fields name a variable without the `PANOPTICON_INT_` prefix (`skippedWhy` says so). The copies stay hidden behind the file, so nothing in use changes; once a key's line is deleted from the file and Panopticon restarts, the copy applies. `?dry_run=1` plans without writing. Answers as `POST /api/config/import`. Administrators only |
+| `POST /api/config/import` | Body: a YAML document, at most 256 KiB. `?dry_run=1` plans without writing. Answers `{"dryRun", "added", "changed", "unchanged", "skipped", "skippedWhy", "restartPending"}`. `skippedWhy` maps a skipped key to `env`, `bootstrap`, or "secret reference: not set from a document" for a `*_env` name. `400` for a document that holds a secret value, an unknown key or a duplicate key, with nothing written. List rows are merged by id and never deleted |
 | `POST /api/config/restart` | Answers `200 {"restarting": true}`, then stops the services and exits with code 75 after 250 ms. Needs a container restart policy. `503` when restart is not wired |
-| `POST /api/config/secrets-key/export` | Body `{"confirm": true, "currentPassword": "..."}` (the password is needed for a local account or an environment user signed in at the form; an OIDC administrator needs a sign-in within 15 minutes; see [Session and sign-in](#session-and-sign-in)). Answers the secrets key as a `text/plain` attachment `panopticon-secrets-key-<key id>.txt` with `Cache-Control: no-store`. `400` without the flag, `403` unless Origin or Referer names the request's host (or the host of `public_url`) and when `auth.mode` is `none`, `405` for other methods, `412` without a usable key, `429` after three in an hour (`Retry-After`). Audited as `secrets-key-export`, never logged. `GET /api/config` carries `secretsKey` (`set`, `keyId`, `reason`, `lastBackup`, `signInRequired`), never the key |
+| `POST /api/config/secrets-key/export` | Body `{"confirm": true, "currentPassword": "..."}` (the password is needed for a local account or a break-glass user signed in at the form; an OIDC administrator needs a sign-in within 15 minutes; see [Session and sign-in](#session-and-sign-in)). Answers the secrets key as a `text/plain` attachment `panopticon-secrets-key-<key id>.txt` with `Cache-Control: no-store`. `400` without the flag, `403` unless Origin or Referer names the request's host (or the host of `public_url`) and when `auth.mode` is `none`, `405` for other methods, `412` without a usable key, `429` after three in an hour (`Retry-After`). Audited as `secrets-key-export`, never logged. `GET /api/config` carries `secretsKey` (`set`, `keyId`, `reason`, `lastBackup`, `signInRequired`), never the key |
 
 A key saved in the `restart` class keeps its running value until the next start and appears in `restartPending`.
 

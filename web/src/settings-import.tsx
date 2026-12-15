@@ -5,7 +5,7 @@ import { useJSON } from "@/lib/data"
 import { wantsPassword } from "@/lib/signin"
 import { restartCount, sectionTitles, skipReason, titleOf, type ImportPlan, type Schema } from "@/lib/config"
 
-// Import YAML: paste a block in the shape of panopticon.yaml, check what it
+// Import YAML: paste a block in the settings YAML shape, check what it
 // would do, then apply it as one change. A secret value in it is refused.
 
 function KeyName({ k, sections }: { k: string; sections?: Record<string, string> }) {
@@ -118,7 +118,7 @@ export function SettingsImport({ onApplied, onClose }: { onApplied: () => void; 
   return (
     <section id="settings-import" aria-label="Import YAML" className="mb-6 max-w-[60rem] border border-rule-strong bg-surface p-4">
       <h3 className="text-base font-bold">Import YAML</h3>
-      <p className="mt-0.5 text-sm text-ink-2">Paste values in the shape of panopticon.yaml. The import applies to all settings, whatever page is open. Keys the file or the environment sets are skipped. A secret value is refused.</p>
+      <p className="mt-0.5 text-sm text-ink-2">Paste values in the settings YAML shape. The import applies to all settings, whatever page is open. Keys the environment sets are skipped. A secret value is refused.</p>
       <textarea
         aria-label="YAML to import"
         value={text}

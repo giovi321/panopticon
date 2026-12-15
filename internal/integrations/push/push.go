@@ -60,7 +60,7 @@ const (
 func (pushType) Schema() integrations.Schema {
 	return integrations.Schema{Fields: []integrations.Field{
 		{Key: fSender, Label: "Sender", Type: integrations.FieldString, Required: true, Placeholder: "nas-reporter",
-			Help: "The name of an entry under ingest.senders in the config file. Its token is the only one that may push here"},
+			Help: "The name of an ingest sender in Settings. Its token is the only one that may push here"},
 		{Key: fStale, Label: "Expect a push every", Type: integrations.FieldDuration, Help: "Empty or 0 never complains. After this long without a push the instance shows as degraded"},
 	}}
 }

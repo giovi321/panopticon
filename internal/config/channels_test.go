@@ -54,21 +54,6 @@ vault:
 	}
 }
 
-func TestExampleConfigLoads(t *testing.T) {
-	env := map[string]string{"PANOPTICON_MQTT_PASSWORD": "pw", "PANOPTICON_OIDC_SECRET": "s", "PANOPTICON_HASH_ALEX": "$2a$12$abc", "PANOPTICON_HA_TOKEN": "t"}
-	c, err := Load("../../deploy/panopticon.example.yaml", func(k string) string { return env[k] })
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := []string{}
-	for _, ch := range c.Channels {
-		ids = append(ids, ch.ID+"="+map[bool]string{true: "on", false: "off"}[ch.On()])
-	}
-	if strings.Join(ids, ",") != "telegram=off,mqtt=on,vault=on" || c.Vault.IssuesDir != "/vault/ops-notes/Issues" {
-		t.Fatalf("example channels %v, issues %s", ids, c.Vault.IssuesDir)
-	}
-}
-
 func TestVaultGraceConfig(t *testing.T) {
 	c, err := load(t, "auth: {mode: none}\n", nil)
 	if err != nil {

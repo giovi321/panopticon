@@ -31,22 +31,25 @@ import (
 )
 
 // startIntegrations builds the integrations manager and starts the
-// instances. With -demo it registers the demo type and seeds two instances
-// made in the UI and one from the "config file" the first time.
-func startIntegrations(ctx context.Context, cfg config.Config, db *store.Store, st *state.State, mp *topo.Map,
+// instances. fileInstances are the instances of a config file the start
+// imports (or still reads): they are stored like instances made in the UI;
+// with keepStored (the file is still read) only those whose id is not stored.
+// With -demo it registers the demo type and seeds the demo instances the
+// first time.
+func startIntegrations(ctx context.Context, cfg config.Config, fileInstances []config.IntegrationInstance, keepStored bool, db *store.Store, st *state.State, mp *topo.Map,
 	eng *engine.Engine, dl *disklayout.Tracker, demoMode bool, bh integrations.BrokerHost, sealed integrations.SealedStore, log *slog.Logger) (*integrations.Manager, error) {
 	allow, hosts, err := allowPrefixes(cfg)
 	if err != nil {
 		return nil, err
 	}
 	var file []integrations.FileInstance
-	for _, in := range cfg.Integrations.Instances {
+	for _, in := range fileInstances {
 		enabled := in.Enabled == nil || *in.Enabled
 		file = append(file, integrations.FileInstance{ID: in.ID, Type: in.Type, Name: in.Name, Enabled: enabled, Config: in.Config})
 	}
 	if demoMode {
 		demotype.Register()
-		file = append(file, integrations.FileInstance{ID: "demo-file", Type: demotype.ID, Name: "Demo from the config file",
+		file = append(file, integrations.FileInstance{ID: "demo-file", Type: demotype.ID, Name: "Demo sensors",
 			Enabled: true, Config: integrations.Config{"url": "http://file.demo.invalid", "devices": 2}})
 	}
 	var demoHA, demoPVE, demoUnifi string
@@ -79,7 +82,10 @@ func startIntegrations(ctx context.Context, cfg config.Config, db *store.Store, 
 		Secrets: &integrations.Secrets{Getenv: os.Getenv, Dir: cfg.Integrations.SecretsDir, Sealed: sealed},
 		Guard:   &integrations.Guard{Allow: allow, AllowHosts: hosts, Own: integrations.OwnAddresses()},
 		File:    file,
-		Brokers: bh,
+		// The demo's own instance is not affected: keepStored is never set
+		// with -demo.
+		FileKeepStored: keepStored,
+		Brokers:        bh,
 	})
 	if err := m.Start(ctx); err != nil {
 		return nil, err

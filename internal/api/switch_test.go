@@ -484,9 +484,9 @@ func TestAnotherAdminsTestDoesNotCount(t *testing.T) {
 	}
 }
 
-// The file names a variable that is empty: the stored secret is the one in
-// use although the source reads "file".
-func TestStoredSecretBehindAnEmptyFileVariableIsGated(t *testing.T) {
+// The base config (a config file not imported yet) names a variable that is
+// empty: the stored secret is the one in use.
+func TestStoredSecretBehindAnEmptyBaseVariableIsGated(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -514,8 +514,9 @@ func TestStoredSecretBehindAnEmptyFileVariableIsGated(t *testing.T) {
 	if metas, _ := db.SecretsMeta(); len(metas) != 1 {
 		t.Fatalf("the stored secret changed: %+v", metas)
 	}
-	// With the variable set, the stored value is shadowed and changes nothing.
-	r2 := newCfgRigWithDB(t, yaml, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal, "IDP_SECRET": swSecret}), db)
+	// With the fixed variable set, the stored value is shadowed and changes
+	// nothing.
+	r2 := newCfgRigWithDB(t, yaml, signedInEnv(map[string]string{sealing.KeyEnv: secretKeyVal, "PANOPTICON_OIDC_CLIENT_SECRET": swSecret}), db)
 	if w := r2.do("DELETE", "/api/config/secrets/auth.oidc.client_secret_env", ""); w.Code != 204 {
 		t.Fatalf("shadowed secret delete = %d %s", w.Code, w.Body)
 	}

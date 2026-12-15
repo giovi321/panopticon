@@ -9,7 +9,7 @@ import "strings"
 type Class int
 
 const (
-	// Bootstrap keys come from the config file or the environment only.
+	// Bootstrap keys come from the environment only.
 	Bootstrap Class = iota
 	// Restart keys are stored in the database and read at the next start.
 	Restart
@@ -17,7 +17,8 @@ const (
 	Hot
 )
 
-// Key is one setting. Path is the dotted yaml path of the config file.
+// Key is one setting. Path is the dotted path of the setting (the YAML path
+// of the export).
 // Type is one of string, int, float, bool, duration, enum, secret, strings
 // (a list of plain values), list (a list of objects, handled as rows of
 // their own) and map. Min and Max bound int and float values, and durations

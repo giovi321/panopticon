@@ -36,7 +36,7 @@ func TestExportListRows(t *testing.T) {
 		"# channels[wh].settings.secret_env: set PANOPTICON_INT_WH",
 		"# channels[fl].settings.secret_env: file:wh-secret",
 		"# ingest.senders[a].token_env: set PANOPTICON_INT_SEND",
-		"# channels[tg]: hidden by a row of the config file, not exported",
+		"# channels[tg]: hidden by an item of the config file that is not imported yet, not exported",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("export lacks %q:\n%s", want, got)
@@ -151,11 +151,13 @@ probes:
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An item with the id of a base item (a config file still read) is
+	// skipped, with the reason.
 	if got := strings.Join(plan.Added, " "); got != "channels[mq] channels[tg9] probes.checks[host1/web]" {
 		t.Errorf("added = %v", plan.Added)
 	}
-	if got := strings.Join(plan.Skipped, " "); got != "channels[tg]" {
-		t.Errorf("skipped = %v", plan.Skipped)
+	if len(plan.Skipped) != 1 || plan.SkippedWhy["channels[tg]"] != SkipDeclared {
+		t.Errorf("skipped = %v %v", plan.Skipped, plan.SkippedWhy)
 	}
 	if len(plan.Lists) != 2 {
 		t.Fatalf("lists = %+v", plan.Lists)

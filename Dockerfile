@@ -28,6 +28,10 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=server /out/panopticon /panopticon
 EXPOSE 8080
 VOLUME /data
+# Startup values come from the environment; every other setting lives in the
+# database. -config names an old config file to import once: a path that does
+# not exist is not an error.
+ENV PANOPTICON_LISTEN=:8080 PANOPTICON_DATABASE=/data/panopticon.db
 USER nonroot:nonroot
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD ["/panopticon", "health"]
 ENTRYPOINT ["/panopticon"]

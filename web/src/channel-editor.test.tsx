@@ -66,16 +66,16 @@ describe("store as secret on a new channel", () => {
 })
 
 describe("channels page", () => {
-  const c: Channel = { id: "ops", type: "webhook", enabled: true, events: ["all"], trackedOnly: false, settings: {}, source: "file" }
-  it("shows a file channel read only with its source", () => {
-    const html = as("admin", <Detail c={c} tick={0} rules={[]} onTest={() => {}} origin="file" />)
-    expect(html).toContain("Set in the config file (channels). Change it there")
+  const c: Channel = { id: "ops", type: "webhook", enabled: true, events: ["all"], trackedOnly: false, settings: {}, source: "env" }
+  it("shows an environment channel read only with its source", () => {
+    const html = as("admin", <Detail c={c} tick={0} rules={[]} onTest={() => {}} origin="env" />)
+    expect(html).toContain("Set in the environment (channels). Change it there")
     expect(html).not.toContain("Save channel")
     expect(html).toContain("Send a test message")
   })
   it("gives a viewer no edit controls", () => {
     const view = as("viewer", <ChannelsSection tick={0} />)
     expect(view).not.toContain("Add channel")
-    expect(view).not.toContain("Channels are set in the config file")
+    expect(view).not.toContain("config file")
   })
 })

@@ -147,12 +147,10 @@ var routeDecisions = map[string]routeClass{
 	"PATCH /api/map/nodes/{id}":                       write,
 	"PATCH /api/rules/{id}":                           write,
 	"POST /api/ai/targets/{id}/generate-key":          admin,
-	"POST /api/ai/targets/{id}/move-to-db":            admin,
 	"POST /api/ai/targets/{id}/pin":                   admin,
 	"POST /api/ai/targets/{id}/test":                  admin,
 	"POST /api/channels/{id}/test":                    write, // sends an outbound request; viewers are read only
 	"POST /api/config/import":                         admin,
-	"POST /api/config/adopt":                          admin,
 	"POST /api/config/restart":                        admin,
 	"POST /api/dashboards":                            write,
 	"POST /api/dashboards/{id}/reset":                 write,

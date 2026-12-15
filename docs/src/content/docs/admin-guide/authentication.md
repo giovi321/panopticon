@@ -3,7 +3,7 @@ title: Authentication
 description: The sign-in page, local accounts, roles, lockouts, sessions, OIDC with authentik as the example, the command line, and which endpoints stay open.
 ---
 
-Panopticon signs people in itself. No authentication is needed at the reverse proxy. It offers four modes, set by `auth.mode`:
+Panopticon signs people in itself. No authentication is needed at the reverse proxy. It offers four modes, set by `auth.mode` (environment `PANOPTICON_AUTH_MODE`, or Settings > Sign-in):
 
 | Mode | Who signs in | How |
 |---|---|---|
@@ -12,9 +12,9 @@ Panopticon signs people in itself. No authentication is needed at the reverse pr
 | `both` | Either | The sign-in page offers the form and a "Sign in with ..." button |
 | `none` | Nobody: sign-in is off | Allowed only on a loopback listen address |
 
-Without `auth.mode` in any source, the mode is `oidc` when an `auth.oidc` block exists and `local` otherwise.
+Without `PANOPTICON_AUTH_MODE` in the environment and without a mode stored in the database, the mode is `local`. Only `PANOPTICON_AUTH_MODE=none` switches sign-in off. Demo mode (`-demo`) keeps it off.
 
-Whatever the mode, scripts can send HTTP basic credentials of an environment user (below) or a bearer token where one is accepted: MCP tokens on `/mcp`, and ingest sender tokens on the maintenance switch, `/metrics` and the integration push.
+Whatever the mode, scripts can send HTTP basic credentials of a break-glass user (below) or a bearer token where one is accepted: MCP tokens on `/mcp`, and ingest sender tokens on the maintenance switch, `/metrics` and the integration push.
 
 ## What stays open
 
@@ -34,7 +34,7 @@ Every failure gives the same message, "Wrong username or password", after the sa
 
 ## First run
 
-With sign-in on, and no administrator, no environment user and no provider configured, the sign-in page sends you to `/auth/setup`. At start Panopticon writes one log line:
+With sign-in on, and no administrator, no break-glass user and no provider configured, the sign-in page sends you to `/auth/setup`. At start Panopticon writes one log line:
 
 ```
 no administrator: open /auth/setup and enter setup token <token>
@@ -42,7 +42,7 @@ no administrator: open /auth/setup and enter setup token <token>
 
 Open the setup page, paste the token, choose a username and a password and press "Create administrator". The token is random, lives in memory, works once and expires after an hour; restart Panopticon to get a new one. Do not paste it anywhere else.
 
-When an `auth.oidc` block or an environment user exists, setup does not open. Create the first local administrator with the command line instead:
+When an OIDC provider or a break-glass user is set, setup does not open. Create the first local administrator with the command line instead:
 
 ```sh
 docker compose exec panopticon panopticon user add alex --admin
@@ -66,21 +66,16 @@ Accounts live in the database and are managed in Settings > Accounts (administra
 | `admin` | Everything |
 | `viewer` | Read every screen that is not an administrator screen (status, map, issues, rules, maintenance, channels, storage, dashboards, history); change their own password, end their own sessions and save their own table preferences. No snooze, ignore or ask-the-agent, no edits, no dry runs or tests, no export, no sign-in or account settings, no secrets |
 
-Environment users are administrators.
+Break-glass users are administrators.
 
 ### Lockouts
 
 - Five wrong passwords within 15 minutes lock the account for 15 minutes. Each further failure adds 15 minutes, up to one hour from now
 - Twenty failures within 15 minutes from one address block that address for 15 minutes. A blocked address gets `429` at once, without a password check
-- Environment users are never locked. They are the way back in
+- Break-glass users are never locked. They are the way back in
 - Unlock a person in Settings > Accounts, with `panopticon user enable <name>` or with `panopticon user passwd <name>`
 
-Behind a reverse proxy every request arrives from the proxy's address, so without `auth.trusted_proxies` twenty failures by anyone block everyone for 15 minutes. Panopticon believes `X-Forwarded-For` and `X-Forwarded-Proto` only from the addresses in `auth.trusted_proxies` (a list of addresses and networks, empty by default). Set it to the proxy's address:
-
-```yaml
-auth:
-  trusted_proxies: [192.0.2.10]
-```
+Behind a reverse proxy every request arrives from the proxy's address, so without `auth.trusted_proxies` twenty failures by anyone block everyone for 15 minutes. Panopticon believes `X-Forwarded-For` and `X-Forwarded-Proto` only from the addresses in `auth.trusted_proxies` (a list of addresses and networks, empty by default). Set it to the proxy's address in Settings > Sign-in (`192.0.2.10`, for example).
 
 Settings shows a warning to administrators when forwarded headers arrive from one address and the list is empty.
 
@@ -95,46 +90,44 @@ Signing in creates a server-side session. The cookie `panopticon_session` (`__Ho
 
 A person sees and ends their own sessions in Settings > Your account, and can sign out everywhere. Changing your own password ends your other sessions. Disabling, demoting or deleting a person, and resetting their password, ends all their sessions.
 
-A session belongs to a name and a sign-in method together. A provider user may carry the name of an environment user (probably the same person), but the two never share sessions: neither lists, ends or acts through the other's, and an action on one account (disable, delete, reset, sign out everywhere) leaves the other's sessions alone. A session whose method the current mode refuses (a provider session in mode `local`, a form session in mode `oidc`) is rejected at once, whatever ended or did not end it when the mode changed. Provider sessions also end when the issuer, the client id, `allowed_groups` or `admin_groups` change, whether saved in Settings or changed in the file or the environment before a start, so a person removed from a group does not keep access for up to 30 days. Changing the client secret, the redirect URL or the button label does not end them. Ended sessions are deleted after `storage.retention.sessions_days` (7), sign-in events after `storage.retention.auth_events_days` (365).
+A session belongs to a name and a sign-in method together. A provider user may carry the name of a break-glass user (probably the same person), but the two never share sessions: neither lists, ends or acts through the other's, and an action on one account (disable, delete, reset, sign out everywhere) leaves the other's sessions alone. A session whose method the current mode refuses (a provider session in mode `local`, a form session in mode `oidc`) is rejected at once, whatever ended or did not end it when the mode changed. Provider sessions also end when the issuer, the client id, `allowed_groups` or `admin_groups` change, whether saved in Settings or changed in the environment before a start, so a person removed from a group does not keep access for up to 30 days. Changing the client secret, the redirect URL or the button label does not end them. Ended sessions are deleted after `storage.retention.sessions_days` (7), sign-in events after `storage.retention.auth_events_days` (365).
 
 Earlier versions signed the cookie with `PANOPTICON_SESSION_KEY`. That variable and `auth.session_key_env` are ignored now, with one log line, and people sign in once more after the upgrade.
 
-## Environment users and break-glass
+## Break-glass users
 
-`auth.basic.users` in the file still works: each entry names a variable with a bcrypt hash (`panopticon hash-password`). Environment users are administrators, are never locked, cannot be edited on screen (their row says "Change it in the environment") and work for scripts with HTTP basic, which counts failures per address and writes them to the sign-in events (below). They also sign in at the form in every mode, so they are the way in when the provider is down or every local account is lost. Keep at least one.
+A break-glass user is set by one environment variable: `PANOPTICON_BASIC_USER_<NAME>=<hash>`. The user name is `<NAME>` lower-cased, so `PANOPTICON_BASIC_USER_ADMIN1` is the user `admin1`. The hash is an argon2id hash from `panopticon hash-password`; a bcrypt hash (`$2a$`, `$2b$` or `$2y$`) is still accepted, so a hash made by an earlier version keeps working.
 
-```yaml
-auth:
-  basic:
-    users:
-      - name: admin1
-        password_hash_env: PANOPTICON_HASH_ADMIN1
-```
+Break-glass users are administrators, are never locked, cannot be edited on screen (their row says "Change it in the environment") and work for scripts with HTTP basic, which counts failures per address and writes them to the sign-in events (below). They also sign in at the form in every mode, so they are the way in when the provider is down or every local account is lost. Keep at least one.
 
 ```sh
 docker run --rm -i ghcr.io/giovi321/panopticon:main hash-password
 ```
 
-Put the hash in `.env` in single quotes: `PANOPTICON_HASH_ADMIN1='$2a$12$...'`. A username that an environment user holds cannot be created as a local account.
+Put the hash in `.env` in single quotes, or Compose expands the `$` signs: `PANOPTICON_BASIC_USER_ADMIN1='$argon2id$v=19$m=65536,t=3,p=4$...'`. The name cannot hold a colon. A user name that a break-glass user holds cannot be created as a local account.
 
-Database accounts do not work with HTTP basic. A script uses an environment user, or a bearer token where the route accepts one.
+A variable whose suffix is not a valid name, or whose value is not an argon2id or bcrypt hash, stops the start with a log line naming the variable. The value is never logged.
+
+Earlier versions listed these users under `auth.basic.users` in `panopticon.yaml`, each naming a variable with a hash. The one-time import logs, per entry, the new variable to set (see [Upgrades](../upgrades/#the-config-file-is-gone)); it does not copy hashes.
+
+Database accounts do not work with HTTP basic. A script uses a break-glass user, or a bearer token where the route accepts one.
 
 HTTP basic is rate limited like the form. A failed attempt counts against the client address and writes a sign-in event; twenty failures within 15 minutes block the address for 15 minutes, and a blocked address gets `401` without a password check, even with the right password. An environment user is never locked, so another address still works, and a successful request does not count. A `401` carries `WWW-Authenticate: Basic` for scripts only: a request that a browser marks with `Sec-Fetch-Site` or `Sec-Fetch-Mode` gets no challenge, so the browser's own password prompt does not open over the console when a session ends.
 
 ## Sign-in settings
 
-Settings > Sign-in (administrators only) shows the mode, the provider values, `session_ttl`, `session_max` and `trusted_proxies`, each with its source. Precedence, highest first: the environment, the config file, the database, the default. A value set by the environment or the file is read only on screen.
+Settings > Sign-in (administrators only) shows the mode, the provider values, `session_ttl`, `session_max` and `trusted_proxies`, each with its source. Precedence, highest first: the environment, the database, the default. A value set by the environment is read only on screen.
 
 | Key | Fixed environment variable |
 |---|---|
 | `auth.mode` | `PANOPTICON_AUTH_MODE` |
 | `auth.oidc.issuer` | `PANOPTICON_OIDC_ISSUER` |
 | `auth.oidc.client_id` | `PANOPTICON_OIDC_CLIENT_ID` |
-| `auth.oidc.client_secret_env` | `PANOPTICON_OIDC_CLIENT_SECRET`, used only when the file names no variable |
+| `auth.oidc.client_secret_env` | `PANOPTICON_OIDC_CLIENT_SECRET`, or a secret stored sealed in Settings |
 
 The client secret is stored sealed in the database when `PANOPTICON_SECRETS_KEY` is set; the settings screen then says "Secrets are encrypted with PANOPTICON_SECRETS_KEY". Without that key the field offers a variable only. Setting a key is recommended for every install (`openssl rand -hex 32`); back it up from Settings > Data and retention.
 
-Switching between `local`, `oidc` and `both` takes effect at once. Switching sign-in on or off (`none` against the others) is read at start: set `auth.mode` in the file or the environment and restart. A run without a config file has sign-in off, on loopback only.
+Switching between `local`, `oidc` and `both` takes effect at once. Switching sign-in on or off (`none` against the others) is read at start: set `PANOPTICON_AUTH_MODE` in the environment and restart.
 
 A save that changes the mode or the provider asks for your current password. An OIDC administrator is asked to sign in again at the provider when the last sign-in is more than 15 minutes old. The API takes the password in the header `X-Current-Password`; a reverse proxy must not log it.
 
@@ -143,17 +136,17 @@ A save that changes the mode or the provider asks for your current password. An 
 The page refuses a change that could lock everyone out:
 
 - Switching to `oidc` or `both`, or changing the provider values, needs a passed "Test sign-in" for those exact values. The test opens the provider in a new tab, signs you in there without creating a session, and shows your username, groups, whether `allowed_groups` lets you in and the role you would get. A test by another administrator does not count. When you signed in through the provider yourself, the test must be your own sign-in and must give you the administrator role
-- Switching to `oidc` or `local` needs an environment user or an enabled administrator with a password. For `oidc` that is the way back when the provider is down; an administrator who signs in through the provider does not count
+- Switching to `oidc` or `local` needs a break-glass user or an enabled administrator with a password. For `oidc` that is the way back when the provider is down; an administrator who signs in through the provider does not count
 - The last administrator who can sign in under the current mode cannot be disabled, deleted or demoted
-- Switching to `local` ends OIDC sessions, and switching to `oidc` ends local ones. Environment-user sessions stay
+- Switching to `local` ends OIDC sessions, and switching to `oidc` ends local ones. Break-glass sessions stay
 
-If the provider is down and nobody can sign in with it, use an environment user at `/auth/sign-in?local=1`, or on the server:
+If the provider is down and nobody can sign in with it, use a break-glass user at `/auth/sign-in?local=1`, or on the server:
 
 ```sh
 docker compose exec panopticon panopticon auth mode local
 ```
 
-It stores `auth.mode: local`, ends provider sessions, and a running Panopticon applies it within 5 seconds. A mode set in the file or the environment still wins; the command says so. A Settings page that was open before the command and saves within a second of it can write the old mode back.
+It stores `auth.mode: local`, ends provider sessions, and a running Panopticon applies it within 5 seconds. A mode set in the environment still wins; the command says so. A Settings page that was open before the command and saves within a second of it can write the old mode back.
 
 ## OIDC with authentik
 
@@ -174,34 +167,16 @@ The issuer URL is `https://auth.example.com/application/o/panopticon/`, with the
 
 ### In Panopticon
 
-Either fill in Settings > Sign-in and run the test, or use the file. `.env`:
+Either fill in Settings > Sign-in and run the test, or set the provider in the environment. `.env`:
 
 ```sh
-PANOPTICON_OIDC_SECRET=client-secret-from-authentik
+PANOPTICON_AUTH_MODE=both
+PANOPTICON_OIDC_ISSUER=https://auth.example.com/application/o/panopticon/
+PANOPTICON_OIDC_CLIENT_ID=panopticon
+PANOPTICON_OIDC_CLIENT_SECRET=client-secret-from-authentik
 ```
 
-`panopticon.yaml`:
-
-```yaml
-public_url: https://panopticon.example.com
-
-auth:
-  mode: both
-  session_ttl: 12h
-  trusted_proxies: [192.0.2.10]
-  basic:
-    users:
-      - name: admin1
-        password_hash_env: PANOPTICON_HASH_ADMIN1
-  oidc:
-    name: authentik
-    issuer: https://auth.example.com/application/o/panopticon/
-    client_id: panopticon
-    client_secret_env: PANOPTICON_OIDC_SECRET
-    redirect_url: https://panopticon.example.com/auth/callback
-    allowed_groups: [monitoring-users]
-    admin_groups: [monitoring-admins]
-```
+The redirect URL (`https://panopticon.example.com/auth/callback`), the button label (`authentik`), `allowed_groups` (`monitoring-users`), `admin_groups` (`monitoring-admins`) and `trusted_proxies` (the reverse proxy's address) are saved in Settings > Sign-in, and `public_url` in Settings > General. Keep a break-glass user (`PANOPTICON_BASIC_USER_<NAME>`) in `.env`.
 
 Restart the container. The `listening` log line names the methods.
 
@@ -226,7 +201,7 @@ Every mutating request is checked: one that a browser marks as cross-site (`Sec-
 
 ## The command line
 
-The commands open the database named by the config file (`--config`, else `PANOPTICON_CONFIG`, else `/config/panopticon.yaml`), so run them where that file and the data folder are, for example with `docker compose exec panopticon`. A running Panopticon sees the change at once. Every change is written to the sign-in events with the actor `cli`.
+The commands open the database named by `PANOPTICON_DATABASE` (default `panopticon.db`), or by `-database <path>`, so run them where that variable and the data folder are, for example with `docker compose exec panopticon`. A running Panopticon sees the change at once. Every change is written to the sign-in events with the actor `cli`.
 
 | Command | Does |
 |---|---|
@@ -239,7 +214,7 @@ The commands open the database named by the config file (`--config`, else `PANOP
 
 ## No auth
 
-`auth.mode: none` switches sign-in off. Panopticon refuses it unless the listen address is loopback (`127.0.0.1`, `::1` or `localhost`). Running without `-config` uses this mode on `127.0.0.1:8080`, which is meant for local development and `-demo`. The secrets key export is not offered without sign-in.
+`PANOPTICON_AUTH_MODE=none` switches sign-in off. Panopticon refuses it unless the listen address is loopback (`127.0.0.1`, `::1` or `localhost`). Set `PANOPTICON_AUTH_MODE=none` for it; only the environment switches sign-in off. It is meant for local development and `-demo`. The secrets key export is not offered without sign-in.
 
 ## Who am I
 

@@ -63,7 +63,7 @@ func (s *Server) dataStoresList(w http.ResponseWriter, r *http.Request) {
 		row := dataRow{StoreInfo: in}
 		if s.Config != nil && in.RetentionKey != "" {
 			if v, ok := s.Config.Get().Values[in.RetentionKey]; ok {
-				row.Retention = &configValue{Value: v.Value, Source: v.Source, EnvName: v.EnvName, FilePath: v.FilePath,
+				row.Retention = &configValue{Value: v.Value, Source: v.Source, EnvName: v.EnvName,
 					UpdatedAt: v.UpdatedAt, UpdatedBy: v.UpdatedBy, RestartPending: v.RestartPending, Overridden: v.Overridden}
 			}
 		}

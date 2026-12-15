@@ -138,7 +138,7 @@ function Control({ k, id, raw, onChange, error, describedBy }: { k: SchemaKey; i
   }
   const base = { id, label: k.label, value: String(raw), onChange: (v: string) => onChange(v), invalid: !!error, describedBy }
   if (k.type === "enum" && k.enum) {
-    // A sign-in method of none is the file's or the environment's decision.
+    // A sign-in method of none is the environment's decision.
     const options = k.path === "auth.mode" ? k.enum.filter((e) => e !== "none" || raw === "none") : k.enum
     return segmentable(options) ? <Segmented {...base} options={options} /> : <SelectField {...base} options={options} />
   }
@@ -177,7 +177,7 @@ export function enterSaves(key: string): boolean {
 // Hints under a control, by type; the typed controls explain themselves.
 const HINT: Record<string, string> = {}
 
-// SettingRow is one scalar setting. A value the file or the environment sets
+// SettingRow is one scalar setting. A value the environment sets
 // (and a bootstrap value) has no control: the value, and a line saying where
 // to change it. `value` is the input's content while the page has a draft.
 export function SettingRow({ k, r, value, onChange, error, onClear, confirming = false }: { k: SchemaKey; r: ConfigValue; value?: Raw; onChange: (v: Raw) => void; error?: string; onClear?: () => void; confirming?: boolean }) {
@@ -210,7 +210,7 @@ export function SettingRow({ k, r, value, onChange, error, onClear, confirming =
           {line && <p className="mt-1 text-[0.8125rem] text-ink-2">{line}</p>}
           {r.overridden && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <p className="text-[0.8125rem] text-ink-2">A stored value is overridden by the file.</p>
+              <p className="text-[0.8125rem] text-ink-2">A stored value is overridden by the environment.</p>
               {onClear && !confirm && (
                 <Button ref={clearTrigger} type="button" variant="outline" size="sm" onClick={() => setConfirm(true)}>
                   Clear stored value
@@ -227,7 +227,7 @@ export function SettingRow({ k, r, value, onChange, error, onClear, confirming =
                   }}
                   onCancel={() => setConfirm(false)}
                 >
-                  <p>Clear the stored value of {k.label}? The file keeps setting it.</p>
+                  <p>Clear the stored value of {k.label}? The environment keeps setting it.</p>
                 </ConfirmPanel>
               )}
             </div>
@@ -291,7 +291,7 @@ export function SecretRow({
           Taken from the environment{s.envName ? <> (<span className="font-mono">{s.envName}</span>)</> : null}. The environment wins over a value stored here; remove the variable from .env to manage it on this page.
         </p>
       ) : k.class === "bootstrap" ? (
-        <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the config file or the environment only. Change it there</p>
+        <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the environment only. Change it there</p>
       ) : !available ? (
         <p role="status" className="mt-1 text-[0.8125rem] text-ink-2">
           {reason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}

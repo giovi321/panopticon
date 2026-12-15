@@ -3,7 +3,7 @@ title: MCP access
 description: Bearer tokens for the MCP server at /mcp, and how Claude Code and the triage runs use them.
 ---
 
-The MCP server at `/mcp` accepts three credentials: an environment user's basic auth, a session of an administrator (local or OIDC), and an MCP token. Viewers are refused, because MCP has write tools. A token is the way to give a client its own name and to delete it alone.
+The MCP server at `/mcp` accepts three credentials: a break-glass user's basic auth, a session of an administrator (local or OIDC), and an MCP token. Viewers are refused, because MCP has write tools. A token is the way to give a client its own name and to delete it alone.
 
 ## Create a token
 
@@ -24,7 +24,7 @@ claude mcp add --transport http panopticon https://panopticon.<domain>/mcp \
   --header "Authorization: Bearer pnp_..."
 ```
 
-Basic auth with an environment user stays available: use `--header "Authorization: Basic $(printf '%s' 'user:password' | base64)"`.
+Basic auth with a break-glass user stays available: use `--header "Authorization: Basic $(printf '%s' 'user:password' | base64)"`.
 
 ## Triage on the triage host
 

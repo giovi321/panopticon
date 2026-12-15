@@ -12,30 +12,27 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/store"
 	"gopkg.in/yaml.v3"
 )
 
 // The reasons a key is skipped by an import.
 const (
-	SkipFile      = "file"
 	SkipEnv       = "env"
 	SkipBootstrap = "bootstrap"
-	SkipVariable  = "config-file setting: name the variable in panopticon.yaml"
-	// SkipFileVariable: a file row that reads a secret from a variable
-	// outside PANOPTICON_INT_, which a saved row may not name.
-	SkipFileVariable = "reads a variable a saved row cannot name; keep it in the file, or rename the variable to PANOPTICON_INT_<NAME>"
+	SkipVariable  = "secret: store it as a secret, or set its environment variable"
+	// SkipDeclared: a list item whose id the config file that is still read
+	// declares.
+	SkipDeclared = "the config file still declares this id: it is read until it can be imported"
 )
 
 // ImportPlan is what importing a YAML document would do. Added, Changed,
 // Unchanged and Skipped list key paths in order; a key is skipped when the
-// environment or the config file sets it, or when only the file and the
-// environment can. Rows are the stored values to write for Added and Changed.
+// environment sets it, or when only the environment can. Rows are the stored values to write for Added and Changed.
 type ImportPlan struct {
 	Added, Changed, Unchanged, Skipped []string
-	// SkippedWhy says why each Skipped entry was left out: SkipFile,
-	// SkipEnv, SkipBootstrap or SkipVariable.
+	// SkippedWhy says why each Skipped entry was left out: SkipEnv,
+	// SkipBootstrap or SkipVariable.
 	SkippedWhy map[string]string
 	Rows       []store.SettingRow
 	// Lists are the list items to save: each entry is the whole saved set of
@@ -74,8 +71,8 @@ func looksSecret(name string) bool {
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Export writes the values stored in the database as YAML in the shape of
-// panopticon.yaml, for one section or, with an empty section, for all of
-// them. Values the environment or the file set are left out. List items carry
+// the old config file, for one section or, with an empty section, for all of
+// them. Values the environment sets are left out. List items carry
 // their ids. A secret is never written: each stored secret is a comment that
 // names the variable to set.
 func Export(e Effective, section string) ([]byte, error) {
@@ -216,24 +213,6 @@ func PlanImport(e Effective, data []byte) (ImportPlan, error) {
 	return planImport(e, data, false)
 }
 
-// PlanAdopt plans copying into the database every value the config file sets
-// that the database can hold: scalar settings and the items of the list
-// settings. Secrets (variable names), bootstrap keys and file-only settings
-// stay in the file. The copies are hidden behind the file until its lines are
-// deleted, so adopting changes nothing that is in use; it only lets the file
-// be trimmed without losing a value.
-func PlanAdopt(e Effective) (ImportPlan, error) {
-	doc, kept, err := adoptDoc(e)
-	if err != nil {
-		return ImportPlan{}, err
-	}
-	plan, err := planImport(e, doc, true)
-	for _, label := range kept {
-		plan.skip(label, SkipFileVariable)
-	}
-	return plan, err
-}
-
 // pruneEmpty drops the null and empty-collection fields that marshalling a
 // config item writes for fields the file left out.
 func pruneEmpty(m map[string]any) {
@@ -254,100 +233,16 @@ func pruneEmpty(m map[string]any) {
 	}
 }
 
-// fileVariableOK says whether every *_env field of a file row names a
-// variable a saved row may use.
-func fileVariableOK(m map[string]any) bool {
-	for name, v := range m {
-		switch x := v.(type) {
-		case map[string]any:
-			if !fileVariableOK(x) {
-				return false
-			}
-		case string:
-			if strings.HasSuffix(name, "_env") && x != "" && !strings.HasPrefix(x, integrations.EnvPrefix) {
-				return false
-			}
-		}
-	}
-	return true
+// planImport is PlanImport; with importing, keys the environment sets are
+// stored too (hidden behind the environment), as the one-time import of a
+// config file does.
+func planImport(e Effective, data []byte, importing bool) (ImportPlan, error) {
+	return planImportWith(e, data, importing, nil)
 }
 
-// adoptDoc is the import document of the file's adoptable values, and the
-// labels of the file rows left in the file.
-func adoptDoc(e Effective) ([]byte, []string, error) {
-	var kept []string
-	root := map[string]any{}
-	set := func(path string, v any) {
-		parts := strings.Split(path, ".")
-		m := root
-		for _, name := range parts[:len(parts)-1] {
-			next, ok := m[name].(map[string]any)
-			if !ok {
-				next = map[string]any{}
-				m[name] = next
-			}
-			m = next
-		}
-		m[parts[len(parts)-1]] = v
-	}
-	for _, k := range Registry() {
-		if k.Type == "list" || k.Type == "map" || k.Secret || k.Class == Bootstrap || k.Deprecated {
-			continue
-		}
-		v, ok := e.Values[k.Path]
-		if !ok || v.Source != "file" {
-			continue
-		}
-		// Sign-in off is a decision only the file or the environment makes.
-		if k.Path == "auth.mode" && v.Value == "none" {
-			continue
-		}
-		b, err := json.Marshal(v.Value)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", k.Path, err)
-		}
-		var plain any
-		if err := json.Unmarshal(b, &plain); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", k.Path, err)
-		}
-		set(k.Path, plain)
-	}
-	for _, lk := range listKinds {
-		// AI targets move with their own "Move to database", which also
-		// stores the key and pins the host key.
-		if lk.path == "ai.targets" {
-			continue
-		}
-		items := lk.fileItems(e.file)
-		if len(items) == 0 {
-			continue
-		}
-		var out []any
-		for _, it := range items {
-			b, err := yaml.Marshal(it)
-			if err != nil {
-				return nil, nil, fmt.Errorf("%s: %w", lk.path, err)
-			}
-			var m map[string]any
-			if err := yaml.Unmarshal(b, &m); err != nil {
-				return nil, nil, fmt.Errorf("%s: %w", lk.path, err)
-			}
-			pruneEmpty(m)
-			if !fileVariableOK(m) {
-				kept = append(kept, listLabel(lk.path, lk.typedID(it)))
-				continue
-			}
-			out = append(out, m)
-		}
-		if len(out) > 0 {
-			set(lk.path, out)
-		}
-	}
-	b, err := yaml.Marshal(root)
-	return b, kept, err
-}
-
-func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
+// planImportWith is planImport for a caller that stores the keys of the AI
+// targets in freshKeys with the import.
+func planImportWith(e Effective, data []byte, importing bool, freshKeys []string) (ImportPlan, error) {
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
@@ -365,7 +260,7 @@ func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
 		return ImportPlan{}, nil
 	}
 	if root.Kind != yaml.MappingNode {
-		return ImportPlan{}, errors.New("the document must be a mapping in the shape of panopticon.yaml")
+		return ImportPlan{}, errors.New("the document must be a mapping in the shape of the export")
 	}
 	if err := refuseSecrets(root, ""); err != nil {
 		return ImportPlan{}, err
@@ -390,7 +285,7 @@ func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
 	for _, p := range paths {
 		k, _ := Lookup(p)
 		src := e.Values[p].Source
-		if adopt && src == "file" {
+		if importing && src == "env" {
 			src = ""
 		}
 		if why := skipWhy(k, src); why != "" {
@@ -425,7 +320,7 @@ func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
 	cur := e
 	for _, p := range ListPaths() {
 		if node := listNodes[p]; node != nil {
-			if err := planList(&plan, &cur, p, node, adopt); err != nil {
+			if err := planList(&plan, &cur, p, node, freshKeys); err != nil {
 				return ImportPlan{}, err
 			}
 		}
@@ -434,7 +329,7 @@ func planImport(e Effective, data []byte, adopt bool) (ImportPlan, error) {
 	// section, each on top of the one before.
 	for _, section := range Sections {
 		if d := drafts[section]; len(d) > 0 {
-			next, err := candidate(cur, section, d, adopt)
+			next, err := candidate(cur, section, d, importing)
 			if err != nil {
 				return ImportPlan{}, err
 			}
@@ -682,8 +577,6 @@ func skipWhy(k Key, source string) string {
 		return SkipBootstrap
 	case source == "env":
 		return SkipEnv
-	case source == "file":
-		return SkipFile
 	}
 	return ""
 }

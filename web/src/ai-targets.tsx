@@ -1,19 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
 import { Select } from "@/components/ui/input"
-import { CopyButton } from "@/components/copy-button"
 import { SignInAgain } from "@/components/sign-in-again"
 import { LoadFailure } from "@/components/load-failure"
 import { TargetEditor } from "@/ai-target-editor"
 import { AllowDialog, AllowDialogView } from "@/components/allow-dialog"
 import { useJSON } from "@/lib/data"
-import { BAD_SECRETS_KEY, NO_SECRETS_KEY, stamp, type ConfigDoc } from "@/lib/config"
+import { stamp, type ConfigDoc } from "@/lib/config"
 import { TARGET_TYPES, TYPE_LABEL, allowOf, allowProposal, call, capNote, formOf, isType, targetHost, targetUrl, type Allow, type Proposal, type TargetType, type TargetView } from "@/lib/ai"
 
-// Settings > AI targets: where the model-backed tasks run. A target from the
-// config file is read only here; a saved one is edited in place.
+// Settings > AI targets: where the model-backed tasks run. A target is saved
+// in the database and edited in place.
 
 const TARGETS_INTRO = "Where the AI tasks run: a coding agent reached over SSH, a model API, a webhook or an MQTT topic. Tasks pick from these in their own order."
 
@@ -61,25 +60,18 @@ function Stamp({ children }: { children: ReactNode }) {
 
 type RowProps = {
   v: TargetView
-  shadowed: boolean
   open: boolean
   proposal: Proposal | null
-  secretsAvailable: boolean
-  secretsReason: string
   onEdit: () => void
   onRemove: () => void
-  onMove: () => void
   onAllow: () => void
   children?: ReactNode
 }
 
-// TargetRow is one target. A file target has no input: it shows its source and
-// the way to change it.
-export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, secretsReason, onEdit, onRemove, onMove, onAllow, children }: RowProps) {
+// TargetRow is one target.
+export function TargetRow({ v, open, proposal, onEdit, onRemove, onAllow, children }: RowProps) {
   const cfg = v.config
   const type = str(cfg.type)
-  const file = v.source === "file"
-  const hidden = v.hidden && !file
   const on = cfg.enabled === true
   return (
     <li className="border-b border-rule px-3 py-2.5 last:border-b-0">
@@ -103,9 +95,6 @@ export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, secre
             "host key not pinned"
           )}</p>}
           {isType(type) && type !== "ssh-agent" && type !== "mqtt" && type !== "webhook" && type !== "ollama" && type !== "openai-compatible" && <p className="mt-0.5 text-[0.75rem] text-ink-3">{v.apiKeySet ? "key stored" : "no stored key"}</p>}
-          {file && <p className="mt-1 text-[0.8125rem] text-ink-2">Set in the config file (<span className="font-mono">ai.targets</span>). Change it there</p>}
-          {file && shadowed && <p className="mt-0.5 text-[0.8125rem] text-ink-2">A saved target with this id is hidden behind this one. Its spend history stays on the id</p>}
-          {hidden && <p className="mt-0.5 text-[0.8125rem] text-ink-2">Hidden: the config file declares a target with this id. Delete that entry to use this one</p>}
           {v.error && (
             <p role="alert" className="mt-0.5 text-[0.8125rem] font-semibold text-blaze">
               Not used: {v.error}
@@ -122,100 +111,18 @@ export function TargetRow({ v, shadowed, open, proposal, secretsAvailable, secre
             </p>
           )}
           <div className="mt-1.5 flex flex-wrap gap-2">
-            {!file && !hidden && (
-              <Button type="button" size="sm" variant="outline" aria-expanded={open} onClick={onEdit}>
-                {open ? "Close" : "Edit"}
-              </Button>
-            )}
-            {!file && (
-              <Button type="button" size="sm" variant={hidden ? "outline" : "ghost"} onClick={onRemove}>
-                Remove
-              </Button>
-            )}
-            {file && type === "ssh-agent" && (
-              <Button type="button" size="sm" variant="outline" disabled={!secretsAvailable} onClick={onMove}>
-                Move to database
-              </Button>
-            )}
+            <Button type="button" size="sm" variant="outline" aria-expanded={open} onClick={onEdit}>
+              {open ? "Close" : "Edit"}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={onRemove}>
+              Remove
+            </Button>
           </div>
-          {file && type === "ssh-agent" && !secretsAvailable && <p className="mt-1 text-[0.8125rem] text-ink-2">{secretsReason === "invalid" ? BAD_SECRETS_KEY : NO_SECRETS_KEY}</p>}
         </div>
-        <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">{file ? "file: ai.targets" : storedLine(v)}</p>
+        <p className="font-mono text-[0.75rem] text-ink-3 md:text-right">{storedLine(v)}</p>
       </div>
       {children}
     </li>
-  )
-}
-
-function MoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: () => void; onDone: () => void }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [lines, setLines] = useState<string | null>(null)
-  const done = useRef<HTMLButtonElement>(null)
-  // The dialog opened on Cancel; once the lines show, Done takes the focus.
-  useEffect(() => {
-    if (lines !== null) done.current?.focus()
-  }, [lines])
-  const close = () => {
-    const moved = lines !== null
-    setLines(null)
-    setError(null)
-    onClose()
-    if (moved) onDone()
-  }
-  const go = async () => {
-    if (!v) return
-    setBusy(true)
-    setError(null)
-    const r = await call<{ deleteFromConfigFile: string }>(fetch, "POST", targetUrl(v.id, "/move-to-db"))
-    setBusy(false)
-    if (!r.ok) return setError(r.message)
-    setLines(r.data.deleteFromConfigFile || "")
-  }
-  return (
-    <Dialog
-      open={v !== null}
-      onClose={close}
-      title={lines === null ? `Move ${v?.id ?? ""} to the database?` : `Delete this from the config file`}
-      footer={
-        lines === null ? (
-          <div className="ml-auto flex gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={close} data-autofocus>
-              Cancel
-            </Button>
-            <Button type="button" size="sm" disabled={busy} onClick={go}>
-              {busy ? "Moving" : "Move to database"}
-            </Button>
-          </div>
-        ) : (
-          <div className="ml-auto flex gap-2">
-            <CopyButton text={lines} label="Copy" />
-            <Button ref={done} type="button" size="sm" onClick={close} data-autofocus>
-              Done
-            </Button>
-          </div>
-        )
-      }
-    >
-      <div className="space-y-2 p-4 text-sm text-ink-2">
-        {lines === null ? (
-          <>
-            <p>Panopticon reads the key file and the known_hosts of this target on its own host, stores the key sealed and pins the host key. The key file is not changed.</p>
-            <p>The target in the config file stays in use until you delete its lines and reload.</p>
-          </>
-        ) : (
-          <>
-            <p>The key and the host key are stored. Until these lines are deleted, the config file&apos;s target is the one in use, and the saved one stays hidden.</p>
-            <pre className="max-h-64 overflow-auto border border-rule-strong bg-sunk p-2.5 font-mono text-[0.75rem] whitespace-pre-wrap text-ink">{lines}</pre>
-          </>
-        )}
-        {error && (
-          <p role="alert" className="font-semibold text-blaze">
-            {error}
-          </p>
-        )}
-      </div>
-    </Dialog>
   )
 }
 
@@ -251,7 +158,7 @@ function RemoveDialog({ v, onClose, onDone }: { v: TargetView | null; onClose: (
       }
     >
       <div className="space-y-2 p-4 text-sm text-ink-2">
-        <p>The target, its stored keys and its place in the task lists are removed. A target from the config file stays. Past spend stays in the history.</p>
+        <p>The target, its stored keys and its place in the task lists are removed. Past spend stays in the history.</p>
         {error && (
           <p role="alert" className="font-semibold text-blaze">
             {error}
@@ -280,7 +187,6 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
   const [pick, setPick] = useState<TargetType>("anthropic")
   const [notice, setNotice] = useState<string | null>(null)
   const [removing, setRemoving] = useState<TargetView | null>(null)
-  const [moving, setMoving] = useState<TargetView | null>(null)
   const [propose, setPropose] = useState<Proposal | null>(null)
   const missing = (v: TargetView): Proposal | null => {
     const h = targetHost(v.config)
@@ -290,9 +196,6 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
     const p = host ? allowProposal(host, allow.list) : null
     if (p?.entry) setPropose(p)
   }
-  const editable = (v: TargetView) => v.source === "db" && !v.hidden
-  const shadowed = (v: TargetView) => targets.some((x) => x.id === v.id && x.source === "db" && x.hidden)
-  const used = (v: TargetView) => !(v.source === "db" && v.hidden)
   return (
     <section aria-labelledby="ai-targets-h" className="min-w-0 max-w-[60rem]">
       <div className="mb-4">
@@ -318,17 +221,13 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
               <TargetRow
                 key={`${v.source}:${v.id}`}
                 v={v}
-                shadowed={shadowed(v)}
-                open={editing === v.id && editable(v)}
-                proposal={used(v) ? missing(v) : null}
-                secretsAvailable={secretsAvailable}
-                secretsReason={secretsReason}
+                open={editing === v.id}
+                proposal={missing(v)}
                 onEdit={() => setEditing(editing === v.id ? null : v.id)}
                 onRemove={() => setRemoving(v)}
-                onMove={() => setMoving(v)}
                 onAllow={() => setPropose(missing(v))}
               >
-                {editing === v.id && editable(v) && isType(v.config.type) && (
+                {editing === v.id && isType(v.config.type) && (
                   <TargetEditor
                     key={v.updatedAt ?? v.id}
                     type={v.config.type}
@@ -398,7 +297,6 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
           onChanged()
         }}
       />
-      <MoveDialog v={moving} onClose={() => setMoving(null)} onDone={onChanged} />
       <AllowDialog
         proposal={propose}
         allow={allow}
@@ -410,7 +308,7 @@ export function TargetsPage({ targets, secretsAvailable, secretsReason, allow, o
         }}
       />
       <p className="mt-4 text-[0.75rem] text-ink-3">
-        <Stamp>ai.targets</Stamp> A target saved here and one from the config file can share an id: the file one is used.
+        <Stamp>ai.targets</Stamp> Targets are stored in the database. Tasks pick from them in their own order.
       </p>
     </section>
   )

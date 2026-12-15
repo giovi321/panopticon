@@ -103,8 +103,9 @@ func TestTriageLimitAliases(t *testing.T) {
 	}
 }
 
-// A saved row hidden behind a file target of the same id does not shift the
-// pairing of the other saved rows with their own config.
+// A saved row hidden behind a base target of the same id (a config file not
+// imported yet) does not shift the pairing of the other saved rows with their
+// own config.
 func TestHiddenSavedRowKeepsOtherRowsConfig(t *testing.T) {
 	file := "ai:\n  targets:\n    - id: host1\n      type: ssh-agent\n      ssh:\n        host: host1.example.net\n        key_env: env:PANOPTICON_INT_K\n        pinned_host: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\n"
 	hidden := `{"id":"host1","type":"ssh-agent","ssh":{"host":"old.example.net","key_env":"env:PANOPTICON_INT_K","pinned_host":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5"}}`
@@ -114,7 +115,7 @@ func TestHiddenSavedRowKeepsOtherRowsConfig(t *testing.T) {
 	for _, it := range e.Lists["ai.targets"] {
 		got = append(got, it.ID+"/"+it.Source+"/"+map[bool]string{true: "hidden", false: "shown"}[it.Hidden])
 	}
-	if want := "host1/file/shown host1/db/hidden host2/db/shown"; strings.Join(got, " ") != want {
+	if want := "host1/db/hidden host2/db/shown"; strings.Join(got, " ") != want {
 		t.Errorf("view = %v, want %s", got, want)
 	}
 	hosts := map[string]string{}
