@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -168,6 +169,19 @@ func hashPassword() error {
 	return nil
 }
 
+// loopbackListen keeps the port of listen and binds it to 127.0.0.1. A
+// loopback address, or one that does not parse, is returned unchanged.
+func loopbackListen(listen string) string {
+	if config.Loopback(listen) {
+		return listen
+	}
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return listen
+	}
+	return net.JoinHostPort("127.0.0.1", port)
+}
+
 func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger) error {
 	var rs restarter
 	// Without a config file the start reads the defaults, the environment
@@ -257,6 +271,11 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("settings: %w", err)
 	}
 	cfg := eff.Config
+	if demoMode && addr == "" {
+		// The image sets PANOPTICON_LISTEN=:8080; the demo, which keeps
+		// sign-in off, stays on loopback unless -addr was given.
+		cfg.Listen = loopbackListen(cfg.Listen)
+	}
 	cfg.Auth.Basic.Users = withFileUsers(basicUsers, cf, cfg.Auth.Basic.Users)
 	live := settings.NewLive(&eff)
 	if keys := eff.DBKeys(); len(keys) > 0 {

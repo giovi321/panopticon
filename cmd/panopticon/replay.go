@@ -26,7 +26,7 @@ import (
 //	panopticon record -out week.jsonl [-database panopticon.db]
 func record(args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("record", flag.ContinueOnError)
-	dbPath := fs.String("database", "", "database whose default MQTT broker is recorded; default PANOPTICON_DATABASE, else panopticon.db")
+	dbPath := fs.String("database", "", "database whose default MQTT broker is recorded (required; PANOPTICON_DATABASE is ignored)")
 	out := fs.String("out", "", "recording to append to (JSON lines)")
 	clientID := fs.String("client-id", "", "MQTT client id; default the config's client_id plus -record")
 	until := fs.String("until", "", "stop at this time (RFC 3339) and exit 0; started after it, record nothing")
@@ -44,7 +44,11 @@ func record(args []string, log *slog.Logger) error {
 		log.Info("recording window is over; nothing recorded", "until", *until)
 		return nil
 	}
-	cfg, err := storedConfig(databasePath(*dbPath, os.Getenv), os.Getenv)
+	path, err := explicitDatabase("record", *dbPath)
+	if err != nil {
+		return err
+	}
+	cfg, err := storedConfig(path, os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -118,7 +122,7 @@ func recordEnd(until string, now time.Time) (end time.Time, over bool, err error
 
 func runReplay(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
-	dbPath := fs.String("database", "", "database whose settings are used (topics, stale_after, settle_window, boot_grace); default PANOPTICON_DATABASE, else panopticon.db; the defaults when none exists")
+	dbPath := fs.String("database", "", "database whose settings are used (topics, stale_after, settle_window, boot_grace); the defaults when none is given; PANOPTICON_DATABASE is ignored")
 	in := fs.String("in", "", "recording made by panopticon record")
 	rulesFrom := fs.String("rules-from", "", "a copy of the live database: its rules, nodes and links are used (never the live file)")
 	mapFile := fs.String("map", "", "outage-dependencies.json to import into the map")
@@ -132,13 +136,14 @@ func runReplay(args []string, stdout io.Writer) error {
 		return errors.New("replay needs -in")
 	}
 	cfg := config.Default()
-	if p := databasePath(*dbPath, os.Getenv); fileExists(p) {
+	if *dbPath != "" {
+		if !fileExists(*dbPath) {
+			return fmt.Errorf("database %s does not exist", *dbPath)
+		}
 		var err error
-		if cfg, err = storedConfig(p, os.Getenv); err != nil {
+		if cfg, err = storedConfig(*dbPath, os.Getenv); err != nil {
 			return err
 		}
-	} else if *dbPath != "" {
-		return fmt.Errorf("database %s does not exist", *dbPath)
 	}
 	loc, err := time.LoadLocation(*tz)
 	if err != nil {

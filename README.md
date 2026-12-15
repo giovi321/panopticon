@@ -142,6 +142,8 @@ make build
 ./bin/panopticon -demo -addr 127.0.0.1:8080
 ```
 
+The image runs the demo too: `docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/giovi321/panopticon:main -demo`. Inside the container the demo binds `127.0.0.1:8080`, so it is not reachable through the published port; see the [command line reference](https://giovi321.github.io/panopticon/admin-guide/configuration/#command-line) for how to expose it.
+
 ## Configuration
 
 Panopticon has no config file. A few startup variables (`PANOPTICON_LISTEN`, `PANOPTICON_DATABASE`, `PANOPTICON_SECRETS_KEY`, `PANOPTICON_BASIC_USER_<NAME>`, `PANOPTICON_AUTH_MODE` and the OIDC variables) come from the environment; `deploy/.env.example` lists them with comments. Everything else is edited in Settings and stored in the database. An install that still has a `panopticon.yaml` imports it once: see the upgrade guide. The [configuration reference](https://giovi321.github.io/panopticon/admin-guide/configuration/) lists the variables and every setting.
