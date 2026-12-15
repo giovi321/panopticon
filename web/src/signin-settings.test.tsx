@@ -81,6 +81,8 @@ describe("ProxyWarning", () => {
   it("renders when /api/me reports proxyWarning", () => {
     const h = html(me(true))
     expect(h).toContain("trusted_proxies")
+    expect(h).toContain("PANOPTICON_AUTH_TRUSTED_PROXIES")
+    expect(h).not.toContain("config file")
     expect(h).toContain('role="status"')
   })
   it("is absent without the flag", () => {

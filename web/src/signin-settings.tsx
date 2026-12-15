@@ -50,7 +50,7 @@ export function ProxyWarning() {
       <p className="font-semibold text-ink">Requests with forwarded headers all come from one address, and trusted_proxies is empty.</p>
       <p className="mt-1 text-ink-2">
         Behind a reverse proxy every client then looks like the proxy: 20 failed sign-ins by anyone block everyone for 15 minutes, and the sign-in log shows the proxy as the source. Set{" "}
-        <span className="font-mono text-[0.8125rem] text-ink">auth.trusted_proxies</span> to the proxy address.
+        <span className="font-mono text-[0.8125rem] text-ink">auth.trusted_proxies</span> to the proxy address, under Trusted proxies on this page or with PANOPTICON_AUTH_TRUSTED_PROXIES.
       </p>
     </div>
   )
