@@ -40,13 +40,15 @@ At start, when a config file is given (`-config`, `PANOPTICON_CONFIG`, or the im
 - MQTT brokers and history sources, by the earlier moves ([MQTT and server-status](../mqtt/), [Old keys](../configuration/#old-keys))
 - every secret that a `*_env` field names, read once from the environment and stored sealed, including a variable a saved row may not name, such as `PANOPTICON_TELEGRAM_TOKEN`. An empty variable imports the row without the secret and the log names the variable
 
-When the last write has succeeded Panopticon sets the marker `config_file_imported` in the database. From then on the file is not read. Each start logs one line, `config file <path> is ignored: its settings were imported into the database; it can be deleted`.
+When the settings, lists, secrets and integration instances are written Panopticon sets the marker `config_file_imported` in the database. From then on the file's settings are not read or written again. Each start logs one line, `config file <path> is ignored: its settings were imported into the database; it can be deleted`.
+
+The old `mqtt` and `history` blocks move into integrations by their own start migrations, each with its own marker (`mqtt_keys_migrated`, `history_keys_migrated`). The import marker does not wait for them. While one of them has not finished, for example because its password or token needs `PANOPTICON_SECRETS_KEY` or the instance could not be created, each start reads only that block of the file to feed it, and logs `config file <path>: its mqtt block is still read until ...` with what is missing. Keep the file until the ignored line appears.
 
 ### What you must do first
 
 1. Set `PANOPTICON_SECRETS_KEY` in `.env` before the first start of this version. Without it, when the file holds a secret to store, the import stops before writing anything and says why in the log. The file keeps being read (its values report as defaults, its list rows are used but not shown in the editors) and Settings shows a notice, until a restart with the key. Back the key up afterwards: [Secrets](../configuration/#secrets)
-2. Make `listen` and `database` match. Panopticon does not import into a database other than the one the next start opens, so when the file sets `listen` or `database` to a value different from the effective one (environment, `-addr`, or the default), the import waits and the log and the notice name the `PANOPTICON_LISTEN` or `PANOPTICON_DATABASE` value to set. The image sets `PANOPTICON_LISTEN=:8080` and `PANOPTICON_DATABASE=/data/panopticon.db`. When they match, the import runs and logs that these two keys are now environment-only
-3. Set the break-glass users. Every entry of `auth.basic.users` needs a `PANOPTICON_BASIC_USER_<NAME>` variable holding its hash. The import writes nothing for them: it logs one line per user, `auth.basic.users <name>: set PANOPTICON_BASIC_USER_<NAME> to its hash`, without any value. Reuse the hash from the variable the entry named (`password_hash_env`), or make a new one with `panopticon hash-password`. See [Authentication](../authentication/#break-glass-users)
+2. Make `database` match. Panopticon does not import into a database other than the one the next start opens, so when the file sets `database` to a value different from the effective one (environment or the default), the import waits and the log and the notice name the `PANOPTICON_DATABASE` value to set. A different `listen` does not hold the import back: the log says `set PANOPTICON_LISTEN=<value>` and the import runs. The image sets `PANOPTICON_LISTEN=:8080` and `PANOPTICON_DATABASE=/data/panopticon.db`
+3. Set the break-glass users. Every entry of `auth.basic.users` needs a `PANOPTICON_BASIC_USER_<NAME>` variable holding its hash. The import writes nothing for them: it logs one line per user, `auth.basic.users <name>: set PANOPTICON_BASIC_USER_<NAME> to its hash`, without any value. A user name with characters other than letters, digits and underscores cannot form the variable: the log says to rename the user. Reuse the hash from the variable the entry named (`password_hash_env`), or make a new one with `panopticon hash-password`. See [Authentication](../authentication/#break-glass-users)
 4. Set `PANOPTICON_AUTH_MODE=none` yourself if you used `auth.mode: none`: the import does not carry it over, because only the environment switches sign-in off. A file with an `auth.oidc` block and no `auth.mode` is imported as `auth.mode: oidc`, and a file with neither as `local`
 
 A config path that does not exist is not an error: the start logs `no config file at <path>: nothing to import` and goes on.
@@ -55,17 +57,22 @@ A config path that does not exist is not an error: the start logs `no config fil
 
 The import writes nothing and the file is read as the base under the environment and the database, with a warning `config file not imported, still read: <reason>` and a notice at the top of Settings, in three cases:
 
-- the file holds a secret to store and `PANOPTICON_SECRETS_KEY` is not set
-- the file sets `listen` or `database` to a value different from the effective one
+- the file holds a secret to store and `PANOPTICON_SECRETS_KEY` is not set. The secrets the MQTT and history migrations would read count too, including the fixed variables `PANOPTICON_MQTT_PASSWORD` and `PANOPTICON_HA_TOKEN`
+- the file sets `database` to a value different from the effective one
 - the settings the file would store fail the same checks as a save in Settings; the notice carries the error, with secret values removed
 
-The next start with the cause removed imports the file. The marker is not set while the old `mqtt` or `history` keys still run from the file (for example while they wait for the secrets key); the log says `config file import not finished` and the next start imports again, without duplicating rows. While the file is read, its `auth.basic.users` stay usable next to the break-glass variables, so the way in is not lost.
+The next start with the cause removed imports the file. While the file is read, its `auth.basic.users` stay usable next to the break-glass variables, so the way in is not lost.
+
+While the file is read:
+
+- its integration instances are created only when no stored instance has the same id; a stored one, edited in Settings or not, is left as it is. An instance of the file deleted in Settings comes back at the next start, until the import has run
+- a list item or AI target whose id an item of the file uses cannot be saved: Settings answers that the config file still declares that id. Pick another id, or wait for the import. An import of YAML in Settings skips such items with the same reason
 
 ### Details of the import
 
 - A key the environment also sets is still stored, hidden behind the environment, so unsetting the variable later keeps the file's value
 - An AI target whose key or host key cannot be read on this host, or that the rules for saved targets refuse while switched on, is imported switched off, with a warning naming it. Complete it in Settings
-- Integration instances in the file become ordinary instances: created, or replaced when the id exists, never deleted. They can be edited in Settings
+- Integration instances in the file become ordinary instances on the import start: created, or replaced when the id exists, never deleted. They can be edited in Settings
 - The old `triage:` block becomes AI targets and the task order
 
 ### What to delete afterwards
