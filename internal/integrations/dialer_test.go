@@ -61,17 +61,17 @@ func TestGuardCheck(t *testing.T) {
 	}{
 		{"198.51.100.20", nil, true},
 		{"10.1.2.3", nil, true},
-		{"203.0.113.250", nil, false},     // outside allow_networks
+		{"203.0.113.250", nil, false},   // outside allow_networks
 		{"203.0.113.7", nil, false},     // public (documentation range)
 		{"127.0.0.1", nil, false},       // loopback
 		{"::1", nil, false},             // loopback v6
 		{"169.254.169.254", nil, false}, // link-local, the metadata address
 		{"fe80::1", nil, false},
 		{"0.0.0.0", nil, false},
-		{"192.0.2.200", nil, false},                          // this host, inside an allowed range
+		{"192.0.2.200", nil, false},                       // this host, inside an allowed range
 		{"::ffff:127.0.0.1", nil, false},                  // mapped loopback
 		{"127.0.0.1", []string{"127.0.0.1/32"}, true},     // listed by the instance
-		{"192.0.2.200", []string{"192.0.2.200/32"}, true},       // own address, listed
+		{"192.0.2.200", []string{"192.0.2.200/32"}, true}, // own address, listed
 		{"203.0.113.7", []string{"203.0.113.0/24"}, true}, // instance extends the list
 	}
 	for _, c := range cases {
