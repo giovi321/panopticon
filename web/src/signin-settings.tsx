@@ -50,7 +50,7 @@ export function ProxyWarning() {
       <p className="font-semibold text-ink">Requests with forwarded headers all come from one address, and trusted_proxies is empty.</p>
       <p className="mt-1 text-ink-2">
         Behind a reverse proxy every client then looks like the proxy: 20 failed sign-ins by anyone block everyone for 15 minutes, and the sign-in log shows the proxy as the source. Set{" "}
-        <span className="font-mono text-[0.8125rem] text-ink">auth.trusted_proxies</span> in the config file to the proxy address.
+        <span className="font-mono text-[0.8125rem] text-ink">auth.trusted_proxies</span> to the proxy address.
       </p>
     </div>
   )
@@ -60,7 +60,7 @@ export type SignInViewProps = {
   mode: string
   savedMode: string
   modeEditable: boolean
-  // Why the method cannot be changed here (file, environment, sign-in off).
+  // Why the method cannot be changed here (environment, sign-in off).
   modeLine: string | null
   modeSource?: string
   onMode: (m: string) => void
@@ -323,11 +323,9 @@ export function SignInSection({ tick }: { tick: number }) {
   const modeEditable = isEditable(modeKey, modeVal) && saved !== "none"
   const modeLine =
     saved === "none"
-      ? "Sign-in is off: the console answers on loopback only. Change auth.mode in the config file or the environment, then restart."
+      ? "Sign-in is off: the console answers on loopback only. Change auth.mode in the environment, then restart."
       : modeVal && !modeEditable
-        ? modeVal.source === "env"
-          ? `Set in the environment (${modeVal.envName || modeKey.envName || ""}). Change it there`
-          : `Set in the config file (${modeVal.filePath || modeKey.path}). Change it there`
+        ? `Set in the environment (${modeVal.envName || modeKey.envName || ""}). Change it there`
         : null
   const changed = changedKeys(fieldKeys, draft, doc)
   const modeChanged = modeEditable && modeDraft !== null && modeDraft !== saved

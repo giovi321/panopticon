@@ -39,7 +39,7 @@ const tgRow = {
 }
 
 const db = (id: string, config: Record<string, unknown>, more: Partial<ListItem> = {}): ListItem => ({ id, source: "db", hidden: false, config, ...more })
-const file = (id: string, config: Record<string, unknown> = {}): ListItem => ({ id, source: "file", hidden: false, config })
+const envItem = (id: string, config: Record<string, unknown> = {}): ListItem => ({ id, source: "env", hidden: false, config })
 
 describe("row and form", () => {
   it("reads a telegram row into its form and back without losing unknown settings", () => {
@@ -223,23 +223,22 @@ describe("event chips", () => {
 describe("who may change a channel", () => {
   it("reads the origin from the config doc first, then the channel's source", () => {
     expect(originOf("a", undefined, [db("a", {})])).toBe("db")
-    expect(originOf("a", "db", [file("a")])).toBe("file")
-    expect(originOf("a", undefined, [file("a"), db("a", {}, { hidden: true })])).toBe("hidden")
-    expect(originOf("a", "file", [])).toBe("file")
+    expect(originOf("a", "db", [envItem("a")])).toBe("env")
+    expect(originOf("a", "env", [])).toBe("env")
+    expect(originOf("a", "db", [])).toBe("unknown")
     expect(originOf("a", "db", null)).toBe("unknown")
     expect(originOf("a", undefined, null)).toBe("unknown")
   })
   it("gives edit controls to a writer on a saved channel only", () => {
     expect(editable("db", true)).toBe(true)
     expect(editable("db", false)).toBe(false)
-    expect(editable("file", true)).toBe(false)
-    expect(editable("hidden", true)).toBe(false)
+    expect(editable("env", true)).toBe(false)
     expect(editable("unknown", true)).toBe(false)
   })
 })
 
 describe("the saved rows", () => {
-  const items = [file("f"), db("a", { id: "a", type: "vault" }), db("b", { id: "b", type: "mqtt" })]
+  const items = [envItem("f"), db("a", { id: "a", type: "vault" }), db("b", { id: "b", type: "mqtt" })]
   it("replaces, adds and removes one row and sends every other saved row as stored", () => {
     expect(withRow(items, "a", { id: "a", type: "vault", enabled: false })).toEqual([{ id: "a", type: "vault", enabled: false }, { id: "b", type: "mqtt" }])
     expect(withRow(items, null, { id: "c" })).toEqual([{ id: "a", type: "vault" }, { id: "b", type: "mqtt" }, { id: "c" }])

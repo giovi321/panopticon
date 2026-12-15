@@ -191,8 +191,7 @@ export function IntegrationsSection({ tick }: { tick: number }) {
             <li className="px-4 py-8">
               <p className="font-semibold">No integration added yet</p>
               <p className="mt-1 max-w-[60ch] text-sm text-ink-2">
-                Add one to bring in a source Panopticon has no agent for. Instances can also be declared under{" "}
-                <span className="font-mono">integrations.instances</span> in the config file.
+                Add one to bring in a source Panopticon has no agent for.
               </p>
             </li>
           )}
@@ -202,7 +201,7 @@ export function IntegrationsSection({ tick }: { tick: number }) {
         </ul>
       )}
       <p className="mt-2 text-xs text-ink-3">
-        Secrets are references to a variable or a file on the Panopticon host, never values. Entries from the config file are read-only here.
+        Secrets are references to a variable or a file on the Panopticon host, never values.
       </p>
 
       {panel.kind === "new" && types.data && (
@@ -267,13 +266,8 @@ function Row({ i, icon, broker, onOpen }: { i: Instance; icon?: string; broker?:
         </p>
       </div>
       <div className="flex items-center gap-2">
-        {i.managedBy === "file" && (
-          <span className="hidden sm:inline">
-            <Stamp>config file</Stamp>
-          </span>
-        )}
-        <Button variant="outline" size="sm" onClick={onOpen} aria-label={`${i.managedBy === "file" ? "Details of" : "Configure"} ${i.name}`}>
-          {i.managedBy === "file" ? "Details" : "Configure"}
+        <Button variant="outline" size="sm" onClick={onOpen} aria-label={`Configure ${i.name}`}>
+          Configure
         </Button>
       </div>
     </li>
@@ -1314,7 +1308,7 @@ function DefaultBroker({ broker, onChanged }: { broker: BrokerView; onChanged: (
 
 function EditDialog({ inst, type, broker, onBrokersChanged, onClose }: { inst: Instance; type?: IntegrationType; broker?: BrokerView; onBrokersChanged: () => void; onClose: () => void }) {
   const refs = useSecretRefs()
-  const ro = inst.managedBy === "file" || !type
+  const ro = !type
   const schema = type?.schema ?? { fields: [] }
   const [name, setName] = useState(inst.name)
   const [enabled, setEnabled] = useState(inst.enabled)
@@ -1417,7 +1411,7 @@ function EditDialog({ inst, type, broker, onBrokersChanged, onClose }: { inst: I
         </DialogHead>
         <HAPicker answer={cat.answer} sel={sel} onChange={ro ? () => {} : setSel} defaultNode={defaultNode} mapNodes={mapNodes} />
         <div className="flex flex-wrap items-center gap-2 border-t border-rule px-4 py-3">
-          <p className="text-[0.8125rem] text-ink-2">{ro ? "Read-only: this instance comes from the config file." : "Changes are kept when you go back; Save applies them."}</p>
+          <p className="text-[0.8125rem] text-ink-2">{ro ? "Read-only: its type is not built into this Panopticon." : "Changes are kept when you go back; Save applies them."}</p>
           <span className="ml-auto" />
           <Button size="sm" className="bg-ink text-surface hover:bg-ink/85" onClick={() => setPicking(false)}>
             <ArrowLeft />
@@ -1432,16 +1426,10 @@ function EditDialog({ inst, type, broker, onBrokersChanged, onClose }: { inst: I
     <Modal label={inst.name} onClose={onClose}>
       <DialogHead icon={type?.icon} title={inst.name} onClose={onClose}>
         <span className="font-mono text-[0.75rem] text-ink-3">{inst.id}</span>
-        {inst.managedBy === "file" && <Stamp>config file</Stamp>}
       </DialogHead>
       <div className="grid gap-5 overflow-y-auto p-4">
         <HealthPanel inst={inst} broker={broker} />
         {inst.type === "push" && <PushInbox inst={inst} />}
-        {inst.managedBy === "file" && (
-          <p className="text-sm text-ink-2">
-            Declared under <span className="font-mono">integrations.instances</span> in the config file. Change it there and restart Panopticon.
-          </p>
-        )}
         {!type && <ErrorBox lines={[`The type ${inst.type} is not built into this Panopticon, so it cannot run or be edited.`]} />}
         <div className="grid gap-4">
           {!ro && (

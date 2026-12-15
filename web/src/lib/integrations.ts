@@ -61,7 +61,7 @@ export type Instance = {
   typeName: string
   name: string
   enabled: boolean
-  managedBy: "ui" | "file"
+  managedBy?: "ui"
   config: Record<string, unknown>
   secretHosts: Record<string, string>
   reselect?: string[]

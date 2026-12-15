@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 
 // HistorySourcesField is the ordered list of history.sources: each entry is an
 // integration instance (by name, type and id), the own history, or an old
-// type name from a config file. The order is the order the sources are asked.
+// type name (every instance of that type). The order is the order the sources are asked.
 
 type Props = { id: string; label: string; raw: string; onChange: (v: string) => void; invalid?: boolean; describedBy?: string }
 

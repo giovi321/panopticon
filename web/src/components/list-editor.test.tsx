@@ -7,17 +7,22 @@ import type { ListItem, SchemaKey } from "@/lib/config"
 const k: SchemaKey = { path: "ingest.senders", section: "general", label: "Ingest senders", type: "list", class: "hot", secret: false }
 const spec = LIST_SPECS["ingest.senders"]
 const items: ListItem[] = [
-  { id: "host1", source: "file", hidden: false, config: { name: "host1", token_env: "env:PANOPTICON_INT_T1" } },
+  { id: "host1", source: "env", hidden: false, config: { name: "host1", token_env: "env:PANOPTICON_INT_T1" } },
   { id: "host2", source: "db", hidden: false, config: { name: "host2", token_env: "secret:list:ingest.senders/host2/token_env" }, updatedAt: "2026-12-11T14:02:00Z", updatedBy: "admin" },
   { id: "host3", source: "db", hidden: false, error: "token_env: must be a reference", config: { name: "host3" } },
 ]
 const props = { k, spec, items, section: "general", secretsAvailable: true, secretsReason: "", onSaved: () => {} }
 
 describe("ListEditor", () => {
-  it("shows file rows read only with their source", () => {
+  it("shows environment rows read only with their source", () => {
     const html = renderToStaticMarkup(<ListEditor {...props} />)
-    expect(html).toContain("file: ingest.senders")
-    expect(html).toContain("Set in the config file (ingest.senders). Change it there")
+    expect(html).toContain("env: ingest.senders")
+    expect(html).toContain("Set in the environment (ingest.senders). Change it there")
+  })
+  it("shows stored rows as editable, with no file wording", () => {
+    const html = renderToStaticMarkup(<ListEditor {...props} items={items.filter((i) => i.source === "db")} />)
+    expect(html).toContain(">Remove<")
+    expect(html).not.toMatch(/config file|in the file|file:/)
   })
   it("shows stored rows with who stored them and an error when a row is not used", () => {
     const html = renderToStaticMarkup(<ListEditor {...props} />)
@@ -67,10 +72,10 @@ describe("ListEditor removal and hidden rows", () => {
     expect(payloadOf(spec, rows)).toEqual([items[1].config])
     expect(payloadOf(spec, [row(items[1], { removed: false }), row(items[2])])).toEqual([items[1].config, items[2].config])
   })
-  it("marks a hidden stored row as hidden by the file, in ink 2", () => {
+  it("marks a hidden stored row as hidden by the environment, in ink 2", () => {
     const hid: ListItem[] = [{ id: "host1", source: "db", hidden: true, config: { name: "host1" } }]
     const html = renderToStaticMarkup(<ListEditor {...props} items={hid} />)
-    expect(html).toContain("hidden by the file")
+    expect(html).toContain("hidden by the environment")
     expect(html).toContain("text-ink-2")
   })
   it("starts with Remove and no removed stamp", () => {

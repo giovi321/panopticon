@@ -21,9 +21,8 @@ export type Schema = { sections: string[]; keys: SchemaKey[] }
 
 export type ConfigValue = {
   value: unknown
-  source: "env" | "file" | "db" | "default"
+  source: "env" | "db" | "default"
   envName?: string
-  filePath?: string
   updatedAt?: string
   updatedBy?: string
   restartPending: boolean
@@ -40,7 +39,7 @@ export type ConfigSecret = {
   restartPending: boolean
 }
 
-export type ListItem = { id: string; source: "file" | "db"; hidden: boolean; error?: string; config?: Record<string, unknown>; updatedAt?: string; updatedBy?: string }
+export type ListItem = { id: string; source: "env" | "db"; hidden: boolean; error?: string; config?: Record<string, unknown>; updatedAt?: string; updatedBy?: string }
 
 export type ConfigDoc = {
   values: Record<string, ConfigValue>
@@ -49,6 +48,9 @@ export type ConfigDoc = {
   secretsAvailable: boolean
   secretsReason: string
   secretsKey?: { set: boolean }
+  // Set while the config file is still read, why and what to do. Empty or
+  // absent when nothing is pending.
+  importNotice?: string
 }
 
 // Raw is what an input holds: text, or a switch's state.
@@ -168,7 +170,7 @@ export function checkValue(k: SchemaKey, raw: Raw): string | null {
   return null
 }
 
-// A key is changed here when neither the file nor the environment sets it
+// A key is changed here when the environment does not set it
 // and it is not a bootstrap key.
 export function isEditable(k: SchemaKey, r: ConfigValue | undefined): boolean {
   if (!r || k.secret || k.type === "list" || k.type === "map") return false
@@ -179,8 +181,6 @@ export function isEditable(k: SchemaKey, r: ConfigValue | undefined): boolean {
 // sourceText is the source of a value in the forms the page shows.
 export function sourceText(k: SchemaKey, r: ConfigValue): string {
   switch (r.source) {
-    case "file":
-      return `file: ${r.filePath || k.path}`
     case "env":
       return `env: ${r.envName || k.envName || ""}`
     case "db":
@@ -192,9 +192,8 @@ export function sourceText(k: SchemaKey, r: ConfigValue): string {
 
 // readOnlyLine is the line under a value that cannot be changed here, or null.
 export function readOnlyLine(k: SchemaKey, r: ConfigValue): string | null {
-  if (r.source === "file") return `Set in the config file (${r.filePath || k.path}). Change it there`
   if (r.source === "env") return `Set in the environment (${r.envName || k.envName || ""}). Change it there`
-  if (k.class === "bootstrap") return "Set this in the config file or the environment"
+  if (k.class === "bootstrap") return "Set this in the environment"
   return null
 }
 
@@ -277,12 +276,10 @@ export function skipReason(why: string | undefined): string {
     case undefined:
     case "":
       return "Not imported"
-    case "file":
-      return "Set in the config file"
     case "env":
       return "Set in the environment"
     case "bootstrap":
-      return "Bootstrap setting: set in the config file or the environment"
+      return "Bootstrap setting: set in the environment"
     default:
       return why
   }
