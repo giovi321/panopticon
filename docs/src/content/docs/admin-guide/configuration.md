@@ -28,7 +28,7 @@ In the container these go in `.env` next to `compose.yaml` (mode 600), which Com
 
 Any other setting can be set from the environment too: see [Environment names](#environment-names). A setting set there shows its value in Settings, marked as set in the environment and read only.
 
-`listen` and `database` are read at start only and cannot be changed in Settings. The `-addr` flag overrides `PANOPTICON_LISTEN`.
+`listen` and `database` are read at start only and cannot be changed in Settings. `PANOPTICON_LISTEN`, when set, wins over the `-addr` flag.
 
 Panopticon checks its settings at start and refuses to start with a message naming the variable at fault, for example `PANOPTICON_BASIC_USER_ADMIN: not an argon2id or bcrypt hash`.
 
@@ -47,7 +47,15 @@ panopticon health [url]       exits 0 when /api/health answers 200
 | `-import-map` | Import an `outage-dependencies.json` into the map at start, then serve. Safe to repeat |
 | `-config` | An old config file, read only for the one-time import; the default is `PANOPTICON_CONFIG`. A path that does not exist is not an error: Panopticon logs that there is nothing to import and starts. `-demo` never reads it |
 
-`hash-password` refuses passwords shorter than 12 characters and prints an argon2id hash. `health` defaults to `http://127.0.0.1:8080/api/health` and is the image's container health check. The subcommands take the database from `PANOPTICON_DATABASE` (default `panopticon.db`) unless a flag names it: `user` and `auth` take `--database <path>`, `record` and `replay` take `-database <path>`, and `vault-plan` takes `-db <path>` or `-database <path>`. `compare` reads files only. None of them reads `-config` or `PANOPTICON_CONFIG`.
+`-demo` keeps sign-in off, which Panopticon allows only on a loopback address. When `-demo` is given without `-addr`, it listens on `127.0.0.1` with the port of the listen value, so `docker run <image> -demo` starts with the image's `PANOPTICON_LISTEN=:8080` and listens on `127.0.0.1:8080` inside the container. That address is not reachable through a published port. An explicit `-addr` is used as given, and a non-loopback one is refused while sign-in is off. To reach the demo from outside a container, turn sign-in on, because the guard then lets a non-loopback address through, and set the address in the environment, because `PANOPTICON_LISTEN` wins over `-addr`:
+
+```bash
+docker run --rm -p 8080:8080 -e PANOPTICON_AUTH_MODE=local -e PANOPTICON_LISTEN=0.0.0.0:8080 ghcr.io/giovi321/panopticon:main -demo -addr 0.0.0.0:8080
+```
+
+The demo then asks for sign-in like any other install; see [Authentication](/admin-guide/authentication/).
+
+`hash-password` refuses passwords shorter than 12 characters and prints an argon2id hash. `health` defaults to `http://127.0.0.1:8080/api/health` and is the image's container health check. The subcommands take the database from `PANOPTICON_DATABASE` (default `panopticon.db`) unless a flag names it: `user` and `auth` take `--database <path>`, `record` and `replay` take only `-database <path>` and ignore `PANOPTICON_DATABASE`, so they never open the live database by default (`record` refuses to run without the flag; `replay` uses the default settings without it), and `vault-plan` takes `-db <path>` or `-database <path>`. `compare` reads files only. None of them reads `-config` or `PANOPTICON_CONFIG`.
 
 ## Settings in the UI
 

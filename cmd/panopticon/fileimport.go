@@ -242,6 +242,9 @@ func (cf *configFile) logAuth(getenv func(string) string, log *slog.Logger) {
 				auth.BasicUserPrefix + "<NAME> to its hash (the variable " + u.PasswordHashEnv + " holds it)")
 			continue
 		}
+		if getenv(v) != "" {
+			continue
+		}
 		log.Warn("auth.basic.users " + u.Name + ": set " + v + " to its hash (the variable " + u.PasswordHashEnv + " holds it)")
 	}
 	if cf.src.InFile("auth.mode") && cf.cfg.Auth.Mode == "none" && getenv("PANOPTICON_AUTH_MODE") != "none" {

@@ -780,3 +780,26 @@ func TestImportMQTTBrokerNeedsKey(t *testing.T) {
 	}
 	r.noSecrets("the log", r.logs.String())
 }
+
+// A break-glass user whose variable is already set needs no warning.
+func TestLogAuthWarnsOnlyForUnsetUserVariables(t *testing.T) {
+	cf := &configFile{cfg: config.Config{}}
+	cf.cfg.Auth.Basic.Users = []config.BasicUser{
+		{Name: "ops", PasswordHashEnv: "OLD_OPS_HASH"},
+		{Name: "dev", PasswordHashEnv: "OLD_DEV_HASH"},
+	}
+	env := map[string]string{"PANOPTICON_BASIC_USER_OPS": "$argon2id$placeholder"}
+	var buf strings.Builder
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	cf.logAuth(func(k string) string { return env[k] }, log)
+	out := buf.String()
+	if strings.Contains(out, "auth.basic.users ops") {
+		t.Errorf("warned about ops although its variable is set:\n%s", out)
+	}
+	if !strings.Contains(out, "auth.basic.users dev: set PANOPTICON_BASIC_USER_DEV") {
+		t.Errorf("no warning for dev, whose variable is unset:\n%s", out)
+	}
+	if strings.Contains(out, "placeholder") {
+		t.Error("a value was logged")
+	}
+}

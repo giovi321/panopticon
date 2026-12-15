@@ -24,6 +24,16 @@ func databasePath(flagValue string, getenv func(string) string) string {
 	return config.Default().Database
 }
 
+// explicitDatabase is the database of a command that must never default to
+// the live one: the flag's value only, never PANOPTICON_DATABASE (which the
+// image sets to the live file) and never the default path.
+func explicitDatabase(cmd, flagValue string) (string, error) {
+	if flagValue == "" {
+		return "", fmt.Errorf("%s needs -database <path> (it ignores %s so that it never opens the live database by default)", cmd, databaseVar)
+	}
+	return flagValue, nil
+}
+
 // openExisting opens the database at path, refusing a path where none
 // exists: a wrong path must not leave a new, empty database behind.
 func openExisting(path string) (*store.Store, error) {
