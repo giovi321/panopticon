@@ -56,11 +56,11 @@ func startSettings(t *testing.T, yaml string, env map[string]string) settings.Ef
 	if err := os.WriteFile(p, []byte("auth: {mode: none}\n"+yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, src, err := config.LoadFile(p)
+	f, _, err := config.LoadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := settings.Resolve(f, src, func(k string) string { return env[k] }, nil, nil)
+	e, err := settings.Resolve(f, func(k string) string { return env[k] }, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

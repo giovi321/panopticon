@@ -1,14 +1,19 @@
 // Command panopticon runs the Panopticon server: ingest, state, API and the
 // embedded web UI.
 //
-//	panopticon -config panopticon.yaml
-//	panopticon -config panopticon.yaml -import-map outage-dependencies.json
-//	panopticon hash-password      reads a password on stdin, prints a bcrypt hash
-//	panopticon user add|passwd|enable|disable|list ...   manages local accounts in the database the config names
+// Startup values come from the environment (PANOPTICON_LISTEN,
+// PANOPTICON_DATABASE, PANOPTICON_SECRETS_KEY, ...); every other setting is
+// stored in the database and edited in the web UI. -config (or
+// PANOPTICON_CONFIG) names an old config file to import once.
+//
+//	panopticon
+//	panopticon -import-map outage-dependencies.json
+//	panopticon hash-password      reads a password on stdin, prints an argon2id hash
+//	panopticon user add|passwd|enable|disable|list ...   manages local accounts in the database
 //	panopticon auth mode local    reopens the sign-in form (break-glass)
 //	panopticon health [url]       exits 0 when /api/health answers 200 (container healthcheck)
-//	panopticon record -config panopticon.yaml -out week.jsonl [-until 2026-12-14T17:30:00Z]
-//	panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-json out.json]
+//	panopticon record -out week.jsonl [-until 2026-12-14T17:30:00Z]
+//	panopticon replay -in week.jsonl [-rules-from copy.db] [-json out.json]
 //	panopticon compare -replay out.json -alerts n8n.csv [-tolerance 10m]
 //	panopticon runner-test -host 192.0.2.10 -user triage -key ./key   checks a runner host against runner contract v1
 package main
@@ -28,8 +33,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/auth"
@@ -111,8 +114,8 @@ func main() {
 		}
 		return
 	}
-	cfgPath := flag.String("config", "", "config file (YAML); without it the defaults apply: loopback only, no auth, MQTT off")
-	addr := flag.String("addr", "", "listen address, overrides the config")
+	cfgPath := flag.String("config", os.Getenv("PANOPTICON_CONFIG"), "an old config file (YAML) to import into the database once; default PANOPTICON_CONFIG")
+	addr := flag.String("addr", "", "listen address; PANOPTICON_LISTEN wins over it")
 	demoMode := flag.Bool("demo", false, "serve fixed sample hosts and issues")
 	importMap := flag.String("import-map", "", "import this outage-dependencies.json into the map at start, then serve; safe to repeat, an import never applies the same entry twice")
 	flag.Parse()
@@ -157,32 +160,48 @@ func hashPassword() error {
 	if len(pw) < 12 {
 		return fmt.Errorf("password shorter than 12 characters")
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
+	h, err := auth.Hash(pw)
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(h))
+	fmt.Println(h)
 	return nil
 }
 
 func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger) error {
 	var rs restarter
-	cfg := config.Default()
-	var src config.Sources
-	if cfgPath != "" {
-		// The file is read without its secrets and checks: a secret may come
-		// from a fixed variable or from the database, so settings.Resolve
-		// below runs every check once all sources are known.
-		var err error
-		if cfg, src, err = config.LoadFile(cfgPath); err != nil {
+	// Without a config file the start reads the defaults, the environment
+	// and the database. A config file is imported into the database once;
+	// until that can run it is read as the base under those.
+	def := config.Default()
+	if addr != "" {
+		// PANOPTICON_LISTEN, when set, wins over the flag.
+		def.Listen = addr
+	}
+	boot, err := settings.ApplyBootstrapEnv(def, os.Getenv)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	var cf *configFile
+	if !demoMode {
+		if cf, err = openConfigFile(cfgPath, addr, boot, log); err != nil {
 			return err
 		}
+	} else if cfgPath != "" {
+		log.Info("demo: the config file is not read", "file", cfgPath)
 	}
-	// The flag replaces the file's value; PANOPTICON_LISTEN, when set, wins
-	// over both (environment first).
-	if addr != "" {
-		cfg.Listen = addr
+	if cf != nil && cf.mode == importFallback {
+		if boot, err = settings.ApplyBootstrapEnv(cf.cfg, os.Getenv); err != nil {
+			return fmt.Errorf("settings: %w", err)
+		}
 	}
+	// Break-glass users come from PANOPTICON_BASIC_USER_<NAME>; a bad one
+	// refuses the start.
+	basicUsers, err := auth.EnvUsers(os.Environ())
+	if err != nil {
+		return fmt.Errorf("break-glass users: %w", err)
+	}
+	auth.LogBasicUsers(log, basicUsers)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -192,45 +211,66 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	defer close(stopped)
 
 	// The database holds the settings saved in the UI, so it opens before
-	// anything reads the config. Its path is a bootstrap key (file or
-	// environment), so the environment is applied first and the store opens at
-	// the effective path; the settings then resolve again with the stored rows.
-	boot, err := settings.ApplyBootstrapEnv(cfg, os.Getenv)
-	if err != nil {
-		return fmt.Errorf("settings: %w", err)
-	}
+	// anything reads the config. Its path is a bootstrap key (environment
+	// only), so the store opens at the effective path; the settings then
+	// resolve with the stored rows.
 	db, err := store.Open(boot.Database)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	rows, err := db.SettingRows("")
-	if err != nil {
-		return fmt.Errorf("read stored settings: %w", err)
-	}
 	// Without a usable key, stored secrets read as unreadable.
 	sealer, sealErr := sealing.FromEnv(os.Getenv)
 	if sealErr != nil && !errors.Is(sealErr, sealing.ErrNoKey) {
 		log.Warn("stored secrets cannot be read", "variable", sealing.KeyEnv, "err", sealErr)
 	}
-	lists, err := settings.StoredLists(db)
+	readStored := func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
+		rows, err := db.SettingRows("")
+		if err != nil {
+			return nil, nil, fmt.Errorf("read stored settings: %w", err)
+		}
+		lists, err := settings.StoredLists(db)
+		if err != nil {
+			return nil, nil, fmt.Errorf("settings: %w", err)
+		}
+		return rows, lists, nil
+	}
+	if cf != nil {
+		cf.logAuth(os.Getenv, log)
+		var usable *sealing.Sealer
+		if sealErr == nil {
+			usable = sealer
+		}
+		if err := cf.prepare(os.Getenv, usable, db, log); err != nil {
+			return err
+		}
+		if cf.mode == importRun {
+			rows, lists, err := readStored()
+			if err != nil {
+				return err
+			}
+			cur, err := settings.Resolve(def, os.Getenv, rows, cf.opener(settings.StoreOpener(sealer, db)), settings.WithLists(lists))
+			if err != nil {
+				return fmt.Errorf("settings: %w", err)
+			}
+			if err := cf.write(cur, db, usable, log); err != nil {
+				return err
+			}
+		}
+	}
+	rows, lists, err := readStored()
+	if err != nil {
+		return err
+	}
+	eff, err := settings.Resolve(cf.base(def), os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
-	eff, err := settings.Resolve(cfg, src, os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
-	if err != nil {
-		return fmt.Errorf("settings: %w", err)
-	}
-	cfg = eff.Config
+	cfg := eff.Config
+	cfg.Auth.Basic.Users = withFileUsers(basicUsers, cf, cfg.Auth.Basic.Users)
 	live := settings.NewLive(&eff)
-	logDeprecated(log, src)
 	if keys := eff.DBKeys(); len(keys) > 0 {
 		log.Info("settings from the database", "keys", keys)
-	}
-	for _, it := range eff.Lists["ai.targets"] {
-		if it.Source == "file" && it.Error != "" {
-			log.Warn("AI target from the config file not used", "target", it.ID, "err", it.Error)
-		}
 	}
 	if bad := eff.BadLists(); len(bad) > 0 {
 		msgs := make([]string, 0, len(bad))
@@ -242,7 +282,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 				}
 			}
 		}
-		log.Warn("saved list items not used; the other items and the file's apply", "items", bad, "errors", msgs)
+		log.Warn("saved list items not used; the other items apply", "items", bad, "errors", msgs)
 	}
 	if bad := eff.BadRows(); len(bad) > 0 {
 		msgs := make([]string, 0, len(bad))
@@ -261,7 +301,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	if !authn.Enabled() {
 		if !config.Loopback(cfg.Listen) {
-			return fmt.Errorf("auth is off and %s is not a loopback address; set auth.mode", cfg.Listen)
+			return fmt.Errorf("auth is off and %s is not a loopback address; set PANOPTICON_AUTH_MODE (local, oidc or both)", cfg.Listen)
 		}
 		log.Warn("auth off: loopback only")
 	}
@@ -416,7 +456,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
 		Demo: demoMode, Auth: authn, Accounts: db, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, Dashboards: db, Prefs: db,
 		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl,
-		Config: live, ConfigStore: db, Getenv: os.Getenv,
+		Config: live, ConfigStore: db, Getenv: os.Getenv, ImportNotice: cf.importNotice(),
 		Sealer: func() (*sealing.Sealer, error) { return sealer, sealErr },
 		Stop:   rs.stopFunc(stop, stopped, 10*time.Second, log),
 		// Exit is the fallback when the stop does not finish in time; a stop
@@ -467,7 +507,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 			}
 		})
 	}
-	im, err = startIntegrations(ctx, cfg, db, st, mp, eng, dl, demoMode, mgr, sealed, log)
+	im, err = startIntegrations(ctx, cfg, cf.instances(), db, st, mp, eng, dl, demoMode, mgr, sealed, log)
 	if err != nil {
 		return fmt.Errorf("integrations: %w", err)
 	}
@@ -475,12 +515,22 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	mgr.Changed()
 	srv.Integrations = im
 	srv.Brokers = mgr
+	// The start migrations of the old mqtt.* and history keys read the
+	// config file's blocks while it is imported.
+	migEff := eff
+	if cf != nil && cf.mode == importRun {
+		if migEff, err = settings.Resolve(cf.migrationBase(def), os.Getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists)); err != nil {
+			return fmt.Errorf("config file %s: %w", cf.path, err)
+		}
+	}
 	var legacy *legacyRun
+	migrationsDone := true
 	if !demoMode {
-		mig := migrateMQTT(eff, im, sealed, im.Guard(), db, log)
+		mig := migrateMQTT(migEff, im, sealed, im.Guard(), db, log)
+		migrationsDone = !mig.Legacy
 		mgr.SetExtra(mig.Extra)
 		if mig.Legacy {
-			legacy = startLegacy(ctx, mgr, cfg.MQTT)
+			legacy = startLegacy(ctx, mgr, migEff.Config.MQTT)
 		}
 	}
 	{
@@ -496,19 +546,20 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 				case <-ch:
 					// The broker of the old keys gives way to the first
 					// mqtt instance.
-					legacy.retire(eff, im, mgr, db, log)
+					legacy.retire(migEff, im, mgr, db, log)
 					mgr.Changed()
 					applyShutdownGrace(st, im, mgr)
 				}
 			}
 		}()
-		legacy.retire(eff, im, mgr, db, log)
+		legacy.retire(migEff, im, mgr, db, log)
 	}
 	// The old history source keys move into integrations once, before the
 	// history sources are built.
 	var histMig historyMigration
 	if !demoMode {
-		histMig = migrateHistory(eff, im, sealed, im.Guard(), db, db, log)
+		histMig = migrateHistory(migEff, im, sealed, im.Guard(), db, db, log)
+		migrationsDone = migrationsDone && !histMig.LegacyHA && !histMig.LegacyO2
 		if histMig.Rewrote {
 			refreshStored(live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
 				rows, err := db.SettingRows("")
@@ -519,6 +570,9 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 				return rows, lists, err
 			}, log)
 		}
+	}
+	if cf != nil && cf.mode == importRun {
+		cf.finish(db, migrationsDone, log)
 	}
 	applyShutdownGrace(st, im, mgr)
 	// The default broker setting is read at every use; a change moves the
@@ -544,7 +598,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	brokerFor := func(id string) brokerConn { return brokers.Ref{M: mgr, ID: id} }
 	brokerref.SetCheck(mgr.IsInstance)
 	followNetwork(ctx, live, im.Guard(), log)
-	followSignIn(ctx, live, authn, log)
+	followSignIn(ctx, live, authn, cfg.Auth.Basic.Users, log)
 	followStore(ctx, db, live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
 		rows, err := db.SettingRows("")
 		if err != nil {

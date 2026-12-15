@@ -145,6 +145,10 @@ type Server struct {
 	// /api/config. nil switches the endpoints off.
 	Config      *settings.Live
 	ConfigStore ConfigStore
+	// ImportNotice, when set, says why a config file is still read (the
+	// one-time import could not run) and what to do; GET /api/config
+	// carries it.
+	ImportNotice string
 	// Sealer opens the secrets key; nil or an error means no secret can be
 	// stored (412).
 	Sealer func() (*sealing.Sealer, error)

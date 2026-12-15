@@ -24,7 +24,8 @@ func envFor(t *testing.T, path string) string {
 
 func minutes(e Effective) float64 { return e.Config.Triage.MinInterval.Duration.Minutes() }
 
-// The source order env > file > db > default holds across both names.
+// The source order env > db > default holds across both names; a base
+// config's value reads as default and a stored one beats it.
 func TestAliasPrecedenceAcrossNames(t *testing.T) {
 	db := func(key, v string) []store.StoredSetting { return []store.StoredSetting{row(key, `"`+v+`"`)} }
 	cases := []struct {
@@ -36,9 +37,10 @@ func TestAliasPrecedenceAcrossNames(t *testing.T) {
 		source string // source shown for both names
 	}{
 		{"old in env, new in db", "", map[string]string{envFor(t, oldMin): "11m"}, db(newMin, "3m"), 11, "env"},
-		{"new in env, old in file", "triage:\n  min_interval: 8m\n", map[string]string{envFor(t, newMin): "12m"}, nil, 12, "env"},
-		{"old in file, new in db", "triage:\n  min_interval: 8m\n", nil, db(newMin, "3m"), 8, "file"},
-		{"new in file, old in db", "ai:\n  tasks:\n    triage:\n      min_interval: 6m\n", nil, db(oldMin, "3m"), 6, "file"},
+		{"new in env, old in base", "triage:\n  min_interval: 8m\n", map[string]string{envFor(t, newMin): "12m"}, nil, 12, "env"},
+		{"old in base, new in db", "triage:\n  min_interval: 8m\n", nil, db(newMin, "3m"), 3, "db"},
+		{"new in base, old in db", "ai:\n  tasks:\n    triage:\n      min_interval: 6m\n", nil, db(oldMin, "3m"), 3, "db"},
+		{"old in base only", "triage:\n  min_interval: 8m\n", nil, nil, 8, "default"},
 		{"both in db, new wins", "", nil, append(db(oldMin, "4m"), db(newMin, "3m")...), 3, "db"},
 		{"old in db only", "", nil, db(oldMin, "4m"), 4, "db"},
 	}
@@ -56,18 +58,10 @@ func TestAliasPrecedenceAcrossNames(t *testing.T) {
 	}
 }
 
-// A name set in the file or the environment locks the other one.
+// A name set in the environment locks the other one.
 func TestAliasLocksOtherName(t *testing.T) {
-	e, err := startFrom(t, "triage:\n  min_interval: 8m\n", nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var blocked ErrNotEditable
-	_, err = Candidate(e, "ai-tasks", map[string]json.RawMessage{newMin: json.RawMessage(`"1m"`)})
-	if !errors.As(err, &blocked) {
-		t.Fatalf("saving the new name while the old is set in the file: %v", err)
-	}
-	e, err = startFrom(t, "", map[string]string{envFor(t, newMin): "9m"}, nil, nil)
+	e, err := startFrom(t, "", map[string]string{envFor(t, newMin): "9m"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

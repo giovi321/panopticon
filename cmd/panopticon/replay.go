@@ -23,18 +23,18 @@ import (
 // and appends every message with its time to a JSON lines file. It uses its
 // own MQTT client id, so it never takes the live service's session over.
 //
-//	panopticon record -config panopticon.yaml -out week.jsonl
+//	panopticon record -out week.jsonl [-database panopticon.db]
 func record(args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("record", flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file; the default MQTT broker of its database is used, else its mqtt section")
+	dbPath := fs.String("database", "", "database whose default MQTT broker is recorded; default PANOPTICON_DATABASE, else panopticon.db")
 	out := fs.String("out", "", "recording to append to (JSON lines)")
 	clientID := fs.String("client-id", "", "MQTT client id; default the config's client_id plus -record")
 	until := fs.String("until", "", "stop at this time (RFC 3339) and exit 0; started after it, record nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *cfgPath == "" || *out == "" {
-		return errors.New("record needs -config and -out")
+	if *out == "" {
+		return errors.New("record needs -out")
 	}
 	end, over, err := recordEnd(*until, time.Now())
 	if err != nil {
@@ -44,7 +44,7 @@ func record(args []string, log *slog.Logger) error {
 		log.Info("recording window is over; nothing recorded", "until", *until)
 		return nil
 	}
-	cfg, err := config.Load(*cfgPath, os.Getenv)
+	cfg, err := storedConfig(databasePath(*dbPath, os.Getenv), os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ func record(args []string, log *slog.Logger) error {
 // runReplay replays a recording through the engine on a fake clock with a
 // temporary database and prints the issues that would have opened.
 //
-//	panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-map outage-dependencies.json] [-json out.json]
+//	panopticon replay -in week.jsonl [-database panopticon.db] [-rules-from copy.db] [-map outage-dependencies.json] [-json out.json]
 //
 // recordEnd parses -until. over is true when the time has already passed, so
 // a recorder restarted after its window (a later "compose up") exits at once.
@@ -118,7 +118,7 @@ func recordEnd(until string, now time.Time) (end time.Time, over bool, err error
 
 func runReplay(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file: topics, stale_after, settle_window, boot_grace")
+	dbPath := fs.String("database", "", "database whose settings are used (topics, stale_after, settle_window, boot_grace); default PANOPTICON_DATABASE, else panopticon.db; the defaults when none exists")
 	in := fs.String("in", "", "recording made by panopticon record")
 	rulesFrom := fs.String("rules-from", "", "a copy of the live database: its rules, nodes and links are used (never the live file)")
 	mapFile := fs.String("map", "", "outage-dependencies.json to import into the map")
@@ -132,11 +132,13 @@ func runReplay(args []string, stdout io.Writer) error {
 		return errors.New("replay needs -in")
 	}
 	cfg := config.Default()
-	if *cfgPath != "" {
+	if p := databasePath(*dbPath, os.Getenv); fileExists(p) {
 		var err error
-		if cfg, err = config.Load(*cfgPath, os.Getenv); err != nil {
+		if cfg, err = storedConfig(p, os.Getenv); err != nil {
 			return err
 		}
+	} else if *dbPath != "" {
+		return fmt.Errorf("database %s does not exist", *dbPath)
 	}
 	loc, err := time.LoadLocation(*tz)
 	if err != nil {

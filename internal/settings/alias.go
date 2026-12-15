@@ -13,13 +13,11 @@ var aliasPairs = []struct{ old, new string }{
 	{"triage.max_bundle_bytes", "ai.tasks.triage.max_bundle_bytes"},
 }
 
-// sourceRank orders where a value came from: the environment beats the file,
-// the file beats the database, the database beats the default.
+// sourceRank orders where a value came from: the environment beats the
+// database, the database beats the default.
 func sourceRank(s string) int {
 	switch s {
 	case "env":
-		return 3
-	case "file":
 		return 2
 	case "db":
 		return 1
@@ -43,15 +41,25 @@ func aliasOf(path string) (string, bool) {
 // aliasTriageLimits makes the old triage limits and the task keys one
 // setting. The run reads the old fields (cfg.Triage), the page shows the new
 // ones (cfg.AI.Tasks.Triage). The name whose value comes from the higher
-// source wins (environment, then file, then database, then default); within
-// one source the new name wins. The winner's value goes to both fields, and
-// the other name shows the winner's source, so a name set in the environment
-// or the file locks the other one on the page.
+// source wins (environment, then database, then default); within one source
+// the new name wins, except that among defaults a value the base config sets
+// (a config file not imported yet) wins over the plain default. The winner's
+// value goes to both fields, and the other name shows the winner's source, so
+// a name set in the environment locks the other one on the page.
 func aliasTriageLimits(cfg *config.Config, vals map[string]Resolved) {
 	t := &cfg.AI.Tasks.Triage
+	def := config.Default()
 	for _, p := range aliasPairs {
 		oldV, newV := vals[p.old], vals[p.new]
 		newWins := sourceRank(newV.Source) >= sourceRank(oldV.Source)
+		if oldV.Source == "default" && newV.Source == "default" {
+			switch p.new {
+			case "ai.tasks.triage.min_interval":
+				newWins = t.MinInterval != def.AI.Tasks.Triage.MinInterval || cfg.Triage.MinInterval == def.Triage.MinInterval
+			case "ai.tasks.triage.max_bundle_bytes":
+				newWins = t.MaxBundleBytes != def.AI.Tasks.Triage.MaxBundleBytes || cfg.Triage.MaxBundleBytes == def.Triage.MaxBundleBytes
+			}
+		}
 		switch p.new {
 		case "ai.tasks.triage.min_interval":
 			if newWins {
@@ -72,7 +80,7 @@ func aliasTriageLimits(cfg *config.Config, vals map[string]Resolved) {
 			win, lose, loser = newV, oldV, p.old
 		}
 		if lose.Source != win.Source {
-			lose.Source, lose.FilePath = win.Source, win.FilePath
+			lose.Source = win.Source
 			lose.Error = ""
 			vals[loser] = lose
 		}

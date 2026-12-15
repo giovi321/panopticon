@@ -8,8 +8,8 @@ import (
 )
 
 func TestWithActorSurvivesLaterSaves(t *testing.T) {
-	f, src := loadFile(t, "")
-	e, err := Resolve(f, src, envOf(nil), nil, nil)
+	f := loadFile(t, "")
+	e, err := Resolve(f, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,9 +40,9 @@ func TestWithActorSurvivesLaterSaves(t *testing.T) {
 }
 
 func TestRefreshReadsChangedSecret(t *testing.T) {
-	f, src := loadFile(t, "triage: {webhook: {enabled: true, url: 'https://host1.example.net/hook', secret_env: WH}}\n")
+	f := loadFile(t, "triage: {webhook: {enabled: true, url: 'https://host1.example.net/hook', secret_env: WH}}\n")
 	table := fakeSecrets{secretKey: "one"}
-	e, err := Resolve(f, src, envOf(nil), nil, table.open)
+	e, err := Resolve(f, envOf(nil), nil, table.open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,9 +60,9 @@ func TestRefreshReadsChangedSecret(t *testing.T) {
 }
 
 func TestRefreshMarksRestartSecretPending(t *testing.T) {
-	f, src := loadFile(t, "mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n")
+	f := loadFile(t, "mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n")
 	table := fakeSecrets{"mqtt.password_env": "one"}
-	e, err := Resolve(f, src, envOf(nil), nil, table.open)
+	e, err := Resolve(f, envOf(nil), nil, table.open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,9 +105,9 @@ func TestRefreshMarksRestartSecretPending(t *testing.T) {
 // A stored secret the environment shadows changes nothing at a restart, so it
 // is not marked.
 func TestShadowedRestartSecretIsNotPending(t *testing.T) {
-	f, src := loadFile(t, "mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n")
+	f := loadFile(t, "mqtt: {broker: 'tcp://host1:1883', username: u, password_env: PW}\n")
 	table := fakeSecrets{"mqtt.password_env": "one"}
-	e, err := Resolve(f, src, envOf(map[string]string{"PW": "from-env"}), nil, table.open)
+	e, err := Resolve(f, envOf(map[string]string{"PANOPTICON_MQTT_PASSWORD": "from-env"}), nil, table.open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +123,8 @@ func TestShadowedRestartSecretIsNotPending(t *testing.T) {
 
 // Clearing a restart-class secret that was never stored marks nothing.
 func TestClearingUnstoredRestartSecretIsNotPending(t *testing.T) {
-	f, src := loadFile(t, "")
-	e, err := Resolve(f, src, envOf(nil), nil, fakeSecrets{}.open)
+	f := loadFile(t, "")
+	e, err := Resolve(f, envOf(nil), nil, fakeSecrets{}.open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,10 +153,10 @@ func TestEveryRestartSecretIsHeldBack(t *testing.T) {
 // The sign-in client secret is read from the secrets table like any other
 // secret, once the OIDC values it belongs to are set.
 func TestSignInSecretReadsStoredRow(t *testing.T) {
-	f, src := loadFile(t, "")
+	f := loadFile(t, "")
 	table := fakeSecrets{"auth.oidc.client_secret_env": "stored-client-secret"}
 	rows := []store.StoredSetting{row("auth.oidc.issuer", `"https://id.example.net"`)}
-	e, err := Resolve(f, src, envOf(map[string]string{"PANOPTICON_AUTH_MODE": "local"}), rows, table.open)
+	e, err := Resolve(f, envOf(map[string]string{"PANOPTICON_AUTH_MODE": "local"}), rows, table.open)
 	if err != nil {
 		t.Fatal(err)
 	}

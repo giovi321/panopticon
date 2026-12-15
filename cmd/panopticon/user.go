@@ -15,24 +15,19 @@ import (
 	"golang.org/x/term"
 
 	"github.com/giovi321/panopticon/internal/auth"
-	"github.com/giovi321/panopticon/internal/config"
-	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
 )
 
 // cliActor is the actor of every audit row the command line writes.
 const cliActor = "cli"
 
-// defaultConfigPath is where the container image keeps the config file.
-const defaultConfigPath = "/config/panopticon.yaml"
-
-// accounts is the database named by the config file, and the names of the
-// environment users that file declares.
+// accounts is the database the command opens, and the names of the
+// break-glass users the environment defines.
 type accounts struct {
 	db  *store.Store
-	env []string // every environment user the file declares: their names are reserved
-	// envUsable counts those whose hash variable is set here, as the server
-	// counts the ones it can check.
+	env []string // every break-glass user: their names are reserved
+	// envUsable counts those with a usable hash, as the server counts the
+	// ones it can check.
 	envUsable int
 	mode      string // the sign-in mode the server will run in
 }
@@ -46,64 +41,33 @@ func (a *accounts) isEnv(name string) bool {
 	return false
 }
 
-// openAccounts finds the database through the config file: --config, else
-// PANOPTICON_CONFIG, else the image's /config/panopticon.yaml.
-func openAccounts(cfgPath string) (*accounts, config.Config, error) {
-	if cfgPath == "" {
-		cfgPath = os.Getenv("PANOPTICON_CONFIG")
-	}
-	if cfgPath == "" {
-		if _, err := os.Stat(defaultConfigPath); err == nil {
-			cfgPath = defaultConfigPath
-		}
-	}
-	if cfgPath == "" {
-		return nil, config.Config{}, errors.New("no config file: pass --config panopticon.yaml")
-	}
-	cfg, _, err := config.LoadFile(cfgPath)
+// openAccounts opens the database at dbPath (-database, else
+// PANOPTICON_DATABASE, else the default path) and reads the break-glass users
+// from PANOPTICON_BASIC_USER_<NAME>; a bad one is an error that names its
+// variable.
+func openAccounts(dbPath string) (*accounts, error) {
+	path := databasePath(dbPath, os.Getenv)
+	db, err := openExisting(path)
 	if err != nil {
-		return nil, config.Config{}, err
+		return nil, err
 	}
-	boot, err := settings.ApplyBootstrapEnv(cfg, os.Getenv)
+	users, err := auth.EnvUsers(os.Environ())
 	if err != nil {
-		return nil, config.Config{}, fmt.Errorf("settings: %w", err)
-	}
-	// A wrong path must not leave a new, empty database behind.
-	if _, err := os.Stat(boot.Database); err != nil {
-		return nil, config.Config{}, fmt.Errorf("database %s: %w (the config file names it; start Panopticon once to create it)", boot.Database, err)
-	}
-	db, err := store.Open(boot.Database)
-	if err != nil {
-		return nil, config.Config{}, err
+		db.Close()
+		return nil, fmt.Errorf("break-glass users: %w", err)
 	}
 	a := &accounts{db: db}
-	for _, u := range cfg.Auth.Basic.Users {
+	for _, u := range users {
 		a.env = append(a.env, u.Name)
-		if strings.HasPrefix(os.Getenv(u.PasswordHashEnv), "$2") {
-			a.envUsable++
-		}
+		a.envUsable++
 	}
-	a.mode = a.signInMode(cfg)
-	return a, cfg, nil
-}
-
-// signInMode resolves auth.mode as the server does: environment, file, stored
-// value, then oidc when the file has a provider block, else local.
-func (a *accounts) signInMode(cfg config.Config) string {
-	mode := os.Getenv("PANOPTICON_AUTH_MODE")
-	if mode == "" {
-		mode = cfg.Auth.Mode
+	eff, err := storedSettings(db, path, os.Getenv)
+	if err != nil {
+		db.Close()
+		return nil, err
 	}
-	if mode == "" {
-		if rows, err := a.db.SettingRows("auth.mode"); err == nil {
-			for _, r := range rows {
-				if r.Key == "auth.mode" {
-					_ = json.Unmarshal(r.Value, &mode)
-				}
-			}
-		}
-	}
-	return auth.EffectiveOf(config.Auth{Mode: mode, OIDC: cfg.Auth.OIDC}, "").Mode
+	a.mode = auth.EffectiveOf(eff.Config.Auth, "").Mode
+	return a, nil
 }
 
 func (a *accounts) audit(event, subject, detail string) {
@@ -167,15 +131,16 @@ func parseNamed(fs *flag.FlagSet, args []string, wantName bool) (string, error) 
 }
 
 const userUsage = `usage:
-  panopticon user add <name> [--admin|--viewer] [--config file]   password on stdin or prompted
-  panopticon user passwd <name> [--config file]                   new password on stdin or prompted
-  panopticon user enable <name> [--config file]
-  panopticon user disable <name> [--config file]
-  panopticon user list [--config file]
-  panopticon auth mode local [--config file]                      reopens the sign-in form`
+  panopticon user add <name> [--admin|--viewer] [--database path]   password on stdin or prompted
+  panopticon user passwd <name> [--database path]                   new password on stdin or prompted
+  panopticon user enable <name> [--database path]
+  panopticon user disable <name> [--database path]
+  panopticon user list [--database path]
+  panopticon auth mode local [--database path]                      reopens the sign-in form
+The database is --database, else PANOPTICON_DATABASE, else panopticon.db.`
 
 // userCmd runs panopticon user add|passwd|enable|disable|list against the
-// database named by the config file. Every change is written to the sign-in
+// database (--database, else PANOPTICON_DATABASE). Every change is written to the sign-in
 // audit log with the actor cli. A running Panopticon reads users and sessions
 // from the database on each request, so it sees the change at once.
 func userCmd(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -184,7 +149,7 @@ func userCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("user "+sub, flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file")
+	dbPath := fs.String("database", "", "database; default PANOPTICON_DATABASE, else panopticon.db")
 	admin := fs.Bool("admin", false, "make the user an administrator")
 	viewer := fs.Bool("viewer", false, "make the user a viewer (the default)")
 	switch sub {
@@ -202,7 +167,7 @@ func userCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if *admin && *viewer {
 		return errors.New("user add: choose --admin or --viewer, not both")
 	}
-	acc, _, err := openAccounts(*cfgPath)
+	acc, err := openAccounts(*dbPath)
 	if err != nil {
 		return err
 	}
@@ -379,18 +344,18 @@ func (a *accounts) list(out io.Writer) error {
 // database, ends the sessions the form does not accept, and reopens the form.
 func authCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 || args[0] != "mode" {
-		return errors.New("usage: panopticon auth mode local [--config file]")
+		return errors.New("usage: panopticon auth mode local [--database path]")
 	}
 	fs := flag.NewFlagSet("auth mode", flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file")
+	dbPath := fs.String("database", "", "database; default PANOPTICON_DATABASE, else panopticon.db")
 	mode, err := parseNamed(fs, args[1:], true)
 	if err != nil {
-		return errors.New("usage: panopticon auth mode local [--config file]")
+		return errors.New("usage: panopticon auth mode local [--database path]")
 	}
 	if mode != "local" {
 		return fmt.Errorf("auth mode: only local is available here, got %q", mode)
 	}
-	acc, cfg, err := openAccounts(*cfgPath)
+	acc, err := openAccounts(*dbPath)
 	if err != nil {
 		return err
 	}
@@ -413,8 +378,6 @@ func authCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "auth.mode stored as local; %d provider sessions ended\n", n)
 	if v := os.Getenv("PANOPTICON_AUTH_MODE"); v != "" {
 		fmt.Fprintf(stdout, "note: PANOPTICON_AUTH_MODE=%s in the environment wins over the stored value\n", v)
-	} else if cfg.Auth.Mode != "" {
-		fmt.Fprintf(stdout, "note: auth.mode is set to %q in the config file and wins over the stored value\n", cfg.Auth.Mode)
 	}
 	fmt.Fprintln(stdout, "A running Panopticon applies it within a few seconds.")
 	return nil

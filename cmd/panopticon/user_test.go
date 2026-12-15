@@ -18,11 +18,12 @@ import (
 
 const cliPassword = "correct horse battery staple"
 
-// cliRig is a config file that names a database, opened a second time as the
-// running server would hold it.
+// cliRig is a database, opened a second time as the running server would
+// hold it, and a base config file for the tests that resolve one.
 type cliRig struct {
 	t      *testing.T
 	cfg    string
+	dbPath string
 	db     *store.Store
 	server *auth.Authenticator
 }
@@ -44,14 +45,14 @@ func newCLIRig(t *testing.T, extraYAML string) *cliRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &cliRig{t: t, cfg: cfg, db: db, server: a}
+	return &cliRig{t: t, cfg: cfg, dbPath: dbPath, db: db, server: a}
 }
 
 // run runs `panopticon user ...` with stdin and returns what it printed.
 func (r *cliRig) run(stdin string, args ...string) (string, error) {
 	r.t.Helper()
 	var out bytes.Buffer
-	err := userCmd(append(args, "--config", r.cfg), strings.NewReader(stdin), &out)
+	err := userCmd(append(args, "--database", r.dbPath), strings.NewReader(stdin), &out)
 	return out.String(), err
 }
 
@@ -94,7 +95,12 @@ func TestCLIAddPickedUpWithin5s(t *testing.T) {
 }
 
 func TestCLIAddDefaultsToViewerAndRefuses(t *testing.T) {
-	r := newCLIRig(t, "auth:\n  basic:\n    users:\n      - name: ops\n        password_hash_env: PANOPTICON_HASH_OPS\n")
+	h, err := auth.Hash(cliPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PANOPTICON_BASIC_USER_OPS", h)
+	r := newCLIRig(t, "")
 	if _, err := r.run(cliPassword+"\n", "add", "sam"); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +204,7 @@ func TestCLIAuthModeLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := authCmd([]string{"mode", "local", "--config", r.cfg}, strings.NewReader(""), &out); err != nil {
+	if err := authCmd([]string{"mode", "local", "--database", r.dbPath}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	v, ok, _ := r.db.Setting("auth.mode")
@@ -214,15 +220,20 @@ func TestCLIAuthModeLocal(t *testing.T) {
 		t.Errorf("auth_mode_changed events = %+v", evs)
 	}
 	for _, args := range [][]string{{"mode", "oidc"}, {"mode"}, {"mode", "local", "extra"}, {"other"}} {
-		if err := authCmd(append(args, "--config", r.cfg), strings.NewReader(""), &out); err == nil {
+		if err := authCmd(append(args, "--database", r.dbPath), strings.NewReader(""), &out); err == nil {
 			t.Errorf("auth %v: want an error", args)
 		}
 	}
 }
 
-func TestCLINeedsAConfigFile(t *testing.T) {
-	if err := userCmd([]string{"list", "--config", filepath.Join(t.TempDir(), "missing.yaml")}, strings.NewReader(""), &bytes.Buffer{}); err == nil {
-		t.Error("a missing config file is accepted")
+func TestCLINeedsADatabase(t *testing.T) {
+	if err := userCmd([]string{"list", "--database", filepath.Join(t.TempDir(), "missing.db")}, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+		t.Error("a missing database is accepted")
+	}
+	// The flag's default is PANOPTICON_DATABASE.
+	t.Setenv("PANOPTICON_DATABASE", filepath.Join(t.TempDir(), "missing.db"))
+	if err := userCmd([]string{"list"}, strings.NewReader(""), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "missing.db") {
+		t.Errorf("PANOPTICON_DATABASE not used: %v", err)
 	}
 	if err := userCmd([]string{"frobnicate"}, strings.NewReader(""), &bytes.Buffer{}); err == nil {
 		t.Error("an unknown subcommand is accepted")
@@ -231,9 +242,7 @@ func TestCLINeedsAConfigFile(t *testing.T) {
 
 func TestCLIDoesNotCreateADatabase(t *testing.T) {
 	dir := t.TempDir()
-	cfg := filepath.Join(dir, "c.yaml")
-	os.WriteFile(cfg, []byte("database: "+filepath.Join(dir, "none.db")+"\n"), 0o600)
-	if err := userCmd([]string{"list", "--config", cfg}, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+	if err := userCmd([]string{"list", "--database", filepath.Join(dir, "none.db")}, strings.NewReader(""), &bytes.Buffer{}); err == nil {
 		t.Error("list on a missing database succeeds")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "none.db")); err == nil {
@@ -257,12 +266,27 @@ func TestCLIEnableUnlocks(t *testing.T) {
 	}
 }
 
-func TestCLIEnvUserWithoutHashDoesNotCountAsAdmin(t *testing.T) {
-	r := newCLIRig(t, "auth:\n  basic:\n    users:\n      - name: ops\n        password_hash_env: T9_UNSET_HASH\n")
+// A break-glass user of a config file that names a hash variable does not
+// count: break-glass users come from PANOPTICON_BASIC_USER_<NAME> only.
+func TestCLIFileUserDoesNotCountAsAdmin(t *testing.T) {
+	t.Setenv("T9_HASH", "$2a$10$abcdefghijklmnopqrstuv")
+	r := newCLIRig(t, "auth:\n  basic:\n    users:\n      - name: ops\n        password_hash_env: T9_HASH\n")
 	if _, err := r.run(cliPassword+"\n", "add", "alex", "--admin"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.run("", "disable", "alex"); err == nil {
-		t.Error("the last database admin was disabled because of an env user that cannot sign in here")
+		t.Error("the last database admin was disabled because of a user of the config file")
+	}
+}
+
+// A break-glass variable that holds no usable hash stops the command; the
+// error names the variable, never the value.
+func TestCLIBadBreakGlassVariable(t *testing.T) {
+	const bad = "not-a-hash-value-123"
+	t.Setenv("PANOPTICON_BASIC_USER_OPS", bad)
+	r := newCLIRig(t, "")
+	_, err := r.run("", "list")
+	if err == nil || !strings.Contains(err.Error(), "PANOPTICON_BASIC_USER_OPS") || strings.Contains(err.Error(), bad) {
+		t.Errorf("err = %v", err)
 	}
 }

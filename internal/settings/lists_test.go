@@ -2,7 +2,6 @@ package settings
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,8 +24,8 @@ func startLists(t *testing.T, body string, env map[string]string, lists map[stri
 	if !strings.Contains(body, "broker:") {
 		body = testBroker + body
 	}
-	f, src := loadFile(t, body)
-	return Resolve(f, src, envOf(env), nil, open, WithLists(lists))
+	f := loadFile(t, body)
+	return Resolve(f, envOf(env), nil, open, WithLists(lists))
 }
 
 func mustStart(t *testing.T, body string, env map[string]string, lists map[string][]store.ListRow, open Opener) Effective {
@@ -86,10 +85,12 @@ func TestStartMergesDBChannelsAndReportsHidden(t *testing.T) {
 	for _, it := range e.Lists["channels"] {
 		got = append(got, it.ID+":"+it.Source+":"+map[bool]string{true: "hidden", false: "shown"}[it.Hidden])
 	}
-	if s := strings.Join(got, " "); s != "tg:file:shown tg:db:hidden mq:db:shown" {
+	// The base's channel (a config file not imported yet) runs but is not
+	// listed; the saved one it hides is.
+	if s := strings.Join(got, " "); s != "tg:db:hidden mq:db:shown" {
 		t.Fatalf("view = %s", s)
 	}
-	if e.Values["channels"].Source != "file" {
+	if e.Values["channels"].Source != "db" {
 		t.Errorf("source = %q", e.Values["channels"].Source)
 	}
 	e2 := mustStart(t, "", nil, map[string][]store.ListRow{"channels": {lrowOf("mq", `{"id":"mq","type":"mqtt"}`)}}, nil)
@@ -98,31 +99,20 @@ func TestStartMergesDBChannelsAndReportsHidden(t *testing.T) {
 	}
 }
 
-func TestFileRowReadOnly(t *testing.T) {
-	e := mustStart(t, fileChannel, tgEnv, nil, nil)
-	_, _, err := CandidateList(e, "channels", rawRows(`{"id":"tg","type":"mqtt"}`))
-	var blocked ErrNotEditable
-	if !errors.As(err, &blocked) || !reflect.DeepEqual(blocked.Keys, []string{"channels[tg]"}) {
-		t.Fatalf("err = %v, want ErrNotEditable [channels[tg]]", err)
-	}
-	// A new row next to the file row is fine.
-	if _, _, err := CandidateList(e, "channels", rawRows(`{"id":"mq","type":"mqtt"}`)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestStoredRowHiddenByLaterFileRowStaysEditable(t *testing.T) {
+// A saved row with the id of a base channel can be saved; it stays hidden
+// behind the base's while the base is read.
+func TestStoredRowHiddenByBaseRowStaysEditable(t *testing.T) {
 	e := mustStart(t, fileChannel, tgEnv, map[string][]store.ListRow{"channels": {lrowOf("tg", `{"id":"tg","type":"mqtt"}`)}}, nil)
 	next, rows, err := CandidateList(e, "channels", rawRows(`{"id":"tg","type":"mqtt","enabled":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || !next.Lists["channels"][1].Hidden {
+	if len(rows) != 1 || len(next.Lists["channels"]) != 1 || !next.Lists["channels"][0].Hidden {
 		t.Errorf("rows = %v view = %+v", rows, next.Lists["channels"])
 	}
 	// Dropping the hidden row removes it.
 	next, rows, err = CandidateList(e, "channels", nil)
-	if err != nil || len(rows) != 0 || len(next.Lists["channels"]) != 1 {
+	if err != nil || len(rows) != 0 || len(next.Lists["channels"]) != 0 {
 		t.Errorf("rows = %v err = %v view = %+v", rows, err, next.Lists["channels"])
 	}
 }
@@ -351,8 +341,8 @@ func TestBadStoredListRowIsSkipped(t *testing.T) {
 
 func TestStoredScalarNamingDBChannelIsKept(t *testing.T) {
 	rows := []store.StoredSetting{row("maintenance.paging_channels", `["tg2"]`)}
-	f, src := loadFile(t, "")
-	e, err := Resolve(f, src, envOf(nil), rows, nil, WithLists(map[string][]store.ListRow{"channels": {
+	f := loadFile(t, "")
+	e, err := Resolve(f, envOf(nil), rows, nil, WithLists(map[string][]store.ListRow{"channels": {
 		lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"env:PANOPTICON_INT_T"}}`)}}))
 	// The channel needs its variable: without it the row is dropped and the scalar row too.
 	if err != nil {
@@ -361,7 +351,7 @@ func TestStoredScalarNamingDBChannelIsKept(t *testing.T) {
 	if len(e.Config.Maintenance.PagingChannels) != 0 {
 		t.Errorf("paging = %v", e.Config.Maintenance.PagingChannels)
 	}
-	e, err = Resolve(f, src, envOf(map[string]string{"PANOPTICON_INT_T": "tok"}), rows, nil, WithLists(map[string][]store.ListRow{"channels": {
+	e, err = Resolve(f, envOf(map[string]string{"PANOPTICON_INT_T": "tok"}), rows, nil, WithLists(map[string][]store.ListRow{"channels": {
 		lrowOf("tg2", `{"id":"tg2","type":"telegram","settings":{"chat_id":"2","token_env":"env:PANOPTICON_INT_T"}}`)}}))
 	if err != nil {
 		t.Fatal(err)
@@ -374,8 +364,8 @@ func TestStoredScalarNamingDBChannelIsKept(t *testing.T) {
 func TestRowNeedingStoredScalarComesBack(t *testing.T) {
 	// A vault channel needs vault.issues_dir, which is a stored scalar.
 	rows := []store.StoredSetting{row("vault.issues_dir", `"/srv/notes"`)}
-	f, src := loadFile(t, "")
-	e, err := Resolve(f, src, envOf(nil), rows, nil, WithLists(map[string][]store.ListRow{"channels": {
+	f := loadFile(t, "")
+	e, err := Resolve(f, envOf(nil), rows, nil, WithLists(map[string][]store.ListRow{"channels": {
 		lrowOf("v", `{"id":"v","type":"vault"}`)}}))
 	if err != nil {
 		t.Fatal(err)
@@ -464,15 +454,15 @@ func TestRefreshReadmitsRowWhenSecretAppears(t *testing.T) {
 	}
 }
 
-func TestFileRowsAreShownWithoutSecrets(t *testing.T) {
+// The items of a base config (a config file not imported yet) run but are
+// not listed: only saved items are.
+func TestBaseRowsAreNotListed(t *testing.T) {
 	e := mustStart(t, fileChannel, tgEnv, nil, nil)
-	items := e.Lists["channels"]
-	if len(items) != 1 || items[0].Source != "file" {
+	if items := e.Lists["channels"]; len(items) != 0 {
 		t.Fatalf("items = %+v", items)
 	}
-	raw := string(items[0].Config)
-	if !strings.Contains(raw, `"token_env":"TGTOK"`) || strings.Contains(raw, `"tok"`) || strings.Contains(raw, "Secrets") {
-		t.Errorf("file row = %s", raw)
+	if len(e.Config.Channels) != 1 || e.Config.Channels[0].Secrets["token"] != "tok" {
+		t.Errorf("channels = %+v", e.Config.Channels)
 	}
 }
 

@@ -121,7 +121,7 @@ func (s *Server) authOff() bool {
 
 // modeWhileOff is the answer to a saved auth.mode while sign-in is off:
 // sign-in goes on or off at a restart, from the file or the environment.
-const modeWhileOff = "Sign-in is off: set auth.mode in the config file or environment and restart"
+const modeWhileOff = "Sign-in is off: set PANOPTICON_AUTH_MODE in the environment and restart"
 
 // sameOrigin says whether the request comes from a page of this host: its
 // Origin, or when it has none its Referer, must name the request's host or

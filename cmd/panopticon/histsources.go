@@ -69,24 +69,14 @@ func deprecatedHistoryKeys() []string {
 	return out
 }
 
-// historyLegacyKeys lists the old history keys set in the file, the
-// environment or the database, and history.sources when the file sets it
-// with a type name while an instance of that type exists (Settings asks the
-// user to name the instance).
-func historyLegacyKeys(eff *settings.Effective, im *integrations.Manager) []history.LegacyKey {
+// historyLegacyKeys lists the old history keys set in the environment or
+// the database.
+func historyLegacyKeys(eff *settings.Effective, _ *integrations.Manager) []history.LegacyKey {
 	out := []history.LegacyKey{}
 	for _, p := range deprecatedHistoryKeys() {
 		switch src := eff.Values[p].Source; src {
-		case "file", "env", "db":
+		case "env", "db":
 			out = append(out, history.LegacyKey{Key: p, Source: src})
-		}
-	}
-	if eff.Values[historySourcesKey].Source == "file" && im != nil {
-		for _, n := range eff.Config.History.Sources {
-			if t, ok := historyTypes[n]; ok && len(im.RecordsOf(t)) > 0 {
-				out = append(out, history.LegacyKey{Key: historySourcesKey, Source: "file"})
-				break
-			}
 		}
 	}
 	return out
@@ -170,7 +160,7 @@ func migrateHistory(eff settings.Effective, im *integrations.Manager, sealed int
 			for i, k := range keys {
 				names[i] = k.Key + " (" + k.Source + ")"
 			}
-			log.Info("old history settings ignored: history sources are integrations now; delete history.home_assistant and history.openobserve from the config file and clear the stored values",
+			log.Info("old history settings ignored: history sources are integrations now; unset the variables and clear the stored values",
 				"keys", names)
 		}
 		return mig
@@ -366,7 +356,7 @@ func redactAll(s string, secrets map[string]string) string {
 // rebindSources stores history.sources again with each type name replaced
 // by the instances that served the group: the enabled instances of that
 // type by id, then the bound or created one (duplicates removed), when the
-// list comes from the default or the database. Set in the file (or the environment) it is left alone: the type
+// list comes from the default or the database. Set in the environment it is left alone: the type
 // names still work, and the overview lists it. It reports whether it
 // stored the list.
 func rebindSources(eff settings.Effective, bound map[string]string, im *integrations.Manager, db settingsWriter, log *slog.Logger) bool {

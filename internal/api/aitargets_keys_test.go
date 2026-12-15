@@ -151,7 +151,7 @@ func TestGenericListSaveAuditsReadWrite(t *testing.T) {
 	}
 }
 
-func TestDeleteHiddenRowKeepsFileTargetInTasks(t *testing.T) {
+func TestDeleteHiddenRowKeepsBaseTargetInTasks(t *testing.T) {
 	dir := t.TempDir()
 	priv, _, _ := ai.GenerateKey("")
 	keyFile := filepath.Join(dir, "id_triage")
@@ -164,7 +164,9 @@ func TestDeleteHiddenRowKeepsFileTargetInTasks(t *testing.T) {
 		"file:"+filepath.ToSlash(keyFile), "file:"+filepath.ToSlash(khFile))
 	r := newAIRig(t, yaml)
 	r.ok("PUT", "/api/ai/tasks/triage", `{"targets":["host1"]}`)
-	r.ok("POST", "/api/ai/targets/host1/move-to-db", `{}`)
+	// A saved target with the id of the base's (a config file not imported
+	// yet) is stored, hidden behind it.
+	r.ok("PUT", "/api/ai/targets/host1", sshRow("host1.example.net", 22, ""))
 	if w := r.do("DELETE", "/api/ai/targets/host1", ""); w.Code != 204 {
 		t.Fatalf("DELETE = %d %s", w.Code, w.Body)
 	}

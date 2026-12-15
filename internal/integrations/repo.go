@@ -2,11 +2,9 @@ package integrations
 
 import "time"
 
-// Who manages an instance.
-const (
-	ManagedUI   = "ui"
-	ManagedFile = "file"
-)
+// ManagedUI marks who manages an instance: every instance is made and
+// edited in Settings.
+const ManagedUI = "ui"
 
 // Record is one stored instance.
 type Record struct {

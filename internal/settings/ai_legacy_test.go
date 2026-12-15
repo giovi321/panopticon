@@ -29,35 +29,31 @@ func targetIDs(e Effective) string {
 	return strings.Join(ids, ",")
 }
 
-// The old triage block is on the file side: its targets keep their ids, and a
+// The old triage block of a base config (a config file not imported yet) is
+// on the base side: its targets keep their ids and are not listed, and a
 // saved target with the same id is hidden.
-func TestLegacyTargetsOnFileSide(t *testing.T) {
+func TestLegacyTargetsOnBaseSide(t *testing.T) {
 	env := map[string]string{"LEGACY_KEY": "x", "PANOPTICON_INT_A": "a"}
 	e := mustStart(t, legacyTriage, env, nil, nil)
 	if got := targetIDs(e); got != "claudecode,claudeapi" {
 		t.Fatalf("targets = %s", got)
 	}
-	for _, it := range e.Lists["ai.targets"] {
-		if it.Source != "file" || it.Hidden {
-			t.Errorf("item %+v", it)
-		}
+	if n := len(e.Lists["ai.targets"]); n != 0 {
+		t.Errorf("base targets listed: %+v", e.Lists["ai.targets"])
 	}
 	const dupFixed = `{"id":"claudeapi","type":"anthropic","enabled":true,"daily_cap_usd":1,"api":{"model":"m","tokens_per_run":10000,"key_env":"env:PANOPTICON_INT_A","in_usd_per_mtok":3,"out_usd_per_mtok":15}}`
 	e = mustStart(t, legacyTriage, env, map[string][]store.ListRow{"ai.targets": {lrowOf("claudeapi", dupFixed)}}, nil)
 	if got := targetIDs(e); got != "claudecode,claudeapi" {
 		t.Fatalf("with a saved claudeapi: %s", got)
 	}
-	var hidden, fromFile int
+	var hidden int
 	for _, it := range e.Lists["ai.targets"] {
 		if it.ID == "claudeapi" && it.Source == "db" && it.Hidden {
 			hidden++
 		}
-		if it.ID == "claudeapi" && it.Source == "file" {
-			fromFile++
-		}
 	}
-	if hidden != 1 || fromFile != 1 {
-		t.Errorf("hidden %d, file %d: %+v", hidden, fromFile, e.Lists["ai.targets"])
+	if hidden != 1 || len(e.Lists["ai.targets"]) != 1 {
+		t.Errorf("hidden %d: %+v", hidden, e.Lists["ai.targets"])
 	}
 	if e.Config.AI.Targets[1].API == nil || e.Config.AI.Targets[1].API.KeyEnv != "env:LEGACY_KEY" {
 		t.Errorf("the old block's target did not win: %+v", e.Config.AI.Targets[1])
@@ -76,8 +72,7 @@ func TestFileTargetBeatsLegacyBlock(t *testing.T) {
 	}
 }
 
-// A file-side target that fails validation is left out and reported; the
-// start goes on.
+// A base-side target that fails validation is left out; the start goes on.
 func TestBadFileTargetLeftOut(t *testing.T) {
 	body := "ai:\n  targets:\n    - id: p1\n      type: anthropic\n      enabled: true\n      api:\n        model: m1\n        key_env: env:PANOPTICON_INT_A\n        in_usd_per_mtok: 3\n        out_usd_per_mtok: 15\n" +
 		"    - id: a1\n      type: ssh-agent\n      enabled: true\n      ssh:\n        host: host1\n        key_env: env:PANOPTICON_INT_K\n        pinned_host: host1 ssh-ed25519 AAAA\n"
@@ -85,19 +80,10 @@ func TestBadFileTargetLeftOut(t *testing.T) {
 	if got := targetIDs(e); got != "a1" {
 		t.Fatalf("targets = %s", got)
 	}
-	var msg string
-	for _, it := range e.Lists["ai.targets"] {
-		if it.ID == "p1" {
-			msg = it.Error
-		}
-	}
-	if !strings.Contains(msg, "daily_cap_usd") {
-		t.Errorf("error of p1 = %q", msg)
-	}
 }
 
-// Every row carries who manages it: the file's rows and the old block's are
-// "file", saved ones "ui". The key rules of the built targets follow it.
+// Every row carries who manages it: the base's rows and the old block's are
+// ai.ManagedBase, saved ones "ui". The key rules of the built targets follow it.
 func TestManagedByStamping(t *testing.T) {
 	env := map[string]string{"LEGACY_KEY": "x", "PANOPTICON_INT_K": "k"}
 	body := legacyTriage + "ai:\n  targets:\n    - id: f1\n      type: ssh-agent\n      enabled: true\n      ssh:\n        host: host2\n        key_env: env:PANOPTICON_INT_K\n        pinned_host: host2 ssh-ed25519 AAAA\n"
@@ -106,7 +92,7 @@ func TestManagedByStamping(t *testing.T) {
 	for _, tg := range e.Config.AI.Targets {
 		got[tg.ID] = tg.ManagedBy
 	}
-	want := map[string]string{"f1": "file", "claudecode": "file", "claudeapi": "file", "a1": "ui"}
+	want := map[string]string{"f1": "base", "claudecode": "base", "claudeapi": "base", "a1": "ui"}
 	for id, by := range want {
 		if got[id] != by {
 			t.Errorf("%s stamped %q, want %q (all: %v)", id, got[id], by, got)

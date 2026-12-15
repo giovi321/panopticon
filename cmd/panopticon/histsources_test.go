@@ -144,23 +144,19 @@ func TestHistoryMigrationHomeAssistant(t *testing.T) {
 	}
 	r.mustNotLeakHistory(t, mig, histToken)
 
-	// Once marked, the old keys are ignored and listed, nothing is created
-	// again.
+	// Once marked, nothing is created again. Keys of a config file are not
+	// listed: only the environment and the database can still hold one.
 	again := migrateHistory(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.db, r.log)
 	if len(again.Bound) != 0 || again.Rewrote || len(r.im.RecordsOf(homeassistant.ID)) != 1 {
 		t.Errorf("second run %+v", again)
 	}
-	if !strings.Contains(r.logs.String(), "old history settings ignored") {
-		t.Error("ignored keys not logged")
-	}
-	keys := historyLegacyKeys(&r.eff, r.im)
-	if len(keys) == 0 || keys[0].Key != "history.home_assistant.url" || keys[0].Source != "file" {
+	if keys := historyLegacyKeys(&r.eff, r.im); len(keys) != 0 {
 		t.Errorf("legacy keys %+v", keys)
 	}
 }
 
 // An instance with the same address is bound, nothing is created, and the
-// file's history.sources stays (listed for the user to update).
+// file's history.sources is stored with the instance id.
 func TestHistoryMigrationBindsExisting(t *testing.T) {
 	r := newMigRig(t, haYAML+"  sources: [home_assistant, own]\n", map[string]string{"HA_TOK": histToken, "PANOPTICON_INT_X": "t"})
 	if _, err := r.im.Create(integrations.Input{ID: "ha-main", Type: homeassistant.ID, Name: "Home",
@@ -168,21 +164,14 @@ func TestHistoryMigrationBindsExisting(t *testing.T) {
 		t.Fatal(err)
 	}
 	mig := migrateHistory(r.eff, r.im, r.sealed, &integrations.Guard{}, r.db, r.db, r.log)
-	if mig.LegacyHA || mig.Notice != "" || mig.Bound[history.SourceHA] != "ha-main" || mig.Rewrote {
+	if mig.LegacyHA || mig.Notice != "" || mig.Bound[history.SourceHA] != "ha-main" || !mig.Rewrote {
 		t.Fatalf("migration %+v", mig)
 	}
 	if n := len(r.im.RecordsOf(homeassistant.ID)); n != 1 {
 		t.Errorf("%d instances", n)
 	}
-	if got := storedSources(t, r); got != "" {
-		t.Errorf("file history.sources rewritten in the database: %s", got)
-	}
-	found := false
-	for _, k := range historyLegacyKeys(&r.eff, r.im) {
-		found = found || (k.Key == historySourcesKey && k.Source == "file")
-	}
-	if !found {
-		t.Error("history.sources from the file not listed")
+	if got := storedSources(t, r); got != `["ha-main","own"]` {
+		t.Errorf("stored history.sources: %s", got)
 	}
 	r.mustNotLeakHistory(t, mig, histToken)
 }
@@ -214,8 +203,8 @@ func TestHistoryMigrationOpenObserve(t *testing.T) {
 	if got, ok, _ := r.sealed.Open("int.openobserve-1.password"); !ok || got != o2Secret {
 		t.Error("password not sealed")
 	}
-	// The file sets history.sources: the type name stays and still works.
-	if got := storedSources(t, r); got != "" {
+	// The file's history.sources is stored with the instance id.
+	if got := storedSources(t, r); got != `["openobserve-1","own"]` {
 		t.Errorf("stored %s", got)
 	}
 	r.mustNotLeakHistory(t, mig, o2Secret)
@@ -473,10 +462,7 @@ func TestOverviewKeepsLegacyKeysThatStillDriveHistory(t *testing.T) {
 			t.Errorf("home assistant key listed: %s", k.Key)
 		}
 	}
-	if len(ov.LegacyKeys) == 0 {
-		t.Error("openobserve keys not listed")
-	}
-	if ov := historyOverview(&r.eff, r.im, f, historyMigration{}); len(ov.LegacyKeys) == 0 {
-		t.Error("nothing listed after the move")
+	if ov := historyOverview(&r.eff, r.im, f, historyMigration{}); len(ov.LegacyKeys) != 0 {
+		t.Errorf("keys of a config file listed: %+v", ov.LegacyKeys)
 	}
 }

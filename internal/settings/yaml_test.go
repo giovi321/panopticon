@@ -9,8 +9,8 @@ import (
 
 func resolved(t *testing.T, file string, env map[string]string, rows []store.StoredSetting, open Opener) Effective {
 	t.Helper()
-	f, src := loadFile(t, file)
-	e, err := Resolve(f, src, envOf(env), rows, open)
+	f := loadFile(t, file)
+	e, err := Resolve(f, envOf(env), rows, open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func resolved(t *testing.T, file string, env map[string]string, rows []store.Sto
 }
 
 func TestExportOnlyDB(t *testing.T) {
-	e := resolved(t, "storage: {snapshot: {at: \"04:00\"}}\n", map[string]string{"PANOPTICON_STORAGE_SNAPSHOT_KEEP": "9"},
+	e := resolved(t, "", map[string]string{"PANOPTICON_STORAGE_SNAPSHOT_KEEP": "9", "PANOPTICON_STORAGE_SNAPSHOT_AT": "04:00"},
 		[]store.StoredSetting{
 			row(retentionKey, "100"),
 			row("storage.snapshot.keep", "30"),
@@ -38,7 +38,7 @@ func TestExportOnlyDB(t *testing.T) {
 	}
 	for _, not := range []string{"keep:", "at:", "30", "05:00", "04:00"} {
 		if strings.Contains(got, not) {
-			t.Errorf("export holds %q, a value the file or environment sets:\n%s", not, got)
+			t.Errorf("export holds %q, a value the environment sets:\n%s", not, got)
 		}
 	}
 	data, err := Export(e, "data")
@@ -101,7 +101,7 @@ func TestExportSecretAsComment(t *testing.T) {
 }
 
 func TestImportDiffClasses(t *testing.T) {
-	e := resolved(t, "storage: {snapshot: {at: \"04:00\"}}\n", nil,
+	e := resolved(t, "", map[string]string{"PANOPTICON_STORAGE_SNAPSHOT_AT": "04:00"},
 		[]store.StoredSetting{row(retentionKey, "100"), row(noFieldKey, "7")}, nil)
 	in := `
 storage:
@@ -125,8 +125,8 @@ storage:
 	eq("changed", plan.Changed, retentionKey)
 	eq("unchanged", plan.Unchanged, noFieldKey)
 	eq("skipped", plan.Skipped, "storage.snapshot.at")
-	if got := plan.SkippedWhy["storage.snapshot.at"]; got != "file" {
-		t.Errorf("reason for a file key = %q", got)
+	if got := plan.SkippedWhy["storage.snapshot.at"]; got != SkipEnv {
+		t.Errorf("reason for an environment key = %q", got)
 	}
 	if len(plan.Rows) != 2 {
 		t.Fatalf("rows: %+v", plan.Rows)
@@ -240,7 +240,7 @@ func TestImportEnvKeyNeedsVariableName(t *testing.T) {
 	if len(plan.Skipped) != 1 || plan.Skipped[0] != "triage.claudeapi.api_key_env" {
 		t.Errorf("skipped: %v", plan.Skipped)
 	}
-	if got := plan.SkippedWhy["triage.claudeapi.api_key_env"]; got != "config-file setting: name the variable in panopticon.yaml" {
+	if got := plan.SkippedWhy["triage.claudeapi.api_key_env"]; got != SkipVariable {
 		t.Errorf("reason for a variable name = %q", got)
 	}
 	for _, lit := range []string{"sk-live-abcdef", "123:ABC", "has space", "7up"} {

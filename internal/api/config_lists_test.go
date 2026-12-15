@@ -42,27 +42,6 @@ func (r *cfgRig) lists() map[string][]listItemDoc {
 	return d.Lists
 }
 
-func TestFileRowReadOnly(t *testing.T) {
-	r := listRig(t)
-	w := r.do("PUT", "/api/config/channels", `{"rows":[{"id":"tg","type":"mqtt"}]}`)
-	if w.Code != 409 {
-		t.Fatalf("PUT = %d %s", w.Code, w.Body)
-	}
-	var body struct {
-		Error string   `json:"error"`
-		Keys  []string `json:"keys"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error == "" || len(body.Keys) != 1 || body.Keys[0] != "channels[tg]" {
-		t.Errorf("body = %s", w.Body)
-	}
-	if rows, _ := r.db.ListRows("channels"); len(rows) != 0 {
-		t.Errorf("rows stored: %+v", rows)
-	}
-	if audit, _ := r.db.SettingsAudit(10, 0); len(audit) != 0 {
-		t.Errorf("audit: %+v", audit)
-	}
-}
-
 func TestPutListRowsSavesAuditsAndSwaps(t *testing.T) {
 	r := listRig(t)
 	r.setUser("sam")
@@ -95,7 +74,8 @@ func TestPutListRowsSavesAuditsAndSwaps(t *testing.T) {
 		t.Errorf("channels = %+v", got)
 	}
 	items := r.lists()["channels"]
-	if len(items) != 3 || items[0].Source != "file" || items[1].Source != "db" || items[1].UpdatedBy != "sam" {
+	// The base's channel (a config file not imported yet) is not listed.
+	if len(items) != 2 || items[0].Source != "db" || items[0].ID != "mq" || items[0].UpdatedBy != "sam" {
 		t.Errorf("view = %+v", items)
 	}
 	// A later save by another user keeps the first user on an unchanged row.
@@ -218,20 +198,6 @@ func TestPutProbeAndSenderRows(t *testing.T) {
 	}
 }
 
-func TestPutListFileIDsStayBlocked(t *testing.T) {
-	r := newCfgRig(t, "mqtt: {broker: 'tcp://host1:1883'}\nmaintenance: {paging_channels: [wh]}\nchannels:\n  - id: wh\n    type: webhook\n    settings: {url: 'https://example.net/h', secret_env: WHS}\n",
-		map[string]string{"WHS": "x"})
-	w := r.do("PUT", "/api/config/channels", `{"rows":[{"id":"mq","type":"mqtt"}]}`)
-	if w.Code != 200 {
-		t.Fatalf("a row beside the file's = %d %s", w.Code, w.Body)
-	}
-	// The file declares paging_channels, so a db channel of that id is blocked as a file row.
-	w = r.do("PUT", "/api/config/channels", `{"rows":[{"id":"wh","type":"mqtt"}]}`)
-	if w.Code != 409 {
-		t.Errorf("file id = %d %s", w.Code, w.Body)
-	}
-}
-
 func TestListHiddenRowIsReported(t *testing.T) {
 	r := listRig(t)
 	// A row saved before the file declared the same id.
@@ -242,7 +208,7 @@ func TestListHiddenRowIsReported(t *testing.T) {
 	// The rig resolved before the write; the page after a restart shows it hidden.
 	r2 := newCfgRigWithDB(t, listFileChannel, map[string]string{"TGTOK": "tok"}, r.db)
 	items := r2.lists()["channels"]
-	if len(items) != 2 || items[0].Source != "file" || items[1].Source != "db" || !items[1].Hidden {
+	if len(items) != 1 || items[0].Source != "db" || !items[0].Hidden {
 		t.Fatalf("view = %+v", items)
 	}
 	// The hidden row can be removed from the page.
@@ -282,7 +248,7 @@ func TestUnreadableRowSecretDoesNotBreakThePage(t *testing.T) {
 	}
 	r2 := newCfgRigWithDB(t, listFileChannel, map[string]string{"TGTOK": "tok", "PANOPTICON_SECRETS_KEY": secretKeyVal}, r.db)
 	items := r2.lists()["channels"]
-	if len(items) != 2 || items[1].ID != "bad" || !strings.Contains(items[1].Error, "secret:list:channels/bad/settings.token_env") {
+	if len(items) != 1 || items[0].ID != "bad" || !strings.Contains(items[0].Error, "secret:list:channels/bad/settings.token_env") {
 		t.Fatalf("view = %+v", items)
 	}
 	if got := r2.live.Get().Config.Channels; len(got) != 1 {
@@ -293,7 +259,7 @@ func TestUnreadableRowSecretDoesNotBreakThePage(t *testing.T) {
 		t.Fatalf("secret = %d %s", w.Code, w.Body)
 	}
 	items = r2.lists()["channels"]
-	if len(items) != 2 || items[1].Error != "" || len(r2.live.Get().Config.Channels) != 2 {
+	if len(items) != 1 || items[0].Error != "" || len(r2.live.Get().Config.Channels) != 2 {
 		t.Errorf("after the secret: %+v", items)
 	}
 	if strings.Contains(r2.do("GET", "/api/config", "").Body.String(), secretVal) {
@@ -312,7 +278,7 @@ func TestImportListRows(t *testing.T) {
 	var plan struct {
 		Added, Skipped []string
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil || strings.Join(plan.Added, " ") != "channels[mq] channels[off]" || strings.Join(plan.Skipped, " ") != "channels[tg]" {
+	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil || strings.Join(plan.Added, " ") != "channels[tg] channels[mq] channels[off]" || len(plan.Skipped) != 0 {
 		t.Errorf("plan = %s", w.Body)
 	}
 	if rows, _ := r.db.ListRows("channels"); len(rows) != 0 {
@@ -323,11 +289,11 @@ func TestImportListRows(t *testing.T) {
 		t.Fatalf("import = %d %s", w.Code, w.Body)
 	}
 	rows, _ := r.db.ListRows("channels")
-	if len(rows) != 2 || rows[0].UpdatedBy != "sam" {
+	if len(rows) != 3 || rows[0].UpdatedBy != "sam" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	audit, _ := r.db.SettingsAudit(10, 0)
-	if len(audit) != 2 {
+	if len(audit) != 3 {
 		t.Fatalf("audit = %+v", audit)
 	}
 	for _, a := range audit {
@@ -348,7 +314,7 @@ func TestImportListRows(t *testing.T) {
 	if w := r.do("POST", "/api/config/import", in); w.Code != 200 {
 		t.Fatal(w.Body)
 	}
-	if again, _ := r.db.SettingsAudit(10, 0); len(again) != 2 {
+	if again, _ := r.db.SettingsAudit(10, 0); len(again) != 3 {
 		t.Errorf("audit after repeat: %d", len(again))
 	}
 	// A literal secret in a row is refused, stores nothing, and is never echoed.
@@ -357,7 +323,7 @@ func TestImportListRows(t *testing.T) {
 	if w.Code != 400 || strings.Contains(w.Body.String(), lit) {
 		t.Errorf("literal = %d %s", w.Code, w.Body)
 	}
-	if rows, _ := r.db.ListRows("channels"); len(rows) != 2 {
+	if rows, _ := r.db.ListRows("channels"); len(rows) != 3 {
 		t.Errorf("rows = %+v", rows)
 	}
 }
@@ -418,7 +384,7 @@ func TestPutListWithRefusedRowStillSaves(t *testing.T) {
 	}
 	r2 := newCfgRigWithDB(t, listFileChannel, map[string]string{"TGTOK": "tok", "PANOPTICON_SECRETS_KEY": secretKeyVal}, r.db)
 	items := r2.lists()["channels"]
-	if len(items) != 2 || items[1].Error == "" {
+	if len(items) != 1 || items[0].Error == "" {
 		t.Fatalf("view = %+v", items)
 	}
 	w := r2.do("PUT", "/api/config/channels", `{"rows":[`+bad+`,{"id":"bus","type":"mqtt"}]}`)
@@ -430,7 +396,7 @@ func TestPutListWithRefusedRowStillSaves(t *testing.T) {
 		t.Errorf("rows = %+v", rows)
 	}
 	items = r2.lists()["channels"]
-	if len(items) != 3 || items[1].ID != "bus" || items[2].ID != "bad" || items[2].Error == "" {
+	if len(items) != 2 || items[0].ID != "bus" || items[1].ID != "bad" || items[1].Error == "" {
 		t.Errorf("view after = %+v", items)
 	}
 }
