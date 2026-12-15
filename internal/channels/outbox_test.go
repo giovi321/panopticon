@@ -810,7 +810,7 @@ func TestRouteSummary(t *testing.T) {
 }
 
 // A rule change that closes an open issue reaches the channels that take
-// every kind, as the resolve event of the issue.
+// recovered, as a normal recovery.
 func TestRuleChangeCloseIsDelivered(t *testing.T) {
 	p := newParity(t)
 	rule := p.rule("disk", engine.SevWarning, engine.TrackNever, nil)
@@ -821,8 +821,8 @@ func TestRuleChangeCloseIsDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.step()
-	if got := p.mq.kinds(); got != "raised,closed" {
-		t.Fatalf("mqtt got %q, want the raise then the close", got)
+	if got := p.mq.kinds(); got != "raised,recovered" {
+		t.Fatalf("mqtt got %q, want the raise then the recovery", got)
 	}
 	ps := p.issues()
 	if len(ps) != 1 || ps[0].State != engine.StateResolved {

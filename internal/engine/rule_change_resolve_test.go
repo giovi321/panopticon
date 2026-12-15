@@ -40,8 +40,8 @@ func resolvedWith(t *testing.T, e *env, id int64, want string) {
 			t.Fatalf("state = %s", p.State)
 		}
 		last := p.Events[len(p.Events)-1]
-		if last.Kind != engine.EvClosed || !strings.Contains(last.Text, want) {
-			t.Fatalf("last event = %+v, want closed containing %q", last, want)
+		if last.Kind != engine.EvRecovered || !strings.Contains(last.Text, want) {
+			t.Fatalf("last event = %+v, want recovered containing %q", last, want)
 		}
 		return
 	}
@@ -253,7 +253,7 @@ func TestPatchRuleByRecordsActor(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := lastEv(t, e, p.ID)
-	if ev.Who != "alex" || ev.Kind != engine.EvClosed || !strings.HasPrefix(ev.Text, "Closed: rule changed") {
+	if ev.Who != "alex" || ev.Kind != engine.EvRecovered || !strings.HasPrefix(ev.Text, "Recovered: rule changed") {
 		t.Fatalf("event = %+v", ev)
 	}
 	// Without an actor the engine speaks.
@@ -267,7 +267,7 @@ func TestPatchRuleByRecordsActor(t *testing.T) {
 func TestOverrideRecordsActor(t *testing.T) {
 	e, r, p := openAt91(t)
 	e.override(r.ID, engine.Override{Node: "orion", Raise: "[VALUE] > 95", SetBy: "sam"})
-	if ev := lastEv(t, e, p.ID); ev.Who != "sam" || ev.Kind != engine.EvClosed {
+	if ev := lastEv(t, e, p.ID); ev.Who != "sam" || ev.Kind != engine.EvRecovered {
 		t.Fatalf("event = %+v", ev)
 	}
 }
@@ -309,7 +309,7 @@ func TestSelectorChangeClosesIssueOfExcludedNode(t *testing.T) {
 	for _, p := range e.issues(true) {
 		if p.Node == "orion" {
 			ev := p.Events[len(p.Events)-1]
-			if ev.Kind != engine.EvClosed || ev.Who != "alex" || ev.Text != "Closed: rule no longer applies to orion" {
+			if ev.Kind != engine.EvRecovered || ev.Who != "alex" || ev.Text != "Recovered: rule no longer applies to orion" {
 				t.Fatalf("event = %+v", ev)
 			}
 		}
