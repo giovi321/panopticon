@@ -148,6 +148,12 @@ func Reread(cur Effective, rows []store.StoredSetting, lists map[string][]store.
 // show their new value with RestartPending, while Config keeps the value the
 // process runs on.
 func Candidate(cur Effective, section string, draft map[string]json.RawMessage) (Effective, error) {
+	return candidate(cur, section, draft, false)
+}
+
+// candidate is Candidate; with adopt, keys the config file sets may be saved
+// (the saved copy stays hidden behind the file).
+func candidate(cur Effective, section string, draft map[string]json.RawMessage, adopt bool) (Effective, error) {
 	draft = mirrorAlias(cur, draft)
 	names := make([]string, 0, len(draft))
 	for name := range draft {
@@ -176,7 +182,7 @@ func Candidate(cur Effective, section string, draft map[string]json.RawMessage) 
 			blocked = append(blocked, name)
 			continue
 		}
-		if s := cur.Values[name].Source; s == "env" || s == "file" {
+		if s := cur.Values[name].Source; s == "env" || (s == "file" && !adopt) {
 			blocked = append(blocked, name)
 		}
 	}
@@ -188,7 +194,11 @@ func Candidate(cur Effective, section string, draft map[string]json.RawMessage) 
 			continue
 		}
 		k, _ := Lookup(name)
-		if _, err := parseJSON(k, draft[name]); err != nil {
+		v, err := parseJSON(k, draft[name])
+		if err == nil {
+			err = checkSaved(k, v)
+		}
+		if err != nil {
 			return Effective{}, err
 		}
 	}

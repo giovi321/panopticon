@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/giovi321/panopticon/internal/history"
 	"github.com/giovi321/panopticon/internal/ruleops"
 	"github.com/giovi321/panopticon/internal/ruletest"
 )
@@ -83,16 +84,49 @@ func (s *Server) writeRuleTest(w http.ResponseWriter, res ruletest.Result, err e
 	}
 }
 
-// historySources lists the configured history sources in the order they
-// are asked, for the source picker.
+// historySourcesAnswer is GET /api/history/sources.
+type historySourcesAnswer struct {
+	Enabled bool `json:"enabled"`
+	// Order is the available sources in the order they are asked.
+	Order []string `json:"order"`
+	history.Overview
+}
+
+// historySources lists the available history sources in the order they are
+// asked, their names for people, the configured list, what of it serves
+// nothing and why, and the integration instances that can serve history.
 func (s *Server) historySources(w http.ResponseWriter, r *http.Request) {
-	out := struct {
-		Enabled bool     `json:"enabled"`
-		Order   []string `json:"order"`
-	}{Order: []string{}}
+	out := historySourcesAnswer{Order: []string{}}
+	if s.HistoryOverview != nil {
+		out.Overview = s.HistoryOverview()
+	}
 	if s.RuleTest != nil && s.RuleTest.Fetch != nil {
 		out.Order = s.RuleTest.Fetch.Configured()
-		out.Enabled = len(out.Order) > 0
+	} else if s.History != nil {
+		out.Order = s.History.Configured()
+	}
+	out.Enabled = len(out.Order) > 0
+	labels := map[string]string{history.SourceOwn: history.Label(history.SourceOwn)}
+	if s.History != nil {
+		for k, v := range s.History.Labels() {
+			labels[k] = v
+		}
+	}
+	for k, v := range out.Labels {
+		labels[k] = v
+	}
+	out.Labels = labels
+	if out.Configured == nil {
+		out.Configured = []string{}
+	}
+	if out.Missing == nil {
+		out.Missing = []history.Missing{}
+	}
+	if out.Candidates == nil {
+		out.Candidates = []history.Candidate{}
+	}
+	if out.LegacyKeys == nil {
+		out.LegacyKeys = []history.LegacyKey{}
 	}
 	writeJSON(w, out)
 }

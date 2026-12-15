@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -32,6 +33,8 @@ import (
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/brokerref"
+	"github.com/giovi321/panopticon/internal/brokers"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/demo"
 	"github.com/giovi321/panopticon/internal/disklayout"
@@ -41,7 +44,6 @@ import (
 	"github.com/giovi321/panopticon/internal/history"
 	"github.com/giovi321/panopticon/internal/ingest"
 	"github.com/giovi321/panopticon/internal/integrations"
-	"github.com/giovi321/panopticon/internal/integrations/homeassistant"
 	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/mcptoken"
 	"github.com/giovi321/panopticon/internal/probe"
@@ -436,11 +438,111 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		}
 	}
 
-	im, err := startIntegrations(ctx, cfg, db, st, mp, eng, dl, demoMode, log)
+	// The MQTT brokers are integration instances; the broker manager owns
+	// their connections and serves each consumer the broker it names.
+	disc := &history.Discovery{}
+	sealed := sealedStore{sealer: sealer, db: db}
+	var im *integrations.Manager
+	var imRef atomic.Pointer[integrations.Manager]
+	mgr := brokers.New(brokers.Options{
+		Log:       log,
+		Instances: func() []brokers.Instance { return brokerInstances(imRef.Load()) },
+		Default:   func() string { return live.Get().Config.MQTT.DefaultBroker },
+	})
+	if !demoMode {
+		if err := ingest.LoadAgentConfigs(st, db); err != nil {
+			log.Warn("stored agent configs not loaded", "err", err)
+		}
+		mgr.SetAgents(func(id string, c integrations.BrokerConfig) ([]string, func(string, []byte, bool)) {
+			ss := &ingest.ServerStatus{Base: c.BaseTopic, Discovery: c.DiscoveryPrefix, State: st, Now: now, Map: mp, Log: log.With("broker", id),
+				Docker: dk, Storage: dl, Configs: db, Smart: db, Discovered: disc.Discovered}
+			prefix := c.BaseTopic + "/"
+			return ss.Topics(), func(topic string, payload []byte, retained bool) {
+				if rest, ok := strings.CutPrefix(topic, prefix); ok {
+					if node, _, ok := strings.Cut(rest, "/"); ok && node != "" {
+						mgr.NoteNode(node, id)
+					}
+				}
+				ss.Handle(topic, payload, retained)
+			}
+		})
+	}
+	im, err = startIntegrations(ctx, cfg, db, st, mp, eng, dl, demoMode, mgr, sealed, log)
 	if err != nil {
 		return fmt.Errorf("integrations: %w", err)
 	}
+	imRef.Store(im)
+	mgr.Changed()
 	srv.Integrations = im
+	srv.Brokers = mgr
+	var legacy *legacyRun
+	if !demoMode {
+		mig := migrateMQTT(eff, im, sealed, im.Guard(), db, log)
+		mgr.SetExtra(mig.Extra)
+		if mig.Legacy {
+			legacy = startLegacy(ctx, mgr, cfg.MQTT)
+		}
+	}
+	{
+		// A deleted or added instance can change the default broker: move
+		// the watches that follow it.
+		ch, cancel := im.Subscribe()
+		go func() {
+			defer cancel()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ch:
+					// The broker of the old keys gives way to the first
+					// mqtt instance.
+					legacy.retire(eff, im, mgr, db, log)
+					mgr.Changed()
+					applyShutdownGrace(st, im, mgr)
+				}
+			}
+		}()
+		legacy.retire(eff, im, mgr, db, log)
+	}
+	// The old history source keys move into integrations once, before the
+	// history sources are built.
+	var histMig historyMigration
+	if !demoMode {
+		histMig = migrateHistory(eff, im, sealed, im.Guard(), db, db, log)
+		if histMig.Rewrote {
+			refreshStored(live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
+				rows, err := db.SettingRows("")
+				if err != nil {
+					return nil, nil, err
+				}
+				lists, err := settings.StoredLists(db)
+				return rows, lists, err
+			}, log)
+		}
+	}
+	applyShutdownGrace(st, im, mgr)
+	// The default broker setting is read at every use; a change moves the
+	// watches that follow it.
+	onChange(ctx, live, func(config.Config) {
+		mgr.Changed()
+		applyShutdownGrace(st, im, mgr)
+	}, brokerSections...)
+	if len(mgr.Overview().Brokers) == 0 {
+		log.Warn("mqtt off: no MQTT broker integration")
+	}
+	if !demoMode {
+		srv.Refresh = func(node string) (string, error) { return mgr.Command(node, "refresh", []byte("1")) }
+		srv.SmartRun = func(node string, payload []byte) (string, error) { return mgr.Command(node, "smart-test-run", payload) }
+	}
+	// Consumers that have no broker setting of their own use the default
+	// broker, resolved at every use.
+	// mqtt_json instances listen on the broker they name; the connection they
+	// get resolves it at every use.
+	im.SetMQTTBrokers(func(id string) integrations.MQTTBus { return brokers.Ref{M: mgr, ID: id} })
+	// Consumers with a broker setting resolve it at every use. Saving one
+	// that names something that is not an MQTT broker integration is refused.
+	brokerFor := func(id string) brokerConn { return brokers.Ref{M: mgr, ID: id} }
+	brokerref.SetCheck(mgr.IsInstance)
 	followNetwork(ctx, live, im.Guard(), log)
 	followSignIn(ctx, live, authn, log)
 	followStore(ctx, db, live, func() ([]store.StoredSetting, map[string][]store.ListRow, error) {
@@ -458,66 +560,19 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	srv.Bindings = bsvc
 
-	disc := &history.Discovery{}
 	// The fetcher is always served: the history setting can add a source
 	// later, and until then the endpoints answer that none is configured.
-	buildSources := func(h config.History) ([]history.Source, error) {
-		f, err := historySources(h, h.Retention.Duration > 0, db, now, disc, im)
-		if err != nil {
-			return nil, err
-		}
-		return f.Sources, nil
-	}
-	first, err := buildSources(cfg.History)
-	if err != nil {
-		return err
-	}
+	// Instance sources look their instance up per request, so instances
+	// added or changed in Settings count without a rebuild.
+	hb := historyBuilder{db: db, now: now, disc: disc, im: im, mig: histMig, log: log}
+	buildSources := func(h config.History) ([]history.Source, error) { return hb.build(h), nil }
 	fetch := &history.Fetcher{}
-	fetch.SetSources(first)
+	fetch.SetSources(hb.build(live.Get().Config.History))
 	srv.History = fetch
+	srv.HistoryOverview = func() history.Overview { return historyOverview(live.Get(), im, fetch, histMig) }
 	srv.RuleTest = &ruletest.Tester{State: st, Fetch: fetch, StaleAfter: cfg.StaleAfter.Duration, Now: now}
 	followHistory(ctx, live, rec, fetch, buildSources, log)
 	log.Info("rule test history", "sources", fetch.Configured(), "retention", cfg.History.Retention.Duration.String())
-
-	var mq *ingest.MQTT
-	if cfg.MQTT.Broker != "" {
-		ss := &ingest.ServerStatus{
-			Base:      cfg.MQTT.ServerStatus.BaseTopic,
-			Discovery: cfg.MQTT.ServerStatus.DiscoveryPrefix,
-			State:     st,
-			Now:       now,
-			Map:       mp,
-			Log:       log,
-			Docker:    dk,
-			Storage:   dl,
-			Configs:   db,
-			Smart:     db,
-		}
-		if err := ingest.LoadAgentConfigs(st, db); err != nil {
-			log.Warn("stored agent configs not loaded", "err", err)
-		}
-		ss.Discovered = disc.Discovered
-		m := ingest.StartMQTT(ctx, ingest.MQTTOptions{
-			Broker:   cfg.MQTT.Broker,
-			Username: cfg.MQTT.Username,
-			Password: cfg.MQTT.Password,
-			ClientID: cfg.MQTT.ClientID,
-			Topics:   ss.Topics(),
-		}, ss.Handle, log)
-		srv.MQTT = m.Connected
-		srv.Refresh = func(node string) (string, error) {
-			topic := ss.CommandTopic(node, "refresh")
-			return topic, m.Publish(topic, []byte("1"), false)
-		}
-		srv.SmartRun = func(node string, payload []byte) (string, error) {
-			topic := ss.CommandTopic(node, "smart-test-run")
-			return topic, m.Publish(topic, payload, false)
-		}
-		mq = m
-		im.SetMQTT(m)
-	} else {
-		log.Warn("mqtt off: no broker in the config")
-	}
 
 	{
 		// Always set up: senders saved in Settings take effect without a
@@ -550,15 +605,15 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("maintenance: %w", err)
 	}
 	srv.Maint = mm
-	if err := startChannels(ctx, cfg, live, db, eng, mq, mm, now, log, srv); err != nil {
+	if err := startChannels(ctx, cfg, live, db, eng, brokerFor, mm, now, log, srv); err != nil {
 		return err
 	}
 	// Started only now, so the first evaluation already has the hold notifier.
 	go eng.Run(ctx)
-	if err := startStackLight(ctx, cfg, db, eng, mq, mm, st, demoMode, now, log, srv); err != nil {
+	if err := startStackLight(ctx, cfg, db, eng, brokerFor, mm, st, demoMode, now, log, srv); err != nil {
 		return err
 	}
-	if err := startTriage(ctx, cfg, live, db, eng, mp, mq, settings.StoreOpener(sealer, db), now, log, srv, st, diskScores); err != nil {
+	if err := startTriage(ctx, cfg, live, db, eng, mp, brokerFor, settings.StoreOpener(sealer, db), now, log, srv, st, diskScores); err != nil {
 		return err
 	}
 	go mm.Run(ctx)
@@ -604,61 +659,4 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	flush()
 	log.Info("stopped cleanly")
 	return rs.result(nil)
-}
-
-// historySources builds the history sources of the rule tests in the
-// configured order, skipping those that are not configured. The Home
-// Assistant source is a group: the running home_assistant integration
-// instances first (by id), then history.home_assistant when its url is
-// set; per item the first that covers it wins. disc is the MQTT discovery
-// index the ingest fills, which both map agent items with.
-func historySources(c config.History, own bool, db *store.Store, now func() time.Time, disc *history.Discovery,
-	im *integrations.Manager) (*history.Fetcher, error) {
-	f := &history.Fetcher{}
-	for _, name := range c.Sources {
-		switch name {
-		case history.SourceHA:
-			var legacy *history.HA
-			if h := c.HomeAssistant; h.URL != "" {
-				var err error
-				legacy, err = history.NewHA(history.HAConfig{URL: h.URL, Token: h.Token, Timeout: h.Timeout.Duration,
-					RegistryRefresh: h.RegistryRefresh.Duration, Discovery: disc}, now)
-				if err != nil {
-					return nil, err
-				}
-			}
-			f.Sources = append(f.Sources, &history.Group{SourceName: history.SourceHA, Parts: func() []history.Source {
-				var parts []history.Source
-				if im != nil {
-					for _, h := range im.Histories(homeassistant.ID) {
-						parts = append(parts, intHistory{h: h, disc: disc})
-					}
-				}
-				if legacy != nil {
-					parts = append(parts, legacy)
-				}
-				return parts
-			}})
-		case history.SourceO2:
-			o := c.OpenObserve
-			if o.URL == "" {
-				continue
-			}
-			m := make([]history.O2Map, len(o.Map))
-			for i, e := range o.Map {
-				m[i] = history.O2Map{Key: e.Key, Query: e.Query}
-			}
-			src, err := history.NewO2(history.O2Config{URL: o.URL, Org: o.Org, Stream: o.Stream, User: o.User,
-				Password: o.Password, Token: o.Token, Step: o.Step.Duration, Timeout: o.Timeout.Duration, Map: m})
-			if err != nil {
-				return nil, err
-			}
-			f.Sources = append(f.Sources, src)
-		case history.SourceOwn:
-			if own {
-				f.Sources = append(f.Sources, &history.Own{R: db, SampleEvery: c.SampleEvery.Duration})
-			}
-		}
-	}
-	return f, nil
 }

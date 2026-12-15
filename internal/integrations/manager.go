@@ -75,6 +75,9 @@ type Options struct {
 	Secrets *Secrets
 	Guard   *Guard
 	File    []FileInstance
+	// Brokers owns the MQTT broker connections the mqtt type runs; nil
+	// leaves that type unable to connect.
+	Brokers BrokerHost
 	// Jitter returns the random part added to a poll interval; up to a
 	// tenth of the interval when nil.
 	Jitter func(interval time.Duration) time.Duration
@@ -93,6 +96,7 @@ type Manager struct {
 	guard   *Guard
 	file    []FileInstance
 	jitter  func(time.Duration) time.Duration
+	brokers BrokerHost
 	mqtt    atomic.Pointer[busHolder]
 
 	mu       sync.Mutex
@@ -127,7 +131,7 @@ func New(o Options) *Manager {
 		}
 	}
 	return &Manager{repo: o.Repo, st: o.State, mp: o.Map, forget: o.Forget, clock: o.Clock, log: o.Log,
-		secrets: o.Secrets, guard: o.Guard, file: o.File, jitter: o.Jitter,
+		secrets: o.Secrets, guard: o.Guard, file: o.File, jitter: o.Jitter, brokers: o.Brokers,
 		inst: map[string]*runner{}, subs: map[chan struct{}]struct{}{}, lastTest: map[string]time.Time{}}
 }
 
@@ -152,6 +156,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	m.dropAbandonedSealed()
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -203,6 +208,9 @@ func (m *Manager) applyFile() error {
 		}
 		cfg, err := m.checkConfig(t, f.Config)
 		if err != nil {
+			return fmt.Errorf("%s (%s): %w", where, f.ID, err)
+		}
+		if err := m.checkPeers(t, f.ID, cfg, false); err != nil {
 			return fmt.Errorf("%s (%s): %w", where, f.ID, err)
 		}
 		name := f.Name
@@ -280,6 +288,78 @@ func (m *Manager) checkConfig(t Type, cfg Config) (Config, error) {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	return out, nil
+}
+
+// checkPeers runs a type's checks against the other instances of the type
+// (PeerValidator); id is the instance being saved, "" for a test. A broker
+// field is checked only when checkBroker is set: a config-file instance may
+// name a broker that is declared later or gone, and reports it in its health.
+func (m *Manager) checkPeers(t Type, id string, cfg Config, checkBroker bool) error {
+	pv, isPeer := t.(PeerValidator)
+	broker := brokerFields(t)
+	if !checkBroker {
+		broker = nil
+	}
+	if !isPeer && len(broker) == 0 {
+		return nil
+	}
+	recs, err := m.repo.Integrations()
+	if err != nil {
+		return err
+	}
+	for _, k := range broker {
+		if err := checkBrokerRef(cfg.String(k), recs); err != nil {
+			return fmt.Errorf("%w: config.%s: %v", ErrInvalid, k, err)
+		}
+	}
+	if !isPeer {
+		return nil
+	}
+	var peers []Record
+	for _, r := range recs {
+		if r.Type == t.Manifest().ID && r.ID != id {
+			peers = append(peers, r)
+		}
+	}
+	if err := pv.ValidatePeers(id, cfg, peers); err != nil {
+		if errors.Is(err, ErrInvalid) {
+			return err
+		}
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return nil
+}
+
+// MQTTBrokerType is the type id of the MQTT broker integration, and
+// BrokerWidget the schema widget of a field that names one.
+const (
+	MQTTBrokerType = "mqtt"
+	BrokerWidget   = "mqtt-broker"
+)
+
+// brokerFields are the keys of the fields of t that name an MQTT broker.
+func brokerFields(t Type) []string {
+	var keys []string
+	for _, f := range t.Schema().Fields {
+		if f.Widget == BrokerWidget {
+			keys = append(keys, f.Key)
+		}
+	}
+	return keys
+}
+
+// checkBrokerRef refuses an id that is not an MQTT broker integration; the
+// empty id is the default broker.
+func checkBrokerRef(id string, recs []Record) error {
+	if id == "" {
+		return nil
+	}
+	for _, r := range recs {
+		if r.Type == MQTTBrokerType && r.ID == id {
+			return nil
+		}
+	}
+	return fmt.Errorf("broker %q is not an MQTT broker integration", id)
 }
 
 // load registers a stored instance and starts it when enabled.
@@ -365,15 +445,17 @@ func (m *Manager) env(id, keyPrefix string, s Schema, cfg Config, bound map[stri
 	}
 	dial := m.guard.DialFunc(extra)
 	return Env{
-		ID:        id,
-		KeyPrefix: keyPrefix,
-		Clock:     m.clock,
-		Log:       m.log.With("integration", id),
-		Secrets:   sec,
-		HTTP:      HTTPClient(dial, TLSOptions{}),
-		NewHTTP:   func(o TLSOptions) *http.Client { return HTTPClient(dial, o) },
-		Dial:      dial,
-		MQTT:      m.currentMQTT,
+		ID:         id,
+		KeyPrefix:  keyPrefix,
+		Clock:      m.clock,
+		Log:        m.log.With("integration", id),
+		Secrets:    sec,
+		HTTP:       HTTPClient(dial, TLSOptions{}),
+		NewHTTP:    func(o TLSOptions) *http.Client { return HTTPClient(dial, o) },
+		Dial:       dial,
+		MQTT:       m.currentMQTT,
+		MQTTBroker: m.currentMQTTFor,
+		Brokers:    m.brokers,
 	}, nil
 }
 

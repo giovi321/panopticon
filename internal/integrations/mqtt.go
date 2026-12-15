@@ -18,14 +18,46 @@ type RunStarter interface {
 	NewRun()
 }
 
-type busHolder struct{ bus MQTTBus }
+// BusProblem is implemented by an MQTTBus that can say why its broker is
+// unusable (it does not exist, or it is disabled); nil when it is fine.
+type BusProblem interface {
+	Problem() error
+}
 
-// SetMQTT sets the shared MQTT connection. The broker connection starts
-// after the manager, so instances ask for it through Env.MQTT.
-func (m *Manager) SetMQTT(b MQTTBus) { m.mqtt.Store(&busHolder{b}) }
+type busHolder struct {
+	bus MQTTBus
+	of  func(broker string) MQTTBus
+}
+
+// SetMQTT sets the shared MQTT connection, the default broker. The broker
+// connection starts after the manager, so instances ask for it through
+// Env.MQTT.
+func (m *Manager) SetMQTT(b MQTTBus) { m.mqtt.Store(&busHolder{bus: b}) }
+
+// SetMQTTBrokers sets the function that gives the connection of a broker by
+// integration id ("" is the default broker). The connection it returns
+// resolves the broker at every use, so a replaced connection is followed.
+// Env.MQTT is the default broker through it.
+func (m *Manager) SetMQTTBrokers(of func(broker string) MQTTBus) {
+	m.mqtt.Store(&busHolder{bus: of(""), of: of})
+}
 
 func (m *Manager) currentMQTT() MQTTBus {
 	if h := m.mqtt.Load(); h != nil {
+		return h.bus
+	}
+	return nil
+}
+
+// currentMQTTFor is currentMQTT for the broker with integration id id.
+func (m *Manager) currentMQTTFor(id string) MQTTBus {
+	h := m.mqtt.Load()
+	switch {
+	case h == nil:
+		return nil
+	case h.of != nil:
+		return h.of(id)
+	case id == "":
 		return h.bus
 	}
 	return nil

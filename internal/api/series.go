@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,13 +42,16 @@ type seriesOut struct {
 }
 
 type seriesAnswer struct {
-	From      time.Time   `json:"from"`
-	To        time.Time   `json:"to"`
-	Step      int64       `json:"stepSeconds"`
-	Requested string      `json:"requested"`
-	Order     []string    `json:"order"`
-	Series    []seriesOut `json:"series"`
-	Notes     []string    `json:"notes"`
+	From      time.Time `json:"from"`
+	To        time.Time `json:"to"`
+	Step      int64     `json:"stepSeconds"`
+	Requested string    `json:"requested"`
+	Order     []string  `json:"order"`
+	// Labels maps the source names of the answer to their names for
+	// people.
+	Labels map[string]string `json:"labels"`
+	Series []seriesOut       `json:"series"`
+	Notes  []string          `json:"notes"`
 }
 
 // parseRange reads a range: a Go duration ("90m", "24h") or whole days
@@ -143,12 +147,12 @@ func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
 	}
 	only := ""
 	if src != "auto" {
-		if !slices.Contains(history.Names, src) {
-			badRequest(w, "source: auto, "+strings.Join(history.Names, ", "))
+		if !sourceName.MatchString(src) {
+			badRequest(w, "source: auto, own or the id of an integration that serves history")
 			return
 		}
 		if !s.History.Has(src) {
-			badRequest(w, "source: "+history.Label(src)+" is not configured")
+			badRequest(w, "source: "+s.History.Label(src)+" is not configured; configured: "+strings.Join(s.History.Configured(), ", "))
 			return
 		}
 		only = src
@@ -171,7 +175,7 @@ func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ans := seriesAnswer{From: from, To: to, Step: int64(to.Sub(from) / time.Duration(points) / time.Second),
-		Requested: src, Order: s.History.Configured(), Series: make([]seriesOut, len(refs)), Notes: notes}
+		Requested: src, Order: s.History.Configured(), Labels: s.History.Labels(), Series: make([]seriesOut, len(refs)), Notes: notes}
 	if ans.Notes == nil {
 		ans.Notes = []string{}
 	}
@@ -190,6 +194,10 @@ func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, ans)
 }
+
+// sourceName is the shape of a source name: an integration instance id, a
+// type name or own.
+var sourceName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 func uniq(in []string) []string {
 	var out []string

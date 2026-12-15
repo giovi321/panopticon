@@ -12,6 +12,7 @@ import (
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/bindings"
+	"github.com/giovi321/panopticon/internal/brokers"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/disklayout"
 	"github.com/giovi321/panopticon/internal/docker"
@@ -50,8 +51,10 @@ type Server struct {
 	Now          func() time.Time
 	Ingest       http.Handler
 	// MQTT reports the broker connection: nil means MQTT is switched off.
-	MQTT func() bool
-	Ping func(context.Context) error
+	// Brokers, when set, replaces it: the MQTT broker integrations.
+	MQTT    func() bool
+	Brokers *brokers.Manager
+	Ping    func(context.Context) error
 	// Demo serves fixed sample hosts and issues instead of live state.
 	Demo bool
 	Auth *auth.Authenticator
@@ -110,6 +113,11 @@ type Server struct {
 	// History serves GET /api/history/series from the same sources as the
 	// rule tests, in the same order; nil (or no source) answers 503.
 	History *history.Fetcher
+	// HistoryOverview adds to GET /api/history/sources the configured
+	// list, what of it serves nothing and why, the integration instances
+	// that can serve history and the old history settings still set; nil
+	// leaves those fields empty.
+	HistoryOverview func() history.Overview
 	// Light computes the stack light towers and holds their settings; nil
 	// leaves the towers out and switches /api/stacklight off.
 	Light *stacklight.Service
@@ -242,6 +250,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/map/links/{id}", s.deleteMapLink)
 	mux.HandleFunc("POST /api/map/import", s.importMap)
 	mux.HandleFunc("GET /api/channels", s.channelsList)
+	mux.HandleFunc("GET /api/channels/events", s.channelEvents)
 	mux.HandleFunc("POST /api/channels/{id}/test", s.channelTest)
 	mux.HandleFunc("GET /api/channels/{id}/deliveries", s.channelDeliveries)
 	mux.HandleFunc("GET /api/issues/{ref}/deliveries", s.issueDeliveries)
@@ -262,6 +271,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/mcp/tokens", s.mcpTokensCreate)
 	mux.HandleFunc("DELETE /api/mcp/tokens/{id}", s.mcpTokensDelete)
 	s.integrationRoutes(mux)
+	s.brokerRoutes(mux)
 	s.bindingRoutes(mux)
 	s.configRoutes(mux)
 	s.aiRoutes(mux)
@@ -283,12 +293,15 @@ func (s *Server) Handler() http.Handler {
 }
 
 type health struct {
-	Status               string   `json:"status"`
-	Version              string   `json:"version"`
-	Mode                 string   `json:"mode"`
-	Database             string   `json:"database"`
-	MQTT                 string   `json:"mqtt"`
-	LastIngestAgeSeconds *float64 `json:"lastIngestAgeSeconds"`
+	Status   string `json:"status"`
+	Version  string `json:"version"`
+	Mode     string `json:"mode"`
+	Database string `json:"database"`
+	MQTT     string `json:"mqtt"`
+	// MQTTBrokers is the state of each MQTT broker integration; omitted
+	// when there is none.
+	MQTTBrokers          []brokerHealth `json:"mqttBrokers,omitempty"`
+	LastIngestAgeSeconds *float64       `json:"lastIngestAgeSeconds"`
 	// Vault is "ok" or "unavailable"; left out without a vault channel. An
 	// unavailable vault does not make the status degraded: deliveries wait.
 	Vault string `json:"vault,omitempty"`
@@ -311,7 +324,7 @@ type health struct {
 // ingestAges is the age in seconds of the last value per ingest path.
 func (s *Server) ingestAges() map[string]*float64 {
 	out := map[string]*float64{}
-	if s.MQTT != nil {
+	if _, _, on := s.mqttHealth(); on {
 		out["mqtt"] = nil
 	}
 	if s.Ingest != nil {
@@ -350,12 +363,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			h.Database, h.Status = err.Error(), "degraded"
 		}
 	}
-	if s.MQTT != nil {
-		h.MQTT = "disconnected"
-		if s.MQTT() {
-			h.MQTT = "connected"
-		}
-	}
+	h.MQTT, h.MQTTBrokers, _ = s.mqttHealth()
 	if s.Vault != nil {
 		h.Vault = s.Vault()
 	}

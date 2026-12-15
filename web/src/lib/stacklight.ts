@@ -34,6 +34,8 @@ export type LightSettings = {
   ackOnDecision: boolean
   hostRows: boolean
   greenOnHealthy: boolean
+  // broker is the MQTT broker the towers are published on; empty is the default broker.
+  broker?: string
   // unlit lists the signals no lamp shows with these settings (read only).
   unlit?: Signal[]
 }

@@ -78,6 +78,9 @@ func (sv *Service) Load() error {
 		return nil
 	}
 	sv.settings = s
+	if err := s.CheckBroker(); err != nil && sv.Log != nil {
+		sv.Log.Warn("stack light settings name a broker that is gone; it is reported at each publish until the setting is changed", "err", err)
+	}
 	return nil
 }
 

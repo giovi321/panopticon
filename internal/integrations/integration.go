@@ -78,6 +78,18 @@ type Manifest struct {
 	Merge bool `json:"-"`
 	// Icon is a lucide icon name for the UI (for example "house").
 	Icon string `json:"icon,omitempty"`
+	// NoObjects says the type reports no objects (an MQTT broker): the
+	// common fields about objects (auto_add, merge, forget_after) are left
+	// out of its schema.
+	NoObjects bool `json:"noObjects,omitempty"`
+}
+
+// PeerValidator is implemented by a type whose config must be checked
+// against the other instances of the type (a unique client id). id is the
+// instance being saved ("" for an unsaved test); peers are the other
+// instances of the type.
+type PeerValidator interface {
+	ValidatePeers(id string, cfg Config, peers []Record) error
 }
 
 // Upgrader is implemented by a type whose config shape changed. Upgrade
@@ -168,9 +180,16 @@ type Env struct {
 	// (no broker in the config, or it is not up yet). Callers ask again
 	// later rather than failing.
 	MQTT func() MQTTBus
+	// MQTTBroker is MQTT for the broker with the given integration id; ""
+	// is the default broker. The connection it returns resolves the broker
+	// at every use, so a watch follows a replaced connection.
+	MQTTBroker func(id string) MQTTBus
 	// Dial opens a guarded connection, for clients that are not HTTP (a
 	// websocket library takes it as its dial function).
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// Brokers owns the MQTT broker connections, for the mqtt type; nil when
+	// Panopticon runs without it.
+	Brokers BrokerHost
 }
 
 // ItemKeyPrefix is the prefix of the item keys of rec, a record of a type
@@ -281,6 +300,13 @@ type InstanceHealth struct {
 	// Connected reports a push instance's connection; poll types leave it.
 	Connected bool
 	Detail    string
+	// LastMessageAt is when the instance last received a message, for
+	// types that listen (an MQTT broker); zero when it does not say.
+	LastMessageAt time.Time
+	// LastError and LastErrorAt are the last connection error of a push
+	// instance that reconnects on its own, so its Run does not return.
+	LastError   string
+	LastErrorAt time.Time
 }
 
 // Inventory is what Discover returns.

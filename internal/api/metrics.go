@@ -35,9 +35,15 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		gauge("panopticon_database_up", "1 when the database answers.")
 		fmt.Fprintf(&b, "panopticon_database_up %s\n", flag(s.Ping(ctx) == nil))
 	}
-	if s.MQTT != nil {
-		gauge("panopticon_mqtt_connected", "1 when the MQTT broker connection is up.")
-		fmt.Fprintf(&b, "panopticon_mqtt_connected %s\n", flag(s.MQTT()))
+	if status, _, on := s.mqttHealth(); on {
+		gauge("panopticon_mqtt_connected", "1 when every enabled MQTT broker connection is up.")
+		fmt.Fprintf(&b, "panopticon_mqtt_connected %s\n", flag(status == "connected"))
+	}
+	if list := s.brokerStates(); len(list) > 0 {
+		gauge("panopticon_mqtt_broker_connected", "1 when the MQTT broker integration's connection is up.")
+		for _, br := range list {
+			fmt.Fprintf(&b, "panopticon_mqtt_broker_connected{broker=%s} %s\n", quote(br.ID), flag(br.Connected))
+		}
 	}
 
 	ages := s.ingestAges()

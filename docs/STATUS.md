@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-11.
+Updated 2026-12-13.
 
 Panopticon is in active development and runs in production on its author's lab. Decision numbers refer to [DECISIONS.md](DECISIONS.md), milestones to [PLAN.md](PLAN.md). The full reference is the [documentation site](https://giovi321.github.io/panopticon/).
 
@@ -27,8 +27,28 @@ Later features
 - Storage layout view (decisions 75 to 87, 123, 124, 127, migration 0027): the topology that a server-status agent publishes on `panopticon/storage` is kept per host and joined with disk scores, arrays, pools and filesystem usage. The Storage screen (`#/storage`) has one sheet per machine, a cross-host filter, a "Physical drives only" switch, phone layout and older-agent states. It adds the `storage` dashboard card, a Storage line on the map panel, disk links from the disks card and a Storage panel on issues about disks, arrays, pools and filesystems. It derives the items `zfs_device_errors`, `md_member_faulty` and `array_member_left` with three seeded rules. Hosts publish the topic only from server-status v1.5.0
 - Per-node rule limits (decisions 101 and 109, migration 0031 `rule_overrides`): `overrides` on every rule answer, `PUT` and `DELETE /api/rules/{id}/overrides/{node}`, `POST /api/rules/{id}/check` for a draft, `rule` and `nodeFacts` on `GET /api/issues/{ref}`, the event kind `rule_changed` (never paged) and the MCP tools `set_rule_override`, `remove_rule_override` and `check_rule_change`. The issue page has an Actions section (Notifications, Node, Rule and Agent groups above the thread), and the Rules screen shows per-node limits under each rule. The demo gives orion its own raise on Memory usage
 - Issues (decisions 96 to 113, migrations 0028 and 0029): what Panopticon raises is called an issue everywhere (routes `/api/issues/{ref}`, pages `#/issues`, MCP tools `list_issues`, `get_issue`, `snooze_issue`, `unsnooze_issue`, MQTT `<prefix>/issues/...`, metrics `panopticon_open_issues`). The vault is the issue database: a note is written once an issue has been active for `vault.grace` (default 10 minutes), at once for `track: always`, the third opening in 7 days and a reopen within 24 hours of a noted issue, and never for informational rules. An issue is `#<number>` with a note and `L<id>` without. `POST /api/issue-numbers` and the MCP tool `reserve_issue_number` hand out numbers for other writers, held for 1 hour. Clashes with other writers' files are repaired by renumbering Panopticon's own note. The `panopticon vault-plan` command is a dry run on a copy of the database
+- Settings in the web UI (decisions 167, 172, 177 to 184, migrations 0032 and 0033): every key of `panopticon.yaml` shows its effective value and source and can be edited unless the file or the environment sets it; secrets stored sealed with `PANOPTICON_SECRETS_KEY`; list settings with a row editor; import and export as YAML; a settings search above the section list; Restart now; Data and retention with per-store retention; Settings activity; typed controls (switches, unit fields, steppers, chips, channel and time-zone pickers); "Copy to the database" for values set in the config file (decision 199)
+- MQTT brokers as integrations (decisions 201 to 203): the type `mqtt` ("MQTT broker") in Settings > Integrations, several instances with one default, settings in the database, the password stored sealed (`secret:`), live reconnect on save and Test connection before saving. The server-status agent ingest, the mqtt channel, the stack light, MQTT JSON and the MQTT AI target each choose a broker (empty is the default). `GET /api/brokers`, `PUT /api/brokers/default`, `mqttBrokers` in `/api/health`, per-broker metrics. The old `mqtt:` keys are migrated at start and then ignored
+- AI targets and tasks (migration 0034): targets of eight types edited in Settings, with daily caps, prices and spend; SSH agent targets with a generated key and a pinned host key; per-task ordered target lists for Triage and SMART review; the shared outbound allowlist `network.allow`
+- Local accounts and sign-in (decisions 170 to 176, migration 0035): local accounts with administrator and viewer roles, OIDC with group-based roles, sessions, sign-in events, cross-origin protection on every mutating request
+- SMART diagnostics (decisions 155 to 166 and 188, migration 0036): long self-tests run by the server-status agent (1.7.0 or later), an AI review of each result, verdict items, the redundancy rule per array, and Settings > SMART diagnostics with the per-host state and config snippet
 
 The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo is in `assets/logo/`.
+
+## MQTT brokers as integrations (2026-12-13)
+
+- MQTT brokers moved from the `mqtt:` block of the config file into integration instances. Several brokers can exist; one is the default. Everything configurable is stored in the database; the password is an integration secret, sealed with `PANOPTICON_SECRETS_KEY` (the `secret:` reference kind now works for every integration)
+- Saving a broker reconnects only that broker. Consumers look up their broker at each use, so a reconnect needs no restart of the channel, the stack light or the agent ingest. A node's commands go to the broker its messages came from
+- Migration at start: the old keys create the instance `mqtt` (the default) when the secrets key is set; without it the old keys keep working and Settings shows a notice, until a broker is added in Settings > Integrations, which stops the old connection without a restart. The migration runs once, so a deleted migrated broker stays deleted. After the instance exists, delete the `mqtt:` block from the file
+- Deploying: no schema migration. Set `PANOPTICON_SECRETS_KEY` before the first start of this version if the broker has a password, then check Settings > Integrations and delete the `mqtt:` block and `PANOPTICON_MQTT_PASSWORD`
+- Known limits: the legacy connection (no secrets key) is not checked against `network.allow`; the shutdown grace is one value taken from the default broker; the mqtt channel's broker is set in the file, not in the console
+
+## Channel editor and history sources as integrations (2026-12-13)
+
+- Settings > Channels has an editor for every channel type: add, edit, on and off, delete, test. Saved channels live in the database; file channels are read only. Secrets are references (`secret:list:channels/<id>/settings.token_env`, `env:PANOPTICON_INT_*`, `file:NAME`). `GET /api/channels/events` lists the event names; `GET /api/channels` items carry `source`; a failed row save returns `item` and `field` (decision 204)
+- OpenObserve is an integration type with a key map editor. History sources are integration instances chosen and ordered in Settings > History sources, next to `own`; the old `history.home_assistant.*` and `history.openobserve.*` keys are moved into instances at the first start and then ignored (decision 205)
+- Fixes: "Move to database" for an AI target resolves a `known_hosts` file path into the host key; the Settings file notice counts an alias pair once and as copied
+- Deploying: no schema migration. Set `PANOPTICON_SECRETS_KEY` before the first start if the history keys name a token or password, then check Settings > Integrations and History sources and delete the old `history` keys from the file
 
 ## What is next
 

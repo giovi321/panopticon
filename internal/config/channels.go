@@ -72,6 +72,9 @@ type Outbox struct {
 
 var channelIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// ValidChannelID reports whether id is a usable channel id.
+func ValidChannelID(id string) bool { return channelIDRe.MatchString(id) }
+
 // ChannelTypes are the channel types Panopticon has.
 var ChannelTypes = []string{"telegram", "mqtt", "webhook", "vault"}
 

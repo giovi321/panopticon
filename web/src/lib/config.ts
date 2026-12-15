@@ -304,8 +304,6 @@ export function changeText(r: { old?: string; new?: string }): string {
 
 const GROUP_LABEL: Record<string, string> = {
   "": "General",
-  mqtt: "MQTT",
-  "mqtt.server_status": "Agent topics",
   auth: "Sign-in",
   "auth.oidc": "OIDC",
   "auth.basic": "Basic auth",

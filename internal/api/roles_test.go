@@ -72,6 +72,7 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/bindings/entities":                      read,
 	"GET /api/bindings/suggestions":                   read,
 	"GET /api/channels":                               read,
+	"GET /api/channels/events":                        read,
 	"GET /api/channels/{id}/deliveries":               read,
 	"GET /api/config":                                 admin,
 	"GET /api/config/audit":                           admin,
@@ -91,6 +92,8 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/holds":                                  read,
 	"GET /api/hosts":                                  read,
 	"GET /api/integration-secrets/{name}":             read,
+	"GET /api/brokers":                                read,
+	"PUT /api/brokers/default":                        write,
 	"GET /api/integrations":                           read,
 	"GET /api/integrations/export":                    admin, // configuration export
 	"GET /api/integrations/secret-refs":               admin, // secret references
@@ -149,6 +152,7 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/ai/targets/{id}/test":                  admin,
 	"POST /api/channels/{id}/test":                    write, // sends an outbound request; viewers are read only
 	"POST /api/config/import":                         admin,
+	"POST /api/config/adopt":                          admin,
 	"POST /api/config/restart":                        admin,
 	"POST /api/dashboards":                            write,
 	"POST /api/dashboards/{id}/reset":                 write,

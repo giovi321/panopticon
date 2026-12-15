@@ -837,3 +837,11 @@ button:hover > .finger .finger-face { background: var(--sunk); }
   height: 4px;
   background: repeating-linear-gradient(135deg, transparent 0 4px, var(--rule-strong) 4px 5px);
 }
+
+/* A setting reached from the settings search: marked with a hairline frame
+   and a sunk tint that fades, so the eye lands on it after the scroll. */
+@keyframes setting-found { from { background: var(--sunk); } to { background: transparent; } }
+.setting-row[data-found] { outline: 1px solid var(--ink); outline-offset: -1px; animation: setting-found 2.4s cubic-bezier(0.16, 1, 0.3, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .setting-row[data-found] { animation: none; }
+}

@@ -25,17 +25,11 @@ maintenance:
 digest:
   timezone: Europe/Zurich
 
-mqtt:
-  broker: tcp://10.0.0.40:1883
-  username: panopticon     # broker user, read and write (the mqtt channel publishes)
-  password_env: PANOPTICON_MQTT_PASSWORD
-  client_id: panopticon
-  server_status:
-    base_topic: server-status
-    discovery_prefix: homeassistant
-    # An offline that follows an agent's shutdown event reads unknown, not
-    # down, for this long (server-status agent contract, PLAN A3).
-    shutdown_grace: 10m
+# The MQTT broker is not set here. After the first sign-in, add it in
+# Settings > Integrations > Add integration > MQTT broker (address, user,
+# password, server-status topics). An old `mqtt:` block (broker, username,
+# password_env, client_id, server_status) is still read once to create that
+# integration at start; delete the block afterwards.
 
 ingest:
   # Each sender of POST /api/ingest has its own bearer token.
@@ -140,6 +134,8 @@ public_url: https://panopticon.<domain>
 # sends it and retries with backoff. "events" are the kinds a channel gets
 # when a rule does not route that kind itself (rule field "routes").
 # Secrets: every settings key ending in _env names a variable in .env.
+# Channels are usually added in Settings > Channels and stored in the database;
+# those declared here are read only in the UI.
 channels:
   # Paging. Off at first: turn it on class by class.
   - id: telegram
@@ -151,7 +147,8 @@ channels:
       # message_thread_id: 12       # forum topic, optional
       token_env: PANOPTICON_TELEGRAM_TOKEN
   # Retained state on harbour/issues/<id>, events on harbour/issues/events,
-  # over the MQTT connection above.
+  # through an MQTT broker integration (settings.broker; empty is the default
+  # broker).
   - id: mqtt
     type: mqtt
     enabled: true
@@ -248,7 +245,7 @@ ai:
     #   webhook: {url: "https://agent.example.net/triage", secret_env: env:PANOPTICON_INT_HOOK_SECRET}
     # - id: bus
     #   type: mqtt
-    #   mqtt: {prefix: harbour/triage}
+    #   mqtt: {prefix: harbour/triage}   # broker: <integration id>, empty is the default
   tasks:
     triage:
       min_interval: 5m          # one run per issue at most this often
@@ -315,28 +312,29 @@ triage:
   #   prefix: harbour/triage   # requests on <prefix>/requests/<id>, replies on <prefix>/replies/<session>
   #   timeout: 10m
 
-# History for "Test against last 7 days" on the Rules screen. Per item the
-# first source in the order that is reachable and covers it wins.
+# History for "Test against last 7 days" on the Rules screen and the dashboard
+# time series. Per item the first source in the order that is reachable and
+# covers it wins. A source is an integration instance that serves history (a
+# Home Assistant or OpenObserve instance, added in Settings > Integrations),
+# named by its id, or "own". Choose and order them in Settings > History
+# sources.
 history:
-  sources: [home_assistant, own]   # also: openobserve
+  # Instance ids, in the order they are asked, then own: [ha-main, o2, own].
+  # A type name (home_assistant, openobserve) means every enabled instance of it.
+  sources: [home_assistant, own]
   retention: 168h                  # own rolling history; 0s switches it off
   sample_every: 5m                 # an unchanged value is stored at most this often
-  home_assistant:
-    url: http://10.0.0.60:8123
-    # Long-lived token of a non-administrator Home Assistant user.
-    token_env: PANOPTICON_HA_TOKEN
-    timeout: 10s
-    registry_refresh: 10m          # entity registry cache
+  # Deprecated: history.home_assistant.* and history.openobserve.* (url,
+  # token_env, password_env, timeout, registry_refresh, step, org, stream,
+  # user, map). They are read once at start to create integration instances
+  # and are ignored after that. Delete them once the instances exist.
+  # home_assistant:
+  #   url: http://192.0.2.60:8123
+  #   token_env: PANOPTICON_HA_TOKEN
   # openobserve:
-  #   url: http://<openobserve-host>:5080
-  #   org: default
-  #   user: panopticon@<domain>
-  #   password_env: PANOPTICON_O2_PASSWORD   # or token_env
-  #   step: 60s
-  #   timeout: 15s
-  #   map:                         # item key glob -> PromQL; {node} {key} {match} {stream}
-  #     - key: memory_used
-  #       query: '100 * (1 - node_memory_MemAvailable_bytes{host="{node}"} / node_memory_MemTotal_bytes{host="{node}"})'
+  #   url: http://host1:5080
+  #   user: panopticon@example.net
+  #   password_env: PANOPTICON_O2_PASSWORD
 
 # Integrations: connections to other sources. Instances are usually added in
 # Settings > Integrations and stored in the database; those declared here are

@@ -25,17 +25,17 @@ func TestBuildChannelSkipsSavedChannelAtStart(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	tg := config.Channel{ID: "tg", Type: "telegram", Secrets: map[string]string{"token": "t"}} // no chat_id
-	_, ok, err := buildChannel(tg, pubNone{}, nil, true, map[string]bool{"tg": true}, log)
+	_, ok, err := buildChannel(tg, channels.Fixed(pubNone{}), nil, true, map[string]bool{"tg": true}, log)
 	if err != nil || ok {
 		t.Fatalf("saved channel: ok %v, err %v", ok, err)
 	}
 	if !strings.Contains(buf.String(), "channel not applied") || !strings.Contains(buf.String(), "chat_id") {
 		t.Errorf("not reported: %s", buf.String())
 	}
-	if _, _, err := buildChannel(tg, pubNone{}, nil, true, nil, log); err == nil {
+	if _, _, err := buildChannel(tg, channels.Fixed(pubNone{}), nil, true, nil, log); err == nil {
 		t.Error("a channel of the file that cannot be built did not stop the start")
 	}
-	if _, ok, err := buildChannel(config.Channel{ID: "bus", Type: "mqtt"}, pubNone{}, nil, true, nil, log); err != nil || !ok {
+	if _, ok, err := buildChannel(config.Channel{ID: "bus", Type: "mqtt"}, channels.Fixed(pubNone{}), nil, true, nil, log); err != nil || !ok {
 		t.Errorf("good channel: ok %v, err %v", ok, err)
 	}
 }
@@ -69,7 +69,7 @@ func TestStartWithSavedChannelThatCannotBeBuilt(t *testing.T) {
 	saved := savedChannelIDs(&eff)
 	var specs []channels.Spec
 	for _, c := range eff.Config.Channels {
-		s, ok, err := buildChannel(c, pubNone{}, nil, true, saved, slog.New(slog.DiscardHandler))
+		s, ok, err := buildChannel(c, channels.Fixed(pubNone{}), nil, true, saved, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatalf("build: %v", err)
 		}
