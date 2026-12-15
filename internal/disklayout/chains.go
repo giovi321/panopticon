@@ -21,8 +21,8 @@ type chainWalk struct {
 
 type chainPath struct {
 	arrayID, array, level, component string
-	layers                []string
-	mounts                []string
+	layers                           []string
+	mounts                           []string
 }
 
 // chainsFor walks up from every disk device carrying component, through

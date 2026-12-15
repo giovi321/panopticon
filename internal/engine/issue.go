@@ -54,8 +54,8 @@ type Issue struct {
 	// Note is the note's file name.
 	Note string `json:"note,omitempty"`
 	// NoteLink is filled by the API and the outbox, never stored.
-	NoteLink string `json:"noteLink,omitempty"`
-	Events       []Event   `json:"events"`
+	NoteLink string  `json:"noteLink,omitempty"`
+	Events   []Event `json:"events"`
 
 	State       string    `json:"state"`
 	Fingerprint string    `json:"fingerprint"`
