@@ -225,8 +225,8 @@ ai:
         port: 22
         user: triage
         command: /home/triage/bin/triage-run.sh --panopticon   # the session id is appended
-        key_env: file:triage_ed25519          # read from <secrets_dir>/triage_ed25519
-        known_hosts_env: file:triage_known_hosts   # or pinned_host: "<one known_hosts line>"
+        key_env: file:/secrets/triage_ed25519          # the file compose.yaml mounts; a relative name is read from integrations.secrets_dir
+        known_hosts_env: file:/secrets/triage_known_hosts   # or pinned_host: "<one known_hosts line>"
     - id: api
       type: anthropic
       enabled: false              # needs a key and a cap
