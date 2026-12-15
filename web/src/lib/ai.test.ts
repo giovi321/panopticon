@@ -220,8 +220,8 @@ describe("task lists", () => {
     expect(move(["a", "b", "c"], 1, -1)).toEqual(["b", "a", "c"])
     expect(move(["a", "b"], 0, -1)).toEqual(["a", "b"])
   })
-  it("offers smart-review no webhook target and no hidden or broken one", () => {
-    const targets = [view("h1", "ssh-agent"), view("w1", "webhook"), view("c1", "anthropic"), view("c2", "anthropic", { hidden: true }), view("c3", "openai", { error: "bad" })]
+  it("offers smart-review no webhook target and no broken one", () => {
+    const targets = [view("h1", "ssh-agent"), view("w1", "webhook"), view("c1", "anthropic"), view("c3", "openai", { error: "bad" })]
     const accepts = ["ssh-agent", "anthropic", "openai", "ollama", "openai-compatible", "openrouter"]
     expect(candidates(targets, accepts, ["h1"]).map((t) => t.id)).toEqual(["c1"])
   })
@@ -230,12 +230,12 @@ describe("task lists", () => {
 describe("alias note", () => {
   const val = (source: string, value: unknown, extra = {}) => ({ source, value, ...extra })
   it("names the old key when it is the source", () => {
-    const n = aliasNotes({ "triage.min_interval": val("file", "10m", { filePath: "triage.min_interval" }), "ai.tasks.triage.min_interval": val("file", "10m") })
+    const n = aliasNotes({ "triage.min_interval": val("env", "10m", { envName: "PANOPTICON_TRIAGE_MIN_INTERVAL" }), "ai.tasks.triage.min_interval": val("env", "10m") })
     expect(n["ai.tasks.triage.min_interval"]).toContain("old name triage.min_interval")
   })
   it("says nothing when the old key is at its default or the values differ", () => {
     expect(aliasNotes({ "triage.min_interval": val("default", "5m"), "ai.tasks.triage.min_interval": val("default", "5m") })).toEqual({})
-    expect(aliasNotes({ "triage.min_interval": val("file", "10m"), "ai.tasks.triage.min_interval": val("db", "3m") })).toEqual({})
+    expect(aliasNotes({ "triage.min_interval": val("env", "10m"), "ai.tasks.triage.min_interval": val("db", "3m") })).toEqual({})
   })
   it("says nothing for a stored value, which both names carry alike", () => {
     expect(aliasNotes({ "triage.min_interval": val("db", "10m"), "ai.tasks.triage.min_interval": val("db", "10m") })).toEqual({})

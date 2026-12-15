@@ -305,17 +305,16 @@ export function eventsLine(type: string, selected: string[]): string | null {
 
 // ---- who may change a channel ----
 
-export type Origin = "db" | "file" | "hidden" | "unknown"
+export type Origin = "db" | "env" | "unknown"
 
 // originOf says where a channel comes from. The config doc's list items are
-// the record (a saved row hidden by a file row of the same id is "hidden");
-// /api/channels' source is used when the doc does not have the id. Without
-// either, the channel is unknown and not editable.
+// the record; /api/channels' source is used when the doc does not have the id.
+// Without either, the channel is unknown and not editable.
 export function originOf(id: string, source: string | undefined, items: ListItem[] | null | undefined): Origin {
   const mine = (items ?? []).filter((i) => i.id === id)
-  if (mine.some((i) => i.source === "file")) return mine.some((i) => i.source === "db") ? "hidden" : "file"
+  if (mine.some((i) => i.source === "env")) return "env"
   if (mine.some((i) => i.source === "db")) return "db"
-  if (source === "file") return "file"
+  if (source === "env") return "env"
   return "unknown"
 }
 
@@ -325,14 +324,7 @@ export function editable(origin: Origin, canWrite: boolean): boolean {
 }
 
 export function originLine(origin: Origin): string | null {
-  switch (origin) {
-    case "file":
-      return "Set in the config file (channels). Change it there"
-    case "hidden":
-      return "The config file has a channel with this id, which wins over the one saved here. Remove it from the file to use the saved one"
-    default:
-      return null
-  }
+  return origin === "env" ? "Set in the environment (channels). Change it there" : null
 }
 
 // ---- the saved rows ----

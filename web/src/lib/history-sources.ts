@@ -71,8 +71,7 @@ export function sourceEntry(id: string, h: HistorySources | null | undefined): S
   const legacy = LEGACY_TYPES[id]
   if (legacy) {
     const t = legacy.charAt(0).toUpperCase() + legacy.slice(1)
-    const fromFile = !!h?.legacyKeys?.some((k) => k.key === "history.sources" && k.source === "file")
-    return { id, title: t, meta: id, kind: "legacy", note: fromFile ? "Old name from the config file. Pick the instances by hand to replace it" : undefined }
+    return { id, title: t, meta: id, kind: "legacy" }
   }
   const c = h?.candidates?.find((x) => x.id === id)
   if (c) {
@@ -128,13 +127,9 @@ export function joinSources(list: string[]): string {
 export function historyLegacyLines(keys: HistoryLegacyKey[] | undefined): string[] {
   const list = keys ?? []
   const out: string[] = []
-  const file = list.filter((k) => k.source === "file")
-  const fileOld = file.filter((k) => k.key !== "history.sources").map((k) => k.key)
   const env = list.filter((k) => k.source === "env").map((k) => k.key)
   const db = list.filter((k) => k.source === "db").map((k) => k.key)
-  const other = list.filter((k) => !["file", "env", "db"].includes(k.source)).map((k) => k.key)
-  if (fileOld.length) out.push(`Delete these keys from the config file: ${fileOld.join(", ")}.`)
-  if (file.some((k) => k.key === "history.sources")) out.push("In the config file, replace the type names in history.sources with the instance ids listed here.")
+  const other = list.filter((k) => !["env", "db"].includes(k.source)).map((k) => k.key)
   if (env.length) out.push(`Remove the environment variables for ${env.join(", ")}.`)
   if (db.length) out.push(`Clear the stored values of ${db.join(", ")}.`)
   if (other.length) out.push(`Remove ${other.join(", ")}.`)

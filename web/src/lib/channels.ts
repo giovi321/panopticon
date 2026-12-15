@@ -11,9 +11,9 @@ export type Channel = {
   trackedOnly: boolean
   settings: Record<string, unknown>
   status?: string
-  // Where the channel comes from: the config file (read only here) or the
-  // channels saved in Settings. Older servers leave it out.
-  source?: "file" | "db"
+  // Where the channel comes from: the environment (read only here) or the
+  // channels saved in Settings.
+  source?: "env" | "db"
   // Why a channel saved in Settings is not in use (set by the page).
   error?: string
 }

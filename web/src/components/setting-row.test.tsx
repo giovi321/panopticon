@@ -21,14 +21,10 @@ const val = (over: Partial<ConfigValue>): ConfigValue => ({ value: 400, source: 
 const noop = () => {}
 
 describe("SettingRow", () => {
-  it("shows a file value without a control and with the exact line", () => {
-    const html = renderToStaticMarkup(<SettingRow k={retention} r={val({ source: "file", filePath: "storage.retention.resolved_days" })} onChange={noop} />)
-    expect(html).not.toContain("<input")
-    expect(html).not.toContain("<select")
-    expect(html).not.toContain('role="switch"')
-    expect(html).toContain("Set in the config file (storage.retention.resolved_days). Change it there")
-    expect(html).toContain("file: storage.retention.resolved_days")
-    expect(html).toContain("400")
+  it("renders a stored value as an editable control, never as a file value", () => {
+    const html = renderToStaticMarkup(<SettingRow k={retention} r={val({ source: "db", updatedBy: "u" })} onChange={noop} />)
+    expect(html).toMatch(/<input|<select/)
+    expect(html).not.toMatch(/config file|file:/)
   })
 
   it("shows an environment value without a control and with the exact line", () => {
@@ -57,16 +53,16 @@ describe("SettingRow", () => {
     expect(renderToStaticMarkup(<SettingRow k={restartKey} r={val({ value: 16 })} onChange={noop} />)).not.toContain("Restart needed")
   })
 
-  it("shows a bootstrap key read only when neither the file nor the environment sets it", () => {
+  it("shows a bootstrap key read only when the environment does not set it", () => {
     const boot: SchemaKey = { path: "listen", section: "general", label: "Listen address", type: "string", class: "bootstrap", secret: false, default: "127.0.0.1:8080" }
     const html = renderToStaticMarkup(<SettingRow k={boot} r={val({ value: "127.0.0.1:8080" })} onChange={noop} />)
     expect(html).not.toContain("<input")
-    expect(html).toContain("Set this in the config file or the environment")
+    expect(html).toContain("Set this in the environment")
   })
 
-  it("says a stored value is overridden by the file and offers to clear it", () => {
-    const html = renderToStaticMarkup(<SettingRow k={retention} r={val({ source: "file", filePath: "storage.retention.resolved_days", overridden: true })} onChange={noop} onClear={noop} />)
-    expect(html).toContain("overridden by the file")
+  it("says a stored value is overridden by the environment and offers to clear it", () => {
+    const html = renderToStaticMarkup(<SettingRow k={retention} r={val({ source: "env", envName: "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS", overridden: true })} onChange={noop} onClear={noop} />)
+    expect(html).toContain("overridden by the environment")
     expect(html).toContain("Clear stored value")
   })
 
@@ -103,7 +99,7 @@ describe("SettingRow", () => {
 
   it("shows a duration in trail units when read only", () => {
     const k: SchemaKey = { path: "stale_after", section: "general", label: "Stale after", type: "duration", class: "restart", secret: false, default: "5m" }
-    const html = renderToStaticMarkup(<SettingRow k={k} r={val({ value: "5m30s", source: "file", filePath: "stale_after" })} onChange={noop} />)
+    const html = renderToStaticMarkup(<SettingRow k={k} r={val({ value: "5m30s", source: "env", envName: "PANOPTICON_STALE_AFTER" })} onChange={noop} />)
     expect(html).toContain("5 min 30 s")
   })
 })
@@ -137,10 +133,10 @@ describe("SecretRow", () => {
     expect(html).not.toContain("<input")
     expect(html).toContain('Taken from the environment (<span class="font-mono">ANTHROPIC_API_KEY</span>). The environment wins over a value stored here')
   })
-  it("offers no entry field for a secret that only the file or the environment sets", () => {
+  it("offers no entry field for a secret that only the environment sets", () => {
     const key: SchemaKey = { path: "auth.session_key_env", section: "general", label: "Session key", type: "secret", class: "bootstrap", secret: true }
     const html = renderToStaticMarkup(<SecretRow k={key} s={{ set: false, source: "default", unreadable: false, restartPending: false }} available reason="" onSave={noop} onClear={noop} />)
-    expect(html).toContain("Set in the config file or the environment only")
+    expect(html).toContain("Set in the environment only")
     expect(html).not.toContain('type="password"')
   })
 })
@@ -185,8 +181,8 @@ describe("SecretRow structure", () => {
   })
 })
 
-describe("Clear stored value on a file-overridden row", () => {
-  const over = val({ source: "file", filePath: "storage.retention.resolved_days", overridden: true })
+describe("Clear stored value on an environment-overridden row", () => {
+  const over = val({ source: "env", envName: "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS", overridden: true })
   it("is one button until it is pressed", () => {
     const html = renderToStaticMarkup(<SettingRow k={retention} r={over} onChange={noop} onClear={noop} />)
     expect(html).toContain("Clear stored value")
@@ -195,7 +191,7 @@ describe("Clear stored value on a file-overridden row", () => {
   it("asks first, with Cancel focused", () => {
     const html = renderToStaticMarkup(<SettingRow k={retention} r={over} onChange={noop} onClear={noop} confirming />)
     expect(html).toContain('aria-label="Confirm clearing the stored Keep resolved issues for (days)"')
-    expect(html).toContain("The file keeps setting it.")
+    expect(html).toContain("The environment keeps setting it.")
     expect(html).toMatch(/<button[^>]*autofocus[^>]*>Cancel/)
   })
 })

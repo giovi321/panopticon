@@ -44,7 +44,7 @@ describe("list rows", () => {
     expect(rowSecretName("ingest.senders", "host1", "token_env")).toBe("list:ingest.senders/host1/token_env")
   })
   it("words a hidden row", () => {
-    expect(hiddenLine("host1")).toBe("host1 is hidden by the row of the same id in the config file")
+    expect(hiddenLine("host1")).toBe("host1 is hidden by the row of the same id set in the environment")
   })
 })
 
@@ -60,7 +60,7 @@ describe("saveList", () => {
     expect(r).toEqual({ kind: "saved", changed: ["ingest.senders[host2]"] })
   })
   it("reports a 409 with the rows and a 400 with the loader message", async () => {
-    expect(await saveList((() => resp(409, { error: "file rows", keys: ["ingest.senders[host1]"] })) as unknown as typeof fetch, "general", "ingest.senders", [])).toEqual({ kind: "conflict", message: "file rows", keys: ["ingest.senders[host1]"] })
+    expect(await saveList((() => resp(409, { error: "env rows", keys: ["ingest.senders[host1]"] })) as unknown as typeof fetch, "general", "ingest.senders", [])).toEqual({ kind: "conflict", message: "env rows", keys: ["ingest.senders[host1]"] })
     expect(await saveList((() => resp(400, { error: "ingest.senders[host2]: token_env: must be a reference" })) as unknown as typeof fetch, "general", "ingest.senders", [])).toEqual({ kind: "invalid", message: "ingest.senders[host2]: token_env: must be a reference" })
   })
 })

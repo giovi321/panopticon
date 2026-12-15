@@ -19,7 +19,7 @@ const doc: ConfigDoc = {
     stale_after: { value: "5m", source: "default", restartPending: false, overridden: false },
     public_url: { value: "", source: "default", restartPending: false, overridden: false },
     listen: { value: "127.0.0.1:8080", source: "default", restartPending: false, overridden: false },
-    "storage.retention.resolved_days": { value: 400, source: "file", filePath: "storage.retention.resolved_days", restartPending: false, overridden: false },
+    "storage.retention.resolved_days": { value: 400, source: "env", envName: "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS", restartPending: false, overridden: false },
     "storage.retention.notices_days": { value: 0, source: "default", restartPending: false, overridden: false },
   },
   secrets: {},
@@ -42,7 +42,7 @@ describe("saveSection", () => {
     expect(r).toEqual({ kind: "saved", changed: ["stale_after"], restartPending: ["stale_after"] })
   })
 
-  it("does not send a key the file or the environment sets", async () => {
+  it("does not send a key the environment sets", async () => {
     const f = vi.fn(() => resp(200, { changed: [], restartPending: [] }))
     await saveSection(f as unknown as typeof fetch, "data", schema.keys.slice(3), { "storage.retention.resolved_days": "10", "storage.retention.notices_days": "30" }, doc)
     const body = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
@@ -57,9 +57,9 @@ describe("saveSection", () => {
   })
 
   it("reports the keys of a 409", async () => {
-    const f = vi.fn(() => resp(409, { error: "set in the config file or the environment", keys: ["storage.retention.resolved_days"] }))
+    const f = vi.fn(() => resp(409, { error: "set in the environment", keys: ["storage.retention.resolved_days"] }))
     const r = await saveSection(f as unknown as typeof fetch, "data", schema.keys.slice(3), { "storage.retention.notices_days": "5" }, doc)
-    expect(r).toEqual({ kind: "conflict", message: "set in the config file or the environment", keys: ["storage.retention.resolved_days"] })
+    expect(r).toEqual({ kind: "conflict", message: "set in the environment", keys: ["storage.retention.resolved_days"] })
   })
 
   it("reports the loader message of a 400 and the key it names", async () => {
@@ -101,9 +101,9 @@ describe("ConfigForm", () => {
   const base = { schema, doc, section: "general", title: "General", draft: {}, errors: {}, problem: null, saving: false, onChange: () => {}, onSave: () => {}, onClear: () => {} }
 
   it("shows the keys of a 409 in the page message", () => {
-    const html = renderToStaticMarkup(<ConfigForm {...base} section="data" title="Data" problem={{ kind: "conflict", message: "set in the config file or the environment", keys: ["storage.retention.resolved_days"] }} />)
+    const html = renderToStaticMarkup(<ConfigForm {...base} section="data" title="Data" problem={{ kind: "conflict", message: "set in the environment", keys: ["storage.retention.resolved_days"] }} />)
     expect(html).toContain("storage.retention.resolved_days")
-    expect(html).toContain("set in the config file or the environment")
+    expect(html).toContain("set in the environment")
     expect(html).toContain('role="alert"')
   })
 
@@ -143,8 +143,8 @@ describe("Clear stored values", () => {
     const html = renderToStaticMarkup(<ConfigForm {...base} />)
     expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Clear stored values/)
   })
-  it("counts a stored value the file now overrides", () => {
-    const d: ConfigDoc = { ...doc, values: { ...doc.values, "storage.retention.resolved_days": { value: 400, source: "file", filePath: "storage.retention.resolved_days", restartPending: false, overridden: true } } }
+  it("counts a stored value the environment now overrides", () => {
+    const d: ConfigDoc = { ...doc, values: { ...doc.values, "storage.retention.resolved_days": { value: 400, source: "env", envName: "PANOPTICON_STORAGE_RETENTION_RESOLVED_DAYS", restartPending: false, overridden: true } } }
     const html = renderToStaticMarkup(<ConfigForm {...base} doc={d} />)
     expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Clear stored values/)
   })
@@ -177,34 +177,34 @@ describe("list rows on a page", () => {
     ...doc,
     lists: {
       "ingest.senders": [
-        { id: "host1", source: "file", hidden: false, config: { name: "host1", token_env: "env:PANOPTICON_INT_T1" } },
+        { id: "host1", source: "env", hidden: false, config: { name: "host1", token_env: "env:PANOPTICON_INT_T1" } },
         { id: "host2", source: "db", hidden: false, config: { name: "host2" }, updatedAt: "2026-12-11T14:02:00Z", updatedBy: "admin" },
         { id: "host1", source: "db", hidden: true, config: { name: "host1" } },
       ],
-      "auth.basic.users": [{ id: "u1", source: "file", hidden: false }],
+      "auth.basic.users": [{ id: "u1", source: "env", hidden: false }],
     },
   }
   const base = { schema: withList, doc: d, section: "general", title: "General", draft: {}, errors: {}, problem: null, saving: false, onChange: () => {}, onSave: () => {}, onClear: () => {} }
-  it("edits stored rows and keeps file rows read only", () => {
+  it("edits stored rows and keeps environment rows read only", () => {
     const html = renderToStaticMarkup(<ConfigForm {...base} />)
-    expect(html).toContain("Set in the config file (ingest.senders). Change it there")
+    expect(html).toContain("Set in the environment (ingest.senders). Change it there")
     expect(html).toContain("Add sender")
     expect(html).toContain(">Edit<")
     expect(html).toContain(">Remove<")
   })
-  it("says a stored row is hidden by a file row", () => {
-    expect(renderToStaticMarkup(<ConfigForm {...base} />)).toContain("host1 is hidden by the row of the same id in the config file")
+  it("says a stored row is hidden by an environment row", () => {
+    expect(renderToStaticMarkup(<ConfigForm {...base} />)).toContain("host1 is hidden by the row of the same id set in the environment")
   })
   it("does not tell the owner to edit a file to change a stored row", () => {
-    expect(renderToStaticMarkup(<ConfigForm {...base} />)).not.toContain("Edit this list in the config file")
+    expect(renderToStaticMarkup(<ConfigForm {...base} />)).not.toContain("Edit this list in the environment")
   })
   it("keeps a list without a row editor read only", () => {
-    expect(renderToStaticMarkup(<ConfigForm {...base} />)).toContain("Set in the config file (auth.basic.users). Change it there")
+    expect(renderToStaticMarkup(<ConfigForm {...base} />)).toContain("Set in the environment (auth.basic.users). Change it there")
   })
   it("says an empty read only list is not set and where to set it", () => {
     const empty = { ...d, lists: { ...d.lists, "auth.basic.users": [] } }
     const html = renderToStaticMarkup(<ConfigForm {...base} doc={empty} />)
-    expect(html).toContain("Not set. Set it in the config file (auth.basic.users)")
+    expect(html).toContain("Not set. Set it in the environment (auth.basic.users)")
     expect(html).not.toContain("No items")
   })
   it("hides the keys it is told to", () => {

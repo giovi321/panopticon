@@ -86,7 +86,7 @@ function RestartNow() {
   )
 }
 
-// YamlButton copies the page's stored values as YAML for panopticon.yaml.
+// YamlButton copies the page's stored values as YAML.
 function YamlButton({ section }: { section: string }) {
   const [text, setText] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -147,7 +147,7 @@ function ClearStored({ keys, onDone }: { keys: string[]; onDone: () => void }) {
       }}
       onCancel={() => setConfirm(false)}
     >
-      <p>Clear these stored values and lists, including values the file now overrides. Each key returns to the file, the environment or its default; stored rows of a list are removed. Stored secrets are kept. This cannot be undone.</p>
+      <p>Clear these stored values and lists, including values the environment now overrides. Each key returns to the environment or its default; stored rows of a list are removed. Stored secrets are kept. This cannot be undone.</p>
       <ul className="mt-1 break-all font-mono text-[0.75rem]">
         {keys.map((k) => (
           <li key={k}>{k}</li>
@@ -196,12 +196,12 @@ function Lists({ keys, doc, section, onSaved, onDirty }: { keys: SchemaKey[]; do
             </div>
             <div className="min-w-0 text-[0.8125rem]">
               {items.length === 0 ? (
-                <p className="text-ink-2">Not set. Set it in the config file ({k.path})</p>
+                <p className="text-ink-2">Not set. Set it in the environment ({k.path})</p>
               ) : (
                 <>
                   <p className="font-mono font-medium tabular">{`${items.length} ${items.length === 1 ? "item" : "items"}`}</p>
                   <p className="mt-1 break-words font-mono text-[0.75rem] text-ink-2">{items.map((i) => i.id).join(", ")}</p>
-                  <p className="mt-1 text-ink-2">Set in the config file ({k.path}). Change it there</p>
+                  <p className="mt-1 text-ink-2">Set in the environment ({k.path}). Change it there</p>
                 </>
               )}
             </div>

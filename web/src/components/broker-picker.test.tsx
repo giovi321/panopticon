@@ -32,9 +32,9 @@ describe("BrokerNotice", () => {
     expect(renderToStaticMarkup(<BrokerNotice answer={null} />)).toBe("")
   })
   it("shows the server's notice and what to delete", () => {
-    const html = renderToStaticMarkup(<BrokerNotice answer={{ ...answer, notice: "Set PANOPTICON_SECRETS_KEY and restart.", legacyKeys: [{ key: "mqtt.broker", source: "file" }] }} />)
+    const html = renderToStaticMarkup(<BrokerNotice answer={{ ...answer, notice: "Set PANOPTICON_SECRETS_KEY and restart.", legacyKeys: [{ key: "mqtt.broker", source: "db" }] }} />)
     expect(html).toContain("Set PANOPTICON_SECRETS_KEY and restart.")
-    expect(html).toContain("Delete the mqtt: block from the config file (mqtt.broker).")
+    expect(html).toContain("Clear the stored values of mqtt.broker.")
   })
 })
 

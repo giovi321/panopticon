@@ -69,15 +69,10 @@ describe("list text", () => {
 describe("legacy notices", () => {
   it("says what to delete per place", () => {
     const l = historyLegacyLines([
-      { key: "history.home_assistant.url", source: "file" },
-      { key: "history.home_assistant.token_env", source: "file" },
-      { key: "history.sources", source: "file" },
       { key: "history.openobserve.url", source: "db" },
       { key: "history.openobserve.user", source: "env" },
     ])
     expect(l).toEqual([
-      "Delete these keys from the config file: history.home_assistant.url, history.home_assistant.token_env.",
-      "In the config file, replace the type names in history.sources with the instance ids listed here.",
       "Remove the environment variables for history.openobserve.user.",
       "Clear the stored values of history.openobserve.url.",
     ])
