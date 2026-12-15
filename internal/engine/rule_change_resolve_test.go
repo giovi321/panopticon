@@ -234,3 +234,105 @@ func TestCheckIgnoredIssueDoesNotPromiseResolve(t *testing.T) {
 		}
 	}
 }
+
+// lastEvent is the last event of the issue with id, resolved or not.
+func lastEv(t *testing.T, e *env, id int64) engine.Event {
+	t.Helper()
+	for _, p := range e.issues(true) {
+		if p.ID == id {
+			return p.Events[len(p.Events)-1]
+		}
+	}
+	t.Fatal("issue not found")
+	return engine.Event{}
+}
+
+func TestPatchRuleByRecordsActor(t *testing.T) {
+	e, r, p := openAt91(t)
+	if _, err := e.eng.PatchRuleBy(r.ID, "alex", func(x *engine.Rule) error { x.Raise = "[VALUE] > 95"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ev := lastEv(t, e, p.ID)
+	if ev.Who != "alex" || ev.Kind != engine.EvClosed || !strings.HasPrefix(ev.Text, "Closed: rule changed") {
+		t.Fatalf("event = %+v", ev)
+	}
+	// Without an actor the engine speaks.
+	e2, r2, p2 := openAt91(t)
+	patchRaise(t, e2, r2.ID, "[VALUE] > 95")
+	if ev := lastEv(t, e2, p2.ID); ev.Who != "core" {
+		t.Fatalf("who = %q, want core", ev.Who)
+	}
+}
+
+func TestOverrideRecordsActor(t *testing.T) {
+	e, r, p := openAt91(t)
+	e.override(r.ID, engine.Override{Node: "orion", Raise: "[VALUE] > 95", SetBy: "sam"})
+	if ev := lastEv(t, e, p.ID); ev.Who != "sam" || ev.Kind != engine.EvClosed {
+		t.Fatalf("event = %+v", ev)
+	}
+}
+
+func TestDeleteRuleClosesOpenIssue(t *testing.T) {
+	e, r, p := openAt91(t)
+	if err := e.eng.DeleteRuleBy(r.ID, "alex"); err != nil {
+		t.Fatal(err)
+	}
+	resolvedWith(t, e, p.ID, "rule deleted")
+	if ev := lastEv(t, e, p.ID); ev.Who != "alex" {
+		t.Fatalf("who = %q", ev.Who)
+	}
+}
+
+func TestDisableRuleClosesOpenIssue(t *testing.T) {
+	e, r, p := openAt91(t)
+	if _, err := e.eng.PatchRuleBy(r.ID, "alex", func(x *engine.Rule) error { x.Enabled = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	resolvedWith(t, e, p.ID, "rule disabled")
+	if ev := lastEv(t, e, p.ID); ev.Who != "alex" {
+		t.Fatalf("who = %q", ev.Who)
+	}
+}
+
+func TestSelectorChangeClosesIssueOfExcludedNode(t *testing.T) {
+	e, r := memEnv(t, "memory_used")
+	e.runAll("memory_used", 11*time.Minute, map[string]string{"orion": "91", "nimbus": "91"})
+	if _, err := e.eng.PatchRuleBy(r.ID, "alex", func(x *engine.Rule) error { x.Selector.Node = "nimbus"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.issueOn("orion"); ok {
+		t.Fatal("orion issue open although the rule no longer selects it")
+	}
+	if _, ok := e.issueOn("nimbus"); !ok {
+		t.Fatal("nimbus issue closed")
+	}
+	for _, p := range e.issues(true) {
+		if p.Node == "orion" {
+			ev := p.Events[len(p.Events)-1]
+			if ev.Kind != engine.EvClosed || ev.Who != "alex" || ev.Text != "Closed: rule no longer applies to orion" {
+				t.Fatalf("event = %+v", ev)
+			}
+		}
+	}
+}
+
+func TestNoFlapAfterRecheckClose(t *testing.T) {
+	e, r, p := openAt91(t)
+	patchRaise(t, e, r.ID, "[VALUE] > 95")
+	resolvedWith(t, e, p.ID, "rule changed")
+	// The value stays at 91: it is not above the new raise, so no new issue.
+	e.runAll("memory_used", 30*time.Minute, map[string]string{"orion": "91"})
+	if _, ok := e.issueOn("orion"); ok {
+		t.Fatal("issue raised again below the new raise level")
+	}
+	// Above the new level it opens only after the full duration.
+	vals := map[string]string{"orion": "97"}
+	e.runAll("memory_used", 5*time.Minute, vals)
+	if _, ok := e.issueOn("orion"); ok {
+		t.Fatal("raised before the raise duration")
+	}
+	e.runAll("memory_used", 6*time.Minute, vals)
+	if q, ok := e.issueOn("orion"); !ok || q.ID == p.ID {
+		t.Fatal("no new issue after the full duration above the new level")
+	}
+}

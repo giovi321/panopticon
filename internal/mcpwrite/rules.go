@@ -361,7 +361,7 @@ func (t *Toolset) setEnabled(ctx context.Context, in json.RawMessage) (string, e
 	return asJSON(saved)
 }
 
-func (t *Toolset) deleteRule(_ context.Context, in json.RawMessage) (string, error) {
+func (t *Toolset) deleteRule(ctx context.Context, in json.RawMessage) (string, error) {
 	var a idArgs
 	if err := decode(in, &a); err != nil {
 		return "", err
@@ -369,7 +369,7 @@ func (t *Toolset) deleteRule(_ context.Context, in json.RawMessage) (string, err
 	if a.ID <= 0 {
 		return "", errors.New("id must be a positive number")
 	}
-	if err := t.Rules.Delete(a.ID); err != nil {
+	if err := t.Rules.Delete(a.ID, actor.From(ctx)); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("rule %d deleted", a.ID), nil

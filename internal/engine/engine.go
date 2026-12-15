@@ -60,10 +60,11 @@ type Engine struct {
 	track   map[string]*tracker
 	folds   map[string]*Fold // active folds by child fingerprint
 	pending []pending        // raises waiting in the settle window, this evaluation
-	// recheck holds, by rule, the rule as it was before a change of its
-	// limits, for the next evaluation only: an open issue whose raise
-	// condition changed and no longer holds on a fresh value resolves there.
-	recheck map[int64]*compiled
+	// recheck holds, by rule, the rule as it was before a change (of its
+	// limits, its scope, its switch or its deletion) and who made it, for
+	// the next evaluation only: an open issue of the rule that the change
+	// leaves without a reason resolves there.
+	recheck map[int64]*recheckMark
 	subs    map[chan struct{}]struct{}
 
 	// Node holds: the repo (nil when it cannot store them), active holds by
@@ -75,6 +76,12 @@ type Engine struct {
 
 	// overrideRepo stores per-node limits; nil when the store cannot.
 	overrideRepo OverrideRepo
+}
+
+// recheckMark is one pending re-check of a rule's open issues.
+type recheckMark struct {
+	old *compiled
+	who string
 }
 
 // tracker holds the continuous-hold clocks of one fingerprint. They live in
@@ -378,12 +385,22 @@ func (e *Engine) evaluateLocked() {
 			continue
 		}
 		delete(e.track, fp)
-		if r, ok := e.rules[p.RuleID]; !ok || !r.Enabled {
-			why := "rule disabled"
-			if !ok {
-				why = "rule deleted"
-			}
-			e.closeLocked(p, now, why)
+		r, ok := e.rules[p.RuleID]
+		who := "core"
+		mark := e.recheck[p.RuleID]
+		if mark != nil && mark.who != "" {
+			who = mark.who
+		}
+		switch {
+		case !ok:
+			e.closeLocked(p, now, who, "rule deleted")
+			changed = true
+		case !r.Enabled:
+			e.closeLocked(p, now, who, "rule disabled")
+			changed = true
+		case mark != nil && e.scopeExcludes(r, p, nodeByID):
+			// A change of the rule's selector left the item out.
+			e.closeLocked(p, now, who, "rule no longer applies to "+e.nodeLabel(p.Node, nodeByID))
 			changed = true
 		}
 	}
@@ -476,10 +493,14 @@ func (e *Engine) step(now time.Time, r *compiled, fp string, n state.Node, key s
 		return e.openLocked(now, r, fp, n, key, s, note) != nil
 	}
 
-	if old := e.recheck[r.ID]; old != nil && s.fresh && !s.raise &&
-		(p.State == StateOpen || p.State == StateSnoozed) && raiseChanged(old, n.ID, key, r) {
+	if mark := e.recheck[r.ID]; mark != nil && s.fresh && !s.raise &&
+		(p.State == StateOpen || p.State == StateSnoozed) && raiseChanged(mark.old, n.ID, key, r) {
 		// The raise condition of this item changed and no longer holds.
-		e.closeLocked(p, now, fmt.Sprintf("rule changed: %s no longer holds (now %s)", r.Raise, s.value))
+		who := mark.who
+		if who == "" {
+			who = "core"
+		}
+		e.closeLocked(p, now, who, fmt.Sprintf("rule changed: %s no longer holds (now %s)", r.Raise, s.value))
 		*t = tracker{}
 		return true
 	}
@@ -540,13 +561,34 @@ func (e *Engine) openLocked(now time.Time, r *compiled, fp string, n state.Node,
 
 // markRecheckLocked keeps the rule as it was before a change of its limits
 // for the next evaluation. The first mark before a pass wins.
-func (e *Engine) markRecheckLocked(old *compiled) {
+func (e *Engine) markRecheckLocked(old *compiled, who string) {
 	if e.recheck == nil {
-		e.recheck = map[int64]*compiled{}
+		e.recheck = map[int64]*recheckMark{}
 	}
 	if _, ok := e.recheck[old.ID]; !ok {
-		e.recheck[old.ID] = old
+		e.recheck[old.ID] = &recheckMark{old: old, who: who}
 	}
+}
+
+// scopeExcludes reports whether the rule's selector no longer takes the
+// node and item key of p. A node that is not known now is not an exclusion:
+// the normal path handles missing data.
+func (e *Engine) scopeExcludes(r *compiled, p *Issue, nodes map[string]state.Node) bool {
+	n, ok := nodes[p.Node]
+	if !ok {
+		return false
+	}
+	if !r.matchesNode(n.ID, n.Kind, n.Tags) {
+		return true
+	}
+	return r.Type == TypeThreshold && !glob(r.Selector.Key, p.ItemKey)
+}
+
+func (e *Engine) nodeLabel(id string, nodes map[string]state.Node) string {
+	if n, ok := nodes[id]; ok {
+		return nodeName(n)
+	}
+	return id
 }
 
 func nodeName(n state.Node) string {
@@ -583,12 +625,12 @@ func (e *Engine) eventLocked(p *Issue, ev Event) {
 }
 
 // closeLocked resolves an issue for a reason other than recovery.
-func (e *Engine) closeLocked(p *Issue, now time.Time, why string) {
+func (e *Engine) closeLocked(p *Issue, now time.Time, who, why string) {
 	p.State = StateResolved
 	p.Resolved = now
 	p.SnoozedUntil = time.Time{}
 	e.updateLocked(p)
-	e.eventLocked(p, Event{At: now, Kind: EvClosed, Who: "core", Text: "Closed: " + why})
+	e.eventLocked(p, Event{At: now, Kind: EvClosed, Who: who, Text: "Closed: " + why})
 	delete(e.active, p.Fingerprint)
 	delete(e.track, p.Fingerprint)
 }

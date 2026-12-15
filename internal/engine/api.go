@@ -68,6 +68,12 @@ func (e *Engine) CreateRule(r Rule) (Rule, error) {
 
 // PatchRule applies change to the stored rule, validates the result and saves it.
 func (e *Engine) PatchRule(id int64, change func(*Rule) error) (Rule, error) {
+	return e.PatchRuleBy(id, "", change)
+}
+
+// PatchRuleBy is PatchRule for an actor: the open issues the change closes
+// record who saved it ("core" when actor is empty).
+func (e *Engine) PatchRuleBy(id int64, actor string, change func(*Rule) error) (Rule, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	cur, ok := e.rules[id]
@@ -104,7 +110,7 @@ func (e *Engine) PatchRule(id int64, change func(*Rule) error) (Rule, error) {
 	n.Overrides = slices.Clone(cur.Rule.Overrides)
 	c, _ := compile(n)
 	e.rules[id] = c
-	e.markRecheckLocked(cur)
+	e.markRecheckLocked(cur, actor)
 	for _, p := range e.active {
 		if p.RuleID == id {
 			p.Informational = n.Informational
@@ -195,16 +201,22 @@ func (e *Engine) RuleMuted(id int64, at time.Time) bool {
 }
 
 // DeleteRule removes the rule; its open issues close.
-func (e *Engine) DeleteRule(id int64) error {
+func (e *Engine) DeleteRule(id int64) error { return e.DeleteRuleBy(id, "") }
+
+// DeleteRuleBy is DeleteRule for an actor, recorded on the closing events
+// ("core" when actor is empty).
+func (e *Engine) DeleteRuleBy(id int64, actor string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, ok := e.rules[id]; !ok {
+	cur, ok := e.rules[id]
+	if !ok {
 		return ErrNotFound
 	}
 	if err := e.repo.DeleteRule(id); err != nil {
 		return err
 	}
 	delete(e.rules, id)
+	e.markRecheckLocked(cur, actor)
 	e.evaluateLocked()
 	e.notifyLocked()
 	return nil
@@ -610,7 +622,7 @@ func (e *Engine) SetOverride(ruleID int64, o Override) (Rule, error) {
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	e.rules[ruleID] = nc
-	e.markRecheckLocked(c)
+	e.markRecheckLocked(c, o.SetBy)
 	after := nc.forItem(o.Node, o.Key).Rule
 	if !sameLimits(before, after) { // an identical re-save only refreshes who and when
 		text := fmt.Sprintf("Limit for %s changed: %s", scopeName(o.Node, o.Key), describeChange(before, after))
@@ -651,7 +663,7 @@ func (e *Engine) RemoveOverride(ruleID int64, node, key, actor string) (Rule, er
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	e.rules[ruleID] = nc
-	e.markRecheckLocked(c)
+	e.markRecheckLocked(c, actor)
 	now := e.now()
 	text := fmt.Sprintf("Own limit for %s removed: back to %s", scopeName(node, key), describeLimits(nc.forItem(node, key).Rule))
 	for _, p := range e.coveredLocked(nc, node, key) {
