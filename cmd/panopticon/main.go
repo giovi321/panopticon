@@ -301,7 +301,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	if !authn.Enabled() {
 		if !config.Loopback(cfg.Listen) {
-			return fmt.Errorf("auth is off and %s is not a loopback address; set auth.mode", cfg.Listen)
+			return fmt.Errorf("auth is off and %s is not a loopback address; set PANOPTICON_AUTH_MODE (local, oidc or both)", cfg.Listen)
 		}
 		log.Warn("auth off: loopback only")
 	}

@@ -52,7 +52,7 @@ func newDataRig(t *testing.T, yaml string) *dataRig {
 	}
 	t.Cleanup(func() { r.db.Close() })
 	sealer, _ := sealing.FromEnv(getenv)
-	eff, err := settings.Resolve(file, src, getenv, nil, settings.StoreOpener(sealer, r.db))
+	eff, err := settings.Resolve(file, getenv, nil, settings.StoreOpener(sealer, r.db))
 	if err != nil {
 		t.Fatal(err)
 	}

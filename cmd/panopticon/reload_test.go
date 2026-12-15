@@ -41,7 +41,7 @@ func liveFrom(t *testing.T, body string) (*settings.Live, config.Sources) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eff, err := settings.Resolve(f, src, func(string) string { return "" }, nil, nil)
+	eff, err := settings.Resolve(f, func(string) string { return "" }, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

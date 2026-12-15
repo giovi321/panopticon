@@ -59,7 +59,7 @@ func TestStartWithSavedChannelThatCannotBeBuilt(t *testing.T) {
 		row("bus", `{"id":"bus","type":"mqtt"}`),
 	}}
 	env := func(k string) string { return map[string]string{"PANOPTICON_INT_TG": "tok"}[k] }
-	eff, err := settings.Resolve(f, src, env, nil, nil, settings.WithLists(lists))
+	eff, err := settings.Resolve(f, env, nil, nil, settings.WithLists(lists))
 	if err != nil {
 		t.Fatalf("start failed: %v", err)
 	}

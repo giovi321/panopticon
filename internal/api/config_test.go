@@ -143,7 +143,7 @@ func newCfgRigFull(t *testing.T, yaml string, env map[string]string, db *store.S
 		t.Fatal(err)
 	}
 	sealer, _ := sealing.FromEnv(getenv)
-	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
+	eff, err := settings.Resolve(file, getenv, rows, settings.StoreOpener(sealer, db), settings.WithLists(lists))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestConfigGetSources(t *testing.T) {
 	}
 	rows, _ := r.db.SettingRows("")
 	file, src := loadCfgFile(t, "storage: {retention: {resolved_days: 400}}\nmaintenance: {switch_for: 3h}\n", r.env)
-	eff, err := settings.Resolve(file, src, func(k string) string { return r.env[k] }, rows, nil)
+	eff, err := settings.Resolve(file, func(k string) string { return r.env[k] }, rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,7 +684,7 @@ func (r *cfgRig) reopen(yaml string, fileEnv map[string]string) {
 	getenv := func(k string) string { return r.env[k] }
 	sealer, _ := sealing.FromEnv(getenv)
 	rows, _ := r.db.SettingRows("")
-	eff, err := settings.Resolve(file, src, getenv, rows, settings.StoreOpener(sealer, r.db))
+	eff, err := settings.Resolve(file, getenv, rows, settings.StoreOpener(sealer, r.db))
 	if err != nil {
 		r.t.Fatal(err)
 	}

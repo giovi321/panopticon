@@ -47,7 +47,7 @@ func TestCLIModeReachesRunningServer(t *testing.T) {
 		if err != nil {
 			return settings.Effective{}, err
 		}
-		return settings.Resolve(file, src, getenv, rows, nil, settings.WithLists(lists))
+		return settings.Resolve(file, getenv, rows, nil, settings.WithLists(lists))
 	}()
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestRefreshKeepsPendingRestartValue(t *testing.T) {
 		return rows, lists, err
 	}
 	rows, lists, _ := read()
-	eff, err := settings.Resolve(file, src, getenv, rows, nil, settings.WithLists(lists))
+	eff, err := settings.Resolve(file, getenv, rows, nil, settings.WithLists(lists))
 	if err != nil {
 		t.Fatal(err)
 	}

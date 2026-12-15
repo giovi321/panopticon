@@ -73,7 +73,7 @@ func newMigRig(t *testing.T, yaml string, env map[string]string) *migRig {
 	}
 	t.Cleanup(func() { db.Close() })
 	sealer, _ := sealing.FromEnv(getenv)
-	eff, err := settings.Resolve(file, src, getenv, nil, settings.StoreOpener(sealer, db))
+	eff, err := settings.Resolve(file, getenv, nil, settings.StoreOpener(sealer, db))
 	if err != nil {
 		t.Fatal(err)
 	}

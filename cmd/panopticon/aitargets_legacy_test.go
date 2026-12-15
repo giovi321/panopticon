@@ -30,7 +30,7 @@ func routingFrom(t *testing.T, body string, env map[string]string) ai.Routing {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eff, err := settings.Resolve(f, src, func(k string) string { return env[k] }, nil, nil)
+	eff, err := settings.Resolve(f, func(k string) string { return env[k] }, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

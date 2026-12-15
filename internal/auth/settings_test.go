@@ -36,7 +36,7 @@ func start(t *testing.T, file string, env map[string]string, rows []store.Stored
 		v, ok := secrets[name]
 		return v, ok, nil
 	}
-	e, err := settings.Resolve(cfg, src, func(k string) string { return env[k] }, rows, open)
+	e, err := settings.Resolve(cfg, func(k string) string { return env[k] }, rows, open)
 	if err != nil {
 		t.Fatal(err)
 	}

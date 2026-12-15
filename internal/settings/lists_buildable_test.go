@@ -35,8 +35,8 @@ func TestCandidateListRefusesUnbuildableChannel(t *testing.T) {
 	}
 	// The broker of an mqtt channel is an integration, resolved when the
 	// channel sends: no broker key in the file does not refuse the channel.
-	f, src := loadFile(t, "")
-	noBroker, err := Resolve(f, src, envOf(nil), nil, nil)
+	f := loadFile(t, "")
+	noBroker, err := Resolve(f, envOf(nil), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

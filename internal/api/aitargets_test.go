@@ -93,7 +93,7 @@ func newAIRigWith(t *testing.T, yaml string, saved map[string][]store.ListRow, s
 	}
 	sealer, _ := sealing.FromEnv(getenv)
 	open := settings.StoreOpener(sealer, db)
-	eff, err := settings.Resolve(file, src, getenv, rows, open, settings.WithLists(lists))
+	eff, err := settings.Resolve(file, getenv, rows, open, settings.WithLists(lists))
 	if err != nil {
 		t.Fatal(err)
 	}

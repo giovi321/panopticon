@@ -407,12 +407,19 @@ func apply(base config.Config, getenv func(string) string, open Opener, rows []s
 		vals[k.Path] = r
 	}
 	// Values the loader took from other keys are taken again when the key
-	// they follow changed.
+	// they follow changed. A value a base config file sets itself (one that
+	// is not what the defaults derive) stays.
+	def := config.Default()
 	for _, p := range derived {
 		if vals[p].Source != "default" {
 			continue
 		}
 		k, _ := Lookup(p)
+		bv, _ := readValue(&base, k)
+		dv, _ := readValue(&def, k)
+		if bv != nil && bv != "" && bv != dv {
+			continue
+		}
 		if err := writeValue(&cfg, k, ""); err != nil {
 			return config.Config{}, nil, nil, err
 		}
