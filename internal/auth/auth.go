@@ -120,9 +120,9 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 		a.basic[u.Name] = []byte(u.PasswordHash)
 	}
 	if len(a.basic) > 0 {
-		// The dummy costs what the configured hashes cost, so a failure for an
-		// environment user and one for any other name take the same time.
-		d, err := newDummy(c.Basic.Users[0].PasswordHash)
+		// The dummy costs what the most expensive configured hash costs, so a
+		// failure for any other name takes at least as long as a real check.
+		d, err := newDummy(c.Basic.Users)
 		if err != nil {
 			return nil, err
 		}

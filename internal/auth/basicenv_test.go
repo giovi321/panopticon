@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/giovi321/panopticon/internal/config"
 )
 
@@ -148,4 +150,37 @@ func TestLogBasicUsersNamesOnly(t *testing.T) {
 		t.Errorf("log: %s", out)
 	}
 	LogBasicUsers(nil, users)
+}
+
+// The dummy for unknown names follows the most expensive hash present, not
+// the first user's: within a kind by its parameters, across kinds by time.
+func TestBasicDummyFollowsCostliestHash(t *testing.T) {
+	cheapArgon := encodeArgon([]byte("salt-salt-salt-1"), []byte("0123456789abcdef0123456789abcdef"), 8, 1, 1)
+	richArgon := encodeArgon([]byte("salt-salt-salt-2"), []byte("0123456789abcdef0123456789abcdef"), 16*1024, 2, 1)
+	d, err := newDummy([]config.BasicUser{{Name: "a", PasswordHash: cheapArgon}, {Name: "b", PasswordHash: richArgon}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := parseArgon(string(d)); err != nil || a.m != 16*1024 || a.t != 2 || a.p != 1 {
+		t.Errorf("argon dummy %+v %v", a, err)
+	}
+	low, _ := bcrypt.GenerateFromPassword([]byte(goodPW), bcrypt.MinCost)
+	high, _ := bcrypt.GenerateFromPassword([]byte(goodPW), bcrypt.MinCost+2)
+	d, err = newDummy([]config.BasicUser{{Name: "a", PasswordHash: string(low)}, {Name: "b", PasswordHash: string(high)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := bcrypt.Cost(d); err != nil || c != bcrypt.MinCost+2 {
+		t.Errorf("bcrypt dummy cost %d %v", c, err)
+	}
+	// A bcrypt hash far slower than a tiny argon2id one wins, whatever the
+	// order of the users.
+	slow, _ := bcrypt.GenerateFromPassword([]byte(goodPW), 12)
+	d, err = newDummy([]config.BasicUser{{Name: "a", PasswordHash: cheapArgon}, {Name: "b", PasswordHash: string(slow)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := bcrypt.Cost(d); err != nil || c != 12 {
+		t.Errorf("mixed: dummy %q is not the bcrypt one (%v)", strings.SplitN(string(d), "$", 4)[1], err)
+	}
 }
