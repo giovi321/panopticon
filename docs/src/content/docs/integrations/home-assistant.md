@@ -58,7 +58,9 @@ A Home Assistant instance also serves history: the recorder's values behind "Tes
 
 Choose it in Settings > History sources, which lists every instance that can serve history and the own history, in the order they are asked. The source is the instance itself, named by its id, so two Home Assistant instances can both be sources. An instance that is switched off or deleted is skipped and shown as missing. The instance's address and token are the ones from the connection step; there is no separate history setting. See [Configuration](../../admin-guide/configuration/#history) for the order and for how the old `history.home_assistant` keys are moved into an instance.
 
-## In the config file
+## As exported
+
+Settings > Integrations > Export YAML writes the instance in this shape. It is a record: Panopticon does not read it at start.
 
 ```yaml
 integrations:

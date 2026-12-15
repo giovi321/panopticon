@@ -26,5 +26,5 @@ A pushed tag `vX.Y.Z` builds an image that carries the tag as its version, and C
 ## Before you merge
 
 - Migrations are forward only. A change that adds one needs a backup step in its deploy notes
-- Config keys added need defaults, so existing config files keep working
+- Settings added need defaults, so existing databases keep working
 - Update the documentation pages that describe the changed behaviour in the same pull request

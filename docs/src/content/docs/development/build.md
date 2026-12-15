@@ -39,7 +39,7 @@ Run the backend with sample data and no auth, on loopback:
 
 Then, in a second terminal, `make dev` and open the address Vite prints. The dev server proxies `/api` to `localhost:8080`.
 
-To run against real data, pass a config file: `./bin/panopticon -config panopticon.yaml`. Without `-config`, Panopticon listens on `127.0.0.1:8080` with auth off and MQTT off.
+To run against real data, set the environment (`PANOPTICON_DATABASE=./panopticon.db ./bin/panopticon`). Without any variable, Panopticon listens on `127.0.0.1:8080`; sign-in is off only with `PANOPTICON_AUTH_MODE=none`.
 
 ## Front end
 

@@ -72,7 +72,7 @@ SQLite in WAL mode through `modernc.org/sqlite`, so the binary needs no cgo. Mig
 
 ```
 cmd/panopticon        entry point, flags, subcommands
-internal/config       config file and secrets from the environment
+internal/config       environment, the settings model and the one-time config file import
 internal/store        SQLite, migrations
 internal/state        in-memory state
 internal/ingest       MQTT and webhook

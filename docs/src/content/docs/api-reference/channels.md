@@ -3,7 +3,7 @@ title: Channels and deliveries
 description: Listing and testing channels, and the deliveries of an issue.
 ---
 
-Channels are set in the config file. The API lists and tests them. See [Channels](../../admin-guide/channels/) for the types and their settings.
+Channels are saved in Settings > Channels (`PUT /api/config/channels`). The API lists and tests them. See [Channels](../../admin-guide/channels/) for the types and their settings.
 
 ## GET /api/channels
 

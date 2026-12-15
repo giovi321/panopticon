@@ -37,6 +37,8 @@ A list of rows, each with a key and a query. The editor shows them as two column
 
 The first matching row wins. An item no row matches is not covered by this instance, and the next source in the order is asked. At least one row is required; each row needs both parts. A save error names the row, for example `config.map[2].query: is required`.
 
+The instance as Settings > Integrations > Export YAML writes it (a record: Panopticon does not read it at start):
+
 ```yaml
 integrations:
   instances:
@@ -77,4 +79,4 @@ A rule test or a series reply that came from this instance names it in `source`,
 
 ## Moving from the old `history.openobserve` keys
 
-At the first start of this version, if `history.openobserve.url` is set, Panopticon creates an OpenObserve instance with the id `openobserve-1` (`-2`, ... when taken) from the keys, or binds an existing instance with the same address and organization, copies the organization, stream, user, step, timeout and map, and seals the password or token from the variable the old key named. Storing the password or token needs `PANOPTICON_SECRETS_KEY`; without it, and with a password or token to store, the old keys keep working as before and Settings shows a notice (and does not list the old keys as ones to delete). When the variable is empty there is nothing to seal and the instance is created without the key. An enabled instance with the same address is preferred when binding. If `history.sources` comes from the default or the database, the type name `openobserve` is replaced by every enabled OpenObserve instance by id, then this one, so other instances keep serving history. After the move, delete the `history.openobserve` block from the config file. See [Configuration](../../admin-guide/configuration/#history).
+The one-time import of an old config file ([Upgrades](../../admin-guide/upgrades/#the-config-file-is-gone)) moves the old `history.openobserve` keys into an instance. If `history.openobserve.url` is set, it creates an OpenObserve instance with the id `openobserve-1` (`-2`, ... when taken) from the keys, or binds an existing instance with the same address and organization, copies the organization, stream, user, step, timeout and map, and seals the password or token from the variable the old key named. Storing the password or token needs `PANOPTICON_SECRETS_KEY`; without it the import waits and the file keeps being read. When the variable is empty there is nothing to seal and the instance is created without the key. See [Configuration](../../admin-guide/configuration/#old-keys).
