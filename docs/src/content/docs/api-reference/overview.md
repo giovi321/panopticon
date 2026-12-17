@@ -44,7 +44,11 @@ Every error is JSON with one field. The message names the field at fault:
 | `GET /api/about` | Build (version, commit, build date), uptime, database size, snapshots | [Ingest and health](../ingest-health/#get-apiabout) |
 | `GET /metrics` | Prometheus metrics | [Ingest and health](../ingest-health/#get-metrics) |
 | `POST /api/ingest` | Send values | [Ingest and health](../ingest-health/) |
-| `GET /api/me` | Signed-in user, method, role and sign-in mode | |
+| `GET /api/me` | Signed-in user, method, role and sign-in mode | [API.md, Session and sign-in](https://github.com/giovi321/panopticon/blob/main/docs/API.md#get-apime) |
+| `POST /api/me/password`, `GET /api/me/sessions`, `DELETE /api/me/sessions/{id}`, `POST /api/me/sessions/revoke-all` | Your own password and sessions | [API.md, Your account](https://github.com/giovi321/panopticon/blob/main/docs/API.md#your-account) |
+| `GET`, `PUT /api/prefs/{key}` | Your own saved preferences | [API.md, Preferences](https://github.com/giovi321/panopticon/blob/main/docs/API.md#get-apiprefskey-and-put-apiprefskey) |
+| `GET`, `POST /api/users`, `PATCH`, `DELETE /api/users/{id}`, `POST /api/users/{id}/reset-password`, `POST /api/users/{id}/revoke-sessions`, `GET /api/auth/events` | Users and sign-in events (administrators) | [API.md, Users](https://github.com/giovi321/panopticon/blob/main/docs/API.md#users-administrators) |
+| `POST /api/auth/oidc/test`, `GET /api/auth/oidc/test/{id}` | Test draft OIDC settings (administrators) | [API.md, OIDC test](https://github.com/giovi321/panopticon/blob/main/docs/API.md#oidc-test-administrators) |
 | `GET /api/hosts` | Hosts for the Status screen | [Ingest and health](../ingest-health/#state) |
 | `GET /api/nodes` | All nodes with their state | [Ingest and health](../ingest-health/#state) |
 | `GET /api/items` | All items with their last value; `?node=` limits to one node | [Ingest and health](../ingest-health/#state) |
@@ -71,6 +75,7 @@ Every error is JSON with one field. The message names the field at fault:
 | `GET /api/containers` | Docker containers and stacks | [Containers](../containers/) |
 | `GET /api/disks` | Physical disks with health scores | [Disks](../disks/) |
 | `GET /api/storage`, `GET /api/storage/{node}` | Disk layout of each host | [Storage](../storage/) |
+| `GET /api/smart/hosts`, `GET /api/smart/tests`, `GET`, `POST /api/smart/reviews`, `POST /api/smart/hosts/{node}/run` | SMART self-tests and reviews | [API.md, SMART diagnostics](https://github.com/giovi321/panopticon/blob/main/docs/API.md#smart-diagnostics) |
 | `GET /api/channels` | Configured channels, without secrets | [Channels and deliveries](../channels/) |
 | `POST /api/channels/{id}/test` | Send a test message | [Channels and deliveries](../channels/) |
 | `GET /api/channels/{id}/deliveries` | A channel's outbox counts and newest messages | [Channels and deliveries](../channels/) |
@@ -80,6 +85,11 @@ Every error is JSON with one field. The message names the field at fault:
 | `GET /api/mcp/audit`, `GET`, `POST /api/mcp/tokens`, `DELETE /api/mcp/tokens/{id}` | MCP activity log and tokens | [MCP access](../../admin-guide/mcp-access/) |
 | `/mcp` | The MCP server | [MCP access](../../admin-guide/mcp-access/) |
 | `/api/integrations/...`, `/api/integration-secrets/{name}` | Integrations | [Integrations](../integrations/) |
+| `GET /api/brokers`, `PUT /api/brokers/default` | MQTT brokers and the default one | [Integrations](../integrations/#get-apibrokers) |
+| `GET /api/agents/configs`, `GET /api/agents/{node}/config` | Agent configuration per node | [API.md, Agents](https://github.com/giovi321/panopticon/blob/main/docs/API.md#get-apiagentsconfigs-and-get-apiagentsnodeconfig) |
+| `GET /api/ai/targets`, `PUT`, `DELETE /api/ai/targets/{id}`, `POST /api/ai/targets/{id}/test`, `.../pin`, `.../generate-key`, `GET`, `PUT /api/ai/tasks/{task}` | AI targets and AI tasks (administrators) | [API.md, AI targets and AI tasks](https://github.com/giovi321/panopticon/blob/main/docs/API.md#ai-targets-and-ai-tasks) |
+| `GET /api/config`, `GET /api/config/schema`, `PUT /api/config/{section}`, `DELETE /api/config/{key}`, `PUT`, `DELETE /api/config/secrets/{name}`, `GET /api/config/audit`, `GET /api/config/export`, `POST /api/config/import`, `POST /api/config/restart`, `POST /api/config/secrets-key/export` | Settings (administrators) | [API.md, Settings](https://github.com/giovi321/panopticon/blob/main/docs/API.md#settings) |
+| `GET /api/data/stores`, `POST /api/data/stores/{id}/apply-retention`, `POST /api/data/compact`, `POST /api/data/snapshot` | Data and retention (administrators) | [API.md, Data and retention](https://github.com/giovi321/panopticon/blob/main/docs/API.md#data-and-retention) |
 
 The sign-in form and first-run setup use `/auth/sign-in`, `/auth/setup` and `/auth/change-password`, and the OIDC flow uses `/auth/login` and `/auth/callback`, with `/auth/logout` for both, all outside `/api/`. See [Authentication](../../admin-guide/authentication/).
 

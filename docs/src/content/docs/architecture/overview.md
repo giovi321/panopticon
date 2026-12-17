@@ -83,7 +83,7 @@ internal/maint        maintenance windows
 internal/triage       agent triage and its toolbox
 internal/mcp          MCP server (read tools)
 internal/mcpwrite     MCP write tools
-internal/integrations Home Assistant, Proxmox, UniFi, Syncthing, REST, MQTT JSON, push
+internal/integrations Home Assistant, Proxmox, UniFi, Syncthing, NUT, OpenObserve, REST, MQTT JSON, MQTT broker, push
 internal/docker       containers and compose stacks
 internal/disks        disk health score
 internal/disklayout   storage layout per host

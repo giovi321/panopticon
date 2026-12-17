@@ -291,6 +291,8 @@ Each source registers a provider in `internal/bindings` (`Registry.Register`); `
 
 The Status screen's host list (`GET /api/hosts`) holds the nodes of kind `host` that a source reports or that have at least one item from a source other than Panopticon's own probes. A host that exists only on the map, such as one the import created and only the probes reach (sw-core, heron), stays on the map but is not listed there.
 
+`GET /api/nodes` lists every node with its source, availability, origin and map fields (`doc`, `tags`, `address`, `x`, `y`); `GET /api/items` every item with its last value, `?node=<id>` for one node.
+
 ### Server-sent events
 
 `GET /api/events` sends `event: change` after any change to the state, the issues, the rules or the map. Refetch `GET /api/map` on it.
@@ -957,6 +959,7 @@ Sign-in answers are the same for an unknown name, a disabled or locked account a
 | `GET /auth/change-password`, `POST /auth/change-password` | Forced or voluntary change for a local session: `current`, `password`, `password2` |
 | `GET /auth/login`, `GET /auth/callback` | The OIDC flow. The callback of a provider test records the result and creates no session |
 | `GET /auth/logout`, `POST /auth/logout` | `GET` shows a confirmation page and ends nothing; `POST` ends the session and clears the cookie |
+| `GET /auth/fonts/{name}` | The fonts of these pages (Latin subsets of Atkinson Hyperlegible Next and Mono), so they never load from outside the origin. Open without sign-in like every `/auth/` route |
 
 The session cookie is `panopticon_session` (`__Host-panopticon_session` when `Secure`), `HttpOnly`, `SameSite=Lax`. It is `Secure` only when the request shows TLS: the connection is HTTPS, or `X-Forwarded-Proto` says `https` (from any peer; an untrusted peer can only add `Secure`). The OIDC redirect URL never decides it, so a plain-HTTP sign-in at a LAN address gets a plain cookie.
 
@@ -2237,6 +2240,38 @@ Default rules, seeded once per database, also into a database seeded before they
 | Network device offline | availability of kind `device` with tag `unifi` | down for 2 min, up for 1 min, warning | on |
 
 "Machine unreachable" selects the kinds `host` and `vm` only, so it never sees a network device; the offline rule names the tag so devices of other sources are not caught.
+
+### Syncthing (`syncthing`)
+
+A poll type, every 60 s by default. Reads the REST API of one Syncthing daemon with the API key of its GUI, sent as the header `X-API-Key`. See the [Syncthing page](../../integrations/syncthing/) for the items.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `url` | url, required | The GUI address, for example `http://host1:8384` |
+| `api_key` | secret_ref, required | The API key, for example `env:PANOPTICON_INT_SYNCTHING_KEY` |
+| `host_node` | node | The map node the daemon runs on; a `runs_on` link is drawn to it |
+| `timeout` | duration, `15s` | Time one request may take, 1 s to 2 min |
+| `tls_ca` | secret_ref | A PEM file in `secrets_dir/integrations`, for an internal CA |
+| `tls_pin_sha256` | string | SHA-256 of the leaf certificate in hex, colons allowed; only the pin is checked |
+| `tls_insecure` | bool, `false` | Do not verify the certificate |
+
+The daemon is one node of kind `service` with the ext id of its own device ID. Folders and peers are items on it, with the keys `syncthing/folder/<id>/...`, `syncthing/peer/<name>/...` and `syncthing/system/...`.
+
+### NUT UPS (`nut`)
+
+A poll type, every 30 s by default. Speaks the NUT network protocol to one upsd over TCP, without TLS, and sends only `VER`, `USERNAME`, `PASSWORD`, `LIST UPS`, `LIST VAR` and `LOGOUT`: nothing is written to upsd. See the [NUT page](../../integrations/nut/) for the items.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `host` | string, required | Name or address of the machine that runs upsd, without scheme or path (`host1.example.net`) |
+| `port` | int, `3493` | 1 to 65535 |
+| `username` | string | Optional read-only user of `upsd.users` |
+| `password` | secret_ref | Optional, for example `env:PANOPTICON_INT_NUT_PASSWORD`; crosses the network in clear text |
+| `ups` | list | The UPS names to read; empty reads every UPS upsd lists |
+| `host_node` | node | The map node the UPS units hang under; a `runs_on` link is drawn to it |
+| `timeout` | duration, `10s` | For connecting and for each answer, at most 1 min |
+
+Each UPS is one node of kind `device` with the tags `nut` and `ups` and the ext id `<host>:<port>/<ups>`. Item keys carry the prefix `nut/` (`nut/<instance id>/` for a second or later instance). The connection test reports the server version from `VER`, the UPS units upsd lists and the status of the first one.
 
 ### REST JSON (`rest`)
 

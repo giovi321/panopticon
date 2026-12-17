@@ -15,7 +15,7 @@ A token can read and change everything the MCP tools can. There are no scopes. I
 
 ## Read tools
 
-The tools that only read are `list_issues` (`all`), `get_issue` (`issue`, such as `L27` or `256`), `get_map`, `get_node`, `get_items`, `read_doc`, `search_docs`, `list_integrations`, `get_integration` and `get_storage_layout` (the disk layout of every host, or of one `node`). The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, holds, bindings and issue numbers.
+The tools that only read are `list_issues` (`all`), `get_issue` (`issue`, such as `L27` or `256`), `get_map`, `get_node`, `get_items`, `read_doc`, `search_docs`, `list_integrations`, `get_integration` `get_storage_layout` (the disk layout of every host, or of one `node`), and, when SMART diagnostics are on, `list_smart_tests` (`node` or `component`, `limit`) and `get_smart_review` (`component`, the newest finished review of a disk). The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, holds, bindings and issue numbers.
 
 ## Register Claude Code
 
