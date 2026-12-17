@@ -213,3 +213,32 @@ func TestCollectOne(t *testing.T) {
 		}
 	}
 }
+
+func TestTestVersionIsTheServerNotTheUPSFirmware(t *testing.T) {
+	s := nutfake.New()
+	defer s.Close()
+	s.SetUPS("ups", nutfake.Demo("Rack UPS")) // ups.firmware is "878.L4 .I"
+	r := nutType{}.Test(context.Background(), cfgFor(s, nil), envFor(nil))
+	if !r.OK || r.Version != "2.8.1" {
+		t.Fatalf("version %q: %+v", r.Version, r)
+	}
+	// A server that does not answer VER gives no version, never the firmware.
+	s.SetVersion("")
+	r = nutType{}.Test(context.Background(), cfgFor(s, nil), envFor(nil))
+	if !r.OK || r.Version != "" {
+		t.Fatalf("no VER: version %q: %+v", r.Version, r)
+	}
+}
+
+func TestParseVER(t *testing.T) {
+	for in, want := range map[string]string{
+		"Network UPS Tools upsd 2.8.1 - https://www.networkupstools.org/":  "2.8.1",
+		"Network UPS Tools upsd 2.7.4-2 - http://www.networkupstools.org/": "2.7.4-2",
+		"something else": "",
+		"":               "",
+	} {
+		if got := parseVER(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

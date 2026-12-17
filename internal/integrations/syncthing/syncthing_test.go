@@ -3,6 +3,9 @@ package syncthing_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"net"
@@ -408,4 +411,94 @@ func TestValidate(t *testing.T) {
 	if _, err := ty.Schema().Normalize(integrations.Config{"url": "ftp://host1", "api_key": "env:X"}); err == nil {
 		t.Error("an ftp address is accepted")
 	}
+}
+
+func tlsCfg(srv *httptest.Server, extra integrations.Config) integrations.Config {
+	c := integrations.Config{"url": srv.URL, "api_key": "env:X"}
+	for k, v := range extra {
+		c[k] = v
+	}
+	return c
+}
+
+func tlsEnv() integrations.Env {
+	env := directEnv(map[string]string{"api_key": apiKey})
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	env.NewHTTP = func(o integrations.TLSOptions) *http.Client { return integrations.HTTPClient(d.DialContext, o) }
+	return env
+}
+
+func TestTLSPrivateCAPinAndInsecure(t *testing.T) {
+	srv := httptest.NewTLSServer(demo().Handler())
+	defer srv.Close()
+	ty := typ(t)
+	ctx := context.Background()
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	pin := hex.EncodeToString(sum[:])
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+
+	if res := ty.Test(ctx, tlsCfg(srv, nil), tlsEnv()); res.OK || !strings.Contains(res.Summary, "does not trust") {
+		t.Fatalf("no TLS options: %+v", res)
+	}
+	env := tlsEnv()
+	env.Secrets["tls_ca"] = caPEM
+	if res := ty.Test(ctx, tlsCfg(srv, nil), env); !res.OK {
+		t.Fatalf("private CA: %+v", res)
+	}
+	if res := ty.Test(ctx, tlsCfg(srv, integrations.Config{"tls_pin_sha256": pin}), tlsEnv()); !res.OK {
+		t.Fatalf("right pin: %+v", res)
+	}
+	colons := strings.ToUpper(strings.Join(splitEvery(pin, 2), ":"))
+	if res := ty.Test(ctx, tlsCfg(srv, integrations.Config{"tls_pin_sha256": colons}), tlsEnv()); !res.OK {
+		t.Fatalf("pin with colons: %+v", res)
+	}
+	wrong := strings.Repeat("ab", 32)
+	if res := ty.Test(ctx, tlsCfg(srv, integrations.Config{"tls_pin_sha256": wrong}), tlsEnv()); res.OK || !strings.Contains(res.Summary, "does not match the pinned SHA-256") {
+		t.Fatalf("wrong pin: %+v", res)
+	}
+	if res := ty.Test(ctx, tlsCfg(srv, integrations.Config{"tls_insecure": true}), tlsEnv()); !res.OK {
+		t.Fatalf("insecure: %+v", res)
+	}
+
+	// The running instance uses the same options.
+	inst, err := ty.New(tlsCfg(srv, integrations.Config{"tls_pin_sha256": pin}), tlsEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv, err := inst.Discover(ctx); err != nil || len(inv.Nodes) != 1 {
+		t.Fatalf("instance with pin: %v %+v", err, inv)
+	}
+	bad, err := ty.New(tlsCfg(srv, nil), tlsEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bad.Discover(ctx); err == nil {
+		t.Fatal("instance without TLS options reached a self-signed server")
+	}
+}
+
+func TestValidatePin(t *testing.T) {
+	ty := typ(t)
+	if err := ty.Validate(integrations.Config{"tls_pin_sha256": "abcd"}); err == nil {
+		t.Error("short pin accepted")
+	}
+	if err := ty.Validate(integrations.Config{"tls_pin_sha256": strings.Repeat("zz", 32)}); err == nil {
+		t.Error("non-hex pin accepted")
+	}
+	if err := ty.Validate(integrations.Config{"tls_pin_sha256": strings.Repeat("ab", 32)}); err != nil {
+		t.Error(err)
+	}
+	if err := ty.Validate(integrations.Config{"tls_ca": "env:X"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func splitEvery(s string, n int) []string {
+	var out []string
+	for len(s) > 0 {
+		k := min(n, len(s))
+		out = append(out, s[:k])
+		s = s[k:]
+	}
+	return out
 }
