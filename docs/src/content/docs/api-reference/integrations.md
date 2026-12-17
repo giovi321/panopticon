@@ -333,6 +333,19 @@ Default rules, seeded once per database, also into a database seeded before they
 
 "Machine unreachable" selects the kinds `host` and `vm` only, so it never sees a network device; the offline rule names the tag so devices of other sources are not caught.
 
+## Syncthing (`syncthing`)
+
+A poll type, every 60 s by default. Reads the REST API of one Syncthing daemon with the API key of its GUI, sent as the header `X-API-Key`. See the [Syncthing page](../../integrations/syncthing/) for the items.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `url` | url, required | The GUI address, for example `http://host1:8384` |
+| `api_key` | secret_ref, required | The API key, for example `env:PANOPTICON_INT_SYNCTHING_KEY` |
+| `host_node` | node | The map node the daemon runs on; a `runs_on` link is drawn to it |
+| `timeout` | duration, `15s` | Time one request may take, 1 s to 2 min |
+
+The daemon is one node of kind `service` with the ext id of its own device ID. Folders and peers are items on it, with the keys `syncthing/folder/<id>/...`, `syncthing/peer/<name>/...` and `syncthing/system/...`.
+
 ## REST JSON (`rest`)
 
 A poll type: one request per interval, the JSON answer mapped to nodes, items and availability. See the [REST page](../../integrations/rest/) for the mapping.
