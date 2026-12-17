@@ -26,6 +26,7 @@ Settings > Integrations > Add integration > Syncthing. One instance is one daemo
 - API key: the secret reference, for example `env:PANOPTICON_INT_SYNCTHING_KEY`
 - Host node: the map node the daemon runs on. The daemon is drawn as running on it, so an outage of the host folds the daemon into the same issue. Leave it empty to draw no link
 - Request timeout (advanced): 15 s by default
+- TLS (advanced): CA certificate, pinned certificate SHA-256, and "Do not verify TLS", see [HTTPS GUIs](#https-guis-and-guis-behind-a-reverse-proxy)
 
 Test connection reports the Syncthing version, the number of folders and peers, or what is wrong: a refused key (HTTP 401 or 403, with where to find the key), an address that is not allowed, a daemon that does not answer.
 
@@ -65,7 +66,21 @@ A folder or peer removed from the Syncthing configuration is not a node, so noth
 
 Every request goes through the same guarded client as the other integrations, so the address must be allowed: a host on the private ranges is allowed by default, anything else needs the host in `network.allow` or the address in the instance's "Also allow networks". For a daemon on another site reached through a VPN, add the address of its GUI as a CIDR (for example `198.51.100.20/32`) to "Also allow networks". Test connection says so when an address is not allowed.
 
-Do not expose the Syncthing GUI to the internet for this: reach it over the VPN, or put it behind a reverse proxy that you restrict, and use `https` in the address when the GUI is served with TLS and a certificate Panopticon trusts.
+Do not expose the Syncthing GUI to the internet for this: reach it over the VPN, or put it behind a reverse proxy that you restrict, and use `https` in the address.
+
+## HTTPS GUIs and GUIs behind a reverse proxy
+
+Test connection and the running instance use the same TLS settings, under the TLS group of the advanced fields:
+
+| Key | Meaning |
+|---|---|
+| `tls_ca` | A PEM file in `secrets_dir/integrations/` with the CA that signed the certificate, added to the system roots |
+| `tls_pin_sha256` | The SHA-256 of the server's leaf certificate in hex, colons allowed. Only the pin is checked, not the name or the chain |
+| `tls_insecure` | Switches verification off. Shown as a warning; prefer a CA or a pin |
+
+- Behind a reverse proxy, use the proxy URL as the address (for example `https://sync.example.net`). If the proxy certificate comes from a private CA, set `tls_ca` to that CA. The API key is still the key of the Syncthing GUI, since the proxy passes the header on
+- Syncthing's own GUI certificate is self-signed and has no IP address in it. Reaching `https://192.0.2.10:8384` fails verification even with `tls_ca`, so pin the certificate: `openssl s_client -connect 192.0.2.10:8384 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256` prints the fingerprint, and the hex of it goes in `tls_pin_sha256`
+- When the certificate is replaced, Test connection says that it does not match the pinned SHA-256. Pin the new fingerprint
 
 ## Settings
 
