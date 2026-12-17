@@ -194,15 +194,25 @@ type lightOut struct {
 }
 
 func (s *Server) getLight(w http.ResponseWriter, r *http.Request) {
-	if s.noLight(w) {
-		return
-	}
-	snap, err := s.Light.Snapshot(nil)
+	out, err := s.StackLight()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, lightOut{Settings: outSettings(snap.Settings), Estate: snap.Estate, Nodes: snap.Nodes})
+	writeJSON(w, out)
+}
+
+// StackLight is the answer of GET /api/stacklight; the MCP tool
+// get_stack_light calls it.
+func (s *Server) StackLight() (any, error) {
+	if s.Light == nil {
+		return nil, unavailable("stack light is off")
+	}
+	snap, err := s.Light.Snapshot(nil)
+	if err != nil {
+		return nil, err
+	}
+	return lightOut{Settings: outSettings(snap.Settings), Estate: snap.Estate, Nodes: snap.Nodes}, nil
 }
 
 // previewLight computes the estate tower now with draft settings, without
@@ -234,20 +244,22 @@ func (s *Server) ackIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var (
-		p   engine.Issue
-		err error
-	)
-	if s.Light == nil || s.Light.Settings().AckOnOpen {
-		p, err = s.Engine.Acknowledge(id)
-	} else {
-		p, err = s.Engine.Issue(id)
-	}
+	p, err := s.AckIssue(id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, s.withLight(p))
+}
+
+// AckIssue marks an issue as seen, as POST /api/issues/{ref}/ack does: with
+// ackOnOpen switched off it changes nothing and returns the issue as it is.
+// The MCP tool ack_issue calls it.
+func (s *Server) AckIssue(id int64) (engine.Issue, error) {
+	if s.Light == nil || s.Light.Settings().AckOnOpen {
+		return s.Engine.Acknowledge(id)
+	}
+	return s.Engine.Issue(id)
 }
 
 // ackOnDecision acknowledges an issue after a decision, when the settings

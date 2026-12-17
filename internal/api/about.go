@@ -37,6 +37,11 @@ func orUnknown(v string) string {
 }
 
 func (s *Server) about(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.About())
+}
+
+// About is the answer of GET /api/about; the MCP tool get_about calls it.
+func (s *Server) About() any {
 	now := s.Now()
 	a := about{Version: s.Version, Commit: orUnknown(s.Commit), BuildDate: orUnknown(s.BuildDate), Mode: "live"}
 	if a.Version == "" {
@@ -67,5 +72,5 @@ func (s *Server) about(w http.ResponseWriter, r *http.Request) {
 			a.NextSnapshotAt = s.NextSnapshot(now).UTC().Format(time.RFC3339)
 		}
 	}
-	writeJSON(w, a)
+	return a
 }

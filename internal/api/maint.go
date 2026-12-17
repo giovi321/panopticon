@@ -33,6 +33,19 @@ func (s *Server) maintList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.Maint.List(a == "1" || a == "true"))
 }
 
+// MaintenanceWindows lists the maintenance windows (only the active ones
+// when active is set), or returns the one with that id when id is above 0;
+// the MCP tool list_maintenance_windows calls it.
+func (s *Server) MaintenanceWindows(id int64, active bool) (any, error) {
+	if s.Maint == nil {
+		return nil, unavailable("maintenance windows are off")
+	}
+	if id > 0 {
+		return s.Maint.Get(id)
+	}
+	return s.Maint.List(active), nil
+}
+
 func (s *Server) maintGet(w http.ResponseWriter, r *http.Request) {
 	if s.noMaint(w) {
 		return

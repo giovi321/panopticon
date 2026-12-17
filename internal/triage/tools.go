@@ -56,6 +56,10 @@ func (t Tool) Schema() map[string]any {
 type Toolbox struct {
 	Src   Sources
 	Vault Vault
+	// Reads holds further read-only tools, such as the history and listing
+	// tools of internal/mcpread; nil adds none. Every tool of it must read
+	// only: the Claude API target offers them in read mode.
+	Reads ToolSource
 }
 
 const (
@@ -86,6 +90,14 @@ func asJSON(v any) (string, error) {
 
 // Tools lists the tools.
 func (tb *Toolbox) Tools() []Tool {
+	out := tb.coreTools()
+	if tb.Reads != nil {
+		out = append(out, tb.Reads.Tools()...)
+	}
+	return out
+}
+
+func (tb *Toolbox) coreTools() []Tool {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []Tool{
 		{
@@ -305,12 +317,26 @@ func (tb *Toolbox) getNode(_ context.Context, in json.RawMessage) (string, error
 	if tb.Src.State == nil {
 		return "", fmt.Errorf("no state")
 	}
-	n, ok := tb.Src.State.Node(a.ID)
+	v, ok := tb.Src.NodeView(a.ID)
 	if !ok {
 		return "", fmt.Errorf("node %q is not on the map; get_map lists the nodes", a.ID)
 	}
+	return asJSON(v)
+}
+
+// NodeView is one map node: its fields and state, the links from and to it
+// and the last values of its items. get_node answers it, and so does
+// GET /api/nodes/{id}. ok is false when the node is unknown.
+func (s Sources) NodeView(id string) (map[string]any, bool) {
+	if s.State == nil {
+		return nil, false
+	}
+	n, ok := s.State.Node(id)
+	if !ok {
+		return nil, false
+	}
 	var from, to []topo.Link
-	for _, l := range tb.Src.links() {
+	for _, l := range s.links() {
 		if l.From == n.ID {
 			from = append(from, l)
 		}
@@ -318,18 +344,20 @@ func (tb *Toolbox) getNode(_ context.Context, in json.RawMessage) (string, error
 			to = append(to, l)
 		}
 	}
-	return asJSON(map[string]any{
+	return map[string]any{
 		"node":         n,
-		"state":        tb.Src.State.NodeState(n),
+		"state":        s.State.NodeState(n),
 		"dependsOn":    from,
 		"dependedOnBy": to,
-		"items":        tb.items(n.ID),
-	})
+		"items":        s.itemInfos(n.ID),
+	}, true
 }
 
-func (tb *Toolbox) items(node string) []ItemInfo {
+func (tb *Toolbox) items(node string) []ItemInfo { return tb.Src.itemInfos(node) }
+
+func (s Sources) itemInfos(node string) []ItemInfo {
 	out := []ItemInfo{}
-	for _, it := range tb.Src.State.Items(node) {
+	for _, it := range s.State.Items(node) {
 		ii := ItemInfo{Node: it.Node, Key: it.Key, Name: it.Name, Value: StripSecrets(it.Value), Unit: it.Unit}
 		if !it.Seen.IsZero() {
 			ii.Seen = it.Seen.UTC().Format("2006-01-02T15:04:05Z")
