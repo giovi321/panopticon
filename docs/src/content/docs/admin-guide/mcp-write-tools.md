@@ -8,10 +8,10 @@ The MCP server at `/mcp` can change Panopticon as well as read it. Claude Code s
 ## What an MCP client can change
 
 - The Status dashboard pages: add, rename, move and delete a page, and for each page the whole layout, or one card at a time (add, move, update, remove), with each card's settings and CSS
-- Rules: list, create, edit, switch on and off, delete, and test against history
+- Rules: `list_rules`, `get_rule`, `create_rule`, `update_rule`, `set_rule_enabled`, `delete_rule`, and `test_rule` against history
 - Per-node limits: give a node its own limit on a rule, remove it, and check a draft change against the values now
-- Mutes: mute a rule until a time, snooze an issue, and lift both
-- Map bindings: bind a node to an entity and unbind it
+- Mutes: `mute_rule` and `snooze_issue` until a time, `unmute_rule` and `unsnooze_issue` to lift them
+- Map bindings: `list_node_bindings` (a node's bindings and suggestions), `list_binding_entities` (the picker, `q` and `limit`), `bind_node` and `unbind_node` (`node`, `ref`). `unbind_node` is marked destructive; an integration object returns to its inbox
 - Node holds: `list_holds`, `set_node_hold` (`node`, `until` or `for`, optional `note`) and `end_node_hold`, the same as the hold control on the map. A hold pauses paging for one node until a time; see [Node holds](../../api-reference/holds/)
 - Vault numbers: `reserve_issue_number` hands out the next issue number so a hand-written note does not clash. It needs the vault channel and is refused for the actor `triage`
 

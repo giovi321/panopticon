@@ -349,6 +349,22 @@ A poll type, every 60 s by default. Reads the REST API of one Syncthing daemon w
 
 The daemon is one node of kind `service` with the ext id of its own device ID. Folders and peers are items on it, with the keys `syncthing/folder/<id>/...`, `syncthing/peer/<name>/...` and `syncthing/system/...`.
 
+## NUT UPS (`nut`)
+
+A poll type, every 30 s by default. Speaks the NUT network protocol to one upsd over TCP, without TLS, and sends only `VER`, `USERNAME`, `PASSWORD`, `LIST UPS`, `LIST VAR` and `LOGOUT`: nothing is written to upsd. See the [NUT page](../../integrations/nut/) for the items.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `host` | string, required | Name or address of the machine that runs upsd, without scheme or path (`host1.example.net`) |
+| `port` | int, `3493` | 1 to 65535 |
+| `username` | string | Optional read-only user of `upsd.users` |
+| `password` | secret_ref | Optional, for example `env:PANOPTICON_INT_NUT_PASSWORD`; crosses the network in clear text |
+| `ups` | list | The UPS names to read; empty reads every UPS upsd lists |
+| `host_node` | node | The map node the UPS units hang under; a `runs_on` link is drawn to it |
+| `timeout` | duration, `10s` | For connecting and for each answer, at most 1 min |
+
+Each UPS is one node of kind `device` with the tags `nut` and `ups` and the ext id `<host>:<port>/<ups>`. Item keys carry the prefix `nut/` (`nut/<instance id>/` for a second or later instance). The connection test reports the server version from `VER`, the UPS units upsd lists and the status of the first one.
+
 ## REST JSON (`rest`)
 
 A poll type: one request per interval, the JSON answer mapped to nodes, items and availability. See the [REST page](../../integrations/rest/) for the mapping.

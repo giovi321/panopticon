@@ -70,7 +70,7 @@ The console works at 390 px wide.
 ## More
 
 - Channels: Telegram, MQTT, a signed webhook, and Markdown issue notes in a vault, through an outbox that retries and keeps each thread in order
-- Integrations: Home Assistant, Proxmox VE, UniFi Network and Syncthing (read-only), REST JSON and MQTT JSON sources, a push contract
+- Integrations: Home Assistant, Proxmox VE, UniFi Network, Syncthing and NUT UPS (read-only), OpenObserve, REST JSON and MQTT JSON sources, MQTT brokers, a push contract
 - Own probes: TCP, HTTP and TLS certificate checks
 - MCP server with named bearer tokens, read and write tools, and an activity log
 - Maintenance windows, boot grace, daily digests, nightly database snapshots, `/metrics`, rule replay and compare against another alerting system
