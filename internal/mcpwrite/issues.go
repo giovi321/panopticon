@@ -72,6 +72,9 @@ func (t *Toolset) ack(ctx context.Context, in json.RawMessage) (string, error) {
 }
 
 func (t *Toolset) ignore(ctx context.Context, in json.RawMessage) (string, error) {
+	if err := refuseTriage(ctx, "ignore issues"); err != nil {
+		return "", err
+	}
 	var a struct {
 		Issue json.RawMessage `json:"issue"`
 	}

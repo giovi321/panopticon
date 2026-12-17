@@ -22,7 +22,7 @@ The MCP server at `/mcp` can change Panopticon as well as read it. Claude Code s
 
 What it cannot change: users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets (the advanced-mode switch too, so card CSS only applies when you have turned it on), channel edits, creating, editing or deleting integrations and their secrets, data compaction, snapshots and retention, restart, and the secrets key export.
 
-Some tools are refused for the triage runs (the actor `triage`): all three maintenance tools, `delete_map_node` and `delete_map_link`, and `reserve_issue_number`. Triage runs on alert text from outside, so it must not be able to silence paging or remove map entries. The refused call is listed in Settings > MCP activity as an error.
+Some tools are refused for the triage runs (the actor `triage`): `mute_rule`, `ignore_issue`, `delete_map_node`, `delete_map_link` and `reserve_issue_number`. Triage runs on alert text from outside, so it must not be able to silence a rule or an issue without an end, or remove map entries. It may snooze an issue until a time and open, change and end maintenance windows; check its windows in the activity list. The refused call is listed in Settings > MCP activity as an error.
 
 ## Design a dashboard
 

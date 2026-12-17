@@ -7,14 +7,14 @@ import (
 
 func TestTriagePromptFollowsToolMode(t *testing.T) {
 	rw := buildPrompt(Request{Kind: KindTriage}, ToolsReadWrite).system
-	if !strings.Contains(rw, "mute or unmute a rule") || !strings.Contains(rw, "every change you made") {
+	if !strings.Contains(rw, "snooze or unsnooze an issue") || !strings.Contains(rw, "every change you made") {
 		t.Errorf("read-write prompt lost the change tools: %s", rw)
 	}
 	if rw != TriageSystemPrompt {
 		t.Error("read-write prompt differs from TriageSystemPrompt")
 	}
 	read := buildPrompt(Request{Kind: KindTriage}, ToolsRead).system
-	for _, bad := range []string{"mute or unmute", "Destructive", "every change you made", "no change made"} {
+	for _, bad := range []string{"snooze or unsnooze", "Destructive", "every change you made", "no change made"} {
 		if strings.Contains(read, bad) {
 			t.Errorf("read-only prompt mentions %q", bad)
 		}
@@ -23,7 +23,7 @@ func TestTriagePromptFollowsToolMode(t *testing.T) {
 		t.Errorf("read-only prompt: %s", read)
 	}
 	off := buildPrompt(Request{Kind: KindTriage}, ToolsOff).system
-	if strings.Contains(off, "read_doc") || strings.Contains(off, "mute or unmute") || !strings.Contains(off, "no tools") {
+	if strings.Contains(off, "read_doc") || strings.Contains(off, "snooze or unsnooze") || !strings.Contains(off, "no tools") {
 		t.Errorf("off prompt: %s", off)
 	}
 	custom := buildPrompt(Request{Kind: KindTriage, Fields: map[string]any{"system": "own"}}, ToolsOff).system

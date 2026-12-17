@@ -12,7 +12,8 @@ import (
 )
 
 // refuseTriage fails a tool the triage agent may not call: it reads alert
-// text from outside, so it must not silence paging or delete map entries.
+// text from outside, so it must not mute a rule, ignore an issue or delete
+// map entries. Maintenance windows stay open to it (decision 257).
 func refuseTriage(ctx context.Context, what string) error {
 	if actor.From(ctx) == triage.ActorName {
 		return fmt.Errorf("triage does not %s", what)
@@ -76,9 +77,6 @@ func (a maintFields) input() maint.Input {
 }
 
 func (t *Toolset) createMaintenance(ctx context.Context, in json.RawMessage) (string, error) {
-	if err := refuseTriage(ctx, "open maintenance windows"); err != nil {
-		return "", err
-	}
 	var a maintFields
 	if err := decode(in, &a); err != nil {
 		return "", err
@@ -91,9 +89,6 @@ func (t *Toolset) createMaintenance(ctx context.Context, in json.RawMessage) (st
 }
 
 func (t *Toolset) updateMaintenance(ctx context.Context, in json.RawMessage) (string, error) {
-	if err := refuseTriage(ctx, "change maintenance windows"); err != nil {
-		return "", err
-	}
 	var a struct {
 		maintFields
 		ID int64 `json:"id"`
@@ -112,9 +107,6 @@ func (t *Toolset) updateMaintenance(ctx context.Context, in json.RawMessage) (st
 }
 
 func (t *Toolset) endMaintenance(ctx context.Context, in json.RawMessage) (string, error) {
-	if err := refuseTriage(ctx, "end maintenance windows"); err != nil {
-		return "", err
-	}
 	var a idArgs
 	if err := decode(in, &a); err != nil {
 		return "", err
