@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ImportButton } from "@/settings-import"
-import { ArrowLeft, ArrowRight, Braces, Check, CircleCheck, CircleX, Download, FlaskConical, House, ListChecks, Network, Plug, Plus, Radio, RotateCw, Search, ServerCog, TriangleAlert, Upload, X, type LucideIcon } from "lucide-react"
+import { ArrowLeft, ArrowRight, BatteryCharging, Braces, Check, CircleCheck, CircleX, Download, FlaskConical, House, ListChecks, Network, Plug, Plus, Radio, RotateCw, Search, ServerCog, TriangleAlert, Upload, X, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field as FormField, Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -72,7 +72,7 @@ const TONE_CLASS: Record<Tone, string> = {
   off: "text-ink-3",
 }
 
-const ICONS: Record<string, LucideIcon> = { "flask-conical": FlaskConical, house: House, "server-cog": ServerCog, network: Network, braces: Braces, radio: Radio, upload: Upload }
+const ICONS: Record<string, LucideIcon> = { "flask-conical": FlaskConical, house: House, "server-cog": ServerCog, network: Network, braces: Braces, radio: Radio, upload: Upload, "battery-charging": BatteryCharging }
 const iconOf = (name?: string): LucideIcon => (name && ICONS[name]) || Plug
 
 function Logo({ icon, muted }: { icon?: string; muted?: boolean }) {

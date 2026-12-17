@@ -19,7 +19,7 @@ Core, milestones M0 to M7
 
 Later features
 
-- Integrations: read-only Home Assistant, Proxmox and UniFi (gateways, switches and access points as `device` nodes, uplinks as `network_via` links, firmware updates informational), REST and MQTT JSON sources, push ingest. Integration keys can be pasted in Settings > Integrations
+- Integrations: read-only Home Assistant, Proxmox, NUT UPS (UPS units as `device` nodes with status flag items, read from upsd) and UniFi (gateways, switches and access points as `device` nodes, uplinks as `network_via` links, firmware updates informational), REST and MQTT JSON sources, push ingest. Integration keys can be pasted in Settings > Integrations
 - MCP: bearer tokens (Settings > MCP, migration 0023), write tools with dashboard layout versions and an activity log (migration 0022), read-write tools for the `claudeapi` target, acting as `triage` (decisions 57 to 60)
 - Dashboards: several pages as tabs, each with its own layout, card CSS and layout history (decision 71, migration 0026); card heights as a cap in view mode (decision 70); a data-driven time-series axis; stat tiles with `hideZero`; the `figures` card; stack light text that wraps and links to the issue; a picker that replaces every node and item dropdown; gauge cards with any node per gauge, as many dials as fit, and Duplicate card in edit mode (decisions 117 to 120)
 - Disk health: each physical disk gets a score from 0 to 100 as the item `disk-<slug>/disk_health_score`, the `disks` card, `GET /api/disks` and the seeded rule "Disk health low" (decisions 62 and 63)
