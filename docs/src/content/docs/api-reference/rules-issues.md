@@ -54,6 +54,10 @@ See [Rules and hysteresis](../../user-guide/rules/) for what the fields do.
 
 All rules.
 
+### GET /api/rules/{id}
+
+One rule, as `GET /api/rules` lists it. `404` for an unknown id, `400` when the id is not a positive number. A viewer can read it.
+
 ### POST /api/rules
 
 Creates a rule from the object without `id`. `201` with the stored rule. `400` names the field at fault, for example `raise is required, for example [VALUE] > 90`.

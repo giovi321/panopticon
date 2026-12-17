@@ -29,14 +29,14 @@ func (t *Toolset) mapEditTools() []triage.Tool {
 		if withID {
 			p["id"] = str("Node id, from get_map")
 		} else {
-			p["id"] = str("New node id, lowercase letters, digits and - (for example host1); empty derives it from the name")
+			p["id"] = str("New node id (for example host1): lowercase letters, digits and -")
 		}
 		return p
 	}
 	linkProps := map[string]any{
 		"from":          str("Node id that depends on the other"),
 		"to":            str("Node id it depends on"),
-		"type":          str("Link type: runs_on, powered_by, network_via, feeds or watches"),
+		"type":          str("Link type: one of " + strings.Join(topo.LinkTypes, ", ")),
 		"failurePasses": map[string]any{"type": "boolean", "description": "Whether a failure of to passes on to from; the type's default when left out"},
 		"note":          str("Free text"),
 	}
@@ -48,8 +48,8 @@ func (t *Toolset) mapEditTools() []triage.Tool {
 	return []triage.Tool{
 		{
 			Name: "create_map_node", Write: true,
-			Description: "Add a manual node to the map (the same as Add node in the web UI). Required: name and kind.",
-			Properties:  nodeProps(false), Required: []string{"name", "kind"},
+			Description: "Add a manual node to the map (the same as Add node in the web UI). Required: id and kind; the name defaults to the id.",
+			Properties:  nodeProps(false), Required: []string{"id", "kind"},
 			Run: t.createMapNode,
 		},
 		{

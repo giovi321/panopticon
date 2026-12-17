@@ -1,6 +1,6 @@
 ---
 title: MCP write tools
-description: Let an MCP client design the Status dashboard and manage rules, mutes and map bindings, and how to undo and audit what it did.
+description: Let an MCP client design the Status dashboard and manage rules, mutes, maintenance windows, the map and the integration inbox, and how to undo and audit what it did.
 ---
 
 The MCP server at `/mcp` can change Panopticon as well as read it. Claude Code sessions (through a token) and the triage runs both get the write tools. Every change is recorded with the name of the caller, and dashboard layouts can be rolled back.
@@ -13,9 +13,16 @@ The MCP server at `/mcp` can change Panopticon as well as read it. Claude Code s
 - Mutes: `mute_rule` and `snooze_issue` until a time, `unmute_rule` and `unsnooze_issue` to lift them
 - Map bindings: `list_node_bindings` (a node's bindings and suggestions), `list_binding_entities` (the picker, `q` and `limit`), `bind_node` and `unbind_node` (`node`, `ref`). `unbind_node` is marked destructive; an integration object returns to its inbox
 - Node holds: `list_holds`, `set_node_hold` (`node`, `until` or `for`, optional `note`) and `end_node_hold`, the same as the hold control on the map. A hold pauses paging for one node until a time; see [Node holds](../../api-reference/holds/)
+- Issues: `ack_issue` marks an issue seen, `ignore_issue` ignores it (marked destructive, since it stops paging for that issue; `unsnooze_issue` ends it) and `add_issue_note` adds a note to its thread under the caller's name
+- Maintenance windows: `create_maintenance_window`, `update_maintenance_window` and `end_maintenance_window`, the same as the Maintenance screen. The API has no delete beyond ending a window, so there is no delete tool
+- The map: `create_map_node`, `update_map_node`, `delete_map_node`, `create_map_link`, `update_map_link` and `delete_map_link`, the same as the map editor. The two deletes are marked destructive; deleting a node also drops its bindings
+- The integration inbox and operations: `decide_integration_objects` (accept, map, ignore or reset objects, 1 to 1000 at a time), `reload_integration` and `test_integration`, which keeps the limit of one test every 5 seconds
+- SMART: `run_smart_test` sends a self-test command to a host's agent, and `queue_smart_review` queues a manual review of a disk. Both are listed only when SMART diagnostics are on
 - Vault numbers: `reserve_issue_number` hands out the next issue number so a hand-written note does not clash. It needs the vault channel and is refused for the actor `triage`
 
-What it cannot change: the advanced-mode switch (so card CSS only applies when you have turned it on), channels, integrations, tokens and maintenance windows.
+What it cannot change: users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets (the advanced-mode switch too, so card CSS only applies when you have turned it on), channel edits, creating, editing or deleting integrations and their secrets, data compaction, snapshots and retention, restart, and the secrets key export.
+
+Some tools are refused for the triage runs (the actor `triage`): all three maintenance tools, `delete_map_node` and `delete_map_link`, and `reserve_issue_number`. Triage runs on alert text from outside, so it must not be able to silence paging or remove map entries. The refused call is listed in Settings > MCP activity as an error.
 
 ## Design a dashboard
 
