@@ -30,6 +30,7 @@ type Server struct {
 	denyAll  bool
 	received []string
 	conns    int
+	version  string
 }
 
 // New starts a server on a free loopback port.
@@ -38,9 +39,24 @@ func New() *Server {
 	if err != nil {
 		panic(err)
 	}
-	s := &Server{Addr: ln.Addr().String(), ln: ln, ups: map[string]*UPS{}}
+	s := &Server{Addr: ln.Addr().String(), ln: ln, ups: map[string]*UPS{},
+		version: "Network UPS Tools upsd 2.8.1 - https://www.networkupstools.org/"}
 	go s.serve()
 	return s
+}
+
+// SetVersion sets the answer to VER; empty makes VER an unknown command.
+func (s *Server) SetVersion(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = v
+}
+
+// Version is the answer to VER.
+func (s *Server) Version() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.version
 }
 
 // Close stops the listener.
@@ -136,6 +152,12 @@ func (s *Server) handle(c net.Conn) {
 		case line == "LOGOUT":
 			w("OK Goodbye")
 			return
+		case line == "VER":
+			if v := s.Version(); v != "" {
+				w(v)
+			} else {
+				w("ERR UNKNOWN-COMMAND")
+			}
 		case strings.HasPrefix(line, "USERNAME "):
 			gotUser = unquote(line[9:])
 			w("OK")
@@ -200,6 +222,6 @@ func Demo(desc string) UPS {
 	return UPS{Desc: desc, Vars: map[string]string{
 		"ups.status": "OL CHRG", "battery.charge": "100", "battery.runtime": "1800", "ups.load": "23",
 		"input.voltage": "230.4", "output.voltage": "230.0", "battery.voltage": "27.3",
-		"device.model": "Smart-UPS 1500", "device.mfr": "Example Power", "ups.temperature": "31.5",
+		"device.model": "Smart-UPS 1500", "ups.firmware": "878.L4 .I", "device.mfr": "Example Power", "ups.temperature": "31.5",
 	}}
 }

@@ -44,10 +44,13 @@ func (syncthingType) Manifest() integrations.Manifest {
 
 // Field keys.
 const (
-	fURL     = "url"
-	fKey     = "api_key"
-	fHost    = "host_node"
-	fTimeout = "timeout"
+	fURL      = "url"
+	fKey      = "api_key"
+	fHost     = "host_node"
+	fTimeout  = "timeout"
+	fCA       = "tls_ca"
+	fPin      = "tls_pin_sha256"
+	fInsecure = "tls_insecure"
 )
 
 // defaultTimeout is the time one request may take.
@@ -65,6 +68,12 @@ func (syncthingType) Schema() integrations.Schema {
 				Help: "The map node the daemon runs on; the daemon is drawn as running on it"},
 			{Key: fTimeout, Label: "Request timeout", Type: integrations.FieldDuration, Default: "15s", Advanced: true,
 				Help: "Time one request to the daemon may take, between 1 s and 2 min"},
+			{Key: fCA, Label: "CA certificate", Type: integrations.FieldSecret, Group: "TLS", Advanced: true,
+				Help: "A PEM file in secrets_dir/integrations, for a reverse proxy or GUI with a certificate from an internal CA"},
+			{Key: fPin, Label: "Pinned certificate SHA-256", Type: integrations.FieldString, Group: "TLS", Advanced: true,
+				Placeholder: "hex of the leaf certificate", Help: "For the self-signed certificate of the Syncthing GUI, which has no IP address in it; only the pin is checked"},
+			{Key: fInsecure, Label: "Do not verify TLS", Type: integrations.FieldBool, Default: false, Group: "TLS", Advanced: true,
+				Help: "Shown as a warning. Prefer a CA or a pin"},
 		},
 	}
 }
@@ -76,7 +85,7 @@ func (syncthingType) Validate(cfg integrations.Config) error {
 			return fmt.Errorf("%s: %q is not a duration between 1s and 2m", fTimeout, raw)
 		}
 	}
-	return nil
+	return integrations.CheckPin(fPin, cfg.String(fPin))
 }
 
 // client is the REST client of one instance.
@@ -88,14 +97,25 @@ type client struct {
 }
 
 func newClient(cfg integrations.Config, env integrations.Env) (*client, error) {
-	if env.HTTP == nil {
+	o := integrations.TLSOptions{Insecure: cfg.Bool(fInsecure), PinSHA256: integrations.NormalizePin(cfg.String(fPin))}
+	if ca := env.Secrets[fCA]; ca != "" {
+		o.CAPEM = []byte(ca)
+	}
+	if _, err := o.Config(); err != nil {
+		return nil, err
+	}
+	hc := env.HTTP
+	if env.NewHTTP != nil {
+		hc = env.NewHTTP(o)
+	}
+	if hc == nil {
 		return nil, errors.New("no HTTP client")
 	}
 	key := strings.TrimSpace(env.Secrets[fKey])
 	if key == "" {
 		return nil, errNoKey
 	}
-	return &client{base: strings.TrimRight(cfg.String(fURL), "/"), key: key, http: env.HTTP,
+	return &client{base: strings.TrimRight(cfg.String(fURL), "/"), key: key, http: hc,
 		timeout: cfg.Duration(fTimeout, defaultTimeout)}, nil
 }
 
@@ -112,6 +132,10 @@ func explain(host string, err error) string {
 		return fmt.Sprintf("Syncthing at %s answered %d for %s.", host, ae.Status, ae.Path)
 	case errors.Is(err, integrations.ErrRefused):
 		return fmt.Sprintf("%s is not in network.allow, so Panopticon may not connect to it: %v. Add the host to network.allow, or its address to this instance's allow_networks.", host, err)
+	case strings.Contains(err.Error(), "does not match the pinned"):
+		return fmt.Sprintf("The certificate of Syncthing at %s does not match the pinned SHA-256. If the certificate changed, pin the new fingerprint.", host)
+	case strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "x509"):
+		return fmt.Sprintf("Panopticon does not trust the certificate of Syncthing at %s (%v). Set a CA certificate (tls_ca), or pin the SHA-256 of the certificate (tls_pin_sha256); the self-signed GUI certificate of Syncthing has no IP address, so reaching it by IP needs the pin.", host, err)
 	case errors.Is(err, errNoKey):
 		return err.Error() + "."
 	case errors.Is(err, context.DeadlineExceeded):

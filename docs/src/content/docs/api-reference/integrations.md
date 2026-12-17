@@ -343,6 +343,9 @@ A poll type, every 60 s by default. Reads the REST API of one Syncthing daemon w
 | `api_key` | secret_ref, required | The API key, for example `env:PANOPTICON_INT_SYNCTHING_KEY` |
 | `host_node` | node | The map node the daemon runs on; a `runs_on` link is drawn to it |
 | `timeout` | duration, `15s` | Time one request may take, 1 s to 2 min |
+| `tls_ca` | secret_ref | A PEM file in `secrets_dir/integrations`, for an internal CA |
+| `tls_pin_sha256` | string | SHA-256 of the leaf certificate in hex, colons allowed; only the pin is checked |
+| `tls_insecure` | bool, `false` | Do not verify the certificate |
 
 The daemon is one node of kind `service` with the ext id of its own device ID. Folders and peers are items on it, with the keys `syncthing/folder/<id>/...`, `syncthing/peer/<name>/...` and `syncthing/system/...`.
 

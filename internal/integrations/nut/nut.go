@@ -187,6 +187,8 @@ func (nutType) Test(ctx context.Context, cfg integrations.Config, env integratio
 		return integrations.TestResult{Summary: Describe(t.addr, err)}
 	}
 	defer s.close()
+	// The version of the server, not the firmware of a UPS.
+	ver := s.serverVersion()
 	rows, err := s.listUPS()
 	if err != nil {
 		return integrations.TestResult{Summary: Describe(t.addr, err)}
@@ -206,7 +208,7 @@ func (nutType) Test(ctx context.Context, cfg integrations.Config, env integratio
 	switch {
 	case errors.As(err, &se) && (se.Code == "DATA-STALE" || se.Code == "DRIVER-NOT-CONNECTED"):
 		sum += fmt.Sprintf(" %s is listed but its driver does not answer (ERR %s).", first.Name, se.Code)
-		return integrations.TestResult{OK: true, Summary: sum, Counts: map[string]int{"ups": len(rows)}}
+		return integrations.TestResult{OK: true, Version: ver, Summary: sum, Counts: map[string]int{"ups": len(rows)}}
 	case err != nil:
 		return integrations.TestResult{Summary: Describe(t.addr, err)}
 	}
@@ -215,7 +217,7 @@ func (nutType) Test(ctx context.Context, cfg integrations.Config, env integratio
 		st = "not reported"
 	}
 	sum += fmt.Sprintf(" %s status: %s.", first.Name, st)
-	return integrations.TestResult{OK: true, Version: vars["ups.firmware"], Summary: sum,
+	return integrations.TestResult{OK: true, Version: ver, Summary: sum,
 		Counts: map[string]int{"ups": len(rows), "variables": len(vars)}}
 }
 

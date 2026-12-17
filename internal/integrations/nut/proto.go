@@ -120,6 +120,31 @@ func (s *conn) login(user, pass string) error {
 	return nil
 }
 
+// serverVersion asks upsd for its version with VER and returns the number
+// from "Network UPS Tools upsd 2.8.1 - https://www.networkupstools.org/".
+// It is empty when upsd does not answer VER or the text has no version.
+func (s *conn) serverVersion() string {
+	if err := s.send("VER"); err != nil {
+		return ""
+	}
+	ans, err := s.readLine()
+	if err != nil || asError(ans) != nil {
+		return ""
+	}
+	return parseVER(ans)
+}
+
+// parseVER takes the version out of the free text of a VER answer.
+func parseVER(ans string) string {
+	f := strings.Fields(ans)
+	for i, w := range f {
+		if w == "upsd" && i+1 < len(f) && f[i+1] != "-" {
+			return f[i+1]
+		}
+	}
+	return ""
+}
+
 // list runs "LIST <what>" and returns the data lines between BEGIN and END.
 func (s *conn) list(what string) ([][]string, error) {
 	if err := s.send("LIST " + what); err != nil {
