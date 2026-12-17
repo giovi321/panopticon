@@ -23,9 +23,12 @@ import (
 	"github.com/giovi321/panopticon/internal/bindings"
 	"github.com/giovi321/panopticon/internal/dashboard"
 	"github.com/giovi321/panopticon/internal/engine"
+	"github.com/giovi321/panopticon/internal/integrations"
+	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/ruleops"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
+	"github.com/giovi321/panopticon/internal/topo"
 	"github.com/giovi321/panopticon/internal/tracker"
 	"github.com/giovi321/panopticon/internal/triage"
 )
@@ -48,6 +51,20 @@ type Toolset struct {
 	// AfterDecision runs after an issue decision, as the HTTP path does
 	// (the stack light acknowledgement); nil does nothing.
 	AfterDecision func(issueID int64)
+	// Acknowledge marks an issue seen as the ack endpoint does (it honours
+	// the stack light's ackOnOpen); nil leaves ack_issue out.
+	Acknowledge func(issueID int64) (engine.Issue, error)
+	// Maint owns the maintenance windows; nil leaves the three maintenance
+	// tools out.
+	Maint *maint.Manager
+	// Map owns manual nodes and links; nil leaves the map edit tools out.
+	Map *topo.Map
+	// Integrations owns the integration instances; nil leaves the inbox and
+	// operation tools out.
+	Integrations *integrations.Manager
+	// Smart starts self-tests and reviews; nil leaves run_smart_test and
+	// queue_smart_review out.
+	Smart SmartOps
 	// Reserve reserves a vault issue number for an actor; nil (no vault
 	// channel) leaves reserve_issue_number out.
 	Reserve func(actor string, seen int) (tracker.Reservation, error)
@@ -72,6 +89,11 @@ func (t *Toolset) Tools() []triage.Tool {
 	all = append(all, t.holdTools()...)
 	all = append(all, t.bindingTools()...)
 	all = append(all, t.issueNumberTools()...)
+	all = append(all, t.issueTools()...)
+	all = append(all, t.maintenanceTools()...)
+	all = append(all, t.mapEditTools()...)
+	all = append(all, t.integrationTools()...)
+	all = append(all, t.smartTools()...)
 	for i := range all {
 		if all[i].Write {
 			all[i] = t.audited(all[i])

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -337,8 +338,8 @@ func (s *Server) intDecide(w http.ResponseWriter, r *http.Request) {
 	if !decodeInt(w, r, &d) {
 		return
 	}
-	if len(d.Decisions) == 0 || len(d.Decisions) > 1000 {
-		badRequest(w, "decisions: 1 to 1000")
+	if len(d.Decisions) == 0 || len(d.Decisions) > integrations.MaxDecisions {
+		badRequest(w, fmt.Sprintf("decisions: 1 to %d", integrations.MaxDecisions))
 		return
 	}
 	list, err := s.Integrations.Decide(r.PathValue("id"), d.Decisions, changedBy(r))

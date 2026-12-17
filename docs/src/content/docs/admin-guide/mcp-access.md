@@ -15,7 +15,20 @@ A token can read and change everything the MCP tools can. There are no scopes. I
 
 ## Read tools
 
-The tools that only read are `list_issues` (`all`), `get_issue` (`issue`, such as `L27` or `256`), `get_map`, `get_node`, `get_items`, `read_doc`, `search_docs`, `list_integrations`, `get_integration` `get_storage_layout` (the disk layout of every host, or of one `node`), and, when SMART diagnostics are on, `list_smart_tests` (`node` or `component`, `limit`) and `get_smart_review` (`component`, the newest finished review of a disk). The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, holds, bindings and issue numbers.
+The tools that only read are `list_issues` (`all`), `get_issue` (`issue`, such as `L27` or `256`), `get_map`, `get_node`, `get_items`, `read_doc`, `search_docs`, `list_integrations`, `get_integration`, `get_storage_layout` (the disk layout of every host, or of one `node`), and, when SMART diagnostics are on, `list_smart_tests` (`node` or `component`, `limit`) and `get_smart_review` (`component`, the newest finished review of a disk).
+
+These read tools show what the matching API endpoints show, with the same limits:
+
+- `get_history` (`node` and `key`, or `item` as `node/key`; `from` and `to`, or `for` such as `6h`; `points` up to 500): the series of one item, as `GET /api/history/series`
+- `list_issue_deliveries` (`issue`): the deliveries of an issue's events to the channels
+- `list_channels`: the channels, without secrets
+- `list_maintenance_windows` (`id`, `active`)
+- `get_integration_inbox` (`id`): the objects an instance knows and their state
+- `get_stack_light`
+- `list_containers` and `list_disks`, each with an optional `node`
+- `get_about`: the build and the health status
+
+The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, issues, maintenance windows, the map, the integration inbox, SMART, holds, bindings and issue numbers.
 
 ## Register Claude Code
 
@@ -37,7 +50,7 @@ The headless triage runs read `/etc/default/triage-panopticon-mcp.json` (`root:t
 
 The `claudeapi` triage target does not use a token: it calls the same read and write tools inside Panopticon and records its writes as the actor `triage`.
 
-Triage can therefore change rules, mutes, snoozes, map bindings and the dashboard. Its prompts are built from alert content (issue titles, item values, log lines, vault notes), which is untrusted input, so that content can try to make a triage run call a write tool. The `claudeapi` system prompt limits this: prefer reading, change something only when the evidence in the issue supports it, never call a `Destructive:` tool unless the issue thread asks for it, state every change in the answer. Check the `triage` rows in Settings > MCP activity and undo what you do not want.
+Triage can therefore change rules, mutes, snoozes, ignores, issue notes, map nodes and links (but not delete them), map bindings, the integration inbox and the dashboard. It cannot open, change or end maintenance windows, and it cannot delete map nodes or links. Its prompts are built from alert content (issue titles, item values, log lines, vault notes), which is untrusted input, so that content can try to make a triage run call a write tool. The `claudeapi` system prompt limits this: prefer reading, change something only when the evidence in the issue supports it, never call a `Destructive:` tool unless the issue thread asks for it, state every change in the answer. Check the `triage` rows in Settings > MCP activity and undo what you do not want.
 
 ## Delete
 

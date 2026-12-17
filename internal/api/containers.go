@@ -147,6 +147,12 @@ func (s *Server) containerView(n state.Node, items itemSet, open map[string]int,
 // containers serves GET /api/containers: per host, its compose stacks with
 // their containers, then the containers without a compose project.
 func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.ContainerList(""))
+}
+
+// ContainerList is the answer of GET /api/containers, limited to one host
+// when node is set; the MCP tool list_containers calls it.
+func (s *Server) ContainerList(node string) map[string]any {
 	open, folded := s.summary()
 	all := s.State.Items("")
 	byNode := map[string][]state.Item{}
@@ -221,5 +227,14 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 	if s.Containers != nil {
 		sugg = s.Containers.Suggestions()
 	}
-	writeJSON(w, map[string]any{"hosts": out, "suggestions": sugg})
+	if node != "" {
+		kept := out[:0]
+		for _, h := range out {
+			if h.ID == node {
+				kept = append(kept, h)
+			}
+		}
+		out = kept
+	}
+	return map[string]any{"hosts": out, "suggestions": sugg}
 }

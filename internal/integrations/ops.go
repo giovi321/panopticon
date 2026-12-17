@@ -1062,6 +1062,9 @@ func (m *Manager) Bindings(id string) ([]Binding, error) {
 	return list, nil
 }
 
+// MaxDecisions is the most decisions one call of Decide takes.
+const MaxDecisions = 1000
+
 // Decision is one inbox action: accept (bind to the proposed node), map
 // (bind to Node), ignore (never proposed again) or reset (back to the
 // inbox).

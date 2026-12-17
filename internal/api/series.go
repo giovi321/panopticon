@@ -41,7 +41,8 @@ type seriesOut struct {
 	Points []seriesPoint `json:"points"`
 }
 
-type seriesAnswer struct {
+// SeriesAnswer is the answer of GET /api/history/series.
+type SeriesAnswer struct {
 	From      time.Time `json:"from"`
 	To        time.Time `json:"to"`
 	Step      int64     `json:"stepSeconds"`
@@ -68,29 +69,48 @@ func parseRange(s string) (time.Duration, bool) {
 	return d, err == nil && d > 0
 }
 
+// SeriesQuery is the request of GET /api/history/series, as the query
+// string carries it: the MCP tool get_history builds the same value.
+type SeriesQuery struct {
+	Nodes, Keys []string
+	// From and To are RFC 3339 times; Range is a span such as 7d used when
+	// From is empty; Points is a number as text; Source is auto, own or an
+	// integration id.
+	From, To, Range, Points, Source string
+}
+
 // historySeries answers GET /api/history/series: the values of node x key
 // over a span, downsampled to at most points buckets per item, for the
 // dashboard charts, gauges and sparklines.
 func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
-	if s.History == nil || len(s.History.Configured()) == 0 {
-		writeStatus(w, http.StatusServiceUnavailable, "no history source is configured")
+	q := r.URL.Query()
+	ans, err := s.Series(r.Context(), SeriesQuery{Nodes: uniq(q["node"]), Keys: uniq(q["key"]),
+		From: q.Get("from"), To: q.Get("to"), Range: q.Get("range"), Points: q.Get("points"), Source: q.Get("source")})
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
-	q := r.URL.Query()
-	nodes, keys := uniq(q["node"]), uniq(q["key"])
+	writeJSON(w, ans)
+}
+
+// Series answers a history series query; the HTTP handler and the MCP tool
+// get_history share it, limits included. An invalid query answers
+// engine.ErrInvalid, no source Unavailable.
+func (s *Server) Series(ctx context.Context, sq SeriesQuery) (SeriesAnswer, error) {
+	if s.History == nil || len(s.History.Configured()) == 0 {
+		return SeriesAnswer{}, unavailable("no history source is configured")
+	}
+	nodes, keys := sq.Nodes, sq.Keys
 	if len(nodes) == 0 || len(keys) == 0 {
-		badRequest(w, "node and key: give at least one of each")
-		return
+		return SeriesAnswer{}, invalid("node and key: give at least one of each")
 	}
 	for _, v := range append(append([]string{}, nodes...), keys...) {
 		if v == "" || len(v) > 200 {
-			badRequest(w, "node and key: 1 to 200 characters each")
-			return
+			return SeriesAnswer{}, invalid("node and key: 1 to 200 characters each")
 		}
 	}
 	if len(nodes)*len(keys) > seriesMaxItems {
-		badRequest(w, "at most "+strconv.Itoa(seriesMaxItems)+" items (nodes times keys) in one request")
-		return
+		return SeriesAnswer{}, invalid("at most " + strconv.Itoa(seriesMaxItems) + " items (nodes times keys) in one request")
 	}
 	now := time.Now().UTC()
 	if s.Now != nil {
@@ -98,62 +118,54 @@ func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
 	}
 	now = now.Truncate(time.Second)
 	to, from := now, time.Time{}
-	if v := q.Get("to"); v != "" {
+	if v := sq.To; v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
-			badRequest(w, "to: an RFC 3339 time")
-			return
+			return SeriesAnswer{}, invalid("to: an RFC 3339 time")
 		}
 		to = t.UTC()
 	}
 	switch {
-	case q.Get("from") != "":
-		t, err := time.Parse(time.RFC3339, q.Get("from"))
+	case sq.From != "":
+		t, err := time.Parse(time.RFC3339, sq.From)
 		if err != nil {
-			badRequest(w, "from: an RFC 3339 time")
-			return
+			return SeriesAnswer{}, invalid("from: an RFC 3339 time")
 		}
 		from = t.UTC()
-	case q.Get("range") != "":
-		d, ok := parseRange(q.Get("range"))
+	case sq.Range != "":
+		d, ok := parseRange(sq.Range)
 		if !ok {
-			badRequest(w, "range: a duration such as 1h, 24h or 7d")
-			return
+			return SeriesAnswer{}, invalid("range: a duration such as 1h, 24h or 7d")
 		}
 		from = to.Add(-d)
 	default:
 		from = to.Add(-seriesDefaultRange)
 	}
 	if !to.After(from) {
-		badRequest(w, "from must be before to")
-		return
+		return SeriesAnswer{}, invalid("from must be before to")
 	}
 	if to.Sub(from) > seriesMaxSpan {
-		badRequest(w, "the span is at most 14 days")
-		return
+		return SeriesAnswer{}, invalid("the span is at most 14 days")
 	}
 	points := seriesDefault
-	if v := q.Get("points"); v != "" {
+	if v := sq.Points; v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 2 || n > seriesMaxPoints {
-			badRequest(w, "points: 2 to "+strconv.Itoa(seriesMaxPoints))
-			return
+			return SeriesAnswer{}, invalid("points: 2 to " + strconv.Itoa(seriesMaxPoints))
 		}
 		points = n
 	}
-	src := q.Get("source")
+	src := sq.Source
 	if src == "" {
 		src = "auto"
 	}
 	only := ""
 	if src != "auto" {
 		if !sourceName.MatchString(src) {
-			badRequest(w, "source: auto, own or the id of an integration that serves history")
-			return
+			return SeriesAnswer{}, invalid("source: auto, own or the id of an integration that serves history")
 		}
 		if !s.History.Has(src) {
-			badRequest(w, "source: "+s.History.Label(src)+" is not configured; configured: "+strings.Join(s.History.Configured(), ", "))
-			return
+			return SeriesAnswer{}, invalid("source: " + s.History.Label(src) + " is not configured; configured: " + strings.Join(s.History.Configured(), ", "))
 		}
 		only = src
 	}
@@ -164,7 +176,7 @@ func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
 			refs = append(refs, history.ItemRef{ID: state.ItemID(n, k), Node: n, Key: k})
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	got, notes := s.History.Fetch(ctx, refs, from, to, only)
 
@@ -174,7 +186,7 @@ func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
 			meta[it.ID] = it
 		}
 	}
-	ans := seriesAnswer{From: from, To: to, Step: int64(to.Sub(from) / time.Duration(points) / time.Second),
+	ans := SeriesAnswer{From: from, To: to, Step: int64(to.Sub(from) / time.Duration(points) / time.Second),
 		Requested: src, Order: s.History.Configured(), Labels: s.History.Labels(), Series: make([]seriesOut, len(refs)), Notes: notes}
 	if ans.Notes == nil {
 		ans.Notes = []string{}
@@ -192,7 +204,7 @@ func (s *Server) historySeries(w http.ResponseWriter, r *http.Request) {
 		}
 		ans.Series[i] = o
 	}
-	writeJSON(w, ans)
+	return ans, nil
 }
 
 // sourceName is the shape of a source name: an integration instance id, a
