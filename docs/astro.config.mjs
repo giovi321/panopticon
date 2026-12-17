@@ -84,6 +84,7 @@ export default defineConfig({
             { label: 'Home Assistant', link: '/integrations/home-assistant/' },
             { label: 'Proxmox VE', link: '/integrations/proxmox/' },
             { label: 'UniFi Network', link: '/integrations/unifi/' },
+            { label: 'NUT UPS', link: '/integrations/nut/' },
             { label: 'REST JSON', link: '/integrations/rest/' },
             { label: 'MQTT broker', link: '/integrations/mqtt-broker/' },
             { label: 'MQTT JSON', link: '/integrations/mqtt-json/' },
