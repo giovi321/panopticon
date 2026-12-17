@@ -42,7 +42,11 @@ type rig struct {
 	nodeID   string
 }
 
-func newRig(t *testing.T, write bool) *rig {
+func newRig(t *testing.T, write bool) *rig { return newRigWith(t, write, nil) }
+
+// newRigWith is newRig with a hook that adds dependencies to the write
+// toolset before the server starts.
+func newRigWith(t *testing.T, write bool, extra func(r *rig, ts *mcpwrite.Toolset)) *rig {
 	t.Helper()
 	r := &rig{t: t, now: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), user: "ops-laptop"}
 	now := func() time.Time { return r.now }
@@ -73,7 +77,7 @@ func newRig(t *testing.T, write bool) *rig {
 
 	srv := &mcp.Server{Tools: &triage.Toolbox{Src: triage.Sources{Issues: r.eng, State: r.st}}, Version: "test"}
 	if write {
-		srv.Write = &mcpwrite.Toolset{
+		ts := &mcpwrite.Toolset{
 			Dashboards: &dashboard.Service{Store: db, Now: now},
 			Rules:      &ruleops.Ops{Engine: r.eng, Now: now, KnownChannel: func(id string) bool { return id == "telegram" }},
 			Engine:     r.eng, State: r.st, Bindings: bsvc, Audit: db, Now: now,
@@ -83,6 +87,10 @@ func newRig(t *testing.T, write bool) *rig {
 				return tracker.Reservation{Number: 251 + len(r.reserved) - 1, Actor: a, ReservedAt: r.now, ExpiresAt: r.now.Add(tracker.ReserveFor)}, nil
 			},
 		}
+		if extra != nil {
+			extra(r, ts)
+		}
+		srv.Write = ts
 	}
 	h := http.Handler(srv)
 	r.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -178,7 +186,7 @@ func TestListShowsBothAndAnnotatesWrites(t *testing.T) {
 	if rw["list_issues"] == nil || rw["apply_dashboard_layout"] == nil {
 		t.Fatal("read and write tools expected")
 	}
-	destructive := map[string]bool{"remove_dashboard_card": true, "delete_dashboard_page": true, "delete_rule": true, "unbind_node": true, "set_rule_override": true, "remove_rule_override": true}
+	destructive := map[string]bool{"ignore_issue": true, "remove_dashboard_card": true, "delete_dashboard_page": true, "delete_rule": true, "unbind_node": true, "set_rule_override": true, "remove_rule_override": true}
 	writes := 0
 	for n, tl := range rw {
 		a := tl["annotations"].(map[string]any)
@@ -194,7 +202,7 @@ func TestListShowsBothAndAnnotatesWrites(t *testing.T) {
 			t.Errorf("%s should write", n)
 		}
 	}
-	if writes != 24 {
+	if writes != 26 {
 		t.Errorf("%d write tools", writes)
 	}
 }

@@ -232,6 +232,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/settings/dashboard", s.putDashboardSettings)
 	mux.HandleFunc("GET /api/mcp/audit", s.mcpAudit)
 	mux.HandleFunc("GET /api/rules", s.rules)
+	mux.HandleFunc("GET /api/rules/{id}", s.getRule)
 	mux.HandleFunc("POST /api/rules", s.createRule)
 	mux.HandleFunc("PATCH /api/rules/{id}", s.patchRule)
 	mux.HandleFunc("DELETE /api/rules/{id}", s.deleteRule)
@@ -242,6 +243,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/rules/{id}/check", s.checkRule)
 	mux.HandleFunc("GET /api/history/sources", s.historySources)
 	mux.HandleFunc("GET /api/history/series", s.historySeries)
+	mux.HandleFunc("GET /api/nodes/{id}", s.getNodeDetail)
 	mux.HandleFunc("DELETE /api/nodes/{id}", s.forgetNode)
 	mux.HandleFunc("GET /api/nodes/{id}/agent", s.nodeAgent)
 	mux.HandleFunc("POST /api/nodes/{id}/refresh", s.refreshNode)
@@ -356,12 +358,26 @@ func (s *Server) snapshot() (time.Time, string) {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	h := s.healthNow(r.Context())
+	if h.Status != "ok" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(h)
+		return
+	}
+	writeJSON(w, h)
+}
+
+// Health is the answer of GET /api/health; the MCP tool get_about adds it.
+func (s *Server) Health(ctx context.Context) any { return s.healthNow(ctx) }
+
+func (s *Server) healthNow(ctx context.Context) health {
 	h := health{Status: "ok", Version: s.Version, Mode: "live", Database: "ok", MQTT: "off"}
 	if s.Demo {
 		h.Mode = "demo"
 	}
 	if s.Ping != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		if err := s.Ping(ctx); err != nil {
 			h.Database, h.Status = err.Error(), "degraded"
@@ -393,13 +409,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if s.Triage != nil {
 		h.Triage = s.Triage.TargetStates()
 	}
-	if h.Status != "ok" {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		json.NewEncoder(w).Encode(h)
-		return
-	}
-	writeJSON(w, h)
+	return h
 }
 
 func (s *Server) hosts(w http.ResponseWriter, r *http.Request) {

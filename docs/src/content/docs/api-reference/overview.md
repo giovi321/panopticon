@@ -51,10 +51,12 @@ Every error is JSON with one field. The message names the field at fault:
 | `POST /api/auth/oidc/test`, `GET /api/auth/oidc/test/{id}` | Test draft OIDC settings (administrators) | [API.md, OIDC test](https://github.com/giovi321/panopticon/blob/main/docs/API.md#oidc-test-administrators) |
 | `GET /api/hosts` | Hosts for the Status screen | [Ingest and health](../ingest-health/#state) |
 | `GET /api/nodes` | All nodes with their state | [Ingest and health](../ingest-health/#state) |
+| `GET /api/nodes/{id}` | One node with its state, links and items | [Ingest and health](../ingest-health/#get-apinodesid) |
 | `GET /api/items` | All items with their last value; `?node=` limits to one node | [Ingest and health](../ingest-health/#state) |
 | `DELETE /api/nodes/{id}` | Forget a node, close its issues, remove its links | [Ingest and health](../ingest-health/#state) |
 | `GET /api/nodes/{id}/agent`, `POST /api/nodes/{id}/refresh` | The agent contract record of a node, and a refresh request | [API.md, Agents](https://github.com/giovi321/panopticon/blob/main/docs/API.md#agents) |
 | `GET`, `POST /api/rules` | List and create rules | [Rules and issues](../rules-issues/) |
+| `GET /api/rules/{id}` | One rule | [Rules and issues](../rules-issues/#get-apirulesid) |
 | `PATCH`, `DELETE /api/rules/{id}` | Change and delete a rule | [Rules and issues](../rules-issues/) |
 | `POST /api/rules/test`, `POST /api/rules/{id}/test` | Replay a rule against past data | [Rules and issues](../rules-issues/#post-apirulesidtest-and-post-apirulestest) |
 | `GET /api/history/sources`, `GET /api/history/series` | History sources and item series | [Rules and issues](../rules-issues/) |

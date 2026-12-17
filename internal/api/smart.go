@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -502,6 +503,25 @@ func (s *Server) smartReviews(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// StatusError is a refusal with the HTTP status it answers.
+type StatusError struct {
+	Code int
+	Msg  string
+}
+
+func (e StatusError) Error() string { return e.Msg }
+
+// writeStatusErr answers a StatusError with its status; any other error is a
+// 500.
+func writeStatusErr(w http.ResponseWriter, err error) {
+	var se StatusError
+	if errors.As(err, &se) {
+		writeJSONCode(w, se.Code, map[string]string{"error": se.Msg})
+		return
+	}
+	writeJSONCode(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+}
+
 // POST /api/smart/reviews {"component"} queues a manual review. The role guard
 // lets only an administrator reach it.
 func (s *Server) smartReviewPost(w http.ResponseWriter, r *http.Request) {
@@ -515,21 +535,29 @@ func (s *Server) smartReviewPost(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if !strings.HasPrefix(in.Component, disks.ComponentPrefix) {
-		badRequest(w, "component must be a disk component such as disk-abc123")
-		return
-	}
-	known := slices.ContainsFunc(disks.Collect(s.State, ""), func(d disks.Row) bool { return d.ID == in.Component })
-	if !known {
-		writeJSONCode(w, http.StatusNotFound, map[string]string{"error": "no disk " + in.Component})
-		return
-	}
-	id, err := s.SmartReviewer.Manual(in.Component, who(r))
+	id, err := s.QueueSmartReview(in.Component, who(r))
 	if err != nil {
-		writeJSONCode(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeStatusErr(w, err)
 		return
 	}
 	writeJSONCode(w, http.StatusAccepted, map[string]any{"id": id, "component": in.Component})
+}
+
+// QueueSmartReview queues a manual SMART review of a disk component, as
+// POST /api/smart/reviews does; the MCP tool queue_smart_review calls it.
+// The error is a StatusError.
+func (s *Server) QueueSmartReview(component, by string) (int64, error) {
+	if s.SmartReviewer == nil {
+		return 0, StatusError{http.StatusServiceUnavailable, "SMART reviews are off"}
+	}
+	if !strings.HasPrefix(component, disks.ComponentPrefix) {
+		return 0, StatusError{http.StatusBadRequest, "component must be a disk component such as disk-abc123"}
+	}
+	known := slices.ContainsFunc(disks.Collect(s.State, ""), func(d disks.Row) bool { return d.ID == component })
+	if !known {
+		return 0, StatusError{http.StatusNotFound, "no disk " + component}
+	}
+	return s.SmartReviewer.Manual(component, by)
 }
 
 // knownDevices maps the disks of a node, by component and by device name, to
@@ -587,40 +615,54 @@ func (s *Server) smartRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.Type != "" && in.Type != "long" && in.Type != "short" {
-		badRequest(w, `type must be "long" or "short"`)
+	topic, err := s.RunSmartTest(node, in.Disks, in.Type)
+	if err != nil {
+		var se StatusError
+		if errors.As(err, &se) && se.Code == http.StatusBadRequest {
+			badRequest(w, se.Msg)
+			return
+		}
+		writeStatusErr(w, err)
 		return
+	}
+	writeJSONCode(w, http.StatusAccepted, map[string]string{"node": node, "command": "smart-test-run", "topic": topic})
+}
+
+// RunSmartTest publishes smart-test-run to a node's agent, as
+// POST /api/smart/hosts/{node}/run does; the MCP tool run_smart_test calls
+// it. The error is a StatusError. It returns the topic the command went to.
+func (s *Server) RunSmartTest(node string, diskArgs []string, typ string) (string, error) {
+	if _, ok := s.State.Node(node); !ok {
+		return "", StatusError{http.StatusNotFound, "no node " + node}
+	}
+	if typ != "" && typ != "long" && typ != "short" {
+		return "", StatusError{http.StatusBadRequest, `type must be "long" or "short"`}
 	}
 	known := s.knownDevices(node)
 	var devs []string
-	for _, d := range in.Disks {
+	for _, d := range diskArgs {
 		dev, ok := known[d]
 		if !ok {
-			badRequest(w, "unknown disk "+strconv.Quote(d)+" on "+node)
-			return
+			return "", StatusError{http.StatusBadRequest, "unknown disk " + strconv.Quote(d) + " on " + node}
 		}
 		if dev == "" {
-			badRequest(w, "the device name of "+strconv.Quote(d)+" is not known yet")
-			return
+			return "", StatusError{http.StatusBadRequest, "the device name of " + strconv.Quote(d) + " is not known yet"}
 		}
 		devs = append(devs, dev)
 	}
 	if ag, ok := s.State.Agent(node); !ok || !(ag.HasSmartTests() || slices.Contains(ag.Commands, "smart-test-run")) {
-		writeJSONCode(w, http.StatusConflict, map[string]string{"error": "the agent of " + node + " does not run SMART tests"})
-		return
+		return "", StatusError{http.StatusConflict, "the agent of " + node + " does not run SMART tests"}
 	}
 	if s.SmartRun == nil {
-		writeJSONCode(w, http.StatusServiceUnavailable, map[string]string{"error": "mqtt is off"})
-		return
+		return "", StatusError{http.StatusServiceUnavailable, "mqtt is off"}
 	}
 	payload, _ := json.Marshal(struct {
 		Disks []string `json:"disks,omitempty"`
 		Type  string   `json:"type,omitempty"`
-	}{devs, in.Type})
+	}{devs, typ})
 	topic, err := s.SmartRun(node, payload)
 	if err != nil {
-		writeJSONCode(w, http.StatusServiceUnavailable, map[string]string{"error": "run not sent: " + err.Error()})
-		return
+		return "", StatusError{http.StatusServiceUnavailable, "run not sent: " + err.Error()}
 	}
-	writeJSONCode(w, http.StatusAccepted, map[string]string{"node": node, "command": "smart-test-run", "topic": topic})
+	return topic, nil
 }

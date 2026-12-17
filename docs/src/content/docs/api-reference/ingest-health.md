@@ -152,6 +152,22 @@ The Status screen's host list: nodes of kind `host` that a source reports, or th
 
 Every node with its source, availability, origin and map fields (`doc`, `tags`, `address`, `x`, `y`). The map view of nodes, with links and state, is [`GET /api/map`](../map/#get-apimap).
 
+### GET /api/nodes/{id}
+
+One node with its state, its links and its items. The answer is the one the MCP tool `get_node` gives:
+
+```json
+{
+  "node": {"id": "host1", "name": "host1", "kind": "host", "source": "server-status", "origin": "manual"},
+  "state": "up",
+  "dependsOn": [{"id": 3, "from": "host1", "to": "switch1", "type": "network_via", "failurePasses": true, "note": "", "origin": "manual"}],
+  "dependedOnBy": [],
+  "items": [{"node": "host1", "key": "cpu_usage", "name": "CPU usage", "value": "12", "unit": "%", "seen": "2026-12-07T10:02:15Z"}]
+}
+```
+
+`node` carries all the fields of a row of `GET /api/nodes` (the example is shortened). `dependsOn` lists the links from the node and `dependedOnBy` the links to it. `items` are the last values, with secrets removed. `404` when the node is not on the map. A viewer can read it.
+
 ### GET /api/items
 
 Every item with its last value. `?node=<id>` limits it to one node.

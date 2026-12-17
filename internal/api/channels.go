@@ -76,6 +76,10 @@ func (s *Server) channelEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, channels.EventKinds())
 }
 
+// Channels lists the channels as GET /api/channels does: secrets are left
+// out of their settings. The MCP tool list_channels calls it.
+func (s *Server) Channels() []channels.Info { return s.channelInfos() }
+
 func (s *Server) channelInfos() []channels.Info {
 	list := s.Outbox.Channels()
 	if s.Demo && len(list) == 0 {
@@ -176,25 +180,34 @@ func (s *Server) channelTest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) issueDeliveries(w http.ResponseWriter, r *http.Request) {
-	if s.noEngine(w) {
-		return
-	}
-	id, ok := s.pathIssue(w, r)
-	if !ok {
-		return
-	}
-	if _, err := s.Engine.Issue(id); err != nil {
-		writeErr(w, err)
-		return
-	}
-	if s.Outbox == nil {
-		writeJSON(w, []channels.Record{})
-		return
-	}
-	ds, err := s.Outbox.Deliveries(id)
+	ds, err := s.IssueDeliveries(r.PathValue("ref"))
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	writeJSON(w, ds)
+}
+
+// IssueDeliveries lists the deliveries of an issue's events, as
+// GET /api/issues/{ref}/deliveries does; the MCP tool list_issue_deliveries
+// calls it too.
+func (s *Server) IssueDeliveries(ref string) ([]channels.Record, error) {
+	if s.Engine == nil {
+		return nil, unavailable("rule engine is off")
+	}
+	id, err := s.Engine.Resolve(ref)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.Engine.Issue(id); err != nil {
+		return nil, err
+	}
+	if s.Outbox == nil {
+		return []channels.Record{}, nil
+	}
+	ds, err := s.Outbox.Deliveries(id)
+	if err != nil {
+		return nil, err
 	}
 	for i := range ds {
 		ds[i].LastError = maskText(ds[i].LastError)
@@ -202,5 +215,5 @@ func (s *Server) issueDeliveries(w http.ResponseWriter, r *http.Request) {
 			ds[i].Attempts[j].Error = maskText(ds[i].Attempts[j].Error)
 		}
 	}
-	writeJSON(w, ds)
+	return ds, nil
 }

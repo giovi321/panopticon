@@ -33,7 +33,15 @@ type diskView struct {
 // function that writes the derived item <component>/disk_health_score, so
 // the two cannot differ.
 func (s *Server) disks(w http.ResponseWriter, r *http.Request) {
-	rows := disks.Collect(s.State, r.URL.Query().Get("host"))
+	writeJSON(w, s.diskViews(r.URL.Query().Get("host")))
+}
+
+// Disks is the answer of GET /api/disks, limited to one host when host is
+// set; the MCP tool list_disks calls it.
+func (s *Server) Disks(host string) any { return s.diskViews(host) }
+
+func (s *Server) diskViews(host string) []diskView {
+	rows := disks.Collect(s.State, host)
 	if s.Storage != nil {
 		chains := s.Storage.ChainsAll()
 		for i := range rows {
@@ -51,7 +59,7 @@ func (s *Server) disks(w http.ResponseWriter, r *http.Request) {
 			s.addVerdict(&out[i])
 		}
 	}
-	writeJSON(w, out)
+	return out
 }
 
 // addVerdict fills the SMART fields of a disk; a store error leaves them

@@ -234,7 +234,7 @@ func (s *Server) instructions() string {
 	if s.Write == nil {
 		return read + " Nothing here changes anything."
 	}
-	return read + " Write tools change the dashboard pages, rules (create, edit, switch on and off, delete), mutes and snoozes, and map node bindings. Every write is recorded with the name of the caller in the MCP activity log. A tool whose description starts with \"Destructive:\" deletes for good; ask the owner before calling one. Dashboard layouts are versioned: a bad layout can be rolled back."
+	return read + " Write tools change the dashboard pages, rules (create, edit, switch on and off, delete), mutes, snoozes and ignores, issue acknowledgements and notes, maintenance windows, the map (nodes, links and node bindings), the integration inbox, SMART self-tests and reviews. Every write is recorded with the name of the caller in the MCP activity log. A tool whose description starts with \"Destructive:\" deletes for good; ask the owner before calling one. Dashboard layouts are versioned: a bad layout can be rolled back."
 }
 
 // annotations are the MCP tool annotations: a read tool is readOnlyHint, a

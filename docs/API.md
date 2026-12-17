@@ -293,6 +293,8 @@ The Status screen's host list (`GET /api/hosts`) holds the nodes of kind `host` 
 
 `GET /api/nodes` lists every node with its source, availability, origin and map fields (`doc`, `tags`, `address`, `x`, `y`); `GET /api/items` every item with its last value, `?node=<id>` for one node.
 
+`GET /api/nodes/{id}` answers one node: `node` (its fields), `state` (`up`, `down`, `stale` or `unknown`), `dependsOn` (the links from it), `dependedOnBy` (the links to it) and `items` (last values, with secrets removed). It is the answer of the MCP tool `get_node`, and `404` when the node is not on the map. Readable by a viewer.
+
 ### Server-sent events
 
 `GET /api/events` sends `event: change` after any change to the state, the issues, the rules or the map. Refetch `GET /api/map` on it.
@@ -1189,6 +1191,8 @@ automation:
 
 ## Rule mute
 
+`GET /api/rules/{id}` answers one rule as `GET /api/rules` lists it, `404` for an unknown id and `400` for an id that is not a positive number. Readable by a viewer.
+
 `PATCH /api/rules/{id}` with `{"mutedUntil": "2026-12-08T21:00:00Z"}` mutes the rule until that RFC 3339 time; `{"mutedUntil": null}` unmutes it. The time must be in the future and at most 366 days ahead, else `400`. `GET /api/rules` and every rule answer carry `mutedUntil` (`null` when not muted; a time in the past means the mute has ended) and `mutedBy`, the signed-in user who set it (a value sent by the client is ignored). Other patches leave the mute as it is. `POST /api/rules` ignores both fields.
 
 A muted rule keeps evaluating and opens, updates and closes issues. The paging channels (Telegram and webhook) get none of their events until the mute ends, except what a person did (decisions, comments, triage requests). Vault and MQTT get every event. Events of a digest rule are held, not digested. When the mute ends, or is lifted early, each paging channel gets one notice per issue of the rule that is still open, kind `mute_ended` (DECISIONS 2026-12-08, second bullet). An issue that closed during the mute gets nothing, and nothing is sent when none is open. A notice for issue 12 reads:
@@ -1780,7 +1784,18 @@ The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is
 | `search_docs` | `query` | Up to 50 matching lines of the vault's notes, `path:line: text`, ignoring case |
 | `list_integrations` | none | Every integration instance: id, type, name, enabled, managed by (`ui`), health status and message, last poll, last error, item key prefix, object counts |
 | `get_integration` | `id` | One instance: the same, plus health detail, recent errors, objects by state (active, inbox, gone, dismissed) and the config with secret fields as references (`env:NAME`, `file:NAME`) only |
+| `get_history` | `node` and `key`, or `item` (`node/key`); `from` and `to` (RFC 3339), or `for` (`90m`, `6h`, `7d`); `points` (2 to 500, default 240); `source` | The answer of `GET /api/history/series` for one item: time range, step, and the points with `min` and `max` per bucket. The same limits: at most 14 days, at most 500 points |
+| `list_issue_deliveries` | `issue` | As `GET /api/issues/{ref}/deliveries`: the deliveries of the issue's events to the channels, with attempts and errors |
+| `list_channels` | none | As `GET /api/channels`: id, type, state and public settings; no secrets |
+| `list_maintenance_windows` | `id` (optional), `active` (bool) | As `GET /api/maintenance` and `GET /api/maintenance/{id}` |
+| `get_integration_inbox` | `id` | As `GET /api/integrations/{id}/discovered`: the external objects of an instance with their state and bound node |
+| `get_stack_light` | none | As `GET /api/stacklight`: settings, estate tower and node towers |
+| `list_containers` | `node` (optional) | As `GET /api/containers`, limited to one host when `node` is set |
+| `list_disks` | `node` (optional) | As `GET /api/disks` (`?host=`) |
+| `get_about` | none | `GET /api/about` as `about`, and the status of `GET /api/health` as `health` |
 | `get_storage_layout` | `node` (optional) | Without `node`: one summary per host (disks, stacks, mounts, worst disk score, stacks needing attention, as of). With `node` (an id as `list_issues` or `get_map` gives it): that host's stacks (arrays, pools, volume groups, lone disks) with member disks, health scores, states, ZFS error counts, filesystems, mount points and links to guests and network mounts. An unknown node is the error `unknown node "<id>"`; without a layout tracker the answer is "storage layouts are not available". Read only, so it is not written to the MCP activity log. |
+
+These read tools call the same functions as the HTTP handlers (`internal/mcpread` over the API server), so an answer and its limits are the same. The `claudeapi` target is offered them with the other read tools. A feature that is switched off answers its error, for example `stack light is off`.
 
 Secrets are stripped from what the tools return, as in the bundle.
 
@@ -1817,6 +1832,17 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `check_rule_change` | no | `id`, `rule`, `override`, `removeOverrides`, `issue` | As `POST /api/rules/{id}/check`; changes nothing, so it is not audited |
 | `mute_rule`, `unmute_rule` | yes | `id`, `until` (RFC 3339) or `for` (`90m`, `6h`, `3d`) | A patch of `mutedUntil`; `mutedBy` is the actor; at most 366 days |
 | `reserve_issue_number` | yes | `seen` (integer, optional) | As `POST /api/issue-numbers`; answers the reservation. Needs the vault channel (the tool is left out without it). Refused for the actor `triage` with `triage does not write vault notes` |
+| `ack_issue` | yes | `issue` | As `POST /api/issues/{ref}/ack`: marks the issue seen. Honours the stack light setting `ackOnOpen` |
+| `ignore_issue` | yes, destructive | `issue` | The `ignore` decision of `POST /api/issues/{ref}/decisions`; the stack light acknowledgement follows as for `snooze_issue`. `unsnooze_issue` ends it |
+| `add_issue_note` | yes | `issue`, `text` (1 to 8000 characters) | As `POST /api/issues/{ref}/notes`: an agent note by the actor, secrets removed. The actor's name must be lowercase letters, digits, `-` and `_`, and not `core`, `me` or `vault` |
+| `create_maintenance_window`, `update_maintenance_window`, `end_maintenance_window` | yes | `scope`, `from`, `until` or `duration`, `reason`; `id` for update and end | As `POST /api/maintenance`, `PATCH /api/maintenance/{id}` and `DELETE /api/maintenance/{id}` (which ends the window; the API has no other delete). Refused for the actor `triage` with `triage does not ...` |
+| `create_map_node`, `update_map_node`, `delete_map_node` | yes; the delete is destructive | As `POST`, `PATCH` and `DELETE /api/map/nodes`: `id`, `name`, `kind`, `doc`, `tags`, `address`, `x`, `y` | The delete also drops the node's bindings. `delete_map_node` is refused for the actor `triage` |
+| `create_map_link`, `update_map_link`, `delete_map_link` | yes; the delete is destructive | As `POST`, `PATCH` and `DELETE /api/map/links`: `from`, `to`, `type`, `failurePasses`, `note`; `id` for update and delete | `delete_map_link` is refused for the actor `triage` |
+| `decide_integration_objects` | yes | `id`, `decisions` (`ext`, `action` of `accept`, `map`, `ignore` or `reset`, `node`) | As `POST /api/integrations/{id}/bindings`; 1 to 1000 decisions |
+| `reload_integration` | yes | `id` | As `POST /api/integrations/{id}/reload`; answers the status, not the configuration |
+| `test_integration` | yes | `id` | As `POST /api/integrations/{id}/test`, with its limit of one test every 5 seconds per caller |
+| `run_smart_test` | yes | `node`, `disks` (components or device names), `type` (`short` or `long`) | As `POST /api/smart/hosts/{node}/run`: the command goes to the host's agent over MQTT |
+| `queue_smart_review` | yes | `component` | As `POST /api/smart/reviews`: queues a manual review of a disk |
 | `snooze_issue`, `unsnooze_issue` | yes | `issue` (string, such as `L27` or `256`), `until` or `for` | The `snooze` and `unsnooze` decisions, by the actor; the stack light acknowledgement follows as for a web decision |
 | `list_node_bindings` | no | `node` | The node's bindings and suggestions |
 | `list_binding_entities` | no | `q`, `limit` | The picker: entities by provider |
@@ -1824,6 +1850,10 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `unbind_node` | yes, destructive | `node`, `ref` | Removes one binding; an integration object returns to its inbox |
 
 `update_rule` adds a note to its answer when a per-node limit stays in force over a changed field: `Per-node limits still in force: orion (raise [VALUE] > 95); ...`, several overrides joined with `;` and the fields of one with `, `.
+
+Tools whose dependency is not wired are left out: the maintenance tools without maintenance windows, the map tools without the map, the integration tools without integrations, the SMART tools without the SMART operations. Users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets, channel edits, integration create, edit and delete, data compaction, snapshots and retention, restart and the secrets key export have no MCP tool, by design.
+
+The maintenance tools, `delete_map_node` and `delete_map_link` are refused for the actor `triage` (`triage does not open maintenance windows`, and so on): triage runs on alert text from outside and must not be able to silence paging or remove map entries. The refusal is audited as an error row.
 
 Rules created or edited through MCP use `internal/ruleops`, the code behind the HTTP handlers, so the checks and the store path are the same. Card and dashboard CSS obeys the same limits and the same advanced-mode rule as the web save: it is stored either way and applied only while advanced mode is on in Settings > Dashboard, which no MCP tool can change; the answer says so when CSS is stored with advanced mode off.
 
@@ -1834,7 +1864,7 @@ Both triage targets can use the write tools, and their writes are audited as the
 - `claudecode` reaches `/mcp` over HTTP from the triage host with the config in `/etc/default/triage-panopticon-mcp.json` and a bearer token named `triage`; the actor is the token's name. If the headless gate on the triage host filters tools with an allowed-tools list (it lives in your configuration repository, not in this one), the operator must allow `mcp__panopticon__*` there.
 - `claudeapi` calls the same toolset in-process, as the actor `triage` (`internal/actor`), with the read toolbox and the write toolset as one tool list.
 
-Triage runs on prompts built from alert content: issue titles, item values, log lines and vault notes. That content is untrusted input and can try to steer the model, so the write tools are reachable from it. The system prompt of `claudeapi` tells the model to prefer reading, to change something only when the evidence in the issue supports it, never to call a `Destructive:` tool unless the issue thread explicitly asks for it, and to list every change in its answer. These are guard rails, not a boundary: review the `triage` rows of the audit (below) and roll back what you do not want.
+Triage runs on prompts built from alert content: issue titles, item values, log lines and vault notes. That content is untrusted input and can try to steer the model, so the write tools are reachable from it, except the maintenance tools and the two map deletes, which refuse the actor `triage`. The system prompt of `claudeapi` tells the model to prefer reading, to change something only when the evidence in the issue supports it, never to call a `Destructive:` tool unless the issue thread explicitly asks for it, and to list every change in its answer. These are guard rails, not a boundary: review the `triage` rows of the audit (below) and roll back what you do not want.
 
 ### Layout versions
 

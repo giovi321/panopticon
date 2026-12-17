@@ -12,6 +12,7 @@ import (
 	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/mcp"
+	"github.com/giovi321/panopticon/internal/mcpread"
 	"github.com/giovi321/panopticon/internal/mcpwrite"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/smartreview"
@@ -36,13 +37,16 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 	if srv.Storage != nil {
 		src.Storage = srv.Storage
 	}
-	tools := &triage.Toolbox{Src: src, Vault: vault}
+	// The read tools of the HTTP API's read endpoints, next to the toolbox:
+	// the MCP server and the claudeapi target both offer them.
+	tools := &triage.Toolbox{Src: src, Vault: vault, Reads: &mcpread.Toolset{Views: srv}}
 	srv.MCPAudit = db
 	// One write toolset serves the MCP server and the claudeapi target; the
 	// target calls it as the actor "triage".
 	write := &mcpwrite.Toolset{
 		Dashboards: srv.DashboardService(), Rules: srv.RuleOps(), Engine: eng, State: srv.State, Bindings: srv.Bindings,
 		Audit: db, AfterDecision: srv.AckOnDecision, Reserve: srv.Reserve, Now: now, Log: log,
+		Acknowledge: srv.AckIssue, Maint: srv.Maint, Map: mp, Integrations: srv.Integrations, Smart: srv,
 	}
 	srv.Smart = db
 	srv.MCP = &mcp.Server{Tools: tools, Version: version, Write: write, Smart: db}

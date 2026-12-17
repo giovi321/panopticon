@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -17,7 +18,10 @@ import (
 
 func writeErr(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
+	var off unavailableError
 	switch {
+	case errors.As(err, &off):
+		code = http.StatusServiceUnavailable
 	case errors.Is(err, engine.ErrInvalid), errors.Is(err, topo.ErrInvalid), errors.Is(err, dashboard.ErrInvalid):
 		code = http.StatusBadRequest
 	case errors.Is(err, engine.ErrNotFound), errors.Is(err, topo.ErrNotFound), errors.Is(err, dashboard.ErrNotFound):
@@ -31,8 +35,18 @@ func writeErr(w http.ResponseWriter, err error) {
 }
 
 func badRequest(w http.ResponseWriter, msg string) {
-	writeErr(w, errors.Join(engine.ErrInvalid, errors.New(msg)))
+	writeErr(w, invalid(msg))
 }
+
+// invalid is an error that answers 400 with msg.
+func invalid(msg string) error { return errors.Join(engine.ErrInvalid, errors.New(msg)) }
+
+// unavailableError is a feature that is switched off: it answers 503.
+type unavailableError string
+
+func (e unavailableError) Error() string { return string(e) }
+
+func unavailable(msg string) error { return unavailableError(msg) }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -81,6 +95,29 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, rs)
+}
+
+// getRule is GET /api/rules/{id}: one rule as the list shows it.
+func (s *Server) getRule(w http.ResponseWriter, r *http.Request) {
+	if s.noEngine(w) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	rs, err := s.Engine.Rules()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for _, ru := range rs {
+		if ru.ID == id {
+			writeJSON(w, ru)
+			return
+		}
+	}
+	writeErr(w, fmt.Errorf("%w: rule %d", engine.ErrNotFound, id))
 }
 
 // ruleOps is the one place rules are validated and stored; the MCP write

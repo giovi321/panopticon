@@ -127,3 +127,30 @@ func TestCheckRoute(t *testing.T) {
 		t.Errorf("without credentials: %d", w.Code)
 	}
 }
+
+func TestGetRuleByID(t *testing.T) {
+	r, rule := overrideRig(t)
+	w := r.signed("GET", "/api/rules/"+itoa(rule.ID), "")
+	r.want(w, 200)
+	got := decode[engine.Rule](t, w)
+	if got.ID != rule.ID || got.Name != "Disks" {
+		t.Fatalf("rule = %+v", got)
+	}
+	r.want(r.signed("GET", "/api/rules/9999", ""), 404)
+	r.want(r.signed("GET", "/api/rules/abc", ""), 400)
+}
+
+func TestGetNodeDetail(t *testing.T) {
+	r, _ := overrideRig(t)
+	w := r.signed("GET", "/api/nodes/orion", "")
+	r.want(w, 200)
+	got := decode[struct {
+		Node  state.Node       `json:"node"`
+		State string           `json:"state"`
+		Items []map[string]any `json:"items"`
+	}](t, w)
+	if got.Node.ID != "orion" || got.State == "" || len(got.Items) != 0 && got.Items[0]["node"] != "orion" {
+		t.Fatalf("node view = %+v", got)
+	}
+	r.want(r.signed("GET", "/api/nodes/nosuch", ""), 404)
+}
