@@ -57,6 +57,9 @@ func (t *Toolset) muteTools() []triage.Tool {
 }
 
 func (t *Toolset) muteRule(ctx context.Context, in json.RawMessage) (string, error) {
+	if err := refuseTriage(ctx, "mute rules"); err != nil {
+		return "", err
+	}
 	var a struct {
 		untilArgs
 		ID int64 `json:"id"`

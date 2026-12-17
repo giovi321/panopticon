@@ -21,7 +21,8 @@ import (
 
 // TestClaudeAPITargetWritesAsTriage runs the Claude API target against a
 // fake Messages API whose model calls mute_rule, with the real write toolset
-// behind it: the call must leave an audit row with the actor "triage".
+// behind it: triage is refused mute_rule, and the refused call must leave an
+// audit row with the actor "triage".
 func TestClaudeAPITargetWritesAsTriage(t *testing.T) {
 	r := newRig(t, true)
 	out := r.ok("create_rule", `{"rule":{"name":"CPU high","selector":{"node":"*","key":"cpu_usage"},"raise":"[VALUE] > 90","raiseFor":"5m","clear":"[VALUE] < 80","clearFor":"5m","routes":{"raised":["telegram"]}}}`)
@@ -68,7 +69,8 @@ func TestClaudeAPITargetWritesAsTriage(t *testing.T) {
 	for _, row := range r.audit() {
 		if row.Tool == "mute_rule" {
 			found = true
-			if row.Actor != "triage" || row.Outcome != "ok" {
+			// Triage is refused mute_rule; the refusal is audited under its actor.
+			if row.Actor != "triage" || row.Outcome != "error" {
 				t.Errorf("audit row %+v", row)
 			}
 		}

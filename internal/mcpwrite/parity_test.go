@@ -344,12 +344,9 @@ func TestParityToolsLeftOutWithoutTheirDependency(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 
-func TestTriageRefusedForMaintenanceAndMapDeletes(t *testing.T) {
+func TestTriageRefusedForIgnoreAndMapDeletes(t *testing.T) {
 	p := newParity(t)
-	w, err := p.maint.Create(maint.Input{Duration: ptr("1h")}, "alex")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ref := p.raise()
 	p.ok("create_map_node", `{"id":"host9","name":"Host 9","kind":"host"}`)
 	p.ok("create_map_node", `{"id":"svc9","name":"Service 9","kind":"service"}`)
 	var l topo.Link
@@ -358,11 +355,9 @@ func TestTriageRefusedForMaintenanceAndMapDeletes(t *testing.T) {
 	}
 	ctx := actor.With(context.Background(), triage.ActorName)
 	calls := map[string]string{
-		"create_maintenance_window": `{"scope":"all","duration":"1h"}`,
-		"update_maintenance_window": `{"id":` + itoa(w.ID) + `,"reason":"x"}`,
-		"end_maintenance_window":    `{"id":` + itoa(w.ID) + `}`,
-		"delete_map_node":           `{"id":"svc9"}`,
-		"delete_map_link":           `{"id":` + itoa(l.ID) + `}`,
+		"ignore_issue":    `{"issue":"` + ref + `"}`,
+		"delete_map_node": `{"id":"svc9"}`,
+		"delete_map_link": `{"id":` + itoa(l.ID) + `}`,
 	}
 	for name, args := range calls {
 		tool, ok := p.ts.Find(name)
@@ -385,8 +380,8 @@ func TestTriageRefusedForMaintenanceAndMapDeletes(t *testing.T) {
 		}
 	}
 	// Nothing changed.
-	if got, _ := p.maint.Get(w.ID); !got.EndedAt.IsZero() || got.Reason != "" {
-		t.Errorf("window changed: %+v", got)
+	if ps, _ := p.eng.Issues(false); len(ps) == 0 {
+		t.Error("issue ignored")
 	}
 	if _, ok := p.st.Node("svc9"); !ok {
 		t.Error("node deleted")
@@ -394,9 +389,23 @@ func TestTriageRefusedForMaintenanceAndMapDeletes(t *testing.T) {
 	if len(p.mp.Links()) != 1 {
 		t.Error("link deleted")
 	}
-	// Triage may still add and change map entries and run the other writes.
-	tool, _ := p.ts.Find("create_map_node")
-	if _, err := tool.Run(ctx, json.RawMessage(`{"id":"host8","name":"Host 8","kind":"host"}`)); err != nil {
-		t.Errorf("triage create_map_node: %v", err)
+	// Triage may add map entries and open, change and end maintenance windows.
+	run := func(name, args string) string {
+		tool, _ := p.ts.Find(name)
+		out, err := tool.Run(ctx, json.RawMessage(args))
+		if err != nil {
+			t.Fatalf("triage %s: %v", name, err)
+		}
+		return out
+	}
+	run("create_map_node", `{"id":"host8","name":"Host 8","kind":"host"}`)
+	var w maint.Window
+	if err := json.Unmarshal([]byte(run("create_maintenance_window", `{"scope":"node:host8","duration":"1h","reason":"reboot"}`)), &w); err != nil || w.ID == 0 {
+		t.Fatalf("window %+v %v", w, err)
+	}
+	run("update_maintenance_window", `{"id":`+itoa(w.ID)+`,"reason":"kernel update"}`)
+	run("end_maintenance_window", `{"id":`+itoa(w.ID)+`}`)
+	if got, _ := p.maint.Get(w.ID); got.EndedAt.IsZero() || got.Reason != "kernel update" {
+		t.Errorf("window %+v", got)
 	}
 }
