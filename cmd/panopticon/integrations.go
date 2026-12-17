@@ -23,6 +23,7 @@ import (
 	_ "github.com/giovi321/panopticon/internal/integrations/mqttbroker"
 	"github.com/giovi321/panopticon/internal/integrations/proxmox/pvefake"
 	_ "github.com/giovi321/panopticon/internal/integrations/push"
+	_ "github.com/giovi321/panopticon/internal/integrations/syncthing"
 	"github.com/giovi321/panopticon/internal/integrations/unifi"
 	"github.com/giovi321/panopticon/internal/integrations/unifi/unififake"
 	"github.com/giovi321/panopticon/internal/state"
