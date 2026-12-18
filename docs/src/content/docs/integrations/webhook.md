@@ -81,9 +81,11 @@ config:
 ```
 
 - The text is `forward_text` rendered over the body's top-level fields. Without it, or when it renders nothing, the notice carries the body's `detail`, `message` or `text` field (the first one that is not empty), else the whole body in compact form. Text is cut at 1000 characters
-- Channels default to the paging channels (Telegram and webhook channels). A channel id that does not exist fails the post with `500`, queues nothing for any channel, and the receipt shows the error. A channel that exists but is disabled is skipped
+- Channels default to the paging channels (Telegram and webhook channels). Only telegram, webhook and mqtt channels are allowed in `forward_channels`; a vault channel is refused like an unknown one. A channel id that does not exist fails the post with `500`, queues nothing for any channel, and the receipt shows the error. A channel that exists but is disabled is skipped
 - Maintenance applies only when you name a node. With `forward_node` set, a post about a node that is in a maintenance window or under a node hold is not sent to the paging channels, and the receipt note says it was held. A listed channel that does not page (MQTT, for example) still gets it. With no node, the notice always goes out
 - Notices are not merged: ten posts in a minute are ten notices, so a chatty script should post less or be mapped in issue mode
+- A script that retries a post the core already accepted sends a duplicate notice, since posts are not merged
+- A `forward_text` or `forward_node` that names a field the post lacks fails to render. The notice still goes out (default text, no node), but the instance shows degraded until a post renders cleanly
 - Notices are stored and retried like the maintenance notices, once per channel and post
 
 ## Receipts

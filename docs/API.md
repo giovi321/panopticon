@@ -2165,20 +2165,21 @@ Scripts post their own JSON to an instance of type `webhook`; the instance's map
 
 | Status | Meaning |
 |---|---|
-| `202` | Accepted: `{"items": n}`, with `"unmapped": [...]` when a value had no entry in the mapping's `map` (an unmapped value sets no item, so a post with only that item answers `{"items": 0, ...}`) |
+| `202` | Accepted: `{"items": n}`, with `"unmapped": [...]` when a value had no entry in the mapping's `map` (an unmapped value sets no item, so a post with only that item answers `{"items": 0, ...}`), and `"note": "..."` when a forward notice was held back from the paging channels (`held: node <id> is in maintenance or held, paging channels not notified`). In forward mode `items` is always 0 |
 | `400` | The instance is not a webhook, or the body is not JSON |
 | `401` | A missing or wrong secret or signature (no `WWW-Authenticate` header) |
 | `403` | The request is marked cross-site (`Sec-Fetch-Site: cross-site` or a foreign `Origin`) |
 | `404` | Unknown instance |
 | `409` | The instance is disabled or has no valid configuration |
 | `413` | Body over 1 MiB |
+| `500` | Forward mode: a `forward_channels` id does not exist or is a vault channel, or notices are not available. Nothing is queued |
 
 ```json
 {"items": 0, "unmapped": ["plaud-sync/failing=weird"]}
 ```
 
 - `unmapped` lists values the mapping's `map` does not know, as `<item key>=<value>`. The item keeps its last value, the answer stays `202` (a `400` would make the script retry something it cannot fix), and the instance's health turns degraded with the first of them until a post maps cleanly
-- Receipts: every post to a webhook instance is recorded in the instance's receipts (`GET /api/integrations/{id}/receipts`), accepted or refused, except a `413` and a body that could not be read, which leave no receipt, as for push. A post to an unknown id or to an instance that is not a webhook leaves none either. On an accepted receipt `error` is a note, `unmapped: <entries>`, not a failure. The preview is redacted: the value of any JSON key whose name contains `secret`, `token`, `password`, `auth` or `key` is replaced by `<redacted>`. No header is stored or logged
+- Receipts: every post to a webhook instance is recorded in the instance's receipts (`GET /api/integrations/{id}/receipts`), accepted or refused, except a `413` and a body that could not be read, which leave no receipt, as for push. A post to an unknown id or to an instance that is not a webhook leaves none either. On an accepted receipt `error` is a note, `unmapped: <entries>` or `held: node <id> is in maintenance or held, paging channels not notified`, not a failure. The preview is redacted: the value of any JSON key whose name contains `secret`, `token`, `password`, `auth` or `key` is replaced by `<redacted>`. No header is stored or logged
 
 ### GET /api/integrations/{id}/receipts
 
@@ -2367,9 +2368,9 @@ A push type that takes posts of JSON from scripts at [`POST /api/integrations/{i
 | `auth_header` | string | The header name for `header`, for example `X-Auth-Token`. Required with `header`, refused with the others |
 | `secret` | secret_ref, required | The shared secret; same references as other integrations |
 | `mode` | enum, `issue` | `issue` maps the body to items and a rule raises. `forward` passes each accepted post to channels as a notice and writes no item and opens no issue; the endpoint answers `202` with `{"items": 0}` |
-| `forward_text` | template | Forward mode. The notice text, rendered over the body's top-level fields. Empty, or a template that renders nothing or fails: the body's `detail`, `message` or `text` (first non-empty, in that order), else the compact body. Cut at 1000 characters. Validated when saved in either mode, ignored in issue mode |
-| `forward_node` | template | Forward mode. Names the node the post is about, rendered over the body and lower-cased. Empty or a failed render: no node. See "Forward mode" below |
-| `forward_channels` | list | Forward mode. Channel ids that get the notice. Empty: the paging channels. A listed id that does not exist fails the post; a listed channel that is disabled is skipped |
+| `forward_text` | template | Forward mode. The notice text, rendered over the body's top-level fields. Empty, or a template that renders nothing or fails: the body's `detail`, `message` or `text` (first non-empty, in that order), else the compact body. Cut at 1000 characters. Validated when saved in either mode, ignored in issue mode. A template that names a field the post lacks fails to render and leaves the instance degraded until a post renders cleanly |
+| `forward_node` | template | Forward mode. Names the node the post is about, rendered over the body and lower-cased. Empty or a failed render: no node (a failed render also leaves the instance degraded until a post renders cleanly). See "Forward mode" below |
+| `forward_channels` | list | Forward mode. Channel ids that get the notice. Empty: the paging channels. Only telegram, webhook and mqtt channels are allowed. A listed id that does not exist or is a vault channel fails the post; a listed channel that is disabled is skipped |
 | `nodes` | object, required in `issue` mode | The list of node blocks, as for `mqtt_json`. An item may carry `message`, a template: when it renders non-empty, the item's attributes carry `{"message": "<text>"}` (at most 1000 characters, cut on a character boundary; attributes are in memory only) |
 | `stale_after` | duration | An item with no post for this long gets the item `webhook/<id>/silent` set true on its node. Empty or 0 never. The last post time is read from the stored item, so a restart or reload loses nothing. The check runs in the instance's `Run` loop every `min(stale_after / 4, 1 min)` |
 
@@ -2388,7 +2389,7 @@ The selector `webhook/*/failing` matches both `webhook/<x>/failing` and `webhook
 
 Both rules set their own `staleAfter` of 87600h (10 years). A script posts only when its state changes, so its last post stays the current value until the next post. A rule on webhook items made by hand needs the same `staleAfter`: without it the value goes stale after the global stale time and the rule sees no current value, so it never raises. A failure from a script retired without ever posting ok stays open until you close it by hand.
 
-Forward mode: each accepted post becomes one notice of kind `webhook_forward` per channel (the notice mechanism of `maintenance_started`: stored, retried, sent once per channel and ref). Title is the instance name, body the rendered text, ref `<instance id>:<post time in ns>.<n>`; posts are not merged. In forward mode `nodes` is optional and ignored. With a `forward_node` that names a node in an active maintenance window or under a node hold, the notice is not queued for the paging channels (as held issue events are) and the receipt note reads `held: node <id> is in maintenance or held, paging channels not notified`; a listed channel that is not a paging channel still gets it. With no node the notice always goes out. Snooze does not apply, since there is no issue. A channel id in `forward_channels` that does not exist fails the whole post with `500` and `{"error": "channel \"<id>\" does not exist"}`, queues nothing, and the receipt records the error. On the webhook channel the notice arrives as `{"kind": "webhook_forward", "event": {"text": <body>}, ...}`, like the other notices.
+Forward mode: each accepted post becomes one notice of kind `webhook_forward` per channel (the notice mechanism of `maintenance_started`: stored, retried, sent once per channel and ref). Title is the instance name, body the rendered text, ref `<instance id>:<post time in ns>.<n>`; posts are not merged, so a script that retries a post the core already accepted sends a duplicate notice. In forward mode `nodes` is optional and ignored. With a `forward_node` that names a node in an active maintenance window or under a node hold, the notice is not queued for the paging channels (as held issue events are) and the receipt note reads `held: node <id> is in maintenance or held, paging channels not notified`; a listed channel that is not a paging channel still gets it. With no node the notice always goes out. Snooze does not apply, since there is no issue. A channel id in `forward_channels` that does not exist, or that is a vault channel, fails the whole post with `500` and `{"error": "channel \"<id>\" does not exist"}`, queues nothing, and the receipt records the error. On the webhook channel the notice arrives as `{"kind": "webhook_forward", "event": {"text": <body>}, ...}`, like the other notices.
 
 ### MQTT broker (`mqtt`)
 
