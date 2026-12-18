@@ -130,7 +130,7 @@ func (webhookType) New(cfg integrations.Config, env integrations.Env) (integrati
 	}
 	m.Quiet = true
 	return &webhookInstance{m: m, env: env, auth: cfg.String(fAuth), header: cfg.String(fAuthHeader), secret: []byte(secret),
-		stale: cfg.Duration(fStaleAfter, 0), last: map[string]time.Time{}, silent: map[string]bool{}}, nil
+		stale: cfg.Duration(fStaleAfter, 0)}, nil
 }
 
 type webhookInstance struct {
@@ -144,21 +144,23 @@ type webhookInstance struct {
 
 	mu       sync.Mutex
 	problems []string
-	// last is the time of the latest post per ext (or node id) it wrote to;
-	// silent is the ext ids flagged silent now. sink is the sink of the
-	// latest post, which knows the fallback node.
-	last   map[string]time.Time
-	silent map[string]bool
-	sink   integrations.Sink
 }
 
 // silentKey is the item key before the sink applies the type's key prefix.
-func (i *webhookInstance) silentKey() string { return i.env.ID + "/silent" }
+// A later instance's prefix already carries its id.
+func (i *webhookInstance) silentKey() string {
+	if strings.HasSuffix(i.env.KeyPrefix, "/"+i.env.ID+"/") {
+		return "silent"
+	}
+	return i.env.ID + "/silent"
+}
 
 // Run waits for the end of the instance. With stale_after set it also checks
-// every min(stale_after/4, 1m) which nodes have been silent too long.
+// every min(stale_after/4, 1m) which nodes have been silent too long. The
+// last post time of a node is the time of its stored silent item, which each
+// post refreshes, so a restart or reload loses nothing.
 func (i *webhookInstance) Run(ctx context.Context, sink integrations.Sink) error {
-	if i.stale <= 0 {
+	if i.stale <= 0 || i.env.SeenItems == nil {
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -168,13 +170,13 @@ func (i *webhookInstance) Run(ctx context.Context, sink integrations.Sink) error
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-i.env.Clock.After(every):
-			i.checkSilent()
+			i.checkSilent(sink)
 		}
 	}
 }
 
-func (i *webhookInstance) emitSilent(sink integrations.Sink, ext string, silent bool, now time.Time, quiet time.Duration) {
-	v := integrations.ExtValue{Node: ext, Key: i.silentKey(), Name: i.env.ID + " silent", Kind: "bool", Raw: "false", At: now}
+func (i *webhookInstance) emitSilent(sink integrations.Sink, node, ext string, silent bool, now time.Time, quiet time.Duration) {
+	v := integrations.ExtValue{Node: ext, NodeID: node, Key: i.silentKey(), Name: i.env.ID + " silent", Kind: "bool", Raw: "false", At: now}
 	if silent {
 		v.Raw = "true"
 		v.Attributes = []byte(fmt.Sprintf(`{"message":"no post for %s"}`, integrations.Ago(quiet)))
@@ -182,44 +184,28 @@ func (i *webhookInstance) emitSilent(sink integrations.Sink, ext string, silent 
 	sink.Item(v)
 }
 
-func (i *webhookInstance) checkSilent() {
+func (i *webhookInstance) checkSilent(sink integrations.Sink) {
 	now := i.env.Clock.Now()
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.sink == nil {
-		return
-	}
-	for ext, at := range i.last {
-		if d := now.Sub(at); d > i.stale && !i.silent[ext] {
-			i.silent[ext] = true
-			i.emitSilent(i.sink, ext, true, now, d)
+	for _, it := range i.env.SeenItems(i.env.KeyPrefix + i.silentKey()) {
+		if d := now.Sub(it.Seen); it.Value == "false" && !it.Seen.IsZero() && d > i.stale {
+			i.emitSilent(sink, it.Node, "", true, now, d)
 		}
 	}
 }
 
-// posted records a post for each ext it wrote to and clears their silent flag.
+// posted writes silent=false for each ext the post wrote to.
 func (i *webhookInstance) posted(sink integrations.Sink, res Result, now time.Time) {
 	exts := map[string]bool{}
 	for _, n := range res.Nodes {
 		exts[n.Ext] = true
 	}
 	for _, v := range res.Values {
-		if v.NodeID != "" {
-			exts[v.NodeID] = true
-		} else {
-			exts[v.Node] = true
-		}
+		exts[v.Node] = true
 	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.sink = sink
 	for ext := range exts {
-		if ext == "" {
-			continue
+		if ext != "" {
+			i.emitSilent(sink, "", ext, false, now, 0)
 		}
-		i.last[ext] = now
-		delete(i.silent, ext)
-		i.emitSilent(sink, ext, false, now, 0)
 	}
 }
 

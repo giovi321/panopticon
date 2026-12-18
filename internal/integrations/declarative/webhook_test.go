@@ -440,3 +440,51 @@ func TestWebhookHealthOnlyUnmappedSaysNotMapped(t *testing.T) {
 		t.Fatalf("health %+v", v.Health)
 	}
 }
+
+// A reload (stop, New on the same state) must not forget when a node last
+// posted: a script that never posts again is still flagged.
+func TestWebhookStaleAfterSurvivesReload(t *testing.T) {
+	r := newWebhook(t, integrations.Config{"stale_after": "10m"})
+	r.State.EnsureNode("gc01servicessrvr", "host", "manual")
+	if _, err := r.M.Webhook("plaud", hdr("X-Auth-Token", fakeToken), []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	name := "Plaud sync"
+	if _, err := r.M.Update("plaud", integrations.Patch{Name: &name}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	r.Eventually("the instance running again", func() bool {
+		v, _ := r.M.Get("plaud")
+		return v.Health.Status == integrations.StatusOK
+	})
+	stepUntil(t, r, "silent true after the reload", func() bool {
+		it, _ := r.Item("gc01servicessrvr", "webhook/plaud/silent")
+		return it.Value == "true"
+	})
+	if d := r.Clock.Now().Sub(inttest.T0); d < 10*time.Minute || d > 12*time.Minute {
+		t.Fatalf("flagged after %v", d)
+	}
+}
+
+// A later instance of the type has the id in its key prefix already.
+func TestWebhookSilentKeyOfSecondInstance(t *testing.T) {
+	r := newWebhook(t, nil)
+	cfg := integrations.Config{"auth": "header", "auth_header": "X-Auth-Token", "secret": "env:PANOPTICON_INT_PLAUD",
+		"nodes": plaudNodes(), "stale_after": "10m"}
+	if _, err := r.M.Create(integrations.Input{ID: "second", Type: declarative.WebhookID, Config: cfg}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	r.Eventually("the second instance", func() bool {
+		v, err := r.M.Get("second")
+		return err == nil && v.Health.Status == integrations.StatusOK
+	})
+	if _, err := r.M.Webhook("second", hdr("X-Auth-Token", fakeToken), []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Item("integration.second", "webhook/second/silent"); !ok {
+		t.Fatalf("no webhook/second/silent: %+v", r.State.Items(""))
+	}
+	if _, ok := r.Item("integration.second", "webhook/second/second/silent"); ok {
+		t.Fatal("the id is doubled in the key")
+	}
+}
