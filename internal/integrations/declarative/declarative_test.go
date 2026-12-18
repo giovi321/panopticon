@@ -730,3 +730,17 @@ func TestApplyMapMissIsUnmapped(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+// The message is decoration: a template that cannot render (an ok post with
+// no detail) emits the value bare and records no problem, so a clean post
+// does not degrade the instance.
+func TestApplyMessageRenderFailureIsSilent(t *testing.T) {
+	m := messageMapping(t, "{{ .detail }}")
+	res := m.Apply([]byte(`{"status":"ok"}`), nil, inttest.T0)
+	if len(res.Values) != 1 || res.Values[0].Raw != "false" || res.Values[0].Attributes != nil {
+		t.Fatalf("%+v", res)
+	}
+	if len(res.Problems) != 0 {
+		t.Fatalf("problems %v", res.Problems)
+	}
+}

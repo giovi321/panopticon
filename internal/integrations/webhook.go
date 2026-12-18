@@ -1,0 +1,86 @@
+package integrations
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+// Errors of Manager.Webhook.
+var (
+	// ErrNotWebhook marks a post to an instance that is not a webhook.
+	ErrNotWebhook = errors.New("not a webhook instance")
+	// ErrDisabled marks a post to an instance that is switched off or has
+	// no valid configuration.
+	ErrDisabled = errors.New("disabled")
+	// ErrUnauthorized marks a post with a missing or wrong secret.
+	ErrUnauthorized = errors.New("unauthorized")
+	// ErrBadBody marks a post whose body is not JSON.
+	ErrBadBody = errors.New("body is not JSON")
+)
+
+// WebhookType is implemented by a type whose instances take posts of JSON
+// from scripts (the webhook type).
+type WebhookType interface {
+	AcceptsWebhooks()
+}
+
+// WebhookReceiver is implemented by the instance of a webhook type.
+type WebhookReceiver interface {
+	// Authorize says whether the headers (or the body, for a signature)
+	// prove the post comes from the sender. It compares in constant time.
+	Authorize(h http.Header, body []byte) bool
+	// Receive maps one JSON body and applies it through sink.
+	Receive(body []byte, sink Sink, now time.Time) (WebhookResult, error)
+}
+
+// WebhookResult is what a post did.
+type WebhookResult struct {
+	// Items is how many values the post set.
+	Items int `json:"items"`
+	// Unmapped lists values the mapping did not know, as
+	// "<item key>=<value>". Those items keep their last value.
+	Unmapped []string `json:"unmapped,omitempty"`
+}
+
+// Webhook applies a post of JSON to the webhook instance id. h holds the
+// request headers; they are checked and never stored. Items of an object
+// that is not bound to a node yet land on the instance's own node. Every
+// post to an existing instance leaves a receipt, accepted or not.
+func (m *Manager) Webhook(id string, h http.Header, body []byte) (res WebhookResult, err error) {
+	r, gerr := m.get(id)
+	if gerr != nil {
+		return WebhookResult{}, gerr
+	}
+	at := m.clock.Now()
+	defer func() { m.recordWebhookReceipt(id, body, at, res, err) }()
+	if _, ok := r.typ.(WebhookType); !ok || !r.known {
+		return WebhookResult{}, fmt.Errorf("%w: %s", ErrNotWebhook, id)
+	}
+	r.mu.Lock()
+	inst, enabled := r.inst, r.rec.Enabled
+	r.mu.Unlock()
+	rcv, ok := inst.(WebhookReceiver)
+	if !enabled || !ok {
+		return WebhookResult{}, fmt.Errorf("%w: %s is disabled or has no valid configuration", ErrDisabled, id)
+	}
+	if !rcv.Authorize(h, body) {
+		return WebhookResult{}, ErrUnauthorized
+	}
+	if !json.Valid(body) {
+		return WebhookResult{}, ErrBadBody
+	}
+	res, err = rcv.Receive(body, r.sink.WithFallback(InstanceNode(id)), at)
+	if err != nil {
+		return WebhookResult{}, err
+	}
+	m.notify()
+	return res, nil
+}
+
+func (m *Manager) recordWebhookReceipt(id string, body []byte, at time.Time, res WebhookResult, err error) {
+	preview := func(b []byte) (string, bool) { return RedactPreview(b, ReceiptPreview) }
+	m.recordReceipt(id, "webhook", body, preview, at, PushResult{Items: res.Items}, err)
+}

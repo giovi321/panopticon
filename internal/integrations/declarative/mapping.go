@@ -590,11 +590,17 @@ const maxMessage = 1000
 // appendValue adds v, with the rendered message as its attributes.
 func (r *Result) appendValue(v integrations.ExtValue, ci *compiledItem, data map[string]any) {
 	if ci.msg != nil {
-		if text, ok := r.render(ci.msg, data, "message of "+v.Key); ok && text != "" {
+		// The message is decoration: one that cannot render (a field the
+		// post lacks) leaves the value bare and is not a problem.
+		var b bytes.Buffer
+		if ci.msg.Execute(&b, data) == nil {
+			text := strings.TrimSpace(b.String())
 			if rs := []rune(text); len(rs) > maxMessage {
 				text = string(rs[:maxMessage])
 			}
-			v.Attributes, _ = json.Marshal(map[string]string{"message": text})
+			if text != "" {
+				v.Attributes, _ = json.Marshal(map[string]string{"message": text})
+			}
 		}
 	}
 	r.Values = append(r.Values, v)
