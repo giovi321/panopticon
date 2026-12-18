@@ -46,7 +46,7 @@ func (m *Manager) Push(id, sender string, body []byte) (res PushResult, err erro
 	}
 	at := m.clock.Now()
 	// Every push to an existing instance leaves a receipt, accepted or not.
-	defer func() { m.recordReceipt(id, sender, body, at, res, err) }()
+	defer func() { m.recordReceipt(id, sender, body, nil, at, res, err) }()
 	r.mu.Lock()
 	inst, enabled, known := r.inst, r.rec.Enabled, r.known
 	r.mu.Unlock()

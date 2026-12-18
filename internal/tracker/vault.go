@@ -216,6 +216,8 @@ func eventText(ev channels.Event) string {
 		return "triage requested by " + ev.Who + ": " + ev.Text
 	case engine.EvAgentNote:
 		return "agent (" + ev.Who + "): " + ev.Text
+	case engine.EvReported:
+		return "reported: " + ev.Text
 	}
 	return ev.Text
 }

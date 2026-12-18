@@ -152,7 +152,7 @@ func TestSignedInHandlerCrossOrigin(t *testing.T) {
 
 func TestJSONExemptMatchesExactly(t *testing.T) {
 	r := newRig(t, nil)
-	for _, p := range []string{"/api/integrations/a/b/push", "/api/integrations//push", "/api/ingest/x"} {
+	for _, p := range []string{"/api/integrations/a/b/push", "/api/integrations//push", "/api/ingest/x", "/api/integrations/a/b/webhook", "/api/integrations//webhook"} {
 		r.want(r.send("POST", p, "x", map[string]string{"Content-Type": "text/plain"}), http.StatusUnsupportedMediaType)
 	}
 	r.want(r.send("PUT", "/api/ingest", "x", map[string]string{"Content-Type": "text/plain"}), http.StatusUnsupportedMediaType)

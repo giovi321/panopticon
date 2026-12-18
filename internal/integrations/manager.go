@@ -469,6 +469,7 @@ func (m *Manager) env(id, keyPrefix string, s Schema, cfg Config, bound map[stri
 		MQTT:       m.currentMQTT,
 		MQTTBroker: m.currentMQTTFor,
 		Brokers:    m.brokers,
+		SeenItems:  m.seenItems,
 	}, nil
 }
 
@@ -479,5 +480,16 @@ func sortedKeys(c Config) []string {
 		out = append(out, k)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// seenItems lists the stored items with key, for Env.SeenItems.
+func (m *Manager) seenItems(key string) []SeenItem {
+	var out []SeenItem
+	for _, it := range m.st.Items("") {
+		if it.Key == key {
+			out = append(out, SeenItem{Node: it.Node, Value: it.Value, Seen: it.Seen})
+		}
+	}
 	return out
 }

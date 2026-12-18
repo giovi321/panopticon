@@ -62,6 +62,9 @@ type ItemSpec struct {
 	Map map[string]any `json:"map"`
 	// Scale multiplies a number: 100 turns a share of 0.42 into 42.
 	Scale *float64 `json:"scale"`
+	// Message is a template rendered into the value's "message" attribute,
+	// cut to 1000 characters. Empty text sets no attribute.
+	Message string `json:"message"`
 }
 
 // LinkSpec draws a link from the node to another object of the instance, or
@@ -90,6 +93,7 @@ type compiledItem struct {
 	key   *template.Template
 	name  *template.Template
 	value *template.Template // set when Value is a template
+	msg   *template.Template // set when Message is not empty
 }
 
 type compiledLink struct {
@@ -206,6 +210,11 @@ func compileNode(s NodeSpec) (cn compiled, err error) {
 				return cn, fmt.Errorf("%s.value: %v", w, err)
 			}
 		}
+		if it.Message != "" {
+			if ci.msg, err = tmpl("message", it.Message); err != nil {
+				return cn, fmt.Errorf("%s.message: %v", w, err)
+			}
+		}
 		if !strings.Contains(it.Key, "{{") {
 			if seen[it.Key] {
 				return cn, fmt.Errorf("%s.key: %q appears twice", w, it.Key)
@@ -248,6 +257,8 @@ type Result struct {
 	// field, a value with no map entry), each once. A run with problems is
 	// not a complete snapshot.
 	Problems []string
+	// Unmapped lists map misses as "<item key>=<value>", each once.
+	Unmapped []string
 }
 
 func (r *Result) problem(format string, a ...any) {
@@ -506,6 +517,9 @@ func (c *Compiled) item(res *Result, cn *compiled, ci *compiledItem, el element,
 		m, ok := ci.spec.Map[got.String()]
 		if !ok {
 			res.problem("value %q of %s has no entry in map", got.String(), key)
+			if u := key + "=" + got.String(); len(res.Unmapped) < 20 && !contains(res.Unmapped, u) {
+				res.Unmapped = append(res.Unmapped, u)
+			}
 			return
 		}
 		switch x := m.(type) {
@@ -522,7 +536,7 @@ func (c *Compiled) item(res *Result, cn *compiled, ci *compiledItem, el element,
 		if ci.spec.Kind != "" {
 			v.Kind = ci.spec.Kind
 		}
-		res.Values = append(res.Values, v)
+		res.appendValue(v, ci, data)
 		return
 	}
 	switch got.Type {
@@ -567,7 +581,31 @@ func (c *Compiled) item(res *Result, cn *compiled, ci *compiledItem, el element,
 			return
 		}
 	}
-	res.Values = append(res.Values, v)
+	res.appendValue(v, ci, data)
+}
+
+// maxMessage is the longest item message, in characters.
+const maxMessage = 1000
+
+// appendValue adds v, with the rendered message as its attributes.
+func (r *Result) appendValue(v integrations.ExtValue, ci *compiledItem, data map[string]any) {
+	if ci.msg != nil {
+		// The message is decoration: one that cannot render (a field the
+		// post lacks) is not a problem. The value then carries an empty
+		// attribute object, which clears the message of an earlier post.
+		v.Attributes = []byte("{}")
+		var b bytes.Buffer
+		if ci.msg.Execute(&b, data) == nil {
+			text := strings.TrimSpace(b.String())
+			if rs := []rune(text); len(rs) > maxMessage {
+				text = string(rs[:maxMessage])
+			}
+			if text != "" {
+				v.Attributes, _ = json.Marshal(map[string]string{"message": text})
+			}
+		}
+	}
+	r.Values = append(r.Values, v)
 }
 
 func round(f float64) float64 {

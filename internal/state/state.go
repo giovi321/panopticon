@@ -159,6 +159,10 @@ type State struct {
 	// lastBySource is the time of the last value per ingest path (IngestPath).
 	lastBySource map[string]time.Time
 	subs         map[chan struct{}]struct{}
+	// notifyHook, set only by tests (SetNotifyHookForTest), runs in the
+	// changing goroutine after each change, so a test sees the state as a
+	// subscriber woken by that change would, without coalescing.
+	notifyHook func()
 	// agents holds what server-status agents report through the opt-in
 	// Panopticon contract (agent.go); shutdownGrace nil means the default.
 	agents map[string]*Agent
@@ -502,6 +506,20 @@ func (s *State) SetItemMeta(node, key, source string, m Meta) {
 	s.mu.Unlock()
 }
 
+// EnsureItem creates the item when it does not exist, without touching the
+// name, unit or kind of an item that does. A source calls it before
+// SetItemAttributes so the attributes land ahead of the first value.
+func (s *State) EnsureItem(node, key, source string) {
+	s.mu.Lock()
+	id := ItemID(node, key)
+	if _, ok := s.items[id]; !ok {
+		s.node(node, source)
+		s.items[id] = &Item{ID: id, Node: node, Key: key, Name: key, Source: source}
+		s.dirtyItems[id] = true
+	}
+	s.mu.Unlock()
+}
+
 // SetItemMarks sets the class and the named nodes of an item, creating it
 // if needed. Each webhook entry sets both, so a later entry without them
 // clears them.
@@ -748,14 +766,26 @@ func (s *State) Subscribe() (<-chan struct{}, func()) {
 	}
 }
 
+// SetNotifyHookForTest makes every change call f synchronously, after the
+// change is applied and outside the lock. For tests only; nil removes it.
+func (s *State) SetNotifyHookForTest(f func()) {
+	s.mu.Lock()
+	s.notifyHook = f
+	s.mu.Unlock()
+}
+
 func (s *State) notify() {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	hook := s.notifyHook
 	for ch := range s.subs {
 		select {
 		case ch <- struct{}{}:
 		default:
 		}
+	}
+	s.mu.RUnlock()
+	if hook != nil {
+		hook()
 	}
 }
 

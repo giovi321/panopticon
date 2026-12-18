@@ -24,6 +24,9 @@ const (
 	// EvRuleChanged records a change of the limits that apply to the issue.
 	// It never pages.
 	EvRuleChanged = "rule_changed"
+	// EvReported records a changed message of a script's report on an open
+	// issue (at most one per 10 minutes). It never pages.
+	EvReported = "reported"
 )
 
 // Event is one line of an issue's thread. Who is core or me.
@@ -72,6 +75,20 @@ type Issue struct {
 	Informational bool `json:"informational"`
 	// HeldUntil is set on read while the issue's node is held.
 	HeldUntil time.Time `json:"heldUntil,omitzero"`
+
+	// Webhook repeat state, in memory only (rebuilt from the events at Load).
+	// lastMessage is the message the issue already shows; lastRaisedText is
+	// the text of a raised event read at Load, which ends in " - " and the
+	// message but cannot be split safely; lastReportedAt is the time of the
+	// latest raised or reported event; pendingMessage waits for the 10 minute
+	// limit.
+	lastMessage    string
+	lastRaisedText string
+	lastReportedAt time.Time
+	pendingMessage string
+	// clearing is set while the item's clear condition holds (a clear delay
+	// has not yet run out); a pending message is not written then.
+	clearing bool
 }
 
 // Active reports whether the issue still holds its fingerprint.

@@ -216,8 +216,21 @@ func (a *Authenticator) Routes(mux *http.ServeMux) {
 	a.formRoutes(mux)
 }
 
-func public(path string) bool {
-	return path == "/api/health" || path == "/api/ingest" || strings.HasPrefix(path, "/auth/")
+func public(method, path string) bool {
+	return path == "/api/health" || path == "/api/ingest" || strings.HasPrefix(path, "/auth/") ||
+		(method == http.MethodPost && isWebhookPath(path))
+}
+
+// isWebhookPath matches /api/integrations/{id}/webhook with exactly one
+// non-empty segment for the id. The webhook proves itself with its own
+// secret, so it needs no sign-in.
+func isWebhookPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/api/integrations/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/webhook")
+	return ok && id != "" && !strings.Contains(id, "/")
 }
 
 // Middleware lets a request through only with a valid user.
@@ -232,7 +245,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		a.noteForwarded(r)
-		if public(r.URL.Path) {
+		if public(r.Method, r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

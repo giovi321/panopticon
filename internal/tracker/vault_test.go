@@ -1046,3 +1046,14 @@ func TestStatusResyncsWhenAlreadyTarget(t *testing.T) {
 		t.Errorf("setup")
 	}
 }
+
+func TestReportedEventReadsAsScriptReport(t *testing.T) {
+	r := newRig(t)
+	name := r.openCritical()
+	r.advance(time.Minute)
+	r.eng.AddNote(1, engine.EvReported, "source", "auth: HTTP 401")
+	r.step()
+	if note := r.read(name); !strings.Contains(note, "reported: auth: HTTP 401") {
+		t.Errorf("thread lacks the script report:\n%s", note)
+	}
+}
