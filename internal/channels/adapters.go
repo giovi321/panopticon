@@ -62,6 +62,8 @@ func kindLabel(kind string) string {
 		return "Mute ended"
 	case KindHoldEnded:
 		return "Hold ended"
+	case KindWebhookForward:
+		return "Forwarded"
 	case engine.EvHold:
 		return "Hold"
 	}

@@ -2,6 +2,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -18,12 +19,14 @@ const (
 	KindDigest             = "digest"
 	KindMuteEnded          = "mute_ended"
 	KindHoldEnded          = "hold_ended"
+	// KindWebhookForward is a post of a webhook instance in forward mode.
+	KindWebhookForward = "webhook_forward"
 )
 
 // IsNotice reports whether a delivery kind is a notice.
 func IsNotice(kind string) bool {
 	switch kind {
-	case KindMaintenanceStarted, KindMaintenanceSummary, KindDigest, KindMuteEnded, KindHoldEnded:
+	case KindMaintenanceStarted, KindMaintenanceSummary, KindDigest, KindMuteEnded, KindHoldEnded, KindWebhookForward:
 		return true
 	}
 	return false
@@ -179,6 +182,61 @@ func (o *Outbox) noticeFor(kind, title, body, ref string, issueID int64) error {
 		return err
 	}
 	o.wakeAll()
+	return nil
+}
+
+// ErrHeld is what NoticeTo returns when a maintenance window or a node hold
+// kept the notice from at least one paging channel. The notice still went to
+// every other channel.
+var ErrHeld = errors.New("held for paging channels by maintenance or a node hold")
+
+// NoticeTo queues a notice that is about a node (or none, with "") to the
+// listed channels, or to the paging channels when the list is empty. A listed
+// channel that does not exist is an error and nothing is queued; one that is
+// disabled is skipped. When node is in a maintenance window or held, the
+// paging channels do not get the notice (a listed channel that does not page
+// still does) and NoticeTo returns ErrHeld. ref keeps a notice from being
+// queued twice.
+func (o *Outbox) NoticeTo(node string, to []string, kind, title, body, ref string) error {
+	ss := o.cur.Load()
+	ids := to
+	if len(ids) == 0 {
+		ids = o.Paging()
+	}
+	for _, id := range ids {
+		if ss.byID[id] == nil {
+			return fmt.Errorf("channel %q does not exist", id)
+		}
+	}
+	held := false
+	if node != "" {
+		at := o.now()
+		held = (o.holds != nil && o.holds.Muted(node, at)) || (o.maint != nil && o.maint.Muted(node, at))
+	}
+	var ns []NewNotice
+	skipped := false
+	seen := map[string]bool{}
+	for _, id := range ids {
+		s := ss.byID[id]
+		if seen[id] || !s.Enabled {
+			continue
+		}
+		seen[id] = true
+		if held && ss.paging[id] {
+			skipped = true
+			continue
+		}
+		ns = append(ns, NewNotice{Channel: id, Kind: kind, Title: title, Body: body, Ref: ref})
+	}
+	if len(ns) > 0 {
+		if err := o.store.InsertNotices(ns, o.now()); err != nil {
+			return err
+		}
+		o.wakeAll()
+	}
+	if skipped {
+		return ErrHeld
+	}
 	return nil
 }
 

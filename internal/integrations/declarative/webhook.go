@@ -1,18 +1,24 @@
 package declarative
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"text/template"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/giovi321/panopticon/internal/integrations"
 )
@@ -48,6 +54,9 @@ const (
 	fSecret     = "secret"
 	fHookMode   = "mode"
 	fStaleAfter = "stale_after"
+	fFwdText    = "forward_text"
+	fFwdChans   = "forward_channels"
+	fFwdNode    = "forward_node"
 
 	authBearer = "bearer"
 	authHeader = "header"
@@ -77,7 +86,13 @@ func (webhookType) Schema() integrations.Schema {
 			},
 			Help: "Issue mode maps the body to items; a rule raises the issue"},
 		{Key: fNodes, Label: "Mapping", Type: integrations.FieldObject, Group: "Mapping", Placeholder: `[{"ext": "{{ .host | lower }}", "node_id": "{{ .host | lower }}", "items": [{"key": "{{ .source }}/failing", "value": "status", "map": {"failure": true, "ok": false}, "message": "{{ .detail }}"}]}]`,
-			Help: "Required in issue mode. A list of node blocks as for MQTT JSON; an item may have a message, a template shown in the issue"},
+			Help: "Required in issue mode, ignored in forward mode. A list of node blocks as for MQTT JSON; an item may have a message, a template shown in the issue"},
+		{Key: fFwdText, Label: "Notice text", Type: integrations.FieldString, Group: "Forward", Placeholder: "{{ .source }}: {{ .detail }}",
+			Help: "Forward mode: a template over the body for the notice text. Empty: the body's detail, message or text, else the whole body. Cut at 1000 characters"},
+		{Key: fFwdNode, Label: "Node", Type: integrations.FieldString, Group: "Forward", Placeholder: "{{ .host }}",
+			Help: "Forward mode: a template over the body that names the node the post is about, lower-cased. A maintenance window or hold on that node keeps the notice from the paging channels. Empty: no node, the notice always goes out"},
+		{Key: fFwdChans, Label: "Channels", Type: integrations.FieldList, Group: "Forward",
+			Help: "Forward mode: channel ids that get the notice. Empty: the paging channels. A channel that does not exist fails the post"},
 		{Key: fStaleAfter, Label: "Silent after", Type: integrations.FieldDuration, Group: "Mapping", Advanced: true,
 			Help: "An item with no post for this long is flagged silent. Empty or 0 never"},
 	}}
@@ -104,9 +119,12 @@ func (webhookType) Validate(cfg integrations.Config) error {
 			return err
 		}
 	case modeForward:
-		return fmt.Errorf("config.%s: forward mode is not available yet", fHookMode)
+		// Forward mode needs no mapping; "nodes" is ignored.
 	default:
 		return fmt.Errorf("config.%s: issue or forward", fHookMode)
+	}
+	if _, err := compileForward(cfg); err != nil {
+		return err
 	}
 	if cfg.Duration(fStaleAfter, 0) < 0 {
 		return fmt.Errorf("config.%s: a duration like 24h", fStaleAfter)
@@ -124,17 +142,50 @@ func (webhookType) New(cfg integrations.Config, env integrations.Env) (integrati
 	if secret == "" {
 		return nil, errors.New("secret not set")
 	}
+	i := &webhookInstance{env: env, auth: cfg.String(fAuth), header: cfg.String(fAuthHeader), secret: []byte(secret),
+		stale: cfg.Duration(fStaleAfter, 0)}
+	if cfg.String(fHookMode) == modeForward {
+		f, err := compileForward(cfg)
+		if err != nil {
+			return nil, err
+		}
+		i.fwd = f
+		return i, nil
+	}
 	m, err := ParseMapping(cfg[fNodes])
 	if err != nil {
 		return nil, err
 	}
 	m.Quiet = true
-	return &webhookInstance{m: m, env: env, auth: cfg.String(fAuth), header: cfg.String(fAuthHeader), secret: []byte(secret),
-		stale: cfg.Duration(fStaleAfter, 0)}, nil
+	i.m = m
+	return i, nil
+}
+
+// forward is the compiled forward settings of an instance.
+type forward struct {
+	text, node *template.Template
+	channels   []string
+}
+
+// compileForward checks the forward fields: both templates parse. It is run in
+// either mode, so a bad template is refused when saved.
+func compileForward(cfg integrations.Config) (*forward, error) {
+	var f forward
+	var err error
+	if f.text, err = tmpl(fFwdText, cfg.String(fFwdText)); err != nil {
+		return nil, fmt.Errorf("config.%s: %v", fFwdText, trimExecErr(err))
+	}
+	if f.node, err = tmpl(fFwdNode, cfg.String(fFwdNode)); err != nil {
+		return nil, fmt.Errorf("config.%s: %v", fFwdNode, trimExecErr(err))
+	}
+	f.channels = cfg.Strings(fFwdChans)
+	return &f, nil
 }
 
 type webhookInstance struct {
 	m      *Compiled
+	fwd    *forward // set in forward mode
+	seq    atomic.Uint64
 	env    integrations.Env
 	auth   string
 	header string
@@ -254,6 +305,9 @@ func (i *webhookInstance) Authorize(h http.Header, body []byte) bool {
 // Receive maps the body and emits it. A value the map does not know keeps
 // the item's last value and degrades the instance until a post maps cleanly.
 func (i *webhookInstance) Receive(body []byte, sink integrations.Sink, now time.Time) (integrations.WebhookResult, error) {
+	if i.fwd != nil {
+		return i.forward(body, now)
+	}
 	res := i.m.Apply(body, nil, now)
 	res.Emit(sink, false, now)
 	if i.stale > 0 {
@@ -277,4 +331,70 @@ func (i *webhookInstance) Health() integrations.InstanceHealth {
 		h.Degraded, h.Detail = true, strings.Join(problems, "; ")
 	}
 	return h
+}
+
+// forward turns one post into a notice. It writes no item and opens no issue.
+func (i *webhookInstance) forward(body []byte, now time.Time) (integrations.WebhookResult, error) {
+	if i.env.Notify == nil {
+		return integrations.WebhookResult{}, errors.New("notices are not available")
+	}
+	root := gjson.ParseBytes(body)
+	data := element{res: root}.data(nil)
+	var problems []string
+	render := func(t *template.Template, what string) string {
+		var b bytes.Buffer
+		if err := t.Execute(&b, data); err != nil {
+			problems = append(problems, what+": "+trimExecErr(err))
+			return ""
+		}
+		return strings.TrimSpace(b.String())
+	}
+	text := ""
+	if i.fwd.text != nil {
+		text = render(i.fwd.text, fFwdText)
+	}
+	if text == "" {
+		text = defaultForwardText(root, body)
+	}
+	if rs := []rune(text); len(rs) > maxMessage {
+		text = string(rs[:maxMessage])
+	}
+	node := ""
+	if i.fwd.node != nil {
+		node = strings.ToLower(render(i.fwd.node, fFwdNode))
+	}
+	title := i.env.Name
+	if title == "" {
+		title = i.env.ID
+	}
+	ref := fmt.Sprintf("%s:%d.%d", i.env.ID, now.UnixNano(), i.seq.Add(1))
+	var res integrations.WebhookResult
+	err := i.env.Notify(node, i.fwd.channels, title, text, ref)
+	switch {
+	case errors.Is(err, integrations.ErrNoticeHeld):
+		res.Note = "held: node " + node + " is in maintenance or held, paging channels not notified"
+	case err != nil:
+		return integrations.WebhookResult{}, err
+	}
+	i.mu.Lock()
+	i.problems = problems
+	i.mu.Unlock()
+	return res, nil
+}
+
+// defaultForwardText is the first non-empty of the body's detail, message and
+// text, else the compact body.
+func defaultForwardText(root gjson.Result, body []byte) string {
+	for _, k := range []string{"detail", "message", "text"} {
+		if v := root.Get(k); v.Exists() && v.Type != gjson.Null {
+			if s := strings.TrimSpace(v.String()); s != "" {
+				return s
+			}
+		}
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, body); err != nil {
+		return string(body)
+	}
+	return b.String()
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
+	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/settings"
 	"github.com/giovi321/panopticon/internal/store"
@@ -293,4 +294,20 @@ func clearOldIssueTopicsOn(ctx context.Context, db oldTopicsStore, key string, c
 		return nil
 	}
 	return db.SetMeta(key, time.Now().UTC().Format(time.RFC3339))
+}
+
+// forwardNotices lets webhook instances in forward mode queue notices through
+// the outbox. A notice held back by maintenance reports it as
+// integrations.ErrNoticeHeld.
+func forwardNotices(im *integrations.Manager, ob *channels.Outbox) {
+	if im == nil || ob == nil {
+		return
+	}
+	im.SetNotifier(func(node string, to []string, title, body, ref string) error {
+		err := ob.NoticeTo(node, to, channels.KindWebhookForward, title, body, ref)
+		if errors.Is(err, channels.ErrHeld) {
+			return integrations.ErrNoticeHeld
+		}
+		return err
+	})
 }

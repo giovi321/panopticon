@@ -675,6 +675,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	if err := startChannels(ctx, cfg, live, db, eng, brokerFor, mm, now, log, srv); err != nil {
 		return err
 	}
+	forwardNotices(im, srv.Outbox)
 	// Started only now, so the first evaluation already has the hold notifier.
 	go eng.Run(ctx)
 	if err := startStackLight(ctx, cfg, db, eng, brokerFor, mm, st, demoMode, now, log, srv); err != nil {
