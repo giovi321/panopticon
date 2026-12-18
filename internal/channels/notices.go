@@ -190,6 +190,22 @@ func (o *Outbox) noticeFor(kind, title, body, ref string, issueID int64) error {
 // every other channel.
 var ErrHeld = errors.New("held for paging channels by maintenance or a node hold")
 
+// CheckForwardChannels reports the first id that is not a channel or is a vault
+// channel, which cannot take forwarded notices. A disabled channel is fine.
+func (o *Outbox) CheckForwardChannels(ids []string) error {
+	ss := o.cur.Load()
+	for _, id := range ids {
+		s := ss.byID[id]
+		if s == nil {
+			return fmt.Errorf("channel %q does not exist", id)
+		}
+		if s.Type == "vault" {
+			return fmt.Errorf("channel %q is a vault channel, which cannot take forwarded notices", id)
+		}
+	}
+	return nil
+}
+
 // NoticeTo queues a notice that is about a node (or none, with "") to the
 // listed channels, or to the paging channels when the list is empty. A listed
 // channel that does not exist is an error and nothing is queued; one that is
@@ -206,14 +222,8 @@ func (o *Outbox) NoticeTo(node string, to []string, kind, title, body, ref strin
 		}
 		sort.Strings(ids)
 	}
-	for _, id := range ids {
-		s := ss.byID[id]
-		if s == nil {
-			return fmt.Errorf("channel %q does not exist", id)
-		}
-		if s.Type == "vault" {
-			return fmt.Errorf("channel %q is a vault channel, which cannot take forwarded notices", id)
-		}
+	if err := o.CheckForwardChannels(ids); err != nil {
+		return err
 	}
 	held := false
 	if node != "" {

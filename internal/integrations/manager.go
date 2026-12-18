@@ -108,6 +108,7 @@ type Manager struct {
 	brokers BrokerHost
 	mqtt    atomic.Pointer[busHolder]
 	notice  atomic.Pointer[noticeFunc]
+	chanchk atomic.Pointer[channelCheckFunc]
 
 	mu       sync.Mutex
 	ctx      context.Context
@@ -309,6 +310,15 @@ func (m *Manager) checkConfig(t Type, cfg Config) (Config, error) {
 // field is checked only when checkBroker is set: an imported instance may
 // name a broker that is declared later or gone, and reports it in its health.
 func (m *Manager) checkPeers(t Type, id string, cfg Config, checkBroker bool) error {
+	if cr, ok := t.(ChannelRefs); ok && checkBroker {
+		if ids := cr.ChannelRefs(cfg); len(ids) > 0 {
+			if f := m.chanchk.Load(); f != nil {
+				if err := (*f)(ids); err != nil {
+					return fmt.Errorf("%w: config.forward_channels: %v", ErrInvalid, err)
+				}
+			}
+		}
+	}
 	pv, isPeer := t.(PeerValidator)
 	broker := brokerFields(t)
 	if !checkBroker {

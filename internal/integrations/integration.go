@@ -92,6 +92,13 @@ type PeerValidator interface {
 	ValidatePeers(id string, cfg Config, peers []Record) error
 }
 
+// ChannelRefs is implemented by a type whose config names notification
+// channels. The ids are checked against the channels when the instance is
+// saved, so an unknown id is refused then and not at the first post.
+type ChannelRefs interface {
+	ChannelRefs(cfg Config) []string
+}
+
 // Upgrader is implemented by a type whose config shape changed. Upgrade
 // takes a config saved at schema version from and returns it at the
 // current version. It is applied at load, like the SQL migrations.
