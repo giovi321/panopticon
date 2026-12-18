@@ -110,8 +110,11 @@ func (r *runner) startLocked(ctx context.Context) {
 		r.setupFailLocked(err)
 		return
 	}
+	r.sink.mu.Lock()
 	r.sink.autoAdd = cfg.String(FieldAutoAdd) == "all"
 	r.sink.merge = cfg.String(FieldMerge) == "auto"
+	r.sink.name = r.rec.Name
+	r.sink.mu.Unlock()
 	r.inst = inst
 	cctx, cancel := context.WithCancel(ctx)
 	r.cancel = cancel

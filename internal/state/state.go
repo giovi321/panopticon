@@ -502,6 +502,20 @@ func (s *State) SetItemMeta(node, key, source string, m Meta) {
 	s.mu.Unlock()
 }
 
+// EnsureItem creates the item when it does not exist, without touching the
+// name, unit or kind of an item that does. A source calls it before
+// SetItemAttributes so the attributes land ahead of the first value.
+func (s *State) EnsureItem(node, key, source string) {
+	s.mu.Lock()
+	id := ItemID(node, key)
+	if _, ok := s.items[id]; !ok {
+		s.node(node, source)
+		s.items[id] = &Item{ID: id, Node: node, Key: key, Name: key, Source: source}
+		s.dirtyItems[id] = true
+	}
+	s.mu.Unlock()
+}
+
 // SetItemMarks sets the class and the named nodes of an item, creating it
 // if needed. Each webhook entry sets both, so a later entry without them
 // clears them.

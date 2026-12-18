@@ -32,7 +32,6 @@ type coreSink struct {
 	applied  map[string]string // ext -> hash of the last applied declaration
 	links    map[string]bool   // link keys applied
 	meta     map[string]state.Meta
-	created  map[string]bool // items created ahead of their attributes
 	refused  int
 	lastNote string
 }
@@ -51,7 +50,6 @@ func newCoreSink(m *Manager, rec Record, t Type, list []Binding) *coreSink {
 		applied: map[string]string{},
 		links:   map[string]bool{},
 		meta:    map[string]state.Meta{},
-		created: map[string]bool{},
 	}
 	for i := range list {
 		b := list[i]
@@ -333,22 +331,18 @@ func (s *coreSink) item(v ExtValue, fallback string) {
 	if setMeta {
 		s.meta[id] = m
 	}
-	// An item with attributes must exist before its value does:
-	// SetItemAttributes drops attributes of an item that does not exist, and
-	// without a name, unit or kind only Observe would create it. Creating it
-	// here lets the attributes land before Observe notifies, so a subscriber
-	// (the engine reads them for raise text) never sees the first value
-	// without them.
-	create := !setMeta && len(v.Attributes) > 0 && !s.created[id]
-	if create {
-		s.created[id] = true
-		m = s.meta[id]
-	}
 	s.mu.Unlock()
-	if setMeta || create {
+	if setMeta {
 		s.m.st.SetItemMeta(node, key, s.source, m)
 	}
+	// An item with attributes must exist before its value does:
+	// SetItemAttributes drops attributes of an item that does not exist, and
+	// without a name, unit or kind only Observe would create it. EnsureItem
+	// lets the attributes land before Observe notifies, so a subscriber (the
+	// engine reads them for raise text) never sees the first value without
+	// them.
 	if len(v.Attributes) > 0 {
+		s.m.st.EnsureItem(node, key, s.source)
 		s.m.st.SetItemAttributes(node, key, s.source, v.Attributes)
 	}
 	// An unknown value is not written: the item keeps its last value and

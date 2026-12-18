@@ -20,7 +20,7 @@ func sinkRig(t *testing.T) (*coreSink, *state.State) {
 	st.EnsureNode("gc01servicessrvr", "host", "test")
 	s := &coreSink{m: m, id: "webhook1", source: state.SourceIntegrationPrefix + "webhook1", prefix: "webhook/",
 		bind: map[string]*Binding{"bound": {Ext: "bound", State: BindActive, NodeID: "gc01servicessrvr"}},
-		meta: map[string]state.Meta{}, created: map[string]bool{}}
+		meta: map[string]state.Meta{}}
 	return s, st
 }
 
@@ -127,6 +127,55 @@ func TestAttributesAreInPlaceWhenValueFirstAppears(t *testing.T) {
 	}
 	if it, ok := findItem(st, "gc01servicessrvr", "webhook/x0/failing"); !ok || string(it.Attributes) != `{"message":"boom"}` {
 		t.Fatalf("item: %+v", it)
+	}
+}
+
+// Deterministic guards for the order of item, attributes and value.
+func TestAttributesLandWithoutMetaAndWithUnknownValue(t *testing.T) {
+	s, st := sinkRig(t)
+	attrs := `{"message":"boom"}`
+	s.Item(ExtValue{Node: "bound", Key: "u/failing", Unknown: true, Attributes: []byte(attrs)})
+	it, ok := findItem(st, "gc01servicessrvr", "webhook/u/failing")
+	if !ok || string(it.Attributes) != attrs || it.Value != "" {
+		t.Fatalf("unknown value: ok=%v item=%+v", ok, it)
+	}
+	s.Item(ExtValue{Node: "bound", Key: "n/failing", Raw: "true", Attributes: []byte(attrs)})
+	if it, ok := findItem(st, "gc01servicessrvr", "webhook/n/failing"); !ok || string(it.Attributes) != attrs {
+		t.Fatalf("no meta: ok=%v item=%+v", ok, it)
+	}
+}
+
+func TestAttributesLandAfterItemIsForgotten(t *testing.T) {
+	s, st := sinkRig(t)
+	attrs := `{"message":"boom"}`
+	s.Item(ExtValue{Node: "bound", Key: "x/failing", Raw: "true", Attributes: []byte(attrs)})
+	st.ForgetItem("gc01servicessrvr", "webhook/x/failing")
+	s.Item(ExtValue{Node: "bound", Key: "x/failing", Unknown: true, Attributes: []byte(attrs)})
+	if it, ok := findItem(st, "gc01servicessrvr", "webhook/x/failing"); !ok || string(it.Attributes) != attrs {
+		t.Fatalf("after forget: ok=%v item=%+v", ok, it)
+	}
+}
+
+func TestAttributesDoNotClearStoredUnit(t *testing.T) {
+	s, st := sinkRig(t)
+	st.SetItemMeta("gc01servicessrvr", "webhook/x/failing", s.source, state.Meta{Unit: "s", Kind: state.KindNumber})
+	s.Item(ExtValue{Node: "bound", Key: "x/failing", Raw: "1", Attributes: []byte(`{"message":"m"}`)})
+	if it, _ := findItem(st, "gc01servicessrvr", "webhook/x/failing"); it.Unit != "s" || it.Kind != state.KindNumber {
+		t.Fatalf("meta lost: %+v", it)
+	}
+}
+
+func TestFallbackNodeFollowsRenamedInstance(t *testing.T) {
+	s, st := sinkRig(t)
+	s.name = "Old name"
+	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true"})
+	// startLocked refreshes the name on restart after a rename
+	s.mu.Lock()
+	s.name = "New name"
+	s.mu.Unlock()
+	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true"})
+	if n, _ := st.Node("integration.plaud"); n.Name != "Integration New name" {
+		t.Fatalf("name: %q", n.Name)
 	}
 }
 
