@@ -168,8 +168,8 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/integrations/{id}/push":                sender,
 	"POST /api/integrations/{id}/reload":              write,
 	"POST /api/integrations/{id}/webhook":             public, // proves itself with the instance secret
-	"POST /api/integrations/{id}/test":                write, // sends an outbound request; viewers are read only
-	"POST /api/issue-numbers":                         write, // reserves a number for an editing flow; viewers are read only
+	"POST /api/integrations/{id}/test":                write,  // sends an outbound request; viewers are read only
+	"POST /api/issue-numbers":                         write,  // reserves a number for an editing flow; viewers are read only
 	"POST /api/issues/{ref}/ack":                      write,
 	"POST /api/issues/{ref}/decisions":                write,
 	"POST /api/issues/{ref}/notes":                    write,
