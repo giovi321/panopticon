@@ -525,7 +525,7 @@ func (e *env) restartKeepingState() {
 func TestDefaultRulesSeededOnce(t *testing.T) {
 	e := newEnv(t)
 	all, _ := e.eng.Rules()
-	nd := len(engine.DockerRules()) + len(engine.IntegrationRules()) + len(engine.UnifiRules()) + len(engine.DiskRules()) + len(engine.StorageRules()) + len(engine.SmartRules())
+	nd := len(engine.DockerRules()) + len(engine.IntegrationRules()) + len(engine.WebhookRules()) + len(engine.UnifiRules()) + len(engine.DiskRules()) + len(engine.StorageRules()) + len(engine.SmartRules())
 	if len(all) != 5+nd {
 		t.Fatalf("seeded %d rules, want 5 and the %d Docker rules: %+v", len(all), nd, all)
 	}

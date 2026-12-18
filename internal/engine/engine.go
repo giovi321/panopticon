@@ -161,6 +161,9 @@ func (e *Engine) Load() error {
 		if err := rs.SeedRuleSet(IntegrationRulesKey, IntegrationRules()); err != nil {
 			return fmt.Errorf("seed integration rules: %w", err)
 		}
+		if err := rs.SeedRuleSet(WebhookRulesKey, WebhookRules()); err != nil {
+			return fmt.Errorf("seed webhook rules: %w", err)
+		}
 		if err := rs.SeedRuleSet(UnifiRulesKey, UnifiRules()); err != nil {
 			return fmt.Errorf("seed unifi rules: %w", err)
 		}
@@ -212,6 +215,7 @@ func (e *Engine) Load() error {
 	}
 	for i := range probs {
 		p := probs[i]
+		e.loadWebhookState(&p)
 		e.active[p.Fingerprint] = &p
 	}
 	for i := range folds {
@@ -330,12 +334,18 @@ func (e *Engine) evaluateLocked() {
 					if t, ok := storageTitle(n, it); ok {
 						return t
 					}
+					if t, ok := webhookTitle(n, it); ok {
+						return t
+					}
 					if t, ok := containerTitle(e.st, n, it); ok {
 						return t
 					}
 					return thresholdTitle(n, it, v)
 				}
 				s.value = formatValue(it, v)
+				if fresh {
+					s.message = webhookMessage(it)
+				}
 				if !n.GoneSince.IsZero() {
 					// A container that left its host's list is gone, not
 					// down: its issues clear and nothing new opens.
@@ -426,6 +436,9 @@ func (e *Engine) evaluateLocked() {
 			changed = true
 		}
 	}
+	if e.flushReportedLocked(now) {
+		changed = true
+	}
 	if e.endHoldsLocked(now) {
 		changed = true
 	}
@@ -441,6 +454,7 @@ type signal struct {
 	value               string
 	class               string   // item class, for the boot grace
 	nodes               []string // nodes a mixed alert names
+	message             string   // a webhook item's message, else empty
 }
 
 // step advances one fingerprint and reports whether an issue changed.
@@ -524,13 +538,16 @@ func (e *Engine) step(now time.Time, r *compiled, fp string, n state.Node, key s
 		p.SnoozedUntil = time.Time{}
 		e.updateLocked(p)
 		e.eventLocked(p, Event{At: now, Kind: EvRecovered, Who: "core",
-			Text: "Recovered: " + r.describeClear(s.value)})
+			Text: "Recovered: " + r.describeClear(s.value) + messageSuffix(s.message)})
 		delete(e.active, fp)
 		*t = tracker{}
 		return true
 	}
 	// While the clear condition does not hold the raise clock stays unused.
 	t.raiseSince = time.Time{}
+	if !s.clear && e.reportLocked(p, now, s.message) {
+		changed = true
+	}
 	return changed
 }
 
@@ -546,11 +563,13 @@ func (e *Engine) openLocked(now time.Time, r *compiled, fp string, n state.Node,
 	if note != "" {
 		text += ". " + note
 	}
+	text += messageSuffix(s.message)
 	saved, err := e.repo.InsertIssue(np, Event{At: now, Kind: EvRaised, Who: "core", Text: text})
 	if err != nil {
 		e.log.Error("save issue", "fingerprint", fp, "err", err)
 		return nil
 	}
+	saved.lastMessage, saved.lastReportedAt = s.message, now
 	e.active[fp] = &saved
 	if h, ok := e.holds[n.ID]; ok && now.Before(h.Until) {
 		e.eventLocked(&saved, Event{At: now, Kind: EvHold, Who: "core",
