@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/giovi321/panopticon/internal/actor"
 	"github.com/giovi321/panopticon/internal/engine"
@@ -48,7 +47,7 @@ func TestHoldToolsOverMCP(t *testing.T) {
 
 func TestHoldToolSourceTriage(t *testing.T) {
 	r := newRig(t, true)
-	ts := &mcpwrite.Toolset{Engine: r.eng, Audit: r.db, Now: func() time.Time { return r.now }}
+	ts := &mcpwrite.Toolset{Engine: r.eng, Audit: r.db, Now: r.clock}
 	tool, ok := ts.Find("set_node_hold")
 	if !ok {
 		t.Fatal("no set_node_hold")

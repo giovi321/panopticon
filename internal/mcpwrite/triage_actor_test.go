@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
@@ -56,7 +55,7 @@ func TestClaudeAPITargetWritesAsTriage(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 
-	ts := &mcpwrite.Toolset{Rules: &ruleops.Ops{Engine: r.eng, Now: func() time.Time { return r.now }, KnownChannel: func(id string) bool { return id == "telegram" }}, Engine: r.eng, Audit: r.db, Now: func() time.Time { return r.now }}
+	ts := &mcpwrite.Toolset{Rules: &ruleops.Ops{Engine: r.eng, Now: r.clock, KnownChannel: func(id string) bool { return id == "telegram" }}, Engine: r.eng, Audit: r.db, Now: r.clock}
 	c := &triage.ClaudeAPI{
 		Client: triage.NewClaudeAPI("k", api.URL, option.WithMaxRetries(0)), Model: "m", Effort: "low",
 		Tools: &triage.Toolbox{Src: triage.Sources{Issues: r.eng, State: r.st}}, Extra: ts,
@@ -89,7 +88,7 @@ func TestTriageOverrideSource(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &made); err != nil || made.ID == 0 {
 		t.Fatalf("%s %v", out, err)
 	}
-	ts := &mcpwrite.Toolset{Rules: &ruleops.Ops{Engine: r.eng, Now: func() time.Time { return r.now }}, Engine: r.eng, Audit: r.db, Now: func() time.Time { return r.now }}
+	ts := &mcpwrite.Toolset{Rules: &ruleops.Ops{Engine: r.eng, Now: r.clock}, Engine: r.eng, Audit: r.db, Now: r.clock}
 	tool, ok := ts.Find("set_rule_override")
 	if !ok {
 		t.Fatal("no set_rule_override")
