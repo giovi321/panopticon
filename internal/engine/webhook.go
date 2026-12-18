@@ -18,13 +18,15 @@ const ReportedEvery = 10 * time.Minute
 // create. They are seeded once per database, without touching other rules; a
 // deleted one is not recreated. Script reports failure tracks (default) and
 // leaves triage at its default (on request). Script silent is off until the
-// owner turns it on.
+// owner turns it on. Both set their own stale time of 10 years: a script posts
+// only when its state changes, so its last post is the current value until the
+// next post, however long it is quiet.
 func WebhookRules() []Rule {
 	return []Rule{
 		{Name: "Script reports failure", Type: TypeThreshold, Selector: Selector{Node: "*", Key: "webhook/*/failing"},
-			Raise: "[VALUE] == 1", Clear: "[VALUE] == 0", Severity: SevWarning, Enabled: true},
+			Raise: "[VALUE] == 1", Clear: "[VALUE] == 0", Severity: SevWarning, StaleAfter: "87600h", Enabled: true},
 		{Name: "Script silent", Type: TypeThreshold, Selector: Selector{Node: "*", Key: "webhook/*/silent"},
-			Raise: "[VALUE] == 1", Clear: "[VALUE] == 0", Severity: SevWarning, Enabled: false},
+			Raise: "[VALUE] == 1", Clear: "[VALUE] == 0", Severity: SevWarning, StaleAfter: "87600h", Enabled: false},
 	}
 }
 
