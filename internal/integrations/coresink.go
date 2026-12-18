@@ -32,6 +32,7 @@ type coreSink struct {
 	applied  map[string]string // ext -> hash of the last applied declaration
 	links    map[string]bool   // link keys applied
 	meta     map[string]state.Meta
+	created  map[string]bool // items created ahead of their attributes
 	refused  int
 	lastNote string
 }
@@ -50,6 +51,7 @@ func newCoreSink(m *Manager, rec Record, t Type, list []Binding) *coreSink {
 		applied: map[string]string{},
 		links:   map[string]bool{},
 		meta:    map[string]state.Meta{},
+		created: map[string]bool{},
 	}
 	for i := range list {
 		b := list[i]
@@ -331,22 +333,28 @@ func (s *coreSink) item(v ExtValue, fallback string) {
 	if setMeta {
 		s.meta[id] = m
 	}
+	// An item with attributes must exist before its value does:
+	// SetItemAttributes drops attributes of an item that does not exist, and
+	// without a name, unit or kind only Observe would create it. Creating it
+	// here lets the attributes land before Observe notifies, so a subscriber
+	// (the engine reads them for raise text) never sees the first value
+	// without them.
+	create := !setMeta && len(v.Attributes) > 0 && !s.created[id]
+	if create {
+		s.created[id] = true
+		m = s.meta[id]
+	}
 	s.mu.Unlock()
-	if setMeta {
+	if setMeta || create {
 		s.m.st.SetItemMeta(node, key, s.source, m)
+	}
+	if len(v.Attributes) > 0 {
+		s.m.st.SetItemAttributes(node, key, s.source, v.Attributes)
 	}
 	// An unknown value is not written: the item keeps its last value and
 	// time, and goes stale instead of showing a made-up one.
 	if !v.Unknown {
 		s.m.st.Observe(state.Observation{Node: node, Key: key, Source: s.source, Raw: v.Raw, Kind: state.Kind(v.Kind), At: v.At})
-	}
-	// Attributes follow the value: SetItemAttributes drops them when the item
-	// does not exist yet, and without a name, unit or kind only Observe creates
-	// it. A subscriber woken by Observe can evaluate the item before the
-	// attributes land (the engine reads them for raise text from the item copy
-	// it took); SetItemAttributes notifies again, so a later evaluation sees them.
-	if len(v.Attributes) > 0 {
-		s.m.st.SetItemAttributes(node, key, s.source, v.Attributes)
 	}
 }
 

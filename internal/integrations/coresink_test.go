@@ -1,6 +1,8 @@
 package integrations
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,7 +20,7 @@ func sinkRig(t *testing.T) (*coreSink, *state.State) {
 	st.EnsureNode("gc01servicessrvr", "host", "test")
 	s := &coreSink{m: m, id: "webhook1", source: state.SourceIntegrationPrefix + "webhook1", prefix: "webhook/",
 		bind: map[string]*Binding{"bound": {Ext: "bound", State: BindActive, NodeID: "gc01servicessrvr"}},
-		meta: map[string]state.Meta{}}
+		meta: map[string]state.Meta{}, created: map[string]bool{}}
 	return s, st
 }
 
@@ -79,6 +81,52 @@ func TestFallbackInvalidKeyCreatesNoNode(t *testing.T) {
 	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "", Raw: "true"})
 	if _, ok := st.Node("integration.plaud"); ok {
 		t.Fatal("node created for an invalid key")
+	}
+}
+
+// A subscriber woken by the first value of an item must already find its
+// attributes (the engine reads them for raise text).
+func TestAttributesAreInPlaceWhenValueFirstAppears(t *testing.T) {
+	s, st := sinkRig(t)
+	ch, cancel := st.Subscribe()
+	defer cancel()
+	var mu sync.Mutex
+	bad := ""
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		check := func() {
+			for _, it := range st.Items("gc01servicessrvr") {
+				if it.Value != "" && len(it.Attributes) == 0 {
+					mu.Lock()
+					bad = it.Key
+					mu.Unlock()
+				}
+			}
+		}
+		for {
+			select {
+			case <-ch:
+				check()
+			case <-stop:
+				check()
+				return
+			}
+		}
+	}()
+	for i := 0; i < 300; i++ {
+		s.Item(ExtValue{Node: "bound", Key: fmt.Sprintf("x%d/failing", i), Raw: "true", Attributes: []byte(`{"message":"boom"}`)})
+	}
+	close(stop)
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if bad != "" {
+		t.Fatalf("item %s had a value before its attributes", bad)
+	}
+	if it, ok := findItem(st, "gc01servicessrvr", "webhook/x0/failing"); !ok || string(it.Attributes) != `{"message":"boom"}` {
+		t.Fatalf("item: %+v", it)
 	}
 }
 
