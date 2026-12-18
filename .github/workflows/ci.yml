@@ -1,4 +1,5 @@
-# Pull requests and pushes: vet, test and build the image (job "build").
+# Pull requests and pushes: vet, test, race-test and build the image (job
+# "build").
 # Pushes to main and v* tags: build the image again and push it to
 # ghcr.io/giovi321/panopticon (job "publish") with the tags sha-<short> and
 # main, or sha-<short> and the release tag. Pull requests never push.
@@ -38,6 +39,13 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
             -e HOME=/tmp -e GOCACHE=/tmp/cache -e GOMODCACHE=/tmp/mod -e GOFLAGS=-buildvcs=false \
             golang:1 sh -c 'mkdir -p internal/webui/dist && go vet ./... && go test -count=1 ./...'
+
+      - name: Race test
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
+            -e HOME=/tmp -e GOCACHE=/tmp/cache -e GOMODCACHE=/tmp/mod -e GOFLAGS=-buildvcs=false \
+            -e CGO_ENABLED=1 \
+            golang:1 sh -c 'mkdir -p internal/webui/dist && go test -race -count=1 ./...'
 
       - name: Build image
         run: |
