@@ -174,23 +174,29 @@ type rig struct {
 	m    *integrations.Manager
 	fake *hafake.Fake
 	srv  *httptest.Server
-	logs *bytes.Buffer
+	logs *syncWriter
 }
 
 type syncWriter struct {
-	mu *sync.Mutex
-	b  *bytes.Buffer
+	mu sync.Mutex
+	b  bytes.Buffer
 }
 
-func (w syncWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.b.Write(p)
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func newRig(t *testing.T, setup func(*hafake.Fake, *state.State)) *rig {
 	t.Helper()
-	r := &rig{t: t, clk: integrations.NewFakeClock(t0), logs: &bytes.Buffer{}}
+	r := &rig{t: t, clk: integrations.NewFakeClock(t0), logs: &syncWriter{}}
 	r.fake = hafake.Demo(token, r.clk.Now)
 	r.srv = httptest.NewServer(r.fake.Handler())
 	t.Cleanup(r.srv.Close)
@@ -212,9 +218,8 @@ func newRig(t *testing.T, setup func(*hafake.Fake, *state.State)) *rig {
 	if err := eng.Load(); err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
 	r.m = integrations.New(integrations.Options{Repo: db, State: r.st, Map: mp, Clock: r.clk,
-		Log:     slog.New(slog.NewTextHandler(syncWriter{&mu, r.logs}, nil)),
+		Log:     slog.New(slog.NewTextHandler(r.logs, nil)),
 		Secrets: &integrations.Secrets{Getenv: func(k string) string { return map[string]string{"PANOPTICON_INT_HA": token}[k] }},
 		Jitter:  func(time.Duration) time.Duration { return 0 },
 		Forget:  func(string) error { return nil }})

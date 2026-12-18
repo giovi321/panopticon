@@ -62,18 +62,24 @@ func fakeO2(t *testing.T, queries *[]string) *httptest.Server {
 
 type rigT struct {
 	m    *integrations.Manager
-	logs *bytes.Buffer
+	logs *syncBuf
 }
 
 type syncBuf struct {
-	mu *sync.Mutex
-	b  *bytes.Buffer
+	mu sync.Mutex
+	b  bytes.Buffer
 }
 
-func (s syncBuf) Write(p []byte) (int, error) {
+func (s *syncBuf) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func rig(t *testing.T) *rigT {
@@ -84,10 +90,9 @@ func rig(t *testing.T) *rigT {
 	}
 	t.Cleanup(func() { db.Close() })
 	secrets := map[string]string{"PANOPTICON_INT_O2PASS": o2pass, "PANOPTICON_INT_O2TOK": o2tok, "PANOPTICON_INT_BAD": "wrong-" + o2pass}
-	logs := &bytes.Buffer{}
-	var mu sync.Mutex
+	logs := &syncBuf{}
 	m := integrations.New(integrations.Options{Repo: db, State: state.New(time.Now, 5*time.Minute),
-		Log:     slog.New(slog.NewTextHandler(syncBuf{&mu, logs}, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Log:     slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Secrets: &integrations.Secrets{Getenv: func(k string) string { return secrets[k] }}})
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := m.Start(ctx); err != nil {
