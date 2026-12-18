@@ -29,13 +29,15 @@ type entitiesEvent struct {
 	Remove []json.RawMessage          `json:"r"`
 }
 
+type minus struct {
+	A []haclient.Text `json:"a"`
+}
+
 type change struct {
-	Plus  *compressed `json:"+"`
+	Plus *compressed `json:"+"`
 	// "-," names the key "-" (encoding/json); a bare "-" would skip the field.
 	//lint:ignore SA5008 the trailing comma is the documented way to name a key "-"
-	Minus *struct {
-		A []haclient.Text `json:"a"`
-	} `json:"-,"`
+	Minus *minus `json:"-,"`
 }
 
 func epoch(f float64) time.Time {
