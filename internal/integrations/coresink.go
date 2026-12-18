@@ -21,6 +21,7 @@ const lastSeenEvery = time.Minute
 type coreSink struct {
 	m        *Manager
 	id       string
+	name     string // display name of the instance, may be empty
 	source   string
 	prefix   string // item key prefix with the slash
 	autoAdd  bool
@@ -39,6 +40,7 @@ func newCoreSink(m *Manager, rec Record, t Type, list []Binding) *coreSink {
 	s := &coreSink{
 		m:       m,
 		id:      rec.ID,
+		name:    rec.Name,
 		source:  state.SourceIntegrationPrefix + rec.ID,
 		prefix:  ItemKeyPrefix(t.Manifest().KeyPrefix, rec),
 		autoAdd: rec.Config.String(FieldAutoAdd) == "all",
@@ -297,6 +299,7 @@ func (s *coreSink) WithFallback(node string) Sink { return fallbackSink{coreSink
 func (s *coreSink) item(v ExtValue, fallback string) {
 	s.mu.Lock()
 	node := v.NodeID
+	onFallback := false
 	if node != "" {
 		if !s.nodeExists(node) {
 			s.mu.Unlock()
@@ -310,14 +313,16 @@ func (s *coreSink) item(v ExtValue, fallback string) {
 				return
 			}
 			node = fallback
-			s.m.st.EnsureNode(node, "service", s.source)
-			s.m.st.SetNodeInfo(node, "Integration "+s.id, "", s.source)
+			onFallback = true
 		}
 	}
 	if v.Key == "" || len(v.Key) > 200 || keyBad.MatchString(v.Key) {
 		s.note("item key %q: empty, longer than 200 characters or with control characters", v.Key)
 		s.mu.Unlock()
 		return
+	}
+	if onFallback {
+		ensureInstanceNode(s.m.st, node, s.id, s.name, s.source)
 	}
 	key := s.prefix + v.Key
 	id := state.ItemID(node, key)
@@ -335,8 +340,11 @@ func (s *coreSink) item(v ExtValue, fallback string) {
 	if !v.Unknown {
 		s.m.st.Observe(state.Observation{Node: node, Key: key, Source: s.source, Raw: v.Raw, Kind: state.Kind(v.Kind), At: v.At})
 	}
-	// Attributes follow the value: the state ignores them for an item
-	// that has no value yet.
+	// Attributes follow the value: SetItemAttributes drops them when the item
+	// does not exist yet, and without a name, unit or kind only Observe creates
+	// it. A subscriber woken by Observe can evaluate the item before the
+	// attributes land (the engine reads them for raise text from the item copy
+	// it took); SetItemAttributes notifies again, so a later evaluation sees them.
 	if len(v.Attributes) > 0 {
 		s.m.st.SetItemAttributes(node, key, s.source, v.Attributes)
 	}

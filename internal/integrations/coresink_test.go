@@ -60,6 +60,28 @@ func TestFallbackSinkPutsUnboundItemOnInstanceNode(t *testing.T) {
 	}
 }
 
+func TestFallbackNodeNamedLikeFailingFlag(t *testing.T) {
+	s, st := sinkRig(t)
+	s.name = "Plaud sync"
+	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true"})
+	if n, _ := st.Node("integration.plaud"); n.Name != "Integration Plaud sync" {
+		t.Fatalf("name: %q", n.Name)
+	}
+	s.name = ""
+	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true"})
+	if n, _ := st.Node("integration.plaud"); n.Name != "Integration webhook1" {
+		t.Fatalf("name without display name: %q", n.Name)
+	}
+}
+
+func TestFallbackInvalidKeyCreatesNoNode(t *testing.T) {
+	s, st := sinkRig(t)
+	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "", Raw: "true"})
+	if _, ok := st.Node("integration.plaud"); ok {
+		t.Fatal("node created for an invalid key")
+	}
+}
+
 func TestFallbackSinkUsesBoundNodeWhenBound(t *testing.T) {
 	s, st := sinkRig(t)
 	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "bound", Key: "x/failing", Raw: "true"})

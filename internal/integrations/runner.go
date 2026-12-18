@@ -460,17 +460,24 @@ func FailingKey(id string) string { return "integration/" + id + "/failing" }
 // InstanceNode is the id of an instance's own node.
 func InstanceNode(id string) string { return "integration." + id }
 
+// ensureInstanceNode creates the instance's own node and names it
+// "Integration <name>", or "Integration <id>" when the name is empty. The
+// failing flag and the fallback sink share it so they never rename the node.
+func ensureInstanceNode(st *state.State, node, id, name, src string) {
+	st.EnsureNode(node, "service", src)
+	if name == "" {
+		name = id
+	}
+	st.SetNodeInfo(node, "Integration "+name, "", src)
+}
+
 // writeFailing writes the failing flag (true when the instance is in error) on node, or on the instance's own node when node is empty. A flag
 // left on the other node by an earlier choice is set to false.
 func (r *runner) writeFailing(node, id, name string, failing bool, now time.Time) {
 	src := state.SourceIntegrationPrefix + id
 	if node == "" {
 		node = InstanceNode(id)
-		r.m.st.EnsureNode(node, "service", src)
-		if name == "" {
-			name = id
-		}
-		r.m.st.SetNodeInfo(node, "Integration "+name, "", src)
+		ensureInstanceNode(r.m.st, node, id, name, src)
 	}
 	r.mu.Lock()
 	prev := r.failNode
