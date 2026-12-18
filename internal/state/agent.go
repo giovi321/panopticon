@@ -301,8 +301,8 @@ const MaxAttributesBytes = 16 << 10
 // payload clears it; anything but a JSON object within MaxAttributesBytes is
 // ignored, and so are attributes of an item that does not exist (the agent
 // publishes the value first; the next cycle catches a retained replay that
-// came in the other order; EnsureItem creates the item ahead of them). Attributes are current detail, held in memory
-// and not stored.
+// came in the other order; EnsureItem creates the item ahead of them).
+// Attributes are current detail, held in memory and not stored.
 func (s *State) SetItemAttributes(node, key, source string, raw []byte) bool {
 	var attrs json.RawMessage
 	if len(raw) > 0 {

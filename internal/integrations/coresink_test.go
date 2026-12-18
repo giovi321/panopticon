@@ -130,6 +130,32 @@ func TestAttributesAreInPlaceWhenValueFirstAppears(t *testing.T) {
 	}
 }
 
+// Checked at every change, in the goroutine that makes it: no item may
+// carry a value without its attributes at any notify, the one Observe
+// sends for the first value included.
+func TestAttributesPrecedeFirstValueAtEveryNotify(t *testing.T) {
+	s, st := sinkRig(t)
+	var bad []string
+	notifies := 0
+	st.SetNotifyHookForTest(func() {
+		notifies++
+		for _, it := range st.Items("gc01servicessrvr") {
+			if it.Value != "" && len(it.Attributes) == 0 {
+				bad = append(bad, it.Key)
+			}
+		}
+	})
+	defer st.SetNotifyHookForTest(nil)
+	s.Item(ExtValue{Node: "bound", Key: "x/failing", Raw: "true", Attributes: []byte(`{"message":"boom"}`)})
+	s.Item(ExtValue{Node: "bound", Key: "m/failing", Name: "Failing", Kind: "bool", Raw: "true", Attributes: []byte(`{"message":"boom"}`)})
+	if notifies == 0 {
+		t.Fatal("hook never called")
+	}
+	if len(bad) != 0 {
+		t.Fatalf("value without attributes at a notify: %v", bad)
+	}
+}
+
 // Deterministic guards for the order of item, attributes and value.
 func TestAttributesLandWithoutMetaAndWithUnknownValue(t *testing.T) {
 	s, st := sinkRig(t)
@@ -162,20 +188,6 @@ func TestAttributesDoNotClearStoredUnit(t *testing.T) {
 	s.Item(ExtValue{Node: "bound", Key: "x/failing", Raw: "1", Attributes: []byte(`{"message":"m"}`)})
 	if it, _ := findItem(st, "gc01servicessrvr", "webhook/x/failing"); it.Unit != "s" || it.Kind != state.KindNumber {
 		t.Fatalf("meta lost: %+v", it)
-	}
-}
-
-func TestFallbackNodeFollowsRenamedInstance(t *testing.T) {
-	s, st := sinkRig(t)
-	s.name = "Old name"
-	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true"})
-	// startLocked refreshes the name on restart after a rename
-	s.mu.Lock()
-	s.name = "New name"
-	s.mu.Unlock()
-	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true"})
-	if n, _ := st.Node("integration.plaud"); n.Name != "Integration New name" {
-		t.Fatalf("name: %q", n.Name)
 	}
 }
 

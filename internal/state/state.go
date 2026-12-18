@@ -159,6 +159,10 @@ type State struct {
 	// lastBySource is the time of the last value per ingest path (IngestPath).
 	lastBySource map[string]time.Time
 	subs         map[chan struct{}]struct{}
+	// notifyHook, set only by tests (SetNotifyHookForTest), runs in the
+	// changing goroutine after each change, so a test sees the state as a
+	// subscriber woken by that change would, without coalescing.
+	notifyHook func()
 	// agents holds what server-status agents report through the opt-in
 	// Panopticon contract (agent.go); shutdownGrace nil means the default.
 	agents map[string]*Agent
@@ -762,14 +766,26 @@ func (s *State) Subscribe() (<-chan struct{}, func()) {
 	}
 }
 
+// SetNotifyHookForTest makes every change call f synchronously, after the
+// change is applied and outside the lock. For tests only; nil removes it.
+func (s *State) SetNotifyHookForTest(f func()) {
+	s.mu.Lock()
+	s.notifyHook = f
+	s.mu.Unlock()
+}
+
 func (s *State) notify() {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	hook := s.notifyHook
 	for ch := range s.subs {
 		select {
 		case ch <- struct{}{}:
 		default:
 		}
+	}
+	s.mu.RUnlock()
+	if hook != nil {
+		hook()
 	}
 }
 

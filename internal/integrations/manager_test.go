@@ -31,6 +31,9 @@ type script struct {
 	connected bool
 	drop      chan struct{}
 	avail     map[string]bool
+	// fallback, when set, is the node Run puts an item of an unbound
+	// object on through the sink's WithFallback.
+	fallback string
 }
 
 var (
@@ -104,7 +107,7 @@ type fakeInst struct {
 func (i *fakeInst) Run(ctx context.Context, sink integrations.Sink) error {
 	i.s.mu.Lock()
 	i.s.runs++
-	objects, fail, avail := append([]string(nil), i.s.objects...), i.s.fail, i.s.avail
+	objects, fail, avail, fallback := append([]string(nil), i.s.objects...), i.s.fail, i.s.avail, i.s.fallback
 	i.s.mu.Unlock()
 	if fail {
 		return errors.New("refused")
@@ -116,6 +119,11 @@ func (i *fakeInst) Run(ctx context.Context, sink integrations.Sink) error {
 		if up, ok := avail[o]; ok {
 			sink.Availability("x-"+o, up)
 		}
+	}
+	if fs, ok := sink.(interface {
+		WithFallback(string) integrations.Sink
+	}); ok && fallback != "" {
+		fs.WithFallback(fallback).Item(integrations.ExtValue{Node: "ghost", Key: "x/failing", Raw: "true", At: now})
 	}
 	sink.Complete("", now)
 	if !i.push {
@@ -925,6 +933,37 @@ func TestFailingFlagFollowsHealth(t *testing.T) {
 	if v := failingFlag(r, own, "flag"); v != "false" {
 		t.Fatalf("disabled flag %q", v)
 	}
+}
+
+// A rename restarts the instance, and the fallback node of its sink takes
+// the new name on the next run. The fallback node is not the instance node,
+// so the failing flag cannot rename it.
+func TestFallbackNodeFollowsRenameThroughUpdate(t *testing.T) {
+	r := newRig(t)
+	s := scriptOf("ren")
+	s.mu.Lock()
+	s.fallback = "ren-fallback"
+	s.mu.Unlock()
+	if _, err := r.m.Create(integrations.Input{ID: "ren", Type: "fake", Name: "Old name", Config: integrations.Config{"url": "http://hub.lan"}}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(2)
+	if n, ok := r.st.Node("ren-fallback"); !ok || n.Name != "Integration Old name" {
+		t.Fatalf("before rename: %+v %v", n, ok)
+	}
+	name := "New name"
+	if _, err := r.m.Update("ren", integrations.Patch{Name: &name}, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	// The restarted supervisor runs at once and writes the item again.
+	got := ""
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		n, _ := r.st.Node("ren-fallback")
+		if got = n.Name; got == "Integration New name" {
+			return
+		}
+	}
+	t.Fatalf("after rename: %q", got)
 }
 
 func TestFailingFlagOnAttachedNode(t *testing.T) {
