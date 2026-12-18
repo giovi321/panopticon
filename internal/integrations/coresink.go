@@ -278,7 +278,23 @@ func (s *coreSink) Link(l ExtLink) {
 
 var keyBad = regexp.MustCompile(`[\x00-\x1f\x7f]`)
 
-func (s *coreSink) Item(v ExtValue) {
+func (s *coreSink) Item(v ExtValue) { s.item(v, "") }
+
+// fallbackSink is a coreSink whose items of an object without an active
+// binding go to the fallback node instead of being dropped.
+type fallbackSink struct {
+	*coreSink
+	node string
+}
+
+func (f fallbackSink) Item(v ExtValue) { f.coreSink.item(v, f.node) }
+
+// WithFallback returns a sink that puts an item of an unbound object on node
+// (created as a service node when missing), key unchanged. The receiver
+// still drops such items.
+func (s *coreSink) WithFallback(node string) Sink { return fallbackSink{coreSink: s, node: node} }
+
+func (s *coreSink) item(v ExtValue, fallback string) {
 	s.mu.Lock()
 	node := v.NodeID
 	if node != "" {
@@ -289,8 +305,13 @@ func (s *coreSink) Item(v ExtValue) {
 	} else {
 		var ok bool
 		if node, ok = s.nodeOf(v.Node); !ok {
-			s.mu.Unlock()
-			return
+			if fallback == "" {
+				s.mu.Unlock()
+				return
+			}
+			node = fallback
+			s.m.st.EnsureNode(node, "service", s.source)
+			s.m.st.SetNodeInfo(node, "Integration "+s.id, "", s.source)
 		}
 	}
 	if v.Key == "" || len(v.Key) > 200 || keyBad.MatchString(v.Key) {
@@ -309,15 +330,16 @@ func (s *coreSink) Item(v ExtValue) {
 	if setMeta {
 		s.m.st.SetItemMeta(node, key, s.source, m)
 	}
+	// An unknown value is not written: the item keeps its last value and
+	// time, and goes stale instead of showing a made-up one.
+	if !v.Unknown {
+		s.m.st.Observe(state.Observation{Node: node, Key: key, Source: s.source, Raw: v.Raw, Kind: state.Kind(v.Kind), At: v.At})
+	}
+	// Attributes follow the value: the state ignores them for an item
+	// that has no value yet.
 	if len(v.Attributes) > 0 {
 		s.m.st.SetItemAttributes(node, key, s.source, v.Attributes)
 	}
-	// An unknown value is not written: the item keeps its last value and
-	// time, and goes stale instead of showing a made-up one.
-	if v.Unknown {
-		return
-	}
-	s.m.st.Observe(state.Observation{Node: node, Key: key, Source: s.source, Raw: v.Raw, Kind: state.Kind(v.Kind), At: v.At})
 }
 
 func (s *coreSink) Availability(ext string, up bool) {

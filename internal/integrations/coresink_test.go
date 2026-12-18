@@ -1,0 +1,72 @@
+package integrations
+
+import (
+	"testing"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/state"
+)
+
+var sinkT0 = time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+
+// sinkRig is a manager with a state and a sink of instance "webhook1" that
+// has one object, "bound", active on node gc01servicessrvr.
+func sinkRig(t *testing.T) (*coreSink, *state.State) {
+	t.Helper()
+	st := state.New(func() time.Time { return sinkT0 }, time.Minute)
+	m := New(Options{State: st, Clock: NewFakeClock(sinkT0)})
+	st.EnsureNode("gc01servicessrvr", "host", "test")
+	s := &coreSink{m: m, id: "webhook1", source: state.SourceIntegrationPrefix + "webhook1", prefix: "webhook/",
+		bind: map[string]*Binding{"bound": {Ext: "bound", State: BindActive, NodeID: "gc01servicessrvr"}},
+		meta: map[string]state.Meta{}}
+	return s, st
+}
+
+func findItem(st *state.State, node, key string) (state.Item, bool) {
+	for _, it := range st.Items(node) {
+		if it.Key == key {
+			return it, true
+		}
+	}
+	return state.Item{}, false
+}
+
+func TestItemOfUnboundObjectIsDropped(t *testing.T) {
+	s, st := sinkRig(t)
+	s.Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true"})
+	if items := st.Items(""); len(items) != 0 {
+		t.Fatalf("items: %+v", items)
+	}
+}
+
+func TestFallbackSinkPutsUnboundItemOnInstanceNode(t *testing.T) {
+	s, st := sinkRig(t)
+	fb := s.WithFallback(InstanceNode("plaud"))
+	fb.Item(ExtValue{Node: "ghost", Key: "x/failing", Raw: "true", Attributes: []byte(`{"message":"boom"}`)})
+	it, ok := findItem(st, "integration.plaud", "webhook/x/failing")
+	if !ok {
+		t.Fatalf("no item on the fallback node: %+v", st.Items(""))
+	}
+	if it.Value != "true" || string(it.Attributes) != `{"message":"boom"}` {
+		t.Fatalf("item: %+v", it)
+	}
+	if _, ok := st.Node("integration.plaud"); !ok {
+		t.Fatal("fallback node not created")
+	}
+	// the original sink still drops it
+	s.Item(ExtValue{Node: "ghost", Key: "y/failing", Raw: "true"})
+	if _, ok := findItem(st, "", "webhook/y/failing"); ok {
+		t.Fatal("original sink kept an unbound item")
+	}
+}
+
+func TestFallbackSinkUsesBoundNodeWhenBound(t *testing.T) {
+	s, st := sinkRig(t)
+	s.WithFallback(InstanceNode("plaud")).Item(ExtValue{Node: "bound", Key: "x/failing", Raw: "true"})
+	if _, ok := findItem(st, "gc01servicessrvr", "webhook/x/failing"); !ok {
+		t.Fatalf("item not on the bound node: %+v", st.Items(""))
+	}
+	if _, ok := findItem(st, "integration.plaud", "webhook/x/failing"); ok {
+		t.Fatal("item also on the fallback node")
+	}
+}
