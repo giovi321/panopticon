@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/integrations/declarative"
@@ -346,5 +347,96 @@ func TestWebhookReceiptRecordsUnmappedValue(t *testing.T) {
 func TestWebhookErrorsReuseExistingKinds(t *testing.T) {
 	if !errors.Is(integrations.ErrDisabled, integrations.ErrConflict) || !errors.Is(integrations.ErrNotWebhook, integrations.ErrInvalid) {
 		t.Fatal("ErrDisabled must wrap ErrConflict and ErrNotWebhook must wrap ErrInvalid")
+	}
+}
+
+// stepUntil advances the fake clock a minute at a time until ok holds: the
+// check goroutine may not have reached its wait yet, so a single big step
+// could be missed.
+func stepUntil(t *testing.T, r *inttest.Rig, what string, ok func() bool) {
+	t.Helper()
+	for n := 0; n < 40; n++ {
+		if ok() {
+			return
+		}
+		r.Clock.WaitForWaiters(1, time.Second)
+		r.Clock.Advance(time.Minute)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !ok() {
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+func TestWebhookStaleAfterRaisesSilent(t *testing.T) {
+	r := newWebhook(t, integrations.Config{"stale_after": "10m"})
+	r.State.EnsureNode("gc01servicessrvr", "host", "manual")
+	h := hdr("X-Auth-Token", fakeToken)
+	if _, err := r.M.Webhook("plaud", h, []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	if it, ok := r.Item("gc01servicessrvr", "webhook/plaud/silent"); !ok || it.Value != "false" {
+		t.Fatalf("after the post: %+v %v", it, ok)
+	}
+	// Silent for less than stale_after: not flagged.
+	stepUntil(t, r, "9 minutes", func() bool { return r.Clock.Now().Sub(inttest.T0) >= 9*time.Minute })
+	if it, _ := r.Item("gc01servicessrvr", "webhook/plaud/silent"); it.Value != "false" {
+		t.Fatalf("flagged early: %+v", it)
+	}
+	stepUntil(t, r, "silent true", func() bool {
+		it, _ := r.Item("gc01servicessrvr", "webhook/plaud/silent")
+		return it.Value == "true"
+	})
+	if d := r.Clock.Now().Sub(inttest.T0); d < 10*time.Minute || d > 12*time.Minute {
+		t.Fatalf("flagged after %v", d)
+	}
+	if _, err := r.M.Webhook("plaud", h, []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := r.Item("gc01servicessrvr", "webhook/plaud/silent"); it.Value != "false" {
+		t.Fatalf("after the next post: %+v", it)
+	}
+}
+
+func TestWebhookStaleAfterFallbackNode(t *testing.T) {
+	r := newWebhook(t, integrations.Config{"stale_after": "10m"})
+	body := strings.Replace(plaudOK, "GC01servicesSRVR", "newbox", 1)
+	if _, err := r.M.Webhook("plaud", hdr("X-Auth-Token", fakeToken), []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, "silent true", func() bool {
+		it, _ := r.Item("integration.plaud", "webhook/plaud/silent")
+		return it.Value == "true"
+	})
+}
+
+func TestWebhookNoStaleAfterNoSilentItem(t *testing.T) {
+	r := newWebhook(t, nil)
+	r.State.EnsureNode("gc01servicessrvr", "host", "manual")
+	if _, err := r.M.Webhook("plaud", hdr("X-Auth-Token", fakeToken), []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	r.Clock.Advance(48 * time.Hour)
+	time.Sleep(50 * time.Millisecond)
+	for _, n := range []string{"gc01servicessrvr", "integration.plaud"} {
+		if _, ok := r.Item(n, "webhook/plaud/silent"); ok {
+			t.Fatalf("silent item on %s", n)
+		}
+	}
+}
+
+// A problem that is not an unmapped value is reported as it is.
+func TestWebhookHealthOnlyUnmappedSaysNotMapped(t *testing.T) {
+	nodes := []any{map[string]any{
+		"ext": "{{ .host | lower }}", "node_id": "{{ .host | lower }}",
+		"items": []any{map[string]any{"key": "{{ .nosuchfield }}/failing", "value": "status",
+			"map": map[string]any{"ok": false}}}}}
+	r := newWebhook(t, integrations.Config{"nodes": nodes})
+	if _, err := r.M.Webhook("plaud", hdr("X-Auth-Token", fakeToken), []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := r.M.Get("plaud")
+	if v.Health.Status != integrations.StatusDegraded || v.Health.Detail == "" || strings.Contains(v.Health.Detail, "not mapped") {
+		t.Fatalf("health %+v", v.Health)
 	}
 }
