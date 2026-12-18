@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/integrations/declarative"
@@ -672,6 +673,60 @@ func TestMQTTJSONTestNamesTheBrokerSetting(t *testing.T) {
 		MQTTBroker: func(string) integrations.MQTTBus { return nil }}
 	res := ty.Test(context.Background(), integrations.Config{"topic": "a/+", "nodes": mqttNodes()}, env)
 	if res.OK || strings.Contains(res.Summary, "config file") || !strings.Contains(res.Summary, "Settings > Integrations > MQTT broker") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func messageMapping(t *testing.T, message string) *declarative.Compiled {
+	t.Helper()
+	return mustMapping(t, []any{map[string]any{
+		"ext": "h1", "name": "hook",
+		"items": []any{map[string]any{
+			"key": "plaud-sync/failing", "value": "status",
+			"map":     map[string]any{"failure": true, "ok": false},
+			"message": message,
+		}}}})
+}
+
+func TestApplyItemMessageGoesToAttributes(t *testing.T) {
+	m := messageMapping(t, "{{ .detail }}")
+	res := m.Apply([]byte(`{"status":"failure","detail":"auth: HTTP 401"}`), nil, inttest.T0)
+	if len(res.Values) != 1 || res.Values[0].Raw != "true" {
+		t.Fatalf("%+v", res)
+	}
+	if got := string(res.Values[0].Attributes); got != `{"message":"auth: HTTP 401"}` {
+		t.Fatalf("attributes %q", got)
+	}
+}
+
+func TestApplyItemMessageCutAt1000Runes(t *testing.T) {
+	m := messageMapping(t, "{{ .detail }}")
+	doc, _ := json.Marshal(map[string]string{"status": "failure", "detail": strings.Repeat("é", 1200)})
+	res := m.Apply(doc, nil, inttest.T0)
+	if len(res.Values) != 1 {
+		t.Fatalf("%+v", res)
+	}
+	var a struct{ Message string }
+	if err := json.Unmarshal(res.Values[0].Attributes, &a); err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(a.Message); n != 1000 || !utf8.ValidString(a.Message) {
+		t.Fatalf("runes %d valid %v", n, utf8.ValidString(a.Message))
+	}
+}
+
+func TestApplyEmptyMessageLeavesNoAttributes(t *testing.T) {
+	m := messageMapping(t, "{{ .detail }}")
+	res := m.Apply([]byte(`{"status":"ok","detail":""}`), nil, inttest.T0)
+	if len(res.Values) != 1 || res.Values[0].Attributes != nil {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestApplyMapMissIsUnmapped(t *testing.T) {
+	m := messageMapping(t, "")
+	res := m.Apply([]byte(`{"status":"weird"}`), nil, inttest.T0)
+	if len(res.Values) != 0 || len(res.Unmapped) != 1 || res.Unmapped[0] != "plaud-sync/failing=weird" || len(res.Problems) == 0 {
 		t.Fatalf("%+v", res)
 	}
 }
