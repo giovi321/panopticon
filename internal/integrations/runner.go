@@ -104,6 +104,7 @@ func (r *runner) startLocked(ctx context.Context) {
 		r.setupFailLocked(err)
 		return
 	}
+	env.Name = r.rec.Name
 	r.secrets = env.Secrets
 	inst, err := r.typ.New(cfg, env)
 	if err != nil {

@@ -64,7 +64,7 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 
 - New integration type `webhook` ("Webhook (JSON)"): `POST /api/integrations/{id}/webhook` takes a script's own JSON with the instance secret (bearer, a named header or an HMAC signature), maps it with the `mqtt_json` mapping block and an item `message` template, and a seeded rule raises one issue per script and node whose title carries the message (decisions 258 to 269)
 - New event kind `reported` for a changed message on an active issue, to the vault and MQTT only. Seeded rules "Script reports failure" (on) and "Script silent" (off), the latter fed by `stale_after`
-- Forward mode (messages passed to the channels without an issue) is refused on save until a later release
+- Forward mode (`mode: forward`): each post becomes a `webhook_forward` notice to `forward_channels` (default the paging channels) with no item and no issue; `forward_node` ties a post to a node so maintenance holds it (decisions 270 to 273)
 - Deploying: no schema migration. The route is public; put a location for `/panopticon/<id>` on the hooks host that proxies to it
 
 ## What is next
