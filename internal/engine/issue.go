@@ -86,6 +86,9 @@ type Issue struct {
 	lastRaisedText string
 	lastReportedAt time.Time
 	pendingMessage string
+	// clearing is set while the item's clear condition holds (a clear delay
+	// has not yet run out); a pending message is not written then.
+	clearing bool
 }
 
 // Active reports whether the issue still holds its fingerprint.

@@ -545,6 +545,9 @@ func (e *Engine) step(now time.Time, r *compiled, fp string, n state.Node, key s
 	}
 	// While the clear condition does not hold the raise clock stays unused.
 	t.raiseSince = time.Time{}
+	if s.fresh {
+		p.clearing = s.clear
+	}
 	if !s.clear && e.reportLocked(p, now, s.message) {
 		changed = true
 	}

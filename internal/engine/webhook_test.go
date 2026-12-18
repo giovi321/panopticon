@@ -112,7 +112,7 @@ func TestRepeatAddsReportedOncePer10Minutes(t *testing.T) {
 	if n := countKind(e.events(id), engine.EvReported); n != 0 {
 		t.Fatalf("reported after 1m: %d", n)
 	}
-	e.now = e.now.Add(10 * time.Minute) // +11m, the same "b", only Evaluate
+	e.now = e.now.Add(10 * time.Minute) // +11m, the same "b" posted again
 	e.post("1", "b")
 	if got := reportedTexts(e.events(id)); len(got) != 1 || got[0] != "b" {
 		t.Fatalf("reported at 11m: %v", got)
@@ -280,5 +280,38 @@ func TestWebhookRulesSeededOnce(t *testing.T) {
 	}
 	if n, _ := count(); n != 1 {
 		t.Fatalf("after delete and Load: %d", n)
+	}
+}
+
+// staleAfter passes without a post: the item is stale, so only the flush at
+// the end of the pass can write a pending message.
+func TestPendingFlushedByEvaluateAlone(t *testing.T) {
+	e := newEnv(t)
+	e.post("1", "a")
+	id := e.webhookIssue()
+	e.now = e.now.Add(time.Minute)
+	e.post("1", "b") // pending, 1m after the raise
+	e.now = e.now.Add(10 * time.Minute)
+	e.eng.Evaluate() // the item is stale: step adds nothing
+	if got := reportedTexts(e.events(id)); len(got) != 1 || got[0] != "b" {
+		t.Fatalf("reported %v", got)
+	}
+}
+
+func TestPendingNotFlushedWhileClearHolds(t *testing.T) {
+	e := newEnv(t)
+	e.clearRules()
+	e.rule(engine.Rule{Name: "slow", Selector: engine.Selector{Key: "webhook/*/failing"},
+		Raise: "[VALUE] == 1", Clear: "[VALUE] == 0", ClearFor: "30m", Severity: engine.SevWarning})
+	e.post("1", "a")
+	id := e.webhookIssue()
+	e.now = e.now.Add(time.Minute)
+	e.post("1", "b") // pending
+	e.now = e.now.Add(time.Minute)
+	e.post("0", "ok") // the clear condition holds, the delay has not run out
+	e.now = e.now.Add(9 * time.Minute)
+	e.eng.Evaluate() // stale item, 11m after the raise
+	if n := countKind(e.events(id), engine.EvReported); n != 0 {
+		t.Fatalf("reported %d while the item reports ok", n)
 	}
 }

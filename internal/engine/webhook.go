@@ -91,6 +91,7 @@ func (e *Engine) loadWebhookState(p *Issue) {
 	}
 	full, ok, err := e.repo.Issue(p.ID)
 	if err != nil || !ok {
+		e.log.Error("load webhook issue events", "id", p.ID, "err", err)
 		return
 	}
 	for i := len(full.Events) - 1; i >= 0; i-- {
@@ -139,7 +140,7 @@ func (e *Engine) flushOneLocked(p *Issue, now time.Time) bool {
 func (e *Engine) flushReportedLocked(now time.Time) bool {
 	changed := false
 	for _, p := range e.active {
-		if (p.State == StateOpen || p.State == StateSnoozed) && e.flushOneLocked(p, now) {
+		if (p.State == StateOpen || p.State == StateSnoozed) && !p.clearing && e.flushOneLocked(p, now) {
 			changed = true
 		}
 	}
