@@ -133,11 +133,11 @@ func (webhookType) Validate(cfg integrations.Config) error {
 }
 
 // ChannelRefs names the channels a forward-mode instance sends to.
-func (webhookType) ChannelRefs(cfg integrations.Config) []string {
+func (webhookType) ChannelRefs(cfg integrations.Config) map[string][]string {
 	if cfg.String(fHookMode) != modeForward {
 		return nil
 	}
-	return cfg.Strings(fFwdChans)
+	return map[string][]string{fFwdChans: cfg.Strings(fFwdChans)}
 }
 
 func (webhookType) Test(ctx context.Context, cfg integrations.Config, env integrations.Env) integrations.TestResult {

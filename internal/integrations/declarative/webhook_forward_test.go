@@ -235,6 +235,9 @@ func TestForwardChannelsCheckedAtSave(t *testing.T) {
 	r := inttest.New(t, map[string]string{"PANOPTICON_INT_PLAUD": fakeToken})
 	r.M.SetChannelChecker(func(ids []string) error {
 		for _, id := range ids {
+			if id == "vault" {
+				return errors.New("channel \"vault\" is a vault channel, which cannot take forwarded notices")
+			}
 			if id != "tg" {
 				return errors.New("channel \"" + id + "\" does not exist")
 			}
@@ -260,7 +263,20 @@ func TestForwardChannelsCheckedAtSave(t *testing.T) {
 	if !errors.Is(err, integrations.ErrInvalid) || !strings.Contains(err.Error(), `"nope"`) {
 		t.Fatalf("unknown id at create: %v", err)
 	}
-	if _, err := r.M.Update("known", integrations.Patch{Config: base([]any{"nope"})}, "tester"); !errors.Is(err, integrations.ErrInvalid) {
+	_, err = r.M.Update("known", integrations.Patch{Config: base([]any{"nope"})}, "tester")
+	if !errors.Is(err, integrations.ErrInvalid) || !strings.Contains(err.Error(), "forward_channels") {
 		t.Fatalf("unknown id at update: %v", err)
+	}
+	// A vault id is refused the way the channel check refuses it.
+	_, err = r.M.Create(integrations.Input{ID: "vlt", Type: "webhook", Config: base([]any{"vault"})}, "tester")
+	if !errors.Is(err, integrations.ErrInvalid) || !strings.Contains(err.Error(), "vault channel") {
+		t.Fatalf("vault id: %v", err)
+	}
+	// Issue mode ignores forward_channels, so a bad id is accepted.
+	iss := base([]any{"nope"})
+	iss["mode"] = "issue"
+	iss["nodes"] = plaudNodes()
+	if _, err := r.M.Create(integrations.Input{ID: "iss", Type: "webhook", Config: iss}, "tester"); err != nil {
+		t.Fatalf("issue mode: %v", err)
 	}
 }

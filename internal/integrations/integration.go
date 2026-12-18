@@ -94,9 +94,11 @@ type PeerValidator interface {
 
 // ChannelRefs is implemented by a type whose config names notification
 // channels. The ids are checked against the channels when the instance is
-// saved, so an unknown id is refused then and not at the first post.
+// saved, so an unknown id is refused then and not at the first post. The
+// result maps each config key to the ids it holds; the key names the field in
+// the refusal.
 type ChannelRefs interface {
-	ChannelRefs(cfg Config) []string
+	ChannelRefs(cfg Config) map[string][]string
 }
 
 // Upgrader is implemented by a type whose config shape changed. Upgrade
