@@ -2383,7 +2383,7 @@ Seeded rules, once per database, also into a database seeded before they existed
 
 The selector `webhook/*/failing` matches both `webhook/<x>/failing` and `webhook/<id>/<x>/failing`, since a `*` spans `/`.
 
-Both rules set their own `staleAfter` of 87600h (10 years). A script posts only when its state changes, so its last post stays the current value until the next post. A rule on webhook items made by hand needs the same `staleAfter`: without it the value goes stale after the global stale time and the rule sees no current value, so it never raises.
+Both rules set their own `staleAfter` of 87600h (10 years). A script posts only when its state changes, so its last post stays the current value until the next post. A rule on webhook items made by hand needs the same `staleAfter`: without it the value goes stale after the global stale time and the rule sees no current value, so it never raises. A failure from a script retired without ever posting ok stays open until you close it by hand.
 
 ### MQTT broker (`mqtt`)
 

@@ -287,6 +287,10 @@ func TestWebhookRulesSeededOnce(t *testing.T) {
 // the end of the pass can write a pending message.
 func TestPendingFlushedByEvaluateAlone(t *testing.T) {
 	e := newEnv(t)
+	// A rule without its own stale time: the seeded one never goes stale.
+	e.clearRules()
+	e.rule(engine.Rule{Name: "plain", Selector: engine.Selector{Key: "webhook/*/failing"},
+		Raise: "[VALUE] == 1", Clear: "[VALUE] == 0", Severity: engine.SevWarning})
 	e.post("1", "a")
 	id := e.webhookIssue()
 	e.now = e.now.Add(time.Minute)
