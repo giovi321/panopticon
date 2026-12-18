@@ -263,7 +263,7 @@ func TestWebhookRulesSeededOnce(t *testing.T) {
 	for _, r := range rs {
 		switch r.Name {
 		case "Script reports failure":
-			if !r.Enabled || r.Selector.Key != "webhook/*/failing" || r.Severity != engine.SevWarning {
+			if !r.Enabled || r.Selector.Key != "webhook/*/failing" || r.Severity != engine.SevWarning || r.StaleAfter != "87600h" {
 				t.Fatalf("rule %+v", r)
 			}
 		case "Script silent":
@@ -287,6 +287,10 @@ func TestWebhookRulesSeededOnce(t *testing.T) {
 // the end of the pass can write a pending message.
 func TestPendingFlushedByEvaluateAlone(t *testing.T) {
 	e := newEnv(t)
+	// A rule without its own stale time: the seeded one never goes stale.
+	e.clearRules()
+	e.rule(engine.Rule{Name: "plain", Selector: engine.Selector{Key: "webhook/*/failing"},
+		Raise: "[VALUE] == 1", Clear: "[VALUE] == 0", Severity: engine.SevWarning})
 	e.post("1", "a")
 	id := e.webhookIssue()
 	e.now = e.now.Add(time.Minute)
@@ -330,5 +334,27 @@ func TestRecoveredWithEmptyAttributesHasNoOldMessage(t *testing.T) {
 	last := evs[len(evs)-1]
 	if last.Kind != engine.EvRecovered || strings.HasSuffix(last.Text, " - a") {
 		t.Fatalf("last event %+v", last)
+	}
+}
+
+// A script posts only when its state changes, so a failure post stays the
+// current value however long it is quiet: the seeded rule raises on it even
+// when the first evaluation comes after the global stale time (a restart, a
+// slow pass), and an ok post still clears the issue.
+func TestWebhookFailureStaysCurrentPastStaleTime(t *testing.T) {
+	e := newEnv(t)
+	e.st.EnsureNode("gc", "host", "test")
+	e.st.SetNodeInfo("gc", "GC01servicesSRVR", "", "test")
+	e.st.SetItemMeta("gc", whKey, "webhook", state.Meta{Name: "plaud-sync failing", Kind: state.KindBool})
+	e.st.Observe(state.Observation{Node: "gc", Key: whKey, Source: "webhook", Raw: "true", Kind: state.KindBool, At: e.now})
+	e.now = e.now.Add(3 * stale)
+	e.eng.Evaluate()
+	id := e.webhookIssue()
+	e.now = e.now.Add(time.Minute)
+	e.post("0", "ok")
+	for _, p := range e.issues(false) {
+		if p.ID == id {
+			t.Fatalf("issue still open after an ok post: %+v", p)
+		}
 	}
 }
