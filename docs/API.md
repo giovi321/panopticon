@@ -2,7 +2,7 @@
 
 The full endpoint list is in [PLAN.md](PLAN.md) A11. This file holds the contracts a screen is built against.
 
-Every endpoint under `/api/` except `/api/health` and `/api/ingest` sits behind the sign-in: a session cookie (local account or OIDC) or HTTP basic credentials of a break-glass user (`PANOPTICON_BASIC_USER_<NAME>`). Without credentials the answer is `401`. Roles, the cross-site check and the content-type rule are described under [Session and sign-in](#session-and-sign-in). `GET /metrics` sits behind the sign-in too, and also accepts an ingest sender's bearer token, see [Metrics](#metrics).
+Every endpoint under `/api/` except `/api/health`, `/api/ingest` and the two sender endpoints (`/api/integrations/{id}/push` and `/webhook`, which carry their own secret) sits behind the sign-in: a session cookie (local account or OIDC) or HTTP basic credentials of a break-glass user (`PANOPTICON_BASIC_USER_<NAME>`). Without credentials the answer is `401`. Roles, the cross-site check and the content-type rule are described under [Session and sign-in](#session-and-sign-in). `GET /metrics` sits behind the sign-in too, and also accepts an ingest sender's bearer token, see [Metrics](#metrics).
 
 ## Map API
 
@@ -301,11 +301,11 @@ The Status screen's host list (`GET /api/hosts`) holds the nodes of kind `host` 
 
 ## Channels and deliveries
 
-Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`) becomes one delivery per channel it is routed to. Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order. Events from before the outbox first ran are not sent.
+Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`, `reported`) becomes one delivery per channel it is routed to. Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order. Events from before the outbox first ran are not sent.
 
 ### Routing
 
-A channel gets the event kinds in its config `events` list (`all` for every kind; Telegram defaults to `raised` and `worse`, the others to `all`). A rule's `routes` override that per kind: a kind listed in `routes` goes to exactly the channels named there, a kind left out keeps the defaults. A disabled channel gets nothing. The vault channel gets only events of tracked issues, and never the kind `noted`, which it writes itself. The kind `noted` (who `vault`) is added to an issue when its note gets a number (on create or reopen) or a new one (a renumber); it never reaches Telegram or the webhook, as `hold`, and goes to MQTT so the retained state carries the number. The kind `rule_changed` (who the person who changed the limits) is added to each active issue a limit change touches; it never reaches Telegram or the webhook either, and goes to MQTT and the vault.
+A channel gets the event kinds in its config `events` list (`all` for every kind; Telegram defaults to `raised` and `worse`, the others to `all`). A rule's `routes` override that per kind: a kind listed in `routes` goes to exactly the channels named there, a kind left out keeps the defaults. A disabled channel gets nothing. The vault channel gets only events of tracked issues, and never the kind `noted`, which it writes itself. The kind `noted` (who `vault`) is added to an issue when its note gets a number (on create or reopen) or a new one (a renumber); it never reaches Telegram or the webhook, as `hold`, and goes to MQTT so the retained state carries the number. The kind `reported` (who `source`) is added to an active issue on a `webhook/` item when a later post carries a message that differs from the last one recorded, at most once per issue per 10 minutes (a later text within the window replaces the waiting one); it goes to the vault thread and MQTT, never to Telegram or the webhook channel. The kind `rule_changed` (who the person who changed the limits) is added to each active issue a limit change touches; it never reaches Telegram or the webhook either, and goes to MQTT and the vault.
 
 ### Rules: selector kinds and tags
 
@@ -939,7 +939,7 @@ The signed-in user's saved preference under `key`, as JSON. `GET` answers the st
 
 A signed-in request runs as an `admin` or a `viewer`. Break-glass users (`PANOPTICON_BASIC_USER_<NAME>`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens`, `GET /api/integrations/export` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
 
-Every mutating request is checked against cross-site use: one that a browser marks as cross-site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not the request's host or the origin of `public_url`) answers `403`. A request with neither header passes. A `POST`, `PUT` or `PATCH` under `/api/` that has a body must send `Content-Type: application/json`, else `415`. No content type is needed without a body. Exempt: requests with an `Authorization: Bearer` header, `POST /api/ingest`, `POST /api/integrations/{id}/push` and `POST /api/config/import` (YAML). HTTP basic is not exempt.
+Every mutating request is checked against cross-site use: one that a browser marks as cross-site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not the request's host or the origin of `public_url`) answers `403`. A request with neither header passes. A `POST`, `PUT` or `PATCH` under `/api/` that has a body must send `Content-Type: application/json`, else `415`. No content type is needed without a body. Exempt: requests with an `Authorization: Bearer` header, `POST /api/ingest`, `POST /api/integrations/{id}/push`, `POST /api/integrations/{id}/webhook` and `POST /api/config/import` (YAML). HTTP basic is not exempt.
 
 Sign-in answers are the same for an unknown name, a disabled or locked account and a wrong password. A blocked address answers `429` before any password check.
 
@@ -2159,6 +2159,26 @@ Answers `202` with what was applied and what waits:
 
 `waiting` lists the ext ids the payload used that are not bound to a node yet.
 
+### POST /api/integrations/{id}/webhook
+
+Scripts post their own JSON to an instance of type `webhook`; the instance's mapping turns it into items. The post proves itself with the instance's secret in the way the instance's `auth` says (below); no sign-in, session or sender token is involved, and the cross-site and content-type checks do not apply. The body is JSON and at most 1 MiB.
+
+| Status | Meaning |
+|---|---|
+| `202` | Accepted: `{"items": n}`, with `"unmapped": [...]` when a value had no entry in the mapping's `map` |
+| `400` | The instance is not a webhook, or the body is not JSON |
+| `401` | A missing or wrong secret or signature (no `WWW-Authenticate` header) |
+| `404` | Unknown instance |
+| `409` | The instance is disabled or has no valid configuration |
+| `413` | Body over 1 MiB |
+
+```json
+{"items": 1, "unmapped": ["plaud-sync/failing=weird"]}
+```
+
+- `unmapped` lists values the mapping's `map` does not know, as `<item key>=<value>`. The item keeps its last value, the answer stays `202` (a `400` would make the script retry something it cannot fix), and the instance's health turns degraded with the first of them until a post maps cleanly
+- Receipts: every post to a webhook instance is recorded in the instance's receipts (`GET /api/integrations/{id}/receipts`), accepted or refused, except a `413` and a body that could not be read, which leave no receipt, as for push. A post to an unknown id or to an instance that is not a webhook leaves none either. On an accepted receipt `error` is a note, `unmapped: <entries>`, not a failure. The preview is redacted: the value of any JSON key whose name contains `secret`, `token`, `password`, `auth` or `key` is replaced by `<redacted>`. No header is stored or logged
+
 ### GET /api/integrations/{id}/receipts
 
 The last pushes a push instance received, newest first, accepted or not (the push inbox on the instance page). Behind the API sign-in; a sender token does not read it. At most 50 per instance are kept in SQLite (migration 0021, table `push_receipts`); older ones are deleted as new ones arrive and all of them with the instance. `404` for an unknown instance, `400` for one that is not a push instance. A body over 4 MiB is refused with `413` before it is read and leaves no receipt.
@@ -2335,6 +2355,32 @@ A push type on an [MQTT broker integration](#mqtt-broker-mqtt). See the [MQTT JS
 | `gone_after` | duration | An object with no message for this long is gone; empty never |
 
 Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later instance). Test connection listens for 5 s and maps the first JSON message it sees; a quiet topic passes with a note. Without a broker the instance waits and the test fails with the reason (no broker is set up, or the named one does not exist or is disabled).
+
+### Webhook (JSON) (`webhook`)
+
+A push type that takes posts of JSON from scripts at [`POST /api/integrations/{id}/webhook`](#post-apiintegrationsidwebhook). See the [Webhook page](../../integrations/webhook/). Several instances are allowed. The mapping is the one of `mqtt_json`, plus a `message` template on items.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `auth` | enum, required, `header` | `bearer`: `Authorization: Bearer <secret>`. `header`: the header named by `auth_header` carries the secret as it is. `hmac`: `X-Signature: sha256=<hex of the HMAC-SHA256 of the body>`, as the webhook channel signs. Secrets are compared in constant time. No timestamp or replay protection |
+| `auth_header` | string | The header name for `header`, for example `X-Auth-Token`. Required with `header`, refused with the others |
+| `secret` | secret_ref, required | The shared secret; same references as other integrations |
+| `mode` | enum, `issue` | `issue` maps the body to items and a rule raises. `forward` is in the list but refused on save ("not available yet"); it is planned |
+| `nodes` | object, required | The list of node blocks, as for `mqtt_json`. An item may carry `message`, a template: when it renders non-empty, the item's attributes carry `{"message": "<text>"}` (at most 1000 characters, cut on a character boundary; attributes are in memory only) |
+| `stale_after` | duration | An item with no post for this long gets the item `webhook/<id>/silent` set true on its node. Empty or 0 never. The last post time is read from the stored item, so a restart or reload loses nothing. The check runs in the instance's `Run` loop every `min(stale_after / 4, 1 min)` |
+
+Defaults: `auto_add` is `none` and `merge` is `auto`. A post whose node is not bound yet is not lost: its items land on the instance's own node (`integration.<id>`) and the object waits in the inbox; once bound, later posts go to the bound node. Item keys carry the prefix `webhook/` (`webhook/<instance id>/` for a second or later instance). Node ids are lower case, so a mapping lower-cases host names (`{{ .host | lower }}`). A template that names a missing field renders nothing: for `message` the value is still recorded and no problem is raised; for other templates the run is a problem and shows in the instance's health.
+
+An item with a `message` that raises a rule gets the issue title `<node name> <item name>: <message>` (only for `webhook/` items). While the issue is active, a later post whose message differs from the last recorded one adds an event of kind `reported` (see [Routing](#routing)).
+
+Seeded rules, once per database, also into a database seeded before they existed, without touching other rules (meta key `rules_seeded_webhook`; a deleted one is not recreated):
+
+| Rule | Selector | Raise, clear | Default |
+|---|---|---|---|
+| Script reports failure | `webhook/*/failing` on any node | `== 1` at once, `== 0` at once, warning | on; track and triage at their defaults |
+| Script silent | `webhook/*/silent` on any node | `== 1`, `== 0`, warning | off |
+
+The selector `webhook/*/failing` matches both `webhook/<x>/failing` and `webhook/<id>/<x>/failing`, since a `*` spans `/`.
 
 ### MQTT broker (`mqtt`)
 

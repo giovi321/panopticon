@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-15.
+Updated 2026-12-18.
 
 Panopticon is in active development and runs in production on its author's lab. Decision numbers refer to [DECISIONS.md](DECISIONS.md), milestones to [PLAN.md](PLAN.md). The full reference is the [documentation site](https://giovi321.github.io/panopticon/).
 
@@ -19,7 +19,7 @@ Core, milestones M0 to M7
 
 Later features
 
-- Integrations: read-only Home Assistant, Proxmox, NUT UPS (UPS units as `device` nodes with status flag items, read from upsd), Syncthing (a daemon as one `service` node with its folders and peers as items) and UniFi (gateways, switches and access points as `device` nodes, uplinks as `network_via` links, firmware updates informational), REST and MQTT JSON sources, push ingest. Integration keys can be pasted in Settings > Integrations
+- Integrations: read-only Home Assistant, Proxmox, NUT UPS (UPS units as `device` nodes with status flag items, read from upsd), Syncthing (a daemon as one `service` node with its folders and peers as items) and UniFi (gateways, switches and access points as `device` nodes, uplinks as `network_via` links, firmware updates informational), REST and MQTT JSON sources, a webhook type for script reports, push ingest. Integration keys can be pasted in Settings > Integrations
 - MCP: bearer tokens (Settings > MCP, migration 0023), write tools with dashboard layout versions and an activity log (migration 0022), read-write tools for the `claudeapi` target, acting as `triage` (decisions 57 to 60), and tools for the API endpoints that had none: history, deliveries, channels, maintenance windows, the integration inbox, the stack light, containers, disks and about for reading, and issue acks, ignores and notes, maintenance windows, map edits, the inbox, integration reload and test, and SMART tests and reviews for writing; `mute_rule`, `ignore_issue` and map deletes are refused for `triage`, maintenance windows are open to it (decisions 255 to 257)
 - Dashboards: several pages as tabs, each with its own layout, card CSS and layout history (decision 71, migration 0026); card heights as a cap in view mode (decision 70); a data-driven time-series axis; stat tiles with `hideZero`; the `figures` card; stack light text that wraps and links to the issue; a picker that replaces every node and item dropdown; gauge cards with any node per gauge, as many dials as fit, and Duplicate card in edit mode (decisions 117 to 120)
 - Disk health: each physical disk gets a score from 0 to 100 as the item `disk-<slug>/disk_health_score`, the `disks` card, `GET /api/disks` and the seeded rule "Disk health low" (decisions 62 and 63)
@@ -59,6 +59,13 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 - Break-glass users are `PANOPTICON_BASIC_USER_<NAME>` variables with an argon2id hash (decision 215); bcrypt hashes are still accepted. `panopticon hash-password` prints argon2id
 - Removed: `POST /api/config/adopt`, `POST /api/ai/targets/{id}/move-to-db`, the "Copy to the database" notice, the "Move to database" button and every "set in the config file" state. The subcommands `record`, `replay`, `vault-plan`, `user` and `auth` read the database from `PANOPTICON_DATABASE` (decision 225)
 - Deploying: no schema migration. Before the first start of this version set `PANOPTICON_SECRETS_KEY` and the break-glass variables in `.env`, make `PANOPTICON_LISTEN` and `PANOPTICON_DATABASE` match the file (the image sets both), start once, then delete `panopticon.yaml`, its mount and the old `*_env` variables. See the Upgrades page
+
+## Webhook collector (2026-12-18)
+
+- New integration type `webhook` ("Webhook (JSON)"): `POST /api/integrations/{id}/webhook` takes a script's own JSON with the instance secret (bearer, a named header or an HMAC signature), maps it with the `mqtt_json` mapping block and an item `message` template, and a seeded rule raises one issue per script and node whose title carries the message (decisions 288 to 299)
+- New event kind `reported` for a changed message on an active issue, to the vault and MQTT only. Seeded rules "Script reports failure" (on) and "Script silent" (off), the latter fed by `stale_after`
+- Forward mode (messages passed to the channels without an issue) is refused on save until a later release
+- Deploying: no schema migration. The route is public; put a location for `/panopticon/<id>` on the hooks host that proxies to it
 
 ## What is next
 
