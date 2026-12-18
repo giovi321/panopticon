@@ -125,6 +125,15 @@ func TestWebhookEndpointStatuses(t *testing.T) {
 	}
 }
 
+func TestWebhookEndpointToPushInstanceLeavesNoReceipt(t *testing.T) {
+	r, m := hookRig(t)
+	r.want(r.hook("POST", "/api/integrations/nas/webhook", "anything", "", hookBody), http.StatusBadRequest)
+	r.want(r.hook("POST", "/api/integrations/nope/webhook", "anything", "", hookBody), http.StatusNotFound)
+	if rc, err := m.Receipts("nas"); err != nil || len(rc) != 0 {
+		t.Fatalf("receipts of the push instance: %+v, %v", rc, err)
+	}
+}
+
 func TestWebhookEndpointReportsUnmapped(t *testing.T) {
 	r, _ := hookRig(t)
 	r.st.EnsureNode("host1", "host", "manual")

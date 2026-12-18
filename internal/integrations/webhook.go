@@ -15,7 +15,7 @@ var (
 	ErrNotWebhook = fmt.Errorf("%w: not a webhook instance", ErrInvalid)
 	// ErrDisabled marks a post to an instance that is switched off or has
 	// no valid configuration.
-	ErrDisabled = fmt.Errorf("%w: disabled", ErrConflict)
+	ErrDisabled = fmt.Errorf("%w: webhook not accepting posts", ErrConflict)
 	// ErrUnauthorized marks a post with a missing or wrong secret.
 	ErrUnauthorized = errors.New("unauthorized")
 	// ErrBadBody marks a post whose body is not JSON.
@@ -49,17 +49,19 @@ type WebhookResult struct {
 // Webhook applies a post of JSON to the webhook instance id. h holds the
 // request headers; they are checked and never stored. Items of an object
 // that is not bound to a node yet land on the instance's own node. Every
-// post to an existing instance leaves a receipt, accepted or not.
+// post to an existing webhook instance leaves a receipt, accepted or not.
 func (m *Manager) Webhook(id string, h http.Header, body []byte) (res WebhookResult, err error) {
 	r, gerr := m.get(id)
 	if gerr != nil {
 		return WebhookResult{}, gerr
 	}
-	at := m.clock.Now()
-	defer func() { m.recordWebhookReceipt(id, body, at, res, err) }()
 	if _, ok := r.typ.(WebhookType); !ok || !r.known {
+		// No receipt: the route is public, and a post to another kind of
+		// instance must not write into that instance's receipts.
 		return WebhookResult{}, fmt.Errorf("%w: %s", ErrNotWebhook, id)
 	}
+	at := m.clock.Now()
+	defer func() { m.recordWebhookReceipt(id, body, at, res, err) }()
 	r.mu.Lock()
 	inst, enabled := r.inst, r.rec.Enabled
 	r.mu.Unlock()
