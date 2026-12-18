@@ -201,11 +201,18 @@ func (o *Outbox) NoticeTo(node string, to []string, kind, title, body, ref strin
 	ss := o.cur.Load()
 	ids := to
 	if len(ids) == 0 {
-		ids = o.Paging()
+		for id := range ss.paging {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
 	}
 	for _, id := range ids {
-		if ss.byID[id] == nil {
+		s := ss.byID[id]
+		if s == nil {
 			return fmt.Errorf("channel %q does not exist", id)
+		}
+		if s.Type == "vault" {
+			return fmt.Errorf("channel %q is a vault channel, which cannot take forwarded notices", id)
 		}
 	}
 	held := false

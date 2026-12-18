@@ -303,11 +303,20 @@ func forwardNotices(im *integrations.Manager, ob *channels.Outbox) {
 	if im == nil || ob == nil {
 		return
 	}
-	im.SetNotifier(func(node string, to []string, title, body, ref string) error {
+	im.SetNotifier(forwardNotifier(ob))
+}
+
+// noticeTo is what forwardNotifier needs from the outbox.
+type noticeTo interface {
+	NoticeTo(node string, to []string, kind, title, body, ref string) error
+}
+
+func forwardNotifier(ob noticeTo) func(node string, to []string, title, body, ref string) error {
+	return func(node string, to []string, title, body, ref string) error {
 		err := ob.NoticeTo(node, to, channels.KindWebhookForward, title, body, ref)
 		if errors.Is(err, channels.ErrHeld) {
 			return integrations.ErrNoticeHeld
 		}
 		return err
-	})
+	}
 }

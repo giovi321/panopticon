@@ -102,3 +102,39 @@ func TestForwardRespectsMaintenanceOnlyWithNode(t *testing.T) {
 		t.Fatalf("mq forward notices %q", got)
 	}
 }
+
+func TestNoticeToRefusesVaultChannel(t *testing.T) {
+	r := newRig(t)
+	tg, v := &fake{}, &fake{}
+	o := r.outbox(
+		channels.Spec{ID: "tg", Type: "telegram", Enabled: true, Events: []string{"all"}, Channel: tg},
+		channels.Spec{ID: "vault", Type: "vault", Enabled: true, Events: []string{"all"}, Channel: v},
+	)
+	err := o.NoticeTo("", []string{"tg", "vault"}, channels.KindWebhookForward, "x", "y", "r:1")
+	if err == nil || !strings.Contains(err.Error(), `"vault"`) {
+		t.Fatalf("err %v", err)
+	}
+	step(t, o, "tg", "vault")
+	if tg.kinds() != "" || v.kinds() != "" {
+		t.Fatalf("tg %q vault %q: nothing may be queued", tg.kinds(), v.kinds())
+	}
+}
+
+func TestForwardRespectsNodeHold(t *testing.T) {
+	p := newParity(t)
+	p.o.SetHolds(channels.MuterFunc(func(node string, at time.Time) bool { return node == "held-node" }))
+	err := p.o.NoticeTo("held-node", []string{"tg", "mq"}, channels.KindWebhookForward, "Plaud", "held", "h:1")
+	if !errors.Is(err, channels.ErrHeld) {
+		t.Fatalf("err %v, want ErrHeld", err)
+	}
+	if err := p.o.NoticeTo("free-node", nil, channels.KindWebhookForward, "Plaud", "free", "h:2"); err != nil {
+		t.Fatal(err)
+	}
+	step(t, p.o, "tg", "mq")
+	if got := p.tg.kinds(); got != channels.KindWebhookForward {
+		t.Fatalf("tg got %q, want only the free-node notice", got)
+	}
+	if d := p.mq.bodies(); len(d) != 1 || d[0].Event.Text != "held" {
+		t.Fatalf("mq got %+v, want the held-node notice", d)
+	}
+}
