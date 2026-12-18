@@ -14,9 +14,8 @@ type Chain = disks.Chain
 func ChainsText(cs []Chain) string { return disks.ChainsText(cs) }
 
 type chainWalk struct {
-	b      *stackBuilder
-	h      Host
-	levels map[string]string
+	b *stackBuilder
+	h Host
 }
 
 type chainPath struct {

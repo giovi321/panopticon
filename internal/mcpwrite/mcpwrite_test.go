@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -38,8 +37,6 @@ type rig struct {
 	user     string
 	acked    []int64
 	reserved []string
-	mu       sync.Mutex
-	nodeID   string
 }
 
 func newRig(t *testing.T, write bool) *rig { return newRigWith(t, write, nil) }
