@@ -54,7 +54,7 @@ On the script side, change two values in the host's env file and leave the scrip
 - A failure (`true`) is raised by the seeded rule "Script reports failure" (`webhook/*/failing`, raise and clear at once, since scripts already count consecutive failures before they post). The issue title is `<node name> <item name>: <message>`, so the script's text reaches the page and the vault note
 - While the issue is active, a later post whose message differs adds a `reported` event to the thread, at most one per 10 minutes. It goes to the vault and MQTT, never to Telegram, so a script that fails every run does not page again
 - An ok (`false`) clears the rule and the issue recovers and closes
-- A value the `map` does not know answers `202` with `{"items": 0, "unmapped": ["plaud-sync/failing=weird"]}`. The item keeps its last value and the instance shows degraded until a mapped post arrives. It is not a `400` because the script cannot fix it and would retry
+- A post whose only item has a value the `map` does not know answers `202` with `{"items": 0, "unmapped": ["plaud-sync/failing=weird"]}`. The item keeps its last value and the instance shows degraded until a mapped post arrives. It is not a `400` because the script cannot fix it and would retry
 - With "Silent after" set, an item with no post for that long gets `webhook/<id>/silent` true on its node. The rule "Script silent" for it is off by default; turn it on in Settings > Rules
 
 Answers: `202` accepted, `400` not a webhook or not JSON, `401` wrong secret, `404` unknown instance, `409` disabled, `413` over 1 MiB.

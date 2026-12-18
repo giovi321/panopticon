@@ -244,7 +244,7 @@ Scripts post their own JSON to an instance of type `webhook`; the instance's map
 
 | Status | Meaning |
 |---|---|
-| `202` | Accepted: `{"items": n}`, with `"unmapped": [...]` when a value had no entry in the mapping's `map` |
+| `202` | Accepted: `{"items": n}`, with `"unmapped": [...]` when a value had no entry in the mapping's `map` (an unmapped value sets no item, so a post with only that item answers `{"items": 0, ...}`) |
 | `400` | The instance is not a webhook, or the body is not JSON |
 | `401` | A missing or wrong secret or signature (no `WWW-Authenticate` header) |
 | `404` | Unknown instance |
@@ -252,7 +252,7 @@ Scripts post their own JSON to an instance of type `webhook`; the instance's map
 | `413` | Body over 1 MiB |
 
 ```json
-{"items": 1, "unmapped": ["plaud-sync/failing=weird"]}
+{"items": 0, "unmapped": ["plaud-sync/failing=weird"]}
 ```
 
 - `unmapped` lists values the mapping's `map` does not know, as `<item key>=<value>`. The item keeps its last value, the answer stays `202` (a `400` would make the script retry something it cannot fix), and the instance's health turns degraded with the first of them until a post maps cleanly
@@ -424,7 +424,7 @@ A push type that takes posts of JSON from scripts at [`POST /api/integrations/{i
 
 | Key | Type | Meaning |
 |---|---|---|
-| `auth` | enum, required, `header` | `bearer`: `Authorization: Bearer <secret>`. `header`: the header named by `auth_header` carries the secret as it is. `hmac`: `X-Signature: sha256=<hex of the HMAC-SHA256 of the body>`, as the webhook channel signs. Secrets are compared in constant time. No timestamp or replay protection |
+| `auth` | enum, required; default `header` | `bearer`: `Authorization: Bearer <secret>`. `header`: the header named by `auth_header` carries the secret as it is. `hmac`: `X-Signature: sha256=<hex of the HMAC-SHA256 of the body>`, as the webhook channel signs. Secrets are compared in constant time. No timestamp or replay protection |
 | `auth_header` | string | The header name for `header`, for example `X-Auth-Token`. Required with `header`, refused with the others |
 | `secret` | secret_ref, required | The shared secret; same references as other integrations |
 | `mode` | enum, `issue` | `issue` maps the body to items and a rule raises. `forward` is in the list but refused on save ("not available yet"); it is planned |

@@ -62,7 +62,7 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 
 ## Webhook collector (2026-12-18)
 
-- New integration type `webhook` ("Webhook (JSON)"): `POST /api/integrations/{id}/webhook` takes a script's own JSON with the instance secret (bearer, a named header or an HMAC signature), maps it with the `mqtt_json` mapping block and an item `message` template, and a seeded rule raises one issue per script and node whose title carries the message (decisions 288 to 299)
+- New integration type `webhook` ("Webhook (JSON)"): `POST /api/integrations/{id}/webhook` takes a script's own JSON with the instance secret (bearer, a named header or an HMAC signature), maps it with the `mqtt_json` mapping block and an item `message` template, and a seeded rule raises one issue per script and node whose title carries the message (decisions 258 to 269)
 - New event kind `reported` for a changed message on an active issue, to the vault and MQTT only. Seeded rules "Script reports failure" (on) and "Script silent" (off), the latter fed by `stale_after`
 - Forward mode (messages passed to the channels without an issue) is refused on save until a later release
 - Deploying: no schema migration. The route is public; put a location for `/panopticon/<id>` on the hooks host that proxies to it
