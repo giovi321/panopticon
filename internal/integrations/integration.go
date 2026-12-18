@@ -162,6 +162,8 @@ type Point struct {
 type Env struct {
 	// ID is the instance id.
 	ID string
+	// Name is the instance's name.
+	Name string
 	// KeyPrefix is the prefix of every item key the instance writes, with
 	// the trailing slash ("ha/" or "ha/hass2/"); see ItemKeyPrefix.
 	KeyPrefix string
@@ -194,7 +196,17 @@ type Env struct {
 	// across all nodes, with their last value and time. An instance that
 	// keeps no state of its own reads it after a restart.
 	SeenItems func(key string) []SeenItem
+	// Notify queues a notice to channels for a post that is about node ("" for
+	// none); an empty channel list means the paging channels. It returns
+	// ErrNoticeHeld when a maintenance window or node hold kept the notice from
+	// the paging channels, and an error when it is not wired or a channel does
+	// not exist.
+	Notify func(node string, channels []string, title, body, ref string) error
 }
+
+// ErrNoticeHeld is what Env.Notify returns when the notice was held back from
+// the paging channels by a maintenance window or a node hold.
+var ErrNoticeHeld = errors.New("held by maintenance")
 
 // SeenItem is one stored item: the node it is on, its value and when the
 // source last reported it.

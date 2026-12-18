@@ -107,6 +107,7 @@ type Manager struct {
 	jitter  func(time.Duration) time.Duration
 	brokers BrokerHost
 	mqtt    atomic.Pointer[busHolder]
+	notice  atomic.Pointer[noticeFunc]
 
 	mu       sync.Mutex
 	ctx      context.Context
@@ -470,6 +471,7 @@ func (m *Manager) env(id, keyPrefix string, s Schema, cfg Config, bound map[stri
 		MQTTBroker: m.currentMQTTFor,
 		Brokers:    m.brokers,
 		SeenItems:  m.seenItems,
+		Notify:     m.sendNotice,
 	}, nil
 }
 

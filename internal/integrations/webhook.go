@@ -44,6 +44,10 @@ type WebhookResult struct {
 	// Unmapped lists values the mapping did not know, as
 	// "<item key>=<value>". Those items keep their last value.
 	Unmapped []string `json:"unmapped,omitempty"`
+	// Note says something about the post that is not an error: a forward
+	// notice held back from the paging channels, for example. It is kept on
+	// the receipt.
+	Note string `json:"note,omitempty"`
 }
 
 // Webhook applies a post of JSON to the webhook instance id. h holds the
@@ -89,5 +93,29 @@ func (m *Manager) recordWebhookReceipt(id string, body []byte, at time.Time, res
 	if len(res.Unmapped) > 0 {
 		note = "unmapped: " + strings.Join(res.Unmapped, "; ")
 	}
+	if res.Note != "" {
+		if note != "" {
+			note += "; "
+		}
+		note += res.Note
+	}
 	m.recordReceiptNote(id, "webhook", body, preview, at, PushResult{Items: res.Items}, err, note)
+}
+
+type noticeFunc func(node string, channels []string, title, body, ref string) error
+
+// SetNotifier sets the function that queues a notice to channels, for the
+// webhook type's forward mode. The outbox starts after the manager, so an
+// instance reaches it through Env.Notify.
+func (m *Manager) SetNotifier(fn func(node string, channels []string, title, body, ref string) error) {
+	nf := noticeFunc(fn)
+	m.notice.Store(&nf)
+}
+
+func (m *Manager) sendNotice(node string, channels []string, title, body, ref string) error {
+	f := m.notice.Load()
+	if f == nil {
+		return errors.New("notices are not available")
+	}
+	return (*f)(node, channels, title, body, ref)
 }
