@@ -16,8 +16,11 @@ Settings > Integrations > Add integration > Webhook (JSON). Several instances ar
 | Authentication (`auth`) | `bearer`: `Authorization: Bearer <secret>`. `header`: a header you name carries the secret as it is, which is how scripts that send an `N8N_AUTH_HEADER` and `N8N_AUTH_VALUE` pair keep working. `hmac`: `X-Signature: sha256=<hex>`, the HMAC-SHA256 of the body. There is no timestamp, so a replayed post only reports the same state again |
 | Header name (`auth_header`) | The header for `header`, for example `X-Auth-Token`. Required with `header`, refused with the others |
 | Secret (`secret`) | The shared secret, a `secret:`, `file:` or `env:PANOPTICON_INT_*` reference. Never put it in the mapping |
-| Mode (`mode`) | `issue`, the default: map to items and let rules raise. `forward` (pass each post to the channels without an issue) is planned and is refused on save for now |
-| Mapping (`nodes`) | The list of node blocks, required in issue mode |
+| Mode (`mode`) | `issue`, the default: map to items and let rules raise. `forward`: pass each post to channels as a notice, with no item and no issue (see [Forward mode](#forward-mode)) |
+| Mapping (`nodes`) | The list of node blocks, required in issue mode and ignored in forward mode |
+| Notice text (`forward_text`) | Forward mode: a template over the body. Empty: the body's `detail`, `message` or `text`, else the whole body |
+| Node (`forward_node`) | Forward mode: a template that names the node the post is about. Empty: no node |
+| Channels (`forward_channels`) | Forward mode: channel ids. Empty: the paging channels |
 | Silent after (`stale_after`) | Optional. An item with no post for this long is flagged silent. Empty never |
 
 A new instance does not add unknown nodes by itself (`auto_add` is `none`). A post whose node is not bound yet is not lost: its items land on the instance's own node and the object waits in the inbox until you bind it. An issue already open on the instance's node stays open after you bind the object, because later posts go to the bound node; close it by hand.
@@ -59,6 +62,29 @@ On the script side, change two values in the host's env file and leave the scrip
 - With "Silent after" set, an item with no post for that long gets `webhook/<id>/silent` true on its node. The rule "Script silent" for it is off by default; turn it on in Settings > Rules
 
 Answers: `202` accepted, `400` not a webhook or not JSON, `401` wrong secret, `404` unknown instance, `409` disabled, `413` over 1 MiB.
+
+## Forward mode
+
+Use it for a script that only reports and has no ok or failure signal to map. Set `mode` to `forward`. Each accepted post becomes one notice per channel, with the instance name as the title and the text below as the body. Nothing is written to the map and no issue opens, so there is no snooze, no vault note and no `reported` event. The endpoint answers `202` with `{"items": 0}`.
+
+```yaml
+id: backups
+type: webhook
+name: Backup report
+config:
+  auth: bearer
+  secret: secret:int.backups.secret
+  mode: forward
+  forward_text: '{{ .job }}: {{ .detail }}'
+  forward_node: '{{ .host }}'
+  forward_channels: [telegram]
+```
+
+- The text is `forward_text` rendered over the body's top-level fields. Without it, or when it renders nothing, the notice carries the body's `detail`, `message` or `text` field (the first one that is not empty), else the whole body in compact form. Text is cut at 1000 characters
+- Channels default to the paging channels (Telegram and webhook channels). A channel id that does not exist fails the post with `500`, queues nothing for any channel, and the receipt shows the error. A channel that exists but is disabled is skipped
+- Maintenance applies only when you name a node. With `forward_node` set, a post about a node that is in a maintenance window or under a node hold is not sent to the paging channels, and the receipt note says it was held. A listed channel that does not page (MQTT, for example) still gets it. With no node, the notice always goes out
+- Notices are not merged: ten posts in a minute are ten notices, so a chatty script should post less or be mapped in issue mode
+- Notices are stored and retried like the maintenance notices, once per channel and post
 
 ## Receipts
 
