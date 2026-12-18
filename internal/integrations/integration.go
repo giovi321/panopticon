@@ -190,6 +190,18 @@ type Env struct {
 	// Brokers owns the MQTT broker connections, for the mqtt type; nil when
 	// Panopticon runs without it.
 	Brokers BrokerHost
+	// SeenItems lists the items with the given full key (prefix included)
+	// across all nodes, with their last value and time. An instance that
+	// keeps no state of its own reads it after a restart.
+	SeenItems func(key string) []SeenItem
+}
+
+// SeenItem is one stored item: the node it is on, its value and when the
+// source last reported it.
+type SeenItem struct {
+	Node  string
+	Value string
+	Seen  time.Time
 }
 
 // ItemKeyPrefix is the prefix of the item keys of rec, a record of a type

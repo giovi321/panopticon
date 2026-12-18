@@ -41,7 +41,7 @@ A rule can override this per kind with `routes`:
 
 A kind listed in `routes` goes to exactly the channels named there. A kind left out uses each channel's `events`. A disabled channel gets nothing.
 
-Event kinds: `raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`. A channel's `events` may also name `noted` and `rule_changed`; `GET /api/channels/events` returns the full list with a label for each. An unknown name is refused on save.
+Event kinds: `raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`. A channel's `events` may also name `noted`, `rule_changed` and `reported`; `GET /api/channels/events` returns the full list with a label for each. An unknown name is refused on save.
 
 Two more rules apply:
 

@@ -238,6 +238,27 @@ Answers `202` with what was applied and what waits:
 
 `waiting` lists the ext ids the payload used that are not bound to a node yet.
 
+## POST /api/integrations/{id}/webhook
+
+Scripts post their own JSON to an instance of type `webhook`; the instance's mapping turns it into items. The post proves itself with the instance's secret in the way the instance's `auth` says (below); no sign-in, session or sender token is involved, and only the content-type check is waived: the cross-site check still applies, so a post with `Sec-Fetch-Site: cross-site` or a foreign `Origin` header answers `403` (scripts send neither). The body is JSON and at most 1 MiB.
+
+| Status | Meaning |
+|---|---|
+| `202` | Accepted: `{"items": n}`, with `"unmapped": [...]` when a value had no entry in the mapping's `map` (an unmapped value sets no item, so a post with only that item answers `{"items": 0, ...}`) |
+| `400` | The instance is not a webhook, or the body is not JSON |
+| `401` | A missing or wrong secret or signature (no `WWW-Authenticate` header) |
+| `403` | The request is marked cross-site (`Sec-Fetch-Site: cross-site` or a foreign `Origin`) |
+| `404` | Unknown instance |
+| `409` | The instance is disabled or has no valid configuration |
+| `413` | Body over 1 MiB |
+
+```json
+{"items": 0, "unmapped": ["plaud-sync/failing=weird"]}
+```
+
+- `unmapped` lists values the mapping's `map` does not know, as `<item key>=<value>`. The item keeps its last value, the answer stays `202` (a `400` would make the script retry something it cannot fix), and the instance's health turns degraded with the first of them until a post maps cleanly
+- Receipts: every post to a webhook instance is recorded in the instance's receipts (`GET /api/integrations/{id}/receipts`), accepted or refused, except a `413` and a body that could not be read, which leave no receipt, as for push. A post to an unknown id or to an instance that is not a webhook leaves none either. On an accepted receipt `error` is a note, `unmapped: <entries>`, not a failure. The preview is redacted: the value of any JSON key whose name contains `secret`, `token`, `password`, `auth` or `key` is replaced by `<redacted>`. No header is stored or logged
+
 ## Proxmox VE (`proxmox`)
 
 A poll type, every 60 s by default. Reads `GET /api2/json/cluster/resources` on each poll, and `GET /api2/json/cluster/status` on the first poll and every 10 minutes (node addresses and quorum). Nothing is written to Proxmox.
@@ -397,6 +418,32 @@ A push type on an [MQTT broker integration](#mqtt-broker-mqtt). See the [MQTT JS
 | `gone_after` | duration | An object with no message for this long is gone; empty never |
 
 Item keys carry the prefix `mqtt/` (`mqtt/<instance id>/` for a second or later instance). Test connection listens for 5 s and maps the first JSON message it sees; a quiet topic passes with a note. Without a broker the instance waits and the test fails with the reason (no broker is set up, or the named one does not exist or is disabled).
+
+## Webhook (JSON) (`webhook`)
+
+A push type that takes posts of JSON from scripts at [`POST /api/integrations/{id}/webhook`](#post-apiintegrationsidwebhook). See the [Webhook page](../../integrations/webhook/). Several instances are allowed. The mapping is the one of `mqtt_json`, plus a `message` template on items.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `auth` | enum, required; default `header` | `bearer`: `Authorization: Bearer <secret>`. `header`: the header named by `auth_header` carries the secret as it is. `hmac`: `X-Signature: sha256=<hex of the HMAC-SHA256 of the body>`, as the webhook channel signs. Secrets are compared in constant time. No timestamp or replay protection |
+| `auth_header` | string | The header name for `header`, for example `X-Auth-Token`. Required with `header`, refused with the others |
+| `secret` | secret_ref, required | The shared secret; same references as other integrations |
+| `mode` | enum, `issue` | `issue` maps the body to items and a rule raises. `forward` is in the list but refused on save ("not available yet"); it is planned |
+| `nodes` | object, required | The list of node blocks, as for `mqtt_json`. An item may carry `message`, a template: when it renders non-empty, the item's attributes carry `{"message": "<text>"}` (at most 1000 characters, cut on a character boundary; attributes are in memory only) |
+| `stale_after` | duration | An item with no post for this long gets the item `webhook/<id>/silent` set true on its node. Empty or 0 never. The last post time is read from the stored item, so a restart or reload loses nothing. The check runs in the instance's `Run` loop every `min(stale_after / 4, 1 min)` |
+
+Defaults: `auto_add` is `none` and `merge` is `auto`. A post whose node is not bound yet is not lost: its items land on the instance's own node (`integration.<id>`) and the object waits in the inbox; once bound, later posts go to the bound node. An issue already open on `integration.<id>` stays open after the binding, and is closed by hand. Item keys carry the prefix `webhook/` (`webhook/<instance id>/` for a second or later instance). Node ids are lower case, so a mapping lower-cases host names (`{{ .host | lower }}`). A template that names a missing field renders nothing: for `message` the value is still recorded and no problem is raised; for other templates the run is a problem and shows in the instance's health.
+
+An item with a `message` that raises a rule gets the issue title `<node name> <item name>: <message>` (only for `webhook/` items). While the issue is active, a later post whose message differs from the last recorded one adds an event of kind `reported` (see the event kinds on the [channels page](../channels/)).
+
+Seeded rules, once per database, also into a database seeded before they existed, without touching other rules (meta key `rules_seeded_webhook`; a deleted one is not recreated):
+
+| Rule | Selector | Raise, clear | Default |
+|---|---|---|---|
+| Script reports failure | `webhook/*/failing` on any node | `== 1` at once, `== 0` at once, warning | on; track and triage at their defaults |
+| Script silent | `webhook/*/silent` on any node | `== 1`, `== 0`, warning | off |
+
+The selector `webhook/*/failing` matches both `webhook/<x>/failing` and `webhook/<id>/<x>/failing`, since a `*` spans `/`.
 
 ## OpenObserve (`openobserve`)
 

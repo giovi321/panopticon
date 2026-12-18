@@ -36,13 +36,16 @@ func (s *Server) integrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/integrations/{id}/discovered", s.intDiscovered)
 	mux.HandleFunc("POST /api/integrations/{id}/bindings", s.intDecide)
 	mux.HandleFunc("POST /api/integrations/{id}/push", s.intPush)
+	mux.HandleFunc("POST /api/integrations/{id}/webhook", s.intWebhook)
 	mux.HandleFunc("GET /api/integrations/{id}/receipts", s.intReceipts)
 }
 
 func intErr(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, integrations.ErrInvalid):
+	case errors.Is(err, integrations.ErrUnauthorized):
+		code = http.StatusUnauthorized
+	case errors.Is(err, integrations.ErrBadBody), errors.Is(err, integrations.ErrInvalid):
 		code = http.StatusBadRequest
 	case errors.Is(err, integrations.ErrForbidden):
 		code = http.StatusForbidden
@@ -384,6 +387,35 @@ func (s *Server) intPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.Integrations.Push(r.PathValue("id"), strings.TrimPrefix(u.Name, "sender:"), body)
+	if err != nil {
+		intErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusAccepted)
+	json.NewEncoder(w).Encode(res)
+}
+
+// maxWebhookBody caps a webhook post.
+const maxWebhookBody = 1 << 20
+
+// intWebhook is POST /api/integrations/{id}/webhook: scripts post JSON and
+// prove themselves with the instance's own secret, so it needs no sign-in.
+// A 401 carries no WWW-Authenticate header: there is no realm to offer.
+func (s *Server) intWebhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		code, msg := http.StatusBadRequest, "body could not be read"
+		if errors.As(err, &tooBig) {
+			code, msg = http.StatusRequestEntityTooLarge, "body larger than 1 MiB"
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(code)
+		json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		return
+	}
+	res, err := s.Integrations.Webhook(r.PathValue("id"), r.Header, body)
 	if err != nil {
 		intErr(w, err)
 		return

@@ -21,6 +21,7 @@ const lastSeenEvery = time.Minute
 type coreSink struct {
 	m        *Manager
 	id       string
+	name     string // display name of the instance, may be empty
 	source   string
 	prefix   string // item key prefix with the slash
 	autoAdd  bool
@@ -39,6 +40,7 @@ func newCoreSink(m *Manager, rec Record, t Type, list []Binding) *coreSink {
 	s := &coreSink{
 		m:       m,
 		id:      rec.ID,
+		name:    rec.Name,
 		source:  state.SourceIntegrationPrefix + rec.ID,
 		prefix:  ItemKeyPrefix(t.Manifest().KeyPrefix, rec),
 		autoAdd: rec.Config.String(FieldAutoAdd) == "all",
@@ -278,9 +280,26 @@ func (s *coreSink) Link(l ExtLink) {
 
 var keyBad = regexp.MustCompile(`[\x00-\x1f\x7f]`)
 
-func (s *coreSink) Item(v ExtValue) {
+func (s *coreSink) Item(v ExtValue) { s.item(v, "") }
+
+// fallbackSink is a coreSink whose items of an object without an active
+// binding go to the fallback node instead of being dropped.
+type fallbackSink struct {
+	*coreSink
+	node string
+}
+
+func (f fallbackSink) Item(v ExtValue) { f.coreSink.item(v, f.node) }
+
+// WithFallback returns a sink that puts an item of an unbound object on node
+// (created as a service node when missing), key unchanged. The receiver
+// still drops such items.
+func (s *coreSink) WithFallback(node string) Sink { return fallbackSink{coreSink: s, node: node} }
+
+func (s *coreSink) item(v ExtValue, fallback string) {
 	s.mu.Lock()
 	node := v.NodeID
+	onFallback := false
 	if node != "" {
 		if !s.nodeExists(node) {
 			s.mu.Unlock()
@@ -289,14 +308,21 @@ func (s *coreSink) Item(v ExtValue) {
 	} else {
 		var ok bool
 		if node, ok = s.nodeOf(v.Node); !ok {
-			s.mu.Unlock()
-			return
+			if fallback == "" {
+				s.mu.Unlock()
+				return
+			}
+			node = fallback
+			onFallback = true
 		}
 	}
 	if v.Key == "" || len(v.Key) > 200 || keyBad.MatchString(v.Key) {
 		s.note("item key %q: empty, longer than 200 characters or with control characters", v.Key)
 		s.mu.Unlock()
 		return
+	}
+	if onFallback {
+		ensureInstanceNode(s.m.st, node, s.id, s.name, s.source)
 	}
 	key := s.prefix + v.Key
 	id := state.ItemID(node, key)
@@ -309,15 +335,21 @@ func (s *coreSink) Item(v ExtValue) {
 	if setMeta {
 		s.m.st.SetItemMeta(node, key, s.source, m)
 	}
+	// An item with attributes must exist before its value does:
+	// SetItemAttributes drops attributes of an item that does not exist, and
+	// without a name, unit or kind only Observe would create it. EnsureItem
+	// lets the attributes land before Observe notifies, so a subscriber (the
+	// engine reads them for raise text) never sees the first value without
+	// them.
 	if len(v.Attributes) > 0 {
+		s.m.st.EnsureItem(node, key, s.source)
 		s.m.st.SetItemAttributes(node, key, s.source, v.Attributes)
 	}
 	// An unknown value is not written: the item keeps its last value and
 	// time, and goes stale instead of showing a made-up one.
-	if v.Unknown {
-		return
+	if !v.Unknown {
+		s.m.st.Observe(state.Observation{Node: node, Key: key, Source: s.source, Raw: v.Raw, Kind: state.Kind(v.Kind), At: v.At})
 	}
-	s.m.st.Observe(state.Observation{Node: node, Key: key, Source: s.source, Raw: v.Raw, Kind: state.Kind(v.Kind), At: v.At})
 }
 
 func (s *coreSink) Availability(ext string, up bool) {

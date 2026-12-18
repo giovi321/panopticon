@@ -89,6 +89,7 @@ export default defineConfig({
             { label: 'REST JSON', link: '/integrations/rest/' },
             { label: 'MQTT broker', link: '/integrations/mqtt-broker/' },
             { label: 'MQTT JSON', link: '/integrations/mqtt-json/' },
+            { label: 'Webhook (JSON)', link: '/integrations/webhook/' },
             { label: 'OpenObserve', link: '/integrations/openobserve/' },
             { label: 'Push contract', link: '/integrations/push/' },
           ],

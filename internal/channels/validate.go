@@ -61,9 +61,10 @@ func EventKinds() []EventKind {
 		engine.EvTriageFailed:    "Triage failed",
 		engine.EvNoted:           "Note number given",
 		engine.EvRuleChanged:     "Limits changed",
+		engine.EvReported:        "Script report changed",
 	}
 	out := []EventKind{{Name: "all", Label: "Every event"}}
-	for _, k := range append(slices.Clone(engine.RouteKinds), engine.EvNoted, engine.EvRuleChanged) {
+	for _, k := range append(slices.Clone(engine.RouteKinds), engine.EvNoted, engine.EvRuleChanged, engine.EvReported) {
 		l := labels[k]
 		if l == "" {
 			l = k

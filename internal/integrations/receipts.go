@@ -69,19 +69,35 @@ func previewOf(body []byte) (string, bool) {
 	return strings.ToValidUTF8(string(body), "\uFFFD"), cut
 }
 
-func (m *Manager) recordReceipt(id, sender string, body []byte, at time.Time, res PushResult, err error) {
+// recordReceipt stores a receipt. preview builds the stored preview from the
+// body (nil keeps the body as it is, cut); a type whose bodies may hold
+// secrets passes a redacting one.
+func (m *Manager) recordReceipt(id, sender string, body []byte, preview func([]byte) (string, bool), at time.Time, res PushResult, err error) {
+	m.recordReceiptNote(id, sender, body, preview, at, res, err, "")
+}
+
+// recordReceiptNote is recordReceipt with a note that an accepted receipt
+// keeps in its Error field (a rejected one keeps the error).
+func (m *Manager) recordReceiptNote(id, sender string, body []byte, preview func([]byte) (string, bool), at time.Time, res PushResult, err error, note string) {
 	rr, ok := m.repo.(ReceiptRepo)
 	if !ok {
 		return
 	}
 	rc := Receipt{Instance: id, At: at, Sender: sender, Size: len(body), Accepted: err == nil}
-	rc.Preview, rc.Truncated = previewOf(body)
+	if preview == nil {
+		preview = previewOf
+	}
+	rc.Preview, rc.Truncated = preview(body)
 	if err != nil {
-		rc.Error = err.Error()
+		note = err.Error()
+	}
+	if note != "" {
+		rc.Error = note
 		if len(rc.Error) > receiptError {
 			rc.Error = strings.ToValidUTF8(rc.Error[:receiptError], "") + "..."
 		}
-	} else {
+	}
+	if err == nil {
 		rc.Nodes, rc.Links, rc.Items, rc.Complete = res.Nodes, res.Links, res.Items, res.Complete
 		rc.WaitingN = len(res.Waiting)
 		rc.Waiting = res.Waiting

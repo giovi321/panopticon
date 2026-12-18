@@ -562,7 +562,7 @@ func (o *Outbox) Dispatch() error {
 			if ss.paging[s.ID] {
 				// A hold's own thread events never page (the end notice tells), and
 				// the vault's number announcement and a change of limits are not alerts.
-				if ev.Kind == engine.EvHold || ev.Kind == engine.EvNoted || ev.Kind == engine.EvRuleChanged {
+				if ev.Kind == engine.EvHold || ev.Kind == engine.EvNoted || ev.Kind == engine.EvRuleChanged || ev.Kind == engine.EvReported {
 					continue
 				}
 				// Held by a node hold: the notice at the end of the hold tells.
