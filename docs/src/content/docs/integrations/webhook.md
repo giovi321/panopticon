@@ -20,7 +20,7 @@ Settings > Integrations > Add integration > Webhook (JSON). Several instances ar
 | Mapping (`nodes`) | The list of node blocks, required in issue mode |
 | Silent after (`stale_after`) | Optional. An item with no post for this long is flagged silent. Empty never |
 
-A new instance does not add unknown nodes by itself (`auto_add` is `none`). A post whose node is not bound yet is not lost: its items land on the instance's own node and the object waits in the inbox until you bind it.
+A new instance does not add unknown nodes by itself (`auto_add` is `none`). A post whose node is not bound yet is not lost: its items land on the instance's own node and the object waits in the inbox until you bind it. An issue already open on the instance's node stays open after you bind the object, because later posts go to the bound node; close it by hand.
 
 ## Example: the Plaud sync
 

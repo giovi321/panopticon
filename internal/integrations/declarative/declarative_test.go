@@ -715,10 +715,12 @@ func TestApplyItemMessageCutAt1000Runes(t *testing.T) {
 	}
 }
 
-func TestApplyEmptyMessageLeavesNoAttributes(t *testing.T) {
+// An item with a message template whose text is empty clears the old
+// message with an empty attribute object.
+func TestApplyEmptyMessageClearsAttributes(t *testing.T) {
 	m := messageMapping(t, "{{ .detail }}")
 	res := m.Apply([]byte(`{"status":"ok","detail":""}`), nil, inttest.T0)
-	if len(res.Values) != 1 || res.Values[0].Attributes != nil {
+	if len(res.Values) != 1 || string(res.Values[0].Attributes) != "{}" {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -737,10 +739,19 @@ func TestApplyMapMissIsUnmapped(t *testing.T) {
 func TestApplyMessageRenderFailureIsSilent(t *testing.T) {
 	m := messageMapping(t, "{{ .detail }}")
 	res := m.Apply([]byte(`{"status":"ok"}`), nil, inttest.T0)
-	if len(res.Values) != 1 || res.Values[0].Raw != "false" || res.Values[0].Attributes != nil {
+	if len(res.Values) != 1 || res.Values[0].Raw != "false" || string(res.Values[0].Attributes) != "{}" {
 		t.Fatalf("%+v", res)
 	}
 	if len(res.Problems) != 0 {
 		t.Fatalf("problems %v", res.Problems)
+	}
+}
+
+// An item without a message template never writes attributes.
+func TestApplyNoTemplateLeavesNoAttributes(t *testing.T) {
+	m := messageMapping(t, "")
+	res := m.Apply([]byte(`{"status":"ok"}`), nil, inttest.T0)
+	if len(res.Values) != 1 || res.Values[0].Attributes != nil {
+		t.Fatalf("%+v", res)
 	}
 }

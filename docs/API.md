@@ -2161,13 +2161,14 @@ Answers `202` with what was applied and what waits:
 
 ### POST /api/integrations/{id}/webhook
 
-Scripts post their own JSON to an instance of type `webhook`; the instance's mapping turns it into items. The post proves itself with the instance's secret in the way the instance's `auth` says (below); no sign-in, session or sender token is involved, and the cross-site and content-type checks do not apply. The body is JSON and at most 1 MiB.
+Scripts post their own JSON to an instance of type `webhook`; the instance's mapping turns it into items. The post proves itself with the instance's secret in the way the instance's `auth` says (below); no sign-in, session or sender token is involved, and only the content-type check is waived: the cross-site check still applies, so a post with `Sec-Fetch-Site: cross-site` or a foreign `Origin` header answers `403` (scripts send neither). The body is JSON and at most 1 MiB.
 
 | Status | Meaning |
 |---|---|
 | `202` | Accepted: `{"items": n}`, with `"unmapped": [...]` when a value had no entry in the mapping's `map` (an unmapped value sets no item, so a post with only that item answers `{"items": 0, ...}`) |
 | `400` | The instance is not a webhook, or the body is not JSON |
 | `401` | A missing or wrong secret or signature (no `WWW-Authenticate` header) |
+| `403` | The request is marked cross-site (`Sec-Fetch-Site: cross-site` or a foreign `Origin`) |
 | `404` | Unknown instance |
 | `409` | The instance is disabled or has no valid configuration |
 | `413` | Body over 1 MiB |
@@ -2369,7 +2370,7 @@ A push type that takes posts of JSON from scripts at [`POST /api/integrations/{i
 | `nodes` | object, required | The list of node blocks, as for `mqtt_json`. An item may carry `message`, a template: when it renders non-empty, the item's attributes carry `{"message": "<text>"}` (at most 1000 characters, cut on a character boundary; attributes are in memory only) |
 | `stale_after` | duration | An item with no post for this long gets the item `webhook/<id>/silent` set true on its node. Empty or 0 never. The last post time is read from the stored item, so a restart or reload loses nothing. The check runs in the instance's `Run` loop every `min(stale_after / 4, 1 min)` |
 
-Defaults: `auto_add` is `none` and `merge` is `auto`. A post whose node is not bound yet is not lost: its items land on the instance's own node (`integration.<id>`) and the object waits in the inbox; once bound, later posts go to the bound node. Item keys carry the prefix `webhook/` (`webhook/<instance id>/` for a second or later instance). Node ids are lower case, so a mapping lower-cases host names (`{{ .host | lower }}`). A template that names a missing field renders nothing: for `message` the value is still recorded and no problem is raised; for other templates the run is a problem and shows in the instance's health.
+Defaults: `auto_add` is `none` and `merge` is `auto`. A post whose node is not bound yet is not lost: its items land on the instance's own node (`integration.<id>`) and the object waits in the inbox; once bound, later posts go to the bound node. An issue already open on `integration.<id>` stays open after the binding, and is closed by hand. Item keys carry the prefix `webhook/` (`webhook/<instance id>/` for a second or later instance). Node ids are lower case, so a mapping lower-cases host names (`{{ .host | lower }}`). A template that names a missing field renders nothing: for `message` the value is still recorded and no problem is raised; for other templates the run is a problem and shows in the instance's health.
 
 An item with a `message` that raises a rule gets the issue title `<node name> <item name>: <message>` (only for `webhook/` items). While the issue is active, a later post whose message differs from the last recorded one adds an event of kind `reported` (see [Routing](#routing)).
 

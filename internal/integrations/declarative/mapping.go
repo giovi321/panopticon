@@ -591,7 +591,9 @@ const maxMessage = 1000
 func (r *Result) appendValue(v integrations.ExtValue, ci *compiledItem, data map[string]any) {
 	if ci.msg != nil {
 		// The message is decoration: one that cannot render (a field the
-		// post lacks) leaves the value bare and is not a problem.
+		// post lacks) is not a problem. The value then carries an empty
+		// attribute object, which clears the message of an earlier post.
+		v.Attributes = []byte("{}")
 		var b bytes.Buffer
 		if ci.msg.Execute(&b, data) == nil {
 			text := strings.TrimSpace(b.String())

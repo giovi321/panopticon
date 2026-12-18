@@ -177,6 +177,7 @@ func (i *webhookInstance) Run(ctx context.Context, sink integrations.Sink) error
 
 func (i *webhookInstance) emitSilent(sink integrations.Sink, node, ext string, silent bool, now time.Time, quiet time.Duration) {
 	v := integrations.ExtValue{Node: ext, NodeID: node, Key: i.silentKey(), Name: i.env.ID + " silent", Kind: "bool", Raw: "false", At: now}
+	v.Attributes = []byte("{}")
 	if silent {
 		v.Raw = "true"
 		v.Attributes = []byte(fmt.Sprintf(`{"message":"no post for %s"}`, integrations.Ago(quiet)))

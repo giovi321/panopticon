@@ -90,8 +90,11 @@ func (e *Engine) loadWebhookState(p *Issue) {
 		return
 	}
 	full, ok, err := e.repo.Issue(p.ID)
-	if err != nil || !ok {
+	if err != nil {
 		e.log.Error("load webhook issue events", "id", p.ID, "err", err)
+		return
+	}
+	if !ok {
 		return
 	}
 	for i := len(full.Events) - 1; i >= 0; i-- {

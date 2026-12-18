@@ -488,3 +488,50 @@ func TestWebhookSilentKeyOfSecondInstance(t *testing.T) {
 		t.Fatal("the id is doubled in the key")
 	}
 }
+
+// A failing post with a message, then an ok post without detail: the old
+// message must not stay on the item.
+func TestWebhookOkWithoutDetailClearsOldMessage(t *testing.T) {
+	r := newWebhook(t, nil)
+	r.State.EnsureNode("gc01servicessrvr", "host", "manual")
+	h := hdr("X-Auth-Token", fakeToken)
+	if _, err := r.M.Webhook("plaud", h, []byte(plaudFail)); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := r.Item("gc01servicessrvr", "webhook/plaud-sync/failing")
+	if !strings.Contains(string(it.Attributes), "auth: HTTP 401") {
+		t.Fatalf("no message after the failure: %q", it.Attributes)
+	}
+	body := `{"source":"plaud-sync","host":"gc01servicessrvr","status":"ok","mode":"","uploaded":0,"failed":0}`
+	if _, err := r.M.Webhook("plaud", h, []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	it, _ = r.Item("gc01servicessrvr", "webhook/plaud-sync/failing")
+	if strings.Contains(string(it.Attributes), "401") || strings.Contains(string(it.Attributes), "message\":\"") {
+		t.Fatalf("stale message kept: %q", it.Attributes)
+	}
+}
+
+// The next post clears the "no post for" message of the silent item.
+func TestWebhookSilentFalseClearsMessage(t *testing.T) {
+	r := newWebhook(t, integrations.Config{"stale_after": "10m"})
+	r.State.EnsureNode("gc01servicessrvr", "host", "manual")
+	h := hdr("X-Auth-Token", fakeToken)
+	if _, err := r.M.Webhook("plaud", h, []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, "silent true", func() bool {
+		it, _ := r.Item("gc01servicessrvr", "webhook/plaud/silent")
+		return it.Value == "true"
+	})
+	if it, _ := r.Item("gc01servicessrvr", "webhook/plaud/silent"); !strings.Contains(string(it.Attributes), "no post for") {
+		t.Fatalf("no silent message: %q", it.Attributes)
+	}
+	if _, err := r.M.Webhook("plaud", h, []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := r.Item("gc01servicessrvr", "webhook/plaud/silent")
+	if it.Value != "false" || strings.Contains(string(it.Attributes), "no post for") {
+		t.Fatalf("after the next post: %+v attrs %q", it, it.Attributes)
+	}
+}

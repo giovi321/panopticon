@@ -315,3 +315,20 @@ func TestPendingNotFlushedWhileClearHolds(t *testing.T) {
 		t.Fatalf("reported %d while the item reports ok", n)
 	}
 }
+
+// A clearing value whose attributes are an empty object carries no message:
+// the recovered text must not repeat the failure's.
+func TestRecoveredWithEmptyAttributesHasNoOldMessage(t *testing.T) {
+	e := newEnv(t)
+	e.post("1", "a")
+	id := e.webhookIssue()
+	e.now = e.now.Add(time.Minute)
+	e.st.Observe(state.Observation{Node: "gc", Key: whKey, Source: "webhook", Raw: "false", Kind: state.KindBool, At: e.now})
+	e.st.SetItemAttributes("gc", whKey, "webhook", []byte(`{}`))
+	e.eng.Evaluate()
+	evs := e.events(id)
+	last := evs[len(evs)-1]
+	if last.Kind != engine.EvRecovered || strings.HasSuffix(last.Text, " - a") {
+		t.Fatalf("last event %+v", last)
+	}
+}
