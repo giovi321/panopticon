@@ -323,3 +323,28 @@ func TestWebhookValidateNeedsAuthHeader(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestWebhookReceiptRecordsUnmappedValue(t *testing.T) {
+	r := newWebhook(t, nil)
+	weird := strings.Replace(plaudFail, `"failure"`, `"weird"`, 1)
+	if _, err := r.M.Webhook("plaud", hdr("X-Auth-Token", fakeToken), []byte(weird)); err != nil {
+		t.Fatal(err)
+	}
+	rc, _ := r.M.Receipts("plaud")
+	if len(rc) != 1 || !rc[0].Accepted || !strings.Contains(rc[0].Error, "plaud-sync/failing=weird") {
+		t.Fatalf("receipts %+v", rc)
+	}
+	// A clean post leaves no note.
+	if _, err := r.M.Webhook("plaud", hdr("X-Auth-Token", fakeToken), []byte(plaudOK)); err != nil {
+		t.Fatal(err)
+	}
+	if rc, _ = r.M.Receipts("plaud"); rc[0].Error != "" {
+		t.Fatalf("clean receipt has a note: %+v", rc[0])
+	}
+}
+
+func TestWebhookErrorsReuseExistingKinds(t *testing.T) {
+	if !errors.Is(integrations.ErrDisabled, integrations.ErrConflict) || !errors.Is(integrations.ErrNotWebhook, integrations.ErrInvalid) {
+		t.Fatal("ErrDisabled must wrap ErrConflict and ErrNotWebhook must wrap ErrInvalid")
+	}
+}

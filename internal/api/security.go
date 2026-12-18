@@ -67,8 +67,8 @@ func (s *Server) crossOrigin(h http.Handler) http.Handler {
 }
 
 // jsonExempt lists the /api/ routes that take a body which is not a JSON
-// document: the webhook ingest, the integration push contract (senders choose
-// their own type) and the YAML config import.
+// document: the webhook ingest, the integration push contract and the webhook (senders
+// choose their own type) and the YAML config import.
 func jsonExempt(method, path string) bool {
 	if method != http.MethodPost {
 		return false
@@ -78,8 +78,10 @@ func jsonExempt(method, path string) bool {
 	}
 	// /api/integrations/{id}/push with exactly one segment for the id.
 	if rest, ok := strings.CutPrefix(path, "/api/integrations/"); ok {
-		if id, ok := strings.CutSuffix(rest, "/push"); ok && id != "" && !strings.Contains(id, "/") {
-			return true
+		for _, suffix := range []string{"/push", "/webhook"} {
+			if id, ok := strings.CutSuffix(rest, suffix); ok && id != "" && !strings.Contains(id, "/") {
+				return true
+			}
 		}
 	}
 	return false

@@ -5,16 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
 // Errors of Manager.Webhook.
 var (
 	// ErrNotWebhook marks a post to an instance that is not a webhook.
-	ErrNotWebhook = errors.New("not a webhook instance")
+	ErrNotWebhook = fmt.Errorf("%w: not a webhook instance", ErrInvalid)
 	// ErrDisabled marks a post to an instance that is switched off or has
 	// no valid configuration.
-	ErrDisabled = errors.New("disabled")
+	ErrDisabled = fmt.Errorf("%w: disabled", ErrConflict)
 	// ErrUnauthorized marks a post with a missing or wrong secret.
 	ErrUnauthorized = errors.New("unauthorized")
 	// ErrBadBody marks a post whose body is not JSON.
@@ -82,5 +83,9 @@ func (m *Manager) Webhook(id string, h http.Header, body []byte) (res WebhookRes
 
 func (m *Manager) recordWebhookReceipt(id string, body []byte, at time.Time, res WebhookResult, err error) {
 	preview := func(b []byte) (string, bool) { return RedactPreview(b, ReceiptPreview) }
-	m.recordReceipt(id, "webhook", body, preview, at, PushResult{Items: res.Items}, err)
+	note := ""
+	if len(res.Unmapped) > 0 {
+		note = "unmapped: " + strings.Join(res.Unmapped, "; ")
+	}
+	m.recordReceiptNote(id, "webhook", body, preview, at, PushResult{Items: res.Items}, err, note)
 }
