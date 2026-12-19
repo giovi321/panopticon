@@ -1,6 +1,9 @@
 package syncthing
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHostOf(t *testing.T) {
 	for in, want := range map[string]string{
@@ -33,5 +36,10 @@ func TestShortHashIsStableAndSixHex(t *testing.T) {
 	a, b := shortHash("folder-one"), shortHash("folder-two")
 	if len(a) != 6 || a == b || a != shortHash("folder-one") {
 		t.Errorf("hashes %q %q", a, b)
+	}
+	for _, c := range a + b {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			t.Errorf("hashes %q %q hold %q, which is not lowercase hex", a, b, c)
+		}
 	}
 }

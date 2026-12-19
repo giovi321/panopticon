@@ -60,12 +60,20 @@ func TestOpenFlowRefusesBadValues(t *testing.T) {
 		t.Fatalf("a freshly sealed flow: %v", err)
 	}
 	raw := strings.TrimPrefix(good, flowSealedTag)
+	// Change a character inside the last full group, so the value always differs
+	// and always decodes to other bytes.
+	at := len(good) - 5
+	swap := byte('A')
+	if good[at] == swap {
+		swap = 'B'
+	}
+	altered := good[:at] + string(swap) + good[at+1:]
 	for name, v := range map[string]string{
 		"empty":         "",
 		"unsealed":      raw,
 		"not base64":    flowSealedTag + "!!!",
 		"too short":     flowSealedTag + "AAAA",
-		"altered tail":  good[:len(good)-2] + "AA",
+		"altered tail":  altered,
 		"nonsense body": flowSealedTag + strings.Repeat("A", 64),
 	} {
 		if v == good {

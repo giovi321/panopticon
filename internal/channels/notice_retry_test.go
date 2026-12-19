@@ -74,12 +74,12 @@ func TestNoticeFailsAfterMaxAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	step(t, o, "ch")
-	if got := noticeStatuses(t, r); got[0] != channels.StatusPending {
+	if got := noticeStatuses(t, r); len(got) != 1 || got[0] != channels.StatusPending {
 		t.Fatalf("after attempt 1: %v", got)
 	}
 	r.now = r.now.Add(time.Hour)
 	step(t, o, "ch")
-	if got := noticeStatuses(t, r); got[0] != channels.StatusFailed {
+	if got := noticeStatuses(t, r); len(got) != 1 || got[0] != channels.StatusFailed {
 		t.Fatalf("after attempt 2 of 2: %v, want failed", got)
 	}
 }
