@@ -112,6 +112,16 @@ func (m *Manager) SetNotifier(fn func(node string, channels []string, title, bod
 	m.notice.Store(&nf)
 }
 
+type channelCheckFunc func(ids []string) error
+
+// SetChannelChecker sets the function that checks channel ids named in an
+// instance's config (ChannelRefs) when the instance is saved. Without it the
+// ids are checked only when a post arrives.
+func (m *Manager) SetChannelChecker(fn func(ids []string) error) {
+	cf := channelCheckFunc(fn)
+	m.chanchk.Store(&cf)
+}
+
 func (m *Manager) sendNotice(node string, channels []string, title, body, ref string) error {
 	f := m.notice.Load()
 	if f == nil {

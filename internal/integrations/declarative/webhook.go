@@ -132,6 +132,14 @@ func (webhookType) Validate(cfg integrations.Config) error {
 	return nil
 }
 
+// ChannelRefs names the channels a forward-mode instance sends to.
+func (webhookType) ChannelRefs(cfg integrations.Config) map[string][]string {
+	if cfg.String(fHookMode) != modeForward {
+		return nil
+	}
+	return map[string][]string{fFwdChans: cfg.Strings(fFwdChans)}
+}
+
 func (webhookType) Test(ctx context.Context, cfg integrations.Config, env integrations.Env) integrations.TestResult {
 	return integrations.TestResult{OK: true,
 		Summary: "Nothing to connect: this instance waits for POST /api/integrations/<id>/webhook with the secret."}

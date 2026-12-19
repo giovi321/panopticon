@@ -304,6 +304,7 @@ func forwardNotices(im *integrations.Manager, ob *channels.Outbox) {
 		return
 	}
 	im.SetNotifier(forwardNotifier(ob))
+	im.SetChannelChecker(ob.CheckForwardChannels)
 }
 
 // noticeTo is what forwardNotifier needs from the outbox.
