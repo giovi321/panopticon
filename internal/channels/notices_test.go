@@ -138,3 +138,24 @@ func TestForwardRespectsNodeHold(t *testing.T) {
 		t.Fatalf("mq got %+v, want the held-node notice", d)
 	}
 }
+
+func TestCheckForwardChannels(t *testing.T) {
+	r := newRig(t)
+	o := r.outbox(
+		channels.Spec{ID: "tg", Type: "telegram", Enabled: true, Events: []string{"all"}, Channel: &fake{}},
+		channels.Spec{ID: "off", Type: "telegram", Enabled: false, Events: []string{"all"}, Channel: &fake{}},
+		channels.Spec{ID: "vault", Type: "vault", Enabled: true, Events: []string{"all"}, Channel: &fake{}},
+	)
+	if err := o.CheckForwardChannels([]string{"tg", "off"}); err != nil {
+		t.Fatalf("known channels: %v", err)
+	}
+	if err := o.CheckForwardChannels(nil); err != nil {
+		t.Fatalf("empty list: %v", err)
+	}
+	if err := o.CheckForwardChannels([]string{"tg", "nope"}); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Fatalf("unknown: %v", err)
+	}
+	if err := o.CheckForwardChannels([]string{"vault"}); err == nil || !strings.Contains(err.Error(), "vault") {
+		t.Fatalf("vault: %v", err)
+	}
+}

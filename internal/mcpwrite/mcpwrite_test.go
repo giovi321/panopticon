@@ -38,9 +38,7 @@ type rig struct {
 	user     string
 	acked    []int64
 	reserved []string
-	mu       sync.Mutex
 	clockMu  sync.RWMutex
-	nodeID   string
 }
 
 func newRig(t *testing.T, write bool) *rig { return newRigWith(t, write, nil) }

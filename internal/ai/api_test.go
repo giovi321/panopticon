@@ -65,8 +65,6 @@ func (r *recorder) record(req *http.Request) {
 	r.mu.Unlock()
 }
 
-func (r *recorder) count() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.bodies) }
-
 type fakeTools struct {
 	defs  []ToolDef
 	calls []string

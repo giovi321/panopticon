@@ -77,8 +77,6 @@ func (x *index) disk(id string) (Device, bool) {
 // the disk's component plus the partition suffix ("disk-ser0004:1",
 // "disk-ser0006:p3"), a whole disk's component, else "uuid:<uuid>", else
 // the id itself.
-func memberKey(p Payload, id string) string { return newIndex(p).memberKey(id) }
-
 func (x *index) memberKey(id string) string {
 	d, ok := x.byID[id]
 	if !ok {
@@ -191,11 +189,11 @@ func (x *index) arrays() map[string]*array {
 			a = &array{comp: comp, name: name, pool: true, degraded: ps != "ONLINE", labels: map[string]string{}}
 			out[comp] = a
 		}
-		key, label := z.ID, z.ID
+		var key, label string
 		if z.ID == "" {
 			key, label = "path:"+z.Path, z.Path
 		} else {
-			key = x.memberKey(z.ID)
+			key, label = x.memberKey(z.ID), z.ID
 		}
 		a.add(key, label)
 	}

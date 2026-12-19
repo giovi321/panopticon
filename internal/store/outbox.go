@@ -180,18 +180,18 @@ func (s *Store) ReopenSource(fp string, since time.Time, exclude int64) (int64, 
 		return 0, false, err
 	}
 	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		var res string
-		if err := rows.Scan(&id, &res); err != nil {
-			return 0, false, err
-		}
-		if t := parseTS(res); !t.IsZero() && !t.Before(since) {
-			return id, true, nil
-		}
-		return 0, false, nil // only the newest counts
+	if !rows.Next() { // only the newest counts
+		return 0, false, rows.Err()
 	}
-	return 0, false, rows.Err()
+	var id int64
+	var res string
+	if err := rows.Scan(&id, &res); err != nil {
+		return 0, false, err
+	}
+	if t := parseTS(res); !t.IsZero() && !t.Before(since) {
+		return id, true, nil
+	}
+	return 0, false, nil
 }
 
 func (s *Store) ReopenOf(issueID int64) (int64, error) {

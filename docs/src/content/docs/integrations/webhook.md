@@ -61,7 +61,7 @@ On the script side, change two values in the host's env file and leave the scrip
 - The two seeded rules set their own stale time (`staleAfter` 87600h), because a script posts only when its state changes and its last post stays current until the next one. A rule you make yourself on webhook items needs the same `staleAfter`; otherwise the value goes stale after the global stale time and the rule sees no current value. With this stale time, a failure from a script retired without ever posting ok stays open until you close it by hand
 - With "Silent after" set, an item with no post for that long gets `webhook/<id>/silent` true on its node. The rule "Script silent" for it is off by default; turn it on in Settings > Rules
 
-Answers: `202` accepted, `400` not a webhook or not JSON, `401` wrong secret, `404` unknown instance, `409` disabled, `413` over 1 MiB.
+Answers: `202` accepted, `400` not a webhook or not JSON, `401` wrong secret, `403` marked cross-site (`Sec-Fetch-Site: cross-site` or a foreign `Origin`; scripts send neither), `404` unknown instance, `409` disabled, `413` over 1 MiB, `500` forward mode with an unknown channel (see below).
 
 ## Forward mode
 

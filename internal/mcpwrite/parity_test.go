@@ -342,8 +342,6 @@ func TestParityToolsLeftOutWithoutTheirDependency(t *testing.T) {
 	}
 }
 
-func ptr(s string) *string { return &s }
-
 func TestTriageRefusedForIgnoreAndMapDeletes(t *testing.T) {
 	p := newParity(t)
 	ref := p.raise()

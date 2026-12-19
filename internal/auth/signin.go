@@ -83,11 +83,6 @@ func serveFont(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-const (
-	modeLocalForm = "local"
-	modeOIDCOnly  = "oidc"
-)
-
 // effMode is the sign-in mode: the configured one, else oidc when a provider
 // is configured, else local.
 func (a *Authenticator) effMode() string {
