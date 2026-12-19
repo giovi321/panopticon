@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ type rig struct {
 	user     string
 	acked    []int64
 	reserved []string
+	clockMu  sync.RWMutex
 }
 
 func newRig(t *testing.T, write bool) *rig { return newRigWith(t, write, nil) }
@@ -46,7 +48,7 @@ func newRig(t *testing.T, write bool) *rig { return newRigWith(t, write, nil) }
 func newRigWith(t *testing.T, write bool, extra func(r *rig, ts *mcpwrite.Toolset)) *rig {
 	t.Helper()
 	r := &rig{t: t, now: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), user: "ops-laptop"}
-	now := func() time.Time { return r.now }
+	now := r.clock
 	r.st = state.New(now, 5*time.Minute)
 	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
@@ -81,7 +83,7 @@ func newRigWith(t *testing.T, write bool, extra func(r *rig, ts *mcpwrite.Toolse
 			AfterDecision: func(id int64) { r.acked = append(r.acked, id) },
 			Reserve: func(a string, seen int) (tracker.Reservation, error) {
 				r.reserved = append(r.reserved, fmt.Sprintf("%s/%d", a, seen))
-				return tracker.Reservation{Number: 251 + len(r.reserved) - 1, Actor: a, ReservedAt: r.now, ExpiresAt: r.now.Add(tracker.ReserveFor)}, nil
+				return tracker.Reservation{Number: 251 + len(r.reserved) - 1, Actor: a, ReservedAt: r.clock(), ExpiresAt: r.clock().Add(tracker.ReserveFor)}, nil
 			},
 		}
 		if extra != nil {
@@ -356,7 +358,7 @@ func TestRuleToolsUseTheHTTPPath(t *testing.T) {
 		t.Fatalf("created: %s %v", out, err)
 	}
 	// What the HTTP path stores for the same body is the same rule.
-	ops := &ruleops.Ops{Engine: r.eng, Now: func() time.Time { return r.now }, KnownChannel: func(id string) bool { return id == "telegram" }}
+	ops := &ruleops.Ops{Engine: r.eng, Now: r.clock, KnownChannel: func(id string) bool { return id == "telegram" }}
 	rule := ruleops.NewRule()
 	if err := ruleops.DecodeRule([]byte(`{"name":"CPU high","selector":{"node":"*","key":"cpu_usage"},"raise":"[VALUE] > 90","raiseFor":"5m","clear":"[VALUE] < 80","clearFor":"5m","routes":{"raised":["telegram"]}}`), &rule); err != nil {
 		t.Fatal(err)
@@ -425,7 +427,7 @@ func TestMutesAndSnoozes(t *testing.T) {
 	r.refused("mute_rule", `{`+id+`,"for":"soon"}`, "span")
 	r.refused("mute_rule", `{"id":999,"for":"1h"}`, "not found")
 	// The mute runs on the clock: advance past it and the rule is unmuted.
-	r.now = r.now.Add(73 * time.Hour)
+	r.advance(73 * time.Hour)
 	if r.eng.RuleMuted(rules[0].ID, r.now) {
 		t.Fatal("mute outlived its end")
 	}
@@ -439,7 +441,7 @@ func TestMutesAndSnoozes(t *testing.T) {
 	for i := 0; i <= 20; i++ {
 		r.st.Observe(state.Observation{Node: "orion", Key: "fs_usage/root", Source: "t", Raw: "92", At: r.now})
 		r.eng.Evaluate()
-		r.now = r.now.Add(time.Minute)
+		r.advance(time.Minute)
 	}
 	ps, _ := r.eng.Issues(false)
 	if len(ps) == 0 {
@@ -500,7 +502,7 @@ func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
 
 func TestTestRuleReplaysHistoryAndWritesNothing(t *testing.T) {
 	r := newRig(t, true)
-	now := func() time.Time { return r.now }
+	now := r.clock
 	var rows []store.HistoryRow
 	for at := r.now.Add(-24 * time.Hour); !at.After(r.now); at = at.Add(5 * time.Minute) {
 		x := 40.0
@@ -543,7 +545,7 @@ func TestSnoozeIssueTool(t *testing.T) {
 	for i := 0; i <= 20; i++ {
 		r.st.Observe(state.Observation{Node: "orion", Key: "fs_usage/root", Source: "t", Raw: "92", At: r.now})
 		r.eng.Evaluate()
-		r.now = r.now.Add(time.Minute)
+		r.advance(time.Minute)
 	}
 	ps, _ := r.eng.Issues(false)
 	if len(ps) == 0 {
@@ -608,7 +610,7 @@ func TestReserveIssueNumberTool(t *testing.T) {
 
 func TestReserveIssueNumberToolRefusesTriage(t *testing.T) {
 	r := newRig(t, true)
-	ts := &mcpwrite.Toolset{Audit: r.db, Now: func() time.Time { return r.now },
+	ts := &mcpwrite.Toolset{Audit: r.db, Now: r.clock,
 		Reserve: func(string, int) (tracker.Reservation, error) { return tracker.Reservation{}, nil }}
 	tool, ok := ts.Find("reserve_issue_number")
 	if !ok {
@@ -715,4 +717,19 @@ func TestUpdateRuleNamesOverrides(t *testing.T) {
 	if strings.Contains(out, "Per-node limits") {
 		t.Errorf("unrelated field named an override: %s", out)
 	}
+}
+
+// clock is the rig's fake time. Background goroutines (the integration
+// runner) read it while the test goroutine advances it, so both go through
+// clockMu.
+func (r *rig) clock() time.Time {
+	r.clockMu.RLock()
+	defer r.clockMu.RUnlock()
+	return r.now
+}
+
+func (r *rig) advance(d time.Duration) {
+	r.clockMu.Lock()
+	defer r.clockMu.Unlock()
+	r.now = r.now.Add(d)
 }

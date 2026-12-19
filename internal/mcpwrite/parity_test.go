@@ -55,7 +55,7 @@ func newParity(t *testing.T) *parity {
 	demotype.Register()
 	p := &parity{smart: &fakeSmart{}}
 	p.rig = newRigWith(t, true, func(r *rig, ts *mcpwrite.Toolset) {
-		now := func() time.Time { return r.now }
+		now := r.clock
 		p.maint = maint.New(r.db, r.st, now, nil, time.UTC, 2*time.Hour, nil)
 		if err := p.maint.Load(); err != nil {
 			t.Fatal(err)
@@ -97,7 +97,7 @@ func (p *parity) raise() string {
 	for i := 0; i <= 20; i++ {
 		p.st.Observe(state.Observation{Node: "orion", Key: "fs_usage/root", Source: "t", Raw: "92", At: p.now})
 		p.eng.Evaluate()
-		p.now = p.now.Add(time.Minute)
+		p.advance(time.Minute)
 	}
 	ps, _ := p.eng.Issues(false)
 	if len(ps) == 0 {

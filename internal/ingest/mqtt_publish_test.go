@@ -187,10 +187,10 @@ func TestPublishAfterReplayDrained(t *testing.T) {
 	var handled atomic.Int64
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var logs bytes.Buffer
+	logs := &lockedLog{}
 	m := StartMQTT(ctx, MQTTOptions{Broker: "tcp://" + addr, ClientID: "gated", Topics: []string{"backlog/#"}},
 		func(string, []byte, bool) { time.Sleep(10 * time.Millisecond); handled.Add(1) },
-		slog.New(slog.NewTextHandler(&logs, nil)))
+		slog.New(slog.NewTextHandler(logs, nil)))
 	m.PublishTimeout = 2 * time.Second
 	if !m.WaitReplayed(ctx, 300*time.Millisecond, 30*time.Second) {
 		t.Fatal("replay did not drain within the bound")
@@ -212,3 +212,21 @@ func TestPublishAfterReplayDrained(t *testing.T) {
 type alwaysOpen struct{ mqtt.Client }
 
 func (alwaysOpen) IsConnectionOpen() bool { return true }
+
+// lockedLog is a log sink that is safe to read while goroutines write to it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}

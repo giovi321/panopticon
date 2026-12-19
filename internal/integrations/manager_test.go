@@ -163,7 +163,7 @@ type rig struct {
 	mp     *topo.Map
 	m      *integrations.Manager
 	cancel context.CancelFunc
-	logs   *bytes.Buffer
+	logs   *syncWriter
 	env    map[string]string
 }
 
@@ -171,7 +171,7 @@ var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 
 func newRig(t *testing.T, file ...integrations.FileInstance) *rig {
 	t.Helper()
-	r := &rig{t: t, clk: integrations.NewFakeClock(t0), logs: &bytes.Buffer{}, env: map[string]string{}}
+	r := &rig{t: t, clk: integrations.NewFakeClock(t0), logs: &syncWriter{}, env: map[string]string{}}
 	scriptsMu.Lock()
 	scripts = map[string]*script{} // each test starts with fresh fakes
 	scriptsMu.Unlock()
@@ -191,8 +191,7 @@ func newRig(t *testing.T, file ...integrations.FileInstance) *rig {
 	if err := eng.Load(); err != nil {
 		t.Fatal(err)
 	}
-	var logMu sync.Mutex
-	log := slog.New(slog.NewTextHandler(syncWriter{&logMu, r.logs}, nil))
+	log := slog.New(slog.NewTextHandler(r.logs, nil))
 	r.m = integrations.New(integrations.Options{Repo: db, State: r.st, Map: r.mp, Clock: r.clk, Log: log, File: file,
 		Forget: func(id string) error {
 			if err := eng.ForgetNode(id, db.DeleteNode); err != nil {
@@ -216,14 +215,20 @@ func newRig(t *testing.T, file ...integrations.FileInstance) *rig {
 }
 
 type syncWriter struct {
-	mu *sync.Mutex
-	b  *bytes.Buffer
+	mu sync.Mutex
+	b  bytes.Buffer
 }
 
-func (w syncWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.b.Write(p)
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // settle waits until n goroutines wait on the clock: the sweep plus each
