@@ -26,7 +26,9 @@ func TestInstanceMapsUPSAndFollowsPower(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := func(k string) string { it, _ := r.Item("rack-ups", "nut/"+k); return it.Value }
-	r.Eventually("the UPS items", func() bool { return item("status") == "OL CHRG" && item("battery_charge") == "100" && item("model") != "" })
+	r.Eventually("the UPS items", func() bool {
+		return item("status") == "OL CHRG" && item("battery_charge") == "100" && item("model") != ""
+	})
 	if item("on_battery") != "false" || item("ups_load") != "23" || item("input_voltage") != "230.4" || item("model") != "Smart-UPS 1500" {
 		t.Fatalf("items: %q %q %q %q", item("on_battery"), item("ups_load"), item("input_voltage"), item("model"))
 	}

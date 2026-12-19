@@ -77,8 +77,6 @@ func (x *index) disk(id string) (Device, bool) {
 // the disk's component plus the partition suffix ("disk-ser0004:1",
 // "disk-ser0006:p3"), a whole disk's component, else "uuid:<uuid>", else
 // the id itself.
-func memberKey(p Payload, id string) string { return newIndex(p).memberKey(id) }
-
 func (x *index) memberKey(id string) string {
 	d, ok := x.byID[id]
 	if !ok {

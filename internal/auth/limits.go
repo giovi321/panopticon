@@ -124,9 +124,6 @@ func (f *failWindow) clear(name string) {
 	f.mu.Unlock()
 }
 
-// locked reports whether the account is locked at now.
-func locked(u store.User, now time.Time) bool { return now.Before(u.LockedUntil) }
-
 // reserveAccount counts one attempt against the account before the password
 // is checked, from a fresh read of the row under a lock, so attempts running
 // at the same time cannot share one stale count. The fifth attempt in the
