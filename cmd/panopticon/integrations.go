@@ -240,10 +240,6 @@ const (
 	demoPVETokenRef = "env:PANOPTICON_INT_DEMO_PVE_TOKEN"
 )
 
-func demoPVEConfig(url string) integrations.Config {
-	return integrations.Config{"url": url, "token_id": demoPVETokenID, "token": demoPVETokenRef, "allow_networks": []any{"127.0.0.1/32"}}
-}
-
 func demoRestConfig(base string) integrations.Config {
 	return integrations.Config{"url": base + "/demo/pools", "token": demoPVETokenRef, "allow_networks": []any{"127.0.0.1/32"}, "complete": true,
 		"nodes": []any{map[string]any{

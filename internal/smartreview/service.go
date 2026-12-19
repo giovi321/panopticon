@@ -91,8 +91,7 @@ type Service struct {
 	OnFinished func(store.SmartReview)
 
 	mu       sync.Mutex
-	base     map[string]int // score at the last review, by node and component
-	noTarget bool           // the missing target is logged once
+	noTarget bool // the missing target is logged once
 	wakeOnce sync.Once
 	wakeCh   chan struct{}
 }

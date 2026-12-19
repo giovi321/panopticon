@@ -97,11 +97,6 @@ func (g *Guard) SetAllowList(allow []netip.Prefix, hosts []string) {
 	g.mu.Unlock()
 }
 
-func (g *Guard) allowed() []netip.Prefix {
-	p, _ := g.allowList()
-	return p
-}
-
 func (g *Guard) allowList() ([]netip.Prefix, []string) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()

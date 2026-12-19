@@ -696,29 +696,6 @@ func decodeRow(k listKind, row store.ListRow, env *rowEnv) (any, error) {
 	return item, nil
 }
 
-// fileItemJSON is an item of a config as JSON, without the secrets the
-// loader read (only variable names remain) and without empty fields.
-func fileItemJSON(item any) json.RawMessage {
-	b, err := yaml.Marshal(item)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	var m map[string]any
-	if yaml.Unmarshal(b, &m) != nil {
-		return json.RawMessage(`{}`)
-	}
-	for name, v := range m {
-		if v == nil {
-			delete(m, name)
-		}
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return out
-}
-
 // ---- saving ----
 
 // CandidateList returns the settings as they would be after replacing the
