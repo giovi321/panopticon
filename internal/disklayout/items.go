@@ -189,11 +189,11 @@ func (x *index) arrays() map[string]*array {
 			a = &array{comp: comp, name: name, pool: true, degraded: ps != "ONLINE", labels: map[string]string{}}
 			out[comp] = a
 		}
-		key, label := z.ID, z.ID
+		var key, label string
 		if z.ID == "" {
 			key, label = "path:"+z.Path, z.Path
 		} else {
-			key = x.memberKey(z.ID)
+			key, label = x.memberKey(z.ID), z.ID
 		}
 		a.add(key, label)
 	}
