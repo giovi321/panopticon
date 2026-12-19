@@ -383,9 +383,9 @@ func TestReconnectAfterDropWithBackoff(t *testing.T) {
 	r.eventually("connected", func() bool { return r.fake.Connections() == 1 && r.fake.Calls("subscribe_entities") == 1 })
 	r.fake.Drop()
 	r.eventually("backoff wait", func() bool { return r.health().Status == integrations.StatusDegraded })
-	if r.fake.Connections() != 0 {
-		t.Fatal("still connected")
-	}
+	// The fake counts the drop when its handler returns, which can trail the
+	// client's degraded health under the race detector.
+	r.eventually("disconnected", func() bool { return r.fake.Connections() == 0 })
 	// The backoff timer must exist on the clock before it is advanced: sweep, the stale
 	// health-sample and ping waits, plus the backoff wait.
 	r.eventually("backoff timer", func() bool { return r.clk.Waiters() >= 4 })
