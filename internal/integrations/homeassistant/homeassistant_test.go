@@ -386,6 +386,9 @@ func TestReconnectAfterDropWithBackoff(t *testing.T) {
 	if r.fake.Connections() != 0 {
 		t.Fatal("still connected")
 	}
+	// The backoff timer must exist on the clock before it is advanced: sweep,
+	// health sample, backoff wait.
+	r.eventually("backoff timer", func() bool { return r.clk.Waiters() >= 3 })
 	// Not before the backoff has passed.
 	r.clk.Advance(29 * time.Second)
 	time.Sleep(50 * time.Millisecond)
