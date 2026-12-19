@@ -444,8 +444,8 @@ Seeded rules, once per database, also into a database seeded before they existed
 
 | Rule | Selector | Raise, clear | Default |
 |---|---|---|---|
-| Script reports failure | `webhook/*/failing` on any node | `== 1` at once, `== 0` at once, warning | on; track and triage at their defaults |
-| Script silent | `webhook/*/silent` on any node | `== 1`, `== 0`, warning | off |
+| Script reports failure | `webhook/*/failing` on any node | `== 1` at once, `== 0` at once, warning, `staleAfter` 87600h | on; track and triage at their defaults |
+| Script silent | `webhook/*/silent` on any node | `== 1`, `== 0`, warning, `staleAfter` 87600h | off |
 
 The selector `webhook/*/failing` matches both `webhook/<x>/failing` and `webhook/<id>/<x>/failing`, since a `*` spans `/`.
 
