@@ -399,8 +399,8 @@ func TestSettingsBrokerIsStoredAndChecked(t *testing.T) {
 // changes, not at every tick, and the recovery is logged once.
 func TestPublisherLogsAFailureOncePerChange(t *testing.T) {
 	sv, _ := newPublisherRig(t)
-	var logs bytes.Buffer
-	sv.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	logs := &lockedLog{}
+	sv.Log = slog.New(slog.NewTextHandler(logs, nil))
 	var mu sync.Mutex
 	var pub Pub
 	p := &Publisher{Service: sv, Prefix: "homelab", PubFor: func(string) Pub { mu.Lock(); defer mu.Unlock(); return pub }}
@@ -452,4 +452,22 @@ func TestLoadKeepsSettingsWhoseBrokerIsGone(t *testing.T) {
 	if strings.Contains(logs.String(), "using defaults") || !strings.Contains(logs.String(), "gone") {
 		t.Fatalf("log: %s", logs.String())
 	}
+}
+
+// lockedLog is a log sink that is safe to read while goroutines write to it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

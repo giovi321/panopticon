@@ -33,14 +33,20 @@ const (
 var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 
 type syncWriter struct {
-	mu *sync.Mutex
-	b  *bytes.Buffer
+	mu sync.Mutex
+	b  bytes.Buffer
 }
 
-func (w syncWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.b.Write(p)
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 type rig struct {
@@ -51,14 +57,14 @@ type rig struct {
 	m      *integrations.Manager
 	fake   *pvefake.Fake
 	srv    *httptest.Server
-	logs   *bytes.Buffer
+	logs   *syncWriter
 	mu     sync.Mutex
 	forgot []string
 }
 
 func newRig(t *testing.T, fake *pvefake.Fake) *rig {
 	t.Helper()
-	r := &rig{t: t, clk: integrations.NewFakeClock(t0), logs: &bytes.Buffer{}, fake: fake}
+	r := &rig{t: t, clk: integrations.NewFakeClock(t0), logs: &syncWriter{}, fake: fake}
 	r.srv = httptest.NewServer(fake.Handler())
 	t.Cleanup(r.srv.Close)
 	r.st = state.New(r.clk.Now, 5*time.Minute)
@@ -76,9 +82,8 @@ func newRig(t *testing.T, fake *pvefake.Fake) *rig {
 	if err := eng.Load(); err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
 	r.m = integrations.New(integrations.Options{Repo: db, State: r.st, Map: r.mp, Clock: r.clk,
-		Log:     slog.New(slog.NewTextHandler(syncWriter{&mu, r.logs}, nil)),
+		Log:     slog.New(slog.NewTextHandler(r.logs, nil)),
 		Secrets: &integrations.Secrets{Getenv: func(k string) string { return map[string]string{"PANOPTICON_INT_PVE": secret}[k] }},
 		Jitter:  func(time.Duration) time.Duration { return 0 },
 		Forget: func(id string) error {
