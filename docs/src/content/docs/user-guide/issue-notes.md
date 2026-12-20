@@ -96,7 +96,7 @@ Two cases are accepted and not repaired:
 
 ## Replying
 
-Add a line under `## Thread`. A list marker and a leading date are ignored, so `- 2026-12-07: snooze 2h` reads as `snooze 2h`.
+Add a line under `## Thread`. A list marker and a leading date are ignored, so `- 2026-12-07: snooze 2h` reads as `snooze 2h`. Panopticon reads the last `## Thread` heading of the note, so keep your lines under the heading it wrote.
 
 | Line | Effect |
 |---|---|

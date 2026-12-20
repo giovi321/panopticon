@@ -74,8 +74,8 @@ func yamlScalar(s string) string {
 			return s
 		}
 	}
-	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", " ")
-	return `"` + r.Replace(s) + `"`
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	return `"` + r.Replace(oneLine(s)) + `"`
 }
 
 // noteInput is what a new note is built from.
@@ -99,7 +99,17 @@ type noteInput struct {
 	Closed string
 }
 
+// oneLine collapses every run of white space, including CR, LF, NEL, U+2028
+// and U+2029, to one space, so a value cannot start a line of its own in a
+// note.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
 func buildNote(in noteInput) string {
+	// Every value is written on one line: a heading or thread line planted
+	// through a value would otherwise be read back as the owner's.
+	in.Index, in.Title, in.Host, in.NodeID = oneLine(in.Index), oneLine(in.Title), oneLine(in.Host), oneLine(in.NodeID)
+	in.Rule, in.Value, in.Priority = oneLine(in.Rule), oneLine(in.Value), oneLine(in.Priority)
+	in.Link, in.IssueRef = oneLine(in.Link), oneLine(in.IssueRef)
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "id: %d\n", in.Number)
@@ -145,7 +155,7 @@ func buildNote(in noteInput) string {
 	fmt.Fprintf(&b, "|Panopticon|%s|\n\n", link)
 	b.WriteString(ThreadHeading + "\n\n")
 	for _, l := range in.Thread {
-		b.WriteString(l + "\n")
+		b.WriteString(oneLine(l) + "\n")
 	}
 	return b.String()
 }
@@ -154,7 +164,7 @@ func cell(s string) string {
 	if s == "" {
 		return "-"
 	}
-	return strings.ReplaceAll(strings.ReplaceAll(s, "|", `\|`), "\n", " ")
+	return strings.ReplaceAll(oneLine(s), "|", `\|`)
 }
 
 // splitLines splits a note into lines and reports its line ending.
@@ -169,12 +179,14 @@ func splitLines(s string) ([]string, string) {
 
 // threadBounds returns the index of the "## Thread" heading and the index
 // just past the section's last line; head is -1 when there is no heading.
+// The thread is the last such heading: the note template puts it after every
+// text Panopticon writes from outside data, so a heading planted earlier in
+// the body is not the thread.
 func threadBounds(lines []string) (head, end int) {
 	head = -1
 	for i, l := range lines {
 		if strings.TrimSpace(l) == ThreadHeading {
 			head = i
-			break
 		}
 	}
 	if head < 0 {

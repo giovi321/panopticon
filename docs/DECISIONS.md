@@ -472,3 +472,7 @@ Builder's calls (the build's own judgement where the brief was silent; overrule 
 ## 2026-12-20, node id characters
 
 280. **Agent maintenance windows match one node exactly:** the glob matcher has no escape, so a window with source agent compares its `node:<id>` value to the node id literally, and `syncAgents` skips a request whose node holds `*`, `?` or `[`. The MQTT server-status topic split also drops any topic whose node segment holds those characters, so such a node id is never created. Windows made by an operator keep glob scopes
+
+## 2026-12-20, vault note text
+
+281. **Note text is one line per value and the thread is the last `## Thread` heading:** every value written into a new note (title, heading, frontmatter, table cells, link) has all white space runs, including CR, LF, NEL, U+2028 and U+2029, collapsed to one space, so text from a monitored source cannot start a heading or a thread line. Read-back and appends take the last `## Thread` heading, because the template writes it after every other section; a heading planted earlier in the body is not the thread. An owner who writes a second `## Thread` heading below the first moves the thread to that one

@@ -4,7 +4,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -105,16 +104,33 @@ func (v *Vault) displayText(s string) string {
 			}
 		}
 	}
-	sort.Slice(ps, func(i, j int) bool { return len(ps[i].from) > len(ps[j].from) })
-	for _, p := range ps {
-		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(p.from) + `($|[^A-Za-z0-9_-])`)
-		for {
-			out := re.ReplaceAllString(s, "${1}"+strings.ReplaceAll(p.to, "$", "$$")+"${2}")
-			if out == s {
-				break
-			}
-			s = out
-		}
+	sort.SliceStable(ps, func(i, j int) bool { return len(ps[i].from) > len(ps[j].from) })
+	// One pass over the original text: replaced text is never scanned again,
+	// so a name that contains its own id or name as a word cannot grow the
+	// text without end.
+	isWord := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 	}
-	return s
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if i == 0 || !isWord(s[i-1]) {
+			hit := false
+			for _, p := range ps {
+				// Matching compares byte-length windows, so Unicode case pairs of a different byte length do not match (accepted).
+				end := i + len(p.from)
+				if end <= len(s) && strings.EqualFold(s[i:end], p.from) && (end == len(s) || !isWord(s[end])) {
+					b.WriteString(p.to)
+					i = end
+					hit = true
+					break
+				}
+			}
+			if hit {
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
