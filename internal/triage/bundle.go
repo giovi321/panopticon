@@ -2,6 +2,8 @@ package triage
 
 import (
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -103,6 +105,68 @@ func (v Vault) abs(rel string) (string, error) {
 	return p, nil
 }
 
+// rootRel is p relative to the vault root, refusing anything outside it.
+func (v Vault) rootRel(p string) (string, error) {
+	if v.VaultDir == "" {
+		return "", fmt.Errorf("no vault copy is configured")
+	}
+	rel, err := filepath.Rel(v.VaultDir, p)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		warnOutsideVault(p, v.VaultDir)
+		return "", fmt.Errorf("path %q is not inside the vault", p)
+	}
+	return rel, nil
+}
+
+var lastOutsideWarn atomic.Int64
+
+// warnOutsideVault logs, at most once an hour, that a note folder lies outside
+// vault_dir, so its notes are skipped.
+func warnOutsideVault(p, vault string) {
+	now := time.Now().Unix()
+	last := lastOutsideWarn.Load()
+	if now-last < 3600 || !lastOutsideWarn.CompareAndSwap(last, now) {
+		return
+	}
+	slog.Warn("triage: a note lies outside triage.vault_dir and is skipped; docs_dir and issues_dir must sit inside vault_dir", "path", p, "vault_dir", vault)
+}
+
+// open opens a vault file through os.Root, which refuses a path or a symlink
+// that leaves the vault, so there is no gap between the check and the read.
+func (v Vault) open(p string) (*os.File, error) {
+	rel, err := v.rootRel(p)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(v.VaultDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Open(rel)
+}
+
+// inside reports whether p is a file inside the vault, symlinks resolved
+// within it.
+func (v Vault) inside(p string) bool {
+	f, err := v.open(p)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
+}
+
+// readFile reads a vault file unless it resolves to a path outside the vault.
+func (v Vault) readFile(p string) ([]byte, error) {
+	f, err := v.open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
 // docNames maps the lower-case names of the notes in DocsDir to their names.
 func (v Vault) docNames() map[string]string {
 	names := map[string]string{}
@@ -112,6 +176,9 @@ func (v Vault) docNames() map[string]string {
 	}
 	for _, e := range ents {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		if !v.inside(filepath.Join(v.DocsDir, e.Name())) {
 			continue
 		}
 		base := strings.TrimSuffix(e.Name(), ".md")
@@ -318,7 +385,7 @@ func (b *Builder) Build(id int64, question string) (*Bundle, error) {
 		}
 		seen[abs] = true
 		f := File{Path: b.Vault.rel(abs), Why: why}
-		raw, err := os.ReadFile(abs)
+		raw, err := b.Vault.readFile(abs)
 		if err != nil {
 			f.Status = FileMissing
 		} else {
@@ -380,7 +447,7 @@ func (b *Builder) openIssueNotes(hosts map[string]bool, own string) []issueNote 
 			continue
 		}
 		p := filepath.Join(b.Vault.IssuesDir, e.Name())
-		raw, err := os.ReadFile(p)
+		raw, err := b.Vault.readFile(p)
 		if err != nil {
 			continue
 		}

@@ -2065,7 +2065,7 @@ Stores a pasted key, as the file `<secrets_dir>/integrations/<name>` (store `fil
 
 ### GET /api/integration-secrets/{name}
 
-Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`; a name that does not start with `int.` is a `400`. Never the key. Like the file check, it is open to a viewer.
+Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`; a name that does not start with `int.` is a `400`. Never the key. Admin only: a viewer gets `403`.
 
 ### GET /api/integrations/export[?id=]
 

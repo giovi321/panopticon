@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/sealing"
 	"github.com/giovi321/panopticon/internal/store"
@@ -161,6 +163,27 @@ func Candidate(cur Effective, section string, draft map[string]json.RawMessage) 
 	return candidate(cur, section, draft, false)
 }
 
+// checkLegacyKeyHost refuses a page save that moves triage.claudeapi.base_url
+// to another host. The legacy Claude API target sends its key (the
+// environment's or a stored one) to that URL, so a key is not carried to a
+// new host: the target editor in ai.targets clears the key on such a change,
+// and this old setting has no key of its own to clear or re-enter.
+func checkLegacyKeyHost(cur Effective, draft map[string]json.RawMessage) error {
+	const name = "triage.claudeapi.base_url"
+	raw, ok := draft[name]
+	if !ok || raw == nil || string(bytes.TrimSpace(raw)) == "null" {
+		return nil
+	}
+	var next string
+	if json.Unmarshal(raw, &next) != nil {
+		return nil
+	}
+	if ai.EndpointOrigin("claudeapi", next) == ai.EndpointOrigin("claudeapi", cur.Config.Triage.ClaudeAPI.BaseURL) {
+		return nil
+	}
+	return fmt.Errorf("%s: the host cannot change here, because the Claude API key would follow it: use a Claude API target in the target editor and enter its key there", name)
+}
+
 // candidate is Candidate; with importing, keys the environment sets may be
 // saved too (the saved copy stays hidden behind the environment).
 func candidate(cur Effective, section string, draft map[string]json.RawMessage, importing bool) (Effective, error) {
@@ -198,6 +221,9 @@ func candidate(cur Effective, section string, draft map[string]json.RawMessage, 
 	}
 	if len(blocked) > 0 {
 		return Effective{}, ErrNotEditable{Keys: blocked}
+	}
+	if err := checkLegacyKeyHost(cur, draft); err != nil {
+		return Effective{}, err
 	}
 	for _, name := range names {
 		if draft[name] == nil {

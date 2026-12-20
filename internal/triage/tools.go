@@ -398,7 +398,7 @@ func (tb *Toolbox) readDoc(_ context.Context, in json.RawMessage) (string, error
 	if err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := tb.Vault.readFile(p)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", fmt.Errorf("no note at %s; search_docs finds notes", a.Path)
@@ -447,6 +447,9 @@ func (tb *Toolbox) searchDocs(ctx context.Context, in json.RawMessage) (string, 
 			}
 			return nil
 		}
+		if d.Type()&fs.ModeSymlink != 0 && !tb.Vault.inside(p) {
+			return nil
+		}
 		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
 			files = append(files, p)
 		}
@@ -457,7 +460,7 @@ func (tb *Toolbox) searchDocs(ctx context.Context, in json.RawMessage) (string, 
 	}
 	sort.Strings(files)
 	for _, p := range files {
-		f, err := os.Open(p)
+		f, err := tb.Vault.open(p)
 		if err != nil {
 			continue
 		}

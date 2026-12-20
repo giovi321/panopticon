@@ -276,7 +276,7 @@ Agent triage runs only for the targets you enable. The first six keys below are 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `triage.vault_dir` | two levels above `vault.issues_dir` | Root of the vault copy; a map node's doc path is relative to it |
+| `triage.vault_dir` | two levels above `vault.issues_dir` | Root of the vault copy; a map node's doc path is relative to it. `docs_dir` and the issues folder must sit inside it: a note outside it, or a symlink that leaves it, is skipped and logged |
 | `triage.docs_dir` | parent of `vault.issues_dir` | Folder where notes are found |
 | `triage.issues_dir` | `vault.issues_dir` | Issue notes |
 | `triage.order` | `[claudecode, claudeapi, webhook, mqtt]` | Order the targets are tried in; only enabled ones count. The first answer becomes an agent note in the thread |
@@ -291,7 +291,7 @@ Agent triage runs only for the targets you enable. The first six keys below are 
 | `triage.claudecode.daily_cap_usd` | `0` | Cap from the cost Claude Code reports; `0` is no cap |
 | `triage.claudeapi.enabled` | `false` | The Claude API, run by Panopticon. Needs the key variable, `tokens_per_issue` and `daily_cap_usd` |
 | `triage.claudeapi.api_key_env` | `ANTHROPIC_API_KEY` | Variable holding the key |
-| `triage.claudeapi.base_url` | the API's own | Overrides the API address (tests, proxies) |
+| `triage.claudeapi.base_url` | the API's own | Overrides the API address (tests, proxies). The settings page refuses a change to another host, because the key would follow it: use a Claude API target in the target editor |
 | `triage.claudeapi.model` | `claude-opus-5-5` | Model |
 | `triage.claudeapi.effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `triage.claudeapi.timeout` | `10m` | One run |

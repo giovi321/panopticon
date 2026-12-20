@@ -91,7 +91,7 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/history/sources":                        read,
 	"GET /api/holds":                                  read,
 	"GET /api/hosts":                                  read,
-	"GET /api/integration-secrets/{name}":             read,
+	"GET /api/integration-secrets/{name}":             admin, // secret presence
 	"GET /api/brokers":                                read,
 	"PUT /api/brokers/default":                        write,
 	"GET /api/integrations":                           read,
@@ -194,7 +194,7 @@ var routeDecisions = map[string]routeClass{
 	"PUT /api/config/{section}":                       admin,
 	"PUT /api/dashboards/{id}":                        write,
 	"PUT /api/holds/{node}":                           write,
-	"PUT /api/integration-secrets/{name}":             write,
+	"PUT /api/integration-secrets/{name}":             admin,
 	"PUT /api/map/nodes/{id}/bindings":                write,
 	"PUT /api/prefs/{key}":                            selfWrite,
 	"PUT /api/rules/{id}/overrides/{node}":            write,
@@ -332,6 +332,8 @@ func TestRequireRoleRules(t *testing.T) {
 		want         bool
 	}{
 		{"viewer reads hosts", viewerP, "GET", "/api/hosts", true},
+		{"viewer cannot probe integration secrets", viewerP, "GET", "/api/integration-secrets/lab_token", false},
+		{"admin probes integration secrets", adminP, "GET", "/api/integration-secrets/lab_token", true},
 		{"viewer HEAD", viewerP, "HEAD", "/api/hosts", true},
 		{"viewer reads me", viewerP, "GET", "/api/me", true},
 		{"viewer reads own sessions", viewerP, "GET", "/api/me/sessions", true},
