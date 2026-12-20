@@ -72,6 +72,7 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 - Compare Panopticon against an existing alerting system with `record`, `replay` and `compare` before moving channels over
 - Remove the old `problem` payload key from triage runners once every runner reads `issue` (decision 114)
 - More integrations and more agent facts on the map, driven by what the sample estates and real labs need
+- Later: a hardware inventory (installed parts, purchase date and price, estimated useful life, datasheet lookup through a runner), linked to disks by serial. Parked; an inventory note outside Panopticon covers it for now
 
 ## Deploying a new version
 
