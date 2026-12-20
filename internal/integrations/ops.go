@@ -347,6 +347,7 @@ func (m *Manager) Reload(id, who string) (View, error) {
 // nodes, or forgotten with forget (nodes with edits on the map are kept
 // either way).
 func (m *Manager) Delete(id string, forget bool, who string) error {
+	defer m.hooks.drop(id)
 	r, err := m.get(id)
 	if err != nil {
 		return err

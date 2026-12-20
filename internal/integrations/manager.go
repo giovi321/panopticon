@@ -109,6 +109,7 @@ type Manager struct {
 	mqtt    atomic.Pointer[busHolder]
 	notice  atomic.Pointer[noticeFunc]
 	chanchk atomic.Pointer[channelCheckFunc]
+	hooks   webhookLimiter
 
 	mu       sync.Mutex
 	ctx      context.Context

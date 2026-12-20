@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/integrations"
@@ -396,6 +397,9 @@ func (s *Server) intPush(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(res)
 }
 
+// webhookReadTimeout is how long a webhook post may take to send its body.
+var webhookReadTimeout = 10 * time.Second
+
 // maxWebhookBody caps a webhook post.
 const maxWebhookBody = 1 << 20
 
@@ -403,6 +407,17 @@ const maxWebhookBody = 1 << 20
 // prove themselves with the instance's own secret, so it needs no sign-in.
 // A 401 carries no WWW-Authenticate header: there is no realm to offer.
 func (s *Server) intWebhook(w http.ResponseWriter, r *http.Request) {
+	release, err := s.Integrations.AllowWebhook(r.PathValue("id"), r.Header)
+	if err != nil {
+		if errors.Is(err, integrations.ErrRateLimited) {
+			w.Header().Set("Retry-After", "1")
+		}
+		intErr(w, err)
+		return
+	}
+	defer release()
+	// The slot is held while the body is read, so a slow sender must not keep it.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(webhookReadTimeout))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
 	if err != nil {
 		var tooBig *http.MaxBytesError

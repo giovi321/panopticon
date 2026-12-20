@@ -281,6 +281,15 @@ func same(a, b []byte) bool {
 	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
 }
 
+// AuthorizeHeaders checks the secret from the headers alone. decided is false
+// for a signature, which needs the body.
+func (i *webhookInstance) AuthorizeHeaders(h http.Header) (ok, decided bool) {
+	if i.auth == authHMAC {
+		return false, false
+	}
+	return i.Authorize(h, nil), true
+}
+
 // Authorize checks the post's proof of the secret.
 func (i *webhookInstance) Authorize(h http.Header, body []byte) bool {
 	if len(i.secret) == 0 {
@@ -345,6 +354,9 @@ func (i *webhookInstance) Health() integrations.InstanceHealth {
 func (i *webhookInstance) forward(body []byte, now time.Time) (integrations.WebhookResult, error) {
 	if i.env.Notify == nil {
 		return integrations.WebhookResult{}, errors.New("notices are not available")
+	}
+	if !jsonDepthOK(body) {
+		return integrations.WebhookResult{}, integrations.ErrBadBody
 	}
 	root := gjson.ParseBytes(body)
 	data := element{res: root}.data(nil)

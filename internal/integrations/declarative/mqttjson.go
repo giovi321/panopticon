@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tidwall/gjson"
-
 	"github.com/giovi321/panopticon/internal/integrations"
 )
 
@@ -146,7 +144,7 @@ func sample(ctx context.Context, env integrations.Env, broker, filter string, wa
 	for {
 		select {
 		case m := <-got:
-			if !gjson.ValidBytes(m.payload) {
+			if !validJSON(m.payload) {
 				continue
 			}
 			return m.topic, m.payload, nil
@@ -266,7 +264,7 @@ func (i *mqttInstance) Run(ctx context.Context, sink integrations.Sink) error {
 }
 
 func (i *mqttInstance) handle(sink integrations.Sink, topic string, payload []byte) {
-	if !gjson.ValidBytes(payload) {
+	if !validJSON(payload) {
 		return
 	}
 	if t := strings.TrimSpace(string(payload)); t == "" || (t[0] != '{' && t[0] != '[') {

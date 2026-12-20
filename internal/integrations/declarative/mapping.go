@@ -277,7 +277,7 @@ func (r *Result) problem(format string, a ...any) {
 // topic of an MQTT message). now stamps the values.
 func (c *Compiled) Apply(doc []byte, extra map[string]any, now time.Time) Result {
 	res := Result{Up: map[string]bool{}}
-	if !gjson.ValidBytes(doc) {
+	if !validJSON(doc) {
 		res.problem("the document is not valid JSON")
 		return res
 	}

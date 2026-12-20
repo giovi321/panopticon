@@ -251,6 +251,7 @@ Scripts post their own JSON to an instance of type `webhook`; the instance's map
 | `404` | Unknown instance |
 | `409` | The instance is disabled or has no valid configuration |
 | `413` | Body over 1 MiB |
+| `429` | Over the rate or concurrency limit of the instance or of the route; nothing is read or recorded |
 | `500` | Forward mode: a `forward_channels` id does not exist or is a vault channel, or notices are not available. Nothing is queued |
 
 ```json
