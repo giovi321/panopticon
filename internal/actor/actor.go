@@ -5,6 +5,7 @@ package actor
 
 import (
 	"context"
+	"strings"
 
 	"github.com/giovi321/panopticon/internal/auth"
 )
@@ -13,6 +14,13 @@ type ctxKey struct{}
 
 // Unknown is the actor when nothing names one.
 const Unknown = "unknown"
+
+// Triage is the actor of the in-process triage agent.
+const Triage = "triage"
+
+// IsTriage reports whether name is the triage actor, ignoring case, so a
+// token named "Triage" is held to the same limits.
+func IsTriage(name string) bool { return strings.EqualFold(name, Triage) }
 
 // With returns ctx carrying an explicit actor, for callers that act without
 // a request, such as the triage service.

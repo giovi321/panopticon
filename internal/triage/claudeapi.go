@@ -17,7 +17,7 @@ import (
 
 // ActorName is the actor the Claude API target acts as: its tool calls run
 // under it, so the MCP audit rows of its writes name it.
-const ActorName = "triage"
+const ActorName = actor.Triage
 
 // ToolSource is a set of tools the target can offer next to its read
 // toolbox. The write toolset of internal/mcpwrite implements it; it is an

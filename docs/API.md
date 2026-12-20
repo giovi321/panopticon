@@ -1837,7 +1837,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `create_rule` | yes | `rule` | As `POST /api/rules` |
 | `update_rule` | yes | `id`, `patch` | As `PATCH /api/rules/{id}` |
 | `set_rule_enabled` | yes | `id`, `enabled` | A patch of `enabled` |
-| `delete_rule` | yes, destructive | `id` | As `DELETE /api/rules/{id}` |
+| `delete_rule` | yes, destructive | `id` | As `DELETE /api/rules/{id}`. Refused for the actor `triage` |
 | `test_rule` | no | `id` and/or `rule`, `days`, `source` | As `POST /api/rules/{id}/test` and `POST /api/rules/test`; changes nothing, so it is not audited |
 | `set_rule_override` | yes, destructive | `id`, `node`, `key`, `raise`, `raiseFor`, `clear`, `clearFor`, `worse`, `worseFor` | As `PUT /api/rules/{id}/overrides/{node}`; `source` is `mcp`, or `triage` for the actor `triage`. Run `check_rule_change` first |
 | `remove_rule_override` | yes, destructive | `id`, `node`, `key` | As `DELETE /api/rules/{id}/overrides/{node}` |
@@ -1855,7 +1855,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `test_integration` | yes | `id` | As `POST /api/integrations/{id}/test`, with its limit of one test every 5 seconds per caller |
 | `run_smart_test` | yes | `node`, `disks` (components or device names), `type` (`short` or `long`) | As `POST /api/smart/hosts/{node}/run`: the command goes to the host's agent over MQTT |
 | `queue_smart_review` | yes | `component` | As `POST /api/smart/reviews`: queues a manual review of a disk |
-| `snooze_issue`, `unsnooze_issue` | yes | `issue` (string, such as `L27` or `256`), `until` or `for` | The `snooze` and `unsnooze` decisions, by the actor; the stack light acknowledgement follows as for a web decision |
+| `snooze_issue`, `unsnooze_issue` | yes | `issue` (string, such as `L27` or `256`), `until` or `for` | The `snooze` and `unsnooze` decisions, by the actor; the stack light acknowledgement follows as for a web decision. A snooze by the actor `triage` lasts at most 30 days |
 | `list_node_bindings` | no | `node` | The node's bindings and suggestions |
 | `list_binding_entities` | no | `q`, `limit` | The picker: entities by provider |
 | `bind_node` | yes | `node`, `ref` | Adds one binding, keeps the others (`PUT /api/map/nodes/{id}/bindings` path) |
@@ -1865,7 +1865,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 
 Tools whose dependency is not wired are left out: the maintenance tools without maintenance windows, the map tools without the map, the integration tools without integrations, the SMART tools without the SMART operations. Users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets, channel edits, integration create, edit and delete, data compaction, snapshots and retention, restart and the secrets key export have no MCP tool, by design.
 
-`mute_rule`, `ignore_issue`, `delete_map_node` and `delete_map_link` are refused for the actor `triage` (`triage does not mute rules`, and so on): triage runs on alert text from outside, so it must not silence a rule or an issue without an end, or remove map entries. It may snooze an issue (always until a time) and open, change and end maintenance windows. The refusal is audited as an error row.
+`mute_rule`, `ignore_issue`, `delete_rule`, `delete_map_node` and `delete_map_link` are refused for the actor `triage` (`triage does not mute rules`, and so on): triage runs on alert text from outside, so it must not silence or remove a rule, silence an issue without an end, or remove map entries. A rule patch that sets `mutedUntil` or `enabled` to false is refused for it too, through `update_rule` and `set_rule_enabled` alike, and so is a patch that changes `routes` or `digest` (`triage does not change rule routing`); it may still change a rule's other fields, switch a rule on and lift a mute. It may snooze an issue for at most 30 days and open, change and end maintenance windows. The refusal is audited as an error row.
 
 Rules created or edited through MCP use `internal/ruleops`, the code behind the HTTP handlers, so the checks and the store path are the same. Card and dashboard CSS obeys the same limits and the same advanced-mode rule as the web save: it is stored either way and applied only while advanced mode is on in Settings > Dashboard, which no MCP tool can change; the answer says so when CSS is stored with advanced mode off.
 
@@ -1876,7 +1876,7 @@ Both triage targets can use the write tools, and their writes are audited as the
 - `claudecode` reaches `/mcp` over HTTP from the triage host with the config in `/etc/default/triage-panopticon-mcp.json` and a bearer token named `triage`; the actor is the token's name. If the headless gate on the triage host filters tools with an allowed-tools list (it lives in your configuration repository, not in this one), the operator must allow `mcp__panopticon__*` there.
 - `claudeapi` calls the same toolset in-process, as the actor `triage` (`internal/actor`), with the read toolbox and the write toolset as one tool list.
 
-Triage runs on prompts built from alert content: issue titles, item values, log lines and vault notes. That content is untrusted input and can try to steer the model, so the write tools are reachable from it, except `mute_rule`, `ignore_issue` and the two map deletes, which refuse the actor `triage`. Maintenance windows stay open to it: review its windows in the audit as well. The system prompt of `claudeapi` tells the model to prefer reading, to change something only when the evidence in the issue supports it, never to call a `Destructive:` tool unless the issue thread explicitly asks for it, and to list every change in its answer. These are guard rails, not a boundary: review the `triage` rows of the audit (below) and roll back what you do not want.
+Triage runs on prompts built from alert content: issue titles, item values, log lines and vault notes. That content is untrusted input and can try to steer the model, so the write tools are reachable from it, except `mute_rule`, `ignore_issue`, `delete_rule` and the two map deletes, which refuse the actor `triage`, and the rule patches that mute or disable a rule. Maintenance windows stay open to it: review its windows in the audit as well. The system prompt of `claudeapi` tells the model to prefer reading, to change something only when the evidence in the issue supports it, never to call a `Destructive:` tool unless the issue thread explicitly asks for it, and to list every change in its answer. These are guard rails, not a boundary: review the `triage` rows of the audit (below) and roll back what you do not want.
 
 ### Layout versions
 

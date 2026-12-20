@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/actor"
 	"github.com/giovi321/panopticon/internal/engine"
+	"github.com/giovi321/panopticon/internal/maint"
 	"github.com/giovi321/panopticon/internal/triage"
 )
 
@@ -43,7 +45,7 @@ func (t *Toolset) muteTools() []triage.Tool {
 	out = append(out,
 		triage.Tool{
 			Name: "snooze_issue", Write: true, Idempotent: true,
-			Description: "Snooze one issue until a time (the same decision as Snooze in the web UI); it reopens when the time passes. The end must be in the future.",
+			Description: "Snooze one issue until a time (the same decision as Snooze in the web UI); it reopens when the time passes. The end must be in the future; the triage actor is limited to 30 days.",
 			Properties:  with(map[string]any{"issue": issueRef}), Required: []string{"issue"},
 			Run: t.snooze,
 		},
@@ -134,9 +136,13 @@ func (t *Toolset) snooze(ctx context.Context, in json.RawMessage) (string, error
 	if err != nil {
 		return "", err
 	}
-	until, err := a.resolve(t.now())
+	now := t.now()
+	until, err := a.resolve(now)
 	if err != nil {
 		return "", err
+	}
+	if actor.IsTriage(actor.From(ctx)) && until.After(now.Add(maint.MaxLength)) {
+		return "", fmt.Errorf("triage does not snooze for more than %d days", int(maint.MaxLength/(24*time.Hour)))
 	}
 	return t.decide(ctx, id, "snooze", until)
 }

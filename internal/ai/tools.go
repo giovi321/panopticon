@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+
+	"github.com/giovi321/panopticon/internal/actor"
 )
 
 // ToolActor is the actor the tool calls of an API target run as, so the audit
 // rows of the write tools name it.
-const ToolActor = "triage"
+const ToolActor = actor.Triage
 
 // Tool modes of an API target.
 const (

@@ -15,7 +15,7 @@ import (
 // text from outside, so it must not mute a rule, ignore an issue or delete
 // map entries. Maintenance windows stay open to it (decision 257).
 func refuseTriage(ctx context.Context, what string) error {
-	if actor.From(ctx) == triage.ActorName {
+	if actor.IsTriage(actor.From(ctx)) {
 		return fmt.Errorf("triage does not %s", what)
 	}
 	return nil

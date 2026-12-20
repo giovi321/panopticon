@@ -61,7 +61,7 @@ func (t *Toolset) ruleTools() []triage.Tool {
 		},
 		{
 			Name: "update_rule", Write: true, Idempotent: true,
-			Description: "Change a rule: patch holds only the fields to change, with the same checks as PATCH /api/rules/{id}. selector fields not sent stay; routes, when sent, replace the whole object.",
+			Description: "Change a rule: patch holds only the fields to change, with the same checks as PATCH /api/rules/{id}. selector fields not sent stay; routes, when sent, replace the whole object. The triage actor may not set mutedUntil, set enabled to false or change routes or digest.",
 			Properties:  map[string]any{"id": idProp["id"], "patch": map[string]any{"type": "object", "properties": ruleFieldProps(), "additionalProperties": false, "description": "The fields to change"}},
 			Required:    []string{"id", "patch"},
 			Run:         t.updateRule,
@@ -109,14 +109,14 @@ func (t *Toolset) ruleTools() []triage.Tool {
 		},
 		{
 			Name: "set_rule_enabled", Write: true, Idempotent: true,
-			Description: "Switch a rule on or off. A rule that is off does not evaluate and its open issues close.",
+			Description: "Switch a rule on or off. A rule that is off does not evaluate and its open issues close. The triage actor may not switch a rule off.",
 			Properties:  map[string]any{"id": idProp["id"], "enabled": map[string]any{"type": "boolean"}},
 			Required:    []string{"id", "enabled"},
 			Run:         t.setEnabled,
 		},
 		{
 			Name: "delete_rule", Write: true, Destructive: true,
-			Description: "Destructive: delete a rule for good; its open issues close. To keep it but stop it, use set_rule_enabled or mute_rule.",
+			Description: "Destructive: delete a rule for good; its open issues close. To keep it but stop it, use set_rule_enabled or mute_rule. The triage actor may not delete a rule.",
 			Properties:  idProp, Required: []string{"id"},
 			Run: t.deleteRule,
 		},
@@ -362,6 +362,9 @@ func (t *Toolset) setEnabled(ctx context.Context, in json.RawMessage) (string, e
 }
 
 func (t *Toolset) deleteRule(ctx context.Context, in json.RawMessage) (string, error) {
+	if err := refuseTriage(ctx, "delete rules"); err != nil {
+		return "", err
+	}
 	var a idArgs
 	if err := decode(in, &a); err != nil {
 		return "", err

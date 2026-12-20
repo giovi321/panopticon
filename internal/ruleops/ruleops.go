@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
+	actorpkg "github.com/giovi321/panopticon/internal/actor"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/ruletest"
 )
@@ -84,7 +86,7 @@ func (o *Ops) Create(rule engine.Rule) (engine.Rule, error) {
 
 // Patch changes the fields named in patch (a JSON object) and stores the
 // result. A change of mutedUntil sets mutedBy to actor, whatever the patch
-// says.
+// says. The triage actor is refused a patch that mutes or disables the rule.
 func (o *Ops) Patch(id int64, patch json.RawMessage, actor string) (engine.Rule, error) {
 	var stored engine.Rule
 	saved, err := o.Engine.PatchRuleBy(id, actor, func(cur *engine.Rule) error {
@@ -92,6 +94,7 @@ func (o *Ops) Patch(id int64, patch json.RawMessage, actor string) (engine.Rule,
 		if raw, err := json.Marshal(cur); err == nil {
 			json.Unmarshal(raw, &stored)
 		}
+		wasEnabled := cur.Enabled
 		var before *time.Time
 		if cur.MutedUntil != nil {
 			t := *cur.MutedUntil
@@ -99,6 +102,17 @@ func (o *Ops) Patch(id int64, patch json.RawMessage, actor string) (engine.Rule,
 		}
 		if err := DecodeRule(patch, cur); err != nil { // only the sent fields change
 			return err
+		}
+		if actorpkg.IsTriage(actor) {
+			if !sameTime(before, cur.MutedUntil) && cur.MutedUntil != nil {
+				return errors.New("triage does not mute rules")
+			}
+			if wasEnabled && !cur.Enabled {
+				return errors.New("triage does not disable rules")
+			}
+			if !reflect.DeepEqual(stored.Routes, cur.Routes) || stored.Digest != cur.Digest {
+				return errors.New("triage does not change rule routing")
+			}
 		}
 		if !sameTime(before, cur.MutedUntil) && cur.MutedUntil != nil {
 			if cur.MutedBy = actor; cur.MutedBy == "" {
