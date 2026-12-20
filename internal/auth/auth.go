@@ -140,6 +140,7 @@ func New(ctx context.Context, c config.Auth, st *store.Store, log *slog.Logger) 
 		}
 	}
 	a.endStaleOIDCSessions()
+	a.endStaleEnvSessions()
 	a.IssueSetupToken()
 	return a, nil
 }

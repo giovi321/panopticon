@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/config"
@@ -85,6 +86,61 @@ func (a *Authenticator) endStaleOIDCSessions() {
 	}
 	if n > 0 {
 		a.log.Info("provider sessions ended: issuer, client id or groups changed", "sessions", n)
+	}
+}
+
+// envCredMeta is the meta key prefix that remembers, per environment user, a
+// fingerprint of the password hash the stored sessions were issued under.
+const envCredMeta = "auth.env_cred."
+
+// endStaleEnvSessions ends the sessions of an environment user when the hash
+// in the environment is not the one recorded in the database, or none was
+// recorded yet. The environment is read at start only, so this is where a
+// rotated break-glass password takes effect for sessions it already granted.
+func (a *Authenticator) endStaleEnvSessions() {
+	if a.store == nil {
+		return
+	}
+	// A user no longer in the environment loses the sessions and the record.
+	if keys, err := a.store.MetaKeys(envCredMeta); err != nil {
+		a.log.Error("environment sessions check", "err", err)
+	} else {
+		for _, k := range keys {
+			name := strings.TrimPrefix(k, envCredMeta)
+			if _, ok := a.basic[name]; ok {
+				continue
+			}
+			if _, err := a.store.RevokeSessions(name, "env", ""); err != nil {
+				a.log.Error("environment sessions not ended", "user", name, "err", err)
+				continue
+			}
+			if err := a.store.DeleteMeta(k); err != nil {
+				a.log.Error("environment sessions check not cleared", "user", name, "err", err)
+			}
+		}
+	}
+	for name, hash := range a.basic {
+		key, now := envCredMeta+name, hashID(string(hash))
+		was, found, err := a.store.Meta(key)
+		if err != nil {
+			// Not knowing counts as a change.
+			a.log.Error("environment sessions check", "user", name, "err", err)
+			found = false
+		}
+		if found && was == now {
+			continue
+		}
+		n, err := a.store.RevokeSessions(name, "env", "")
+		if err != nil {
+			a.log.Error("environment sessions not ended", "user", name, "err", err)
+			continue
+		}
+		if err := a.store.SetMeta(key, now); err != nil {
+			a.log.Error("environment sessions check not recorded", "user", name, "err", err)
+		}
+		if n > 0 {
+			a.log.Info("environment user sessions ended: password hash changed", "user", name, "sessions", n)
+		}
 	}
 }
 

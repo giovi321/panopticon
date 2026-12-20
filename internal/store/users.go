@@ -140,6 +140,21 @@ func (s *Store) Users() ([]User, error) {
 // UpdateUser changes the fields set in f and stamps updated_at. An empty patch
 // changes nothing. An unknown id gives ErrNoUser.
 func (s *Store) UpdateUser(id int64, f UserPatch) error {
+	return s.updateUser(id, f, nil)
+}
+
+// ErrHashChanged says the stored password hash is no longer the one the
+// caller expected.
+var ErrHashChanged = errors.New("password hash changed")
+
+// UpdateUserIfHash is UpdateUser that applies only while the stored password
+// hash still equals wantHash. Otherwise nothing changes and it returns
+// ErrHashChanged. An unknown id gives ErrNoUser.
+func (s *Store) UpdateUserIfHash(id int64, wantHash string, f UserPatch) error {
+	return s.updateUser(id, f, &wantHash)
+}
+
+func (s *Store) updateUser(id int64, f UserPatch, wantHash *string) error {
 	var set []string
 	var args []any
 	add := func(col string, v any) {
@@ -178,11 +193,22 @@ func (s *Store) UpdateUser(id int64, f UserPatch) error {
 	}
 	add("updated_at", acctTime(time.Now()))
 	args = append(args, id)
-	res, err := s.db.Exec(`UPDATE users SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...)
+	where := ` WHERE id = ?`
+	if wantHash != nil {
+		where += ` AND password_hash = ?`
+		args = append(args, *wantHash)
+	}
+	res, err := s.db.Exec(`UPDATE users SET `+strings.Join(set, ", ")+where, args...)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		if wantHash != nil {
+			var one int
+			if s.db.QueryRow(`SELECT 1 FROM users WHERE id = ?`, id).Scan(&one) == nil {
+				return ErrHashChanged
+			}
+		}
 		return ErrNoUser
 	}
 	return nil

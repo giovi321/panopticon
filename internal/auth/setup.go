@@ -222,12 +222,36 @@ func (a *Authenticator) changeSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur, pw, pw2 := r.PostForm.Get("current"), r.PostForm.Get("password"), r.PostForm.Get("password2")
-	if good, _, err := Verify(u.PasswordHash, cur); err != nil || !good {
+	// The attempt counts against the account as on the sign-in form, from a
+	// fresh read of the row.
+	fresh, locked, justLocked, err := a.reserveAccount(u.ID, u.Username, now)
+	if err != nil {
+		a.log.Error("reserve attempt", "err", err)
+	}
+	if locked {
+		DummyVerify()
+		a.fillCost()
+		refuse(http.StatusTooManyRequests, "Too many attempts. Try again later")
+		return
+	}
+	u = fresh
+	if realVerifyHook != nil {
+		realVerifyHook()
+	}
+	good, _, verr := Verify(u.PasswordHash, cur)
+	a.fillCost()
+	if verr != nil || !good {
+		if justLocked {
+			a.audit(store.AuthEvent{Event: EventAccountLocked, Subject: u.Username, Method: "local", Remote: addr.String(), Outcome: "ok"})
+		}
 		a.audit(store.AuthEvent{Event: EventPasswordFailed, Actor: u.Username, Subject: u.Username, Method: "local", Remote: addr.String(), Outcome: "failed", Detail: "wrong current password"})
 		refuse(http.StatusForbidden, "The current password is wrong")
 		return
 	}
 	a.addrs.refund(addr)
+	if err := a.clearAccountFailures(u); err != nil {
+		a.log.Error("clear failures", "err", err)
+	}
 	switch {
 	case pw != pw2:
 		refuse(http.StatusBadRequest, "The two passwords differ")
@@ -247,7 +271,13 @@ func (a *Authenticator) changeSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	no := false
-	if err := a.store.UpdateUser(u.ID, store.UserPatch{PasswordHash: &hash, PasswordChangedAt: &now, MustChangePassword: &no}); err != nil {
+	// Only while the hash is still the one that was checked: a reset made
+	// since then wins, and no session is started for the old password.
+	if err := a.store.UpdateUserIfHash(u.ID, u.PasswordHash, store.UserPatch{PasswordHash: &hash, PasswordChangedAt: &now, MustChangePassword: &no}); err != nil {
+		if errors.Is(err, store.ErrHashChanged) {
+			refuse(http.StatusConflict, "The password changed while you were typing. Sign in again")
+			return
+		}
 		a.log.Error("change password", "err", err)
 		refuse(http.StatusInternalServerError, "The password could not be changed")
 		return

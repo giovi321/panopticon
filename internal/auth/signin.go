@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -213,6 +214,11 @@ func (a *Authenticator) parseForm(w http.ResponseWriter, r *http.Request) bool {
 // Tests use it to count how many guesses reach a real check.
 var realVerifyHook func()
 
+// afterSessionHook, when set, runs in a sign-in after the session is stored
+// and before the password hash is read again. Tests use it to change the
+// password at that point.
+var afterSessionHook func()
+
 // fillCost spends the time an environment user's hash check takes, on the
 // paths that do not check an environment hash, so all failures cost alike.
 func (a *Authenticator) fillCost() {
@@ -331,7 +337,16 @@ func (a *Authenticator) finishSignIn(w http.ResponseWriter, r *http.Request, nam
 		if newHash != "" {
 			patch.PasswordHash = &newHash
 		}
-		if err := a.store.UpdateUser(u.ID, patch); err != nil {
+		// Two sign-ins at once with a rehash due can make the second one lose
+		// this write; it is then refused as password_changed and retries.
+		// The write applies only while the stored hash is the one that was
+		// checked: a password changed since then wins, and the rehash of the
+		// old password never replaces it.
+		if err := a.store.UpdateUserIfHash(u.ID, u.PasswordHash, patch); err != nil {
+			if errors.Is(err, store.ErrHashChanged) {
+				a.signInStale(w, r, name, remote)
+				return
+			}
 			a.log.Error("update user after sign-in", "err", err)
 		}
 		if err := a.clearAccountFailures(*u); err != nil {
@@ -341,12 +356,40 @@ func (a *Authenticator) finishSignIn(w http.ResponseWriter, r *http.Request, nam
 			dest = "/auth/change-password?next=" + url.QueryEscape(next)
 		}
 	}
-	if err := a.StartSession(w, r, name, method); err != nil {
+	sessHash, err := a.startSession(w, r, name, method)
+	if err != nil {
 		a.log.Error("start session", "err", err)
 		http.Error(w, "Session could not be started", http.StatusInternalServerError)
 		return
 	}
+	if afterSessionHook != nil {
+		afterSessionHook()
+	}
+	if u != nil {
+		// A change or reset writes the new hash first and ends sessions after
+		// it, so a hash that still matches here means that end is still to
+		// come. One that differs means this session came too late for it.
+		want := u.PasswordHash
+		if newHash != "" {
+			want = newHash
+		}
+		cur, found, err := a.store.UserByName(u.Username)
+		if err != nil || !found || cur.PasswordHash != want {
+			if _, err := a.store.RevokeSession(sessHash); err != nil {
+				a.log.Error("revoke session", "err", err)
+			}
+			a.clearSessionCookies(w, r)
+			a.signInStale(w, r, name, remote)
+			return
+		}
+	}
 	a.audit(store.AuthEvent{Event: EventSignIn, Actor: name, Subject: name, Method: method, Remote: remote, Outcome: "ok"})
 	a.log.Info("signed in", "user", name, "method", method)
 	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// signInStale refuses a sign-in whose password was checked against a hash
+// that has since changed.
+func (a *Authenticator) signInStale(w http.ResponseWriter, r *http.Request, name, remote string) {
+	a.signInFail(w, r, remote, name, "password_changed", http.StatusUnauthorized, a.signInData(r, "", false))
 }

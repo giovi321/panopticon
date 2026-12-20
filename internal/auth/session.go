@@ -98,6 +98,11 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 	if slices.Contains(RefusedMethods(a.effMode()), s.Method) {
 		return Principal{}, false
 	}
+	// A provider session lives at most session_ttl from sign-in, so a role or
+	// group removed at the provider is read again at the next sign-in.
+	if s.Method == "oidc" && now.Sub(s.CreatedAt) > a.sessionTTL() {
+		return Principal{}, false
+	}
 	p := Principal{Name: s.User, Method: s.Method, SessionHash: h}
 	if s.Method == "env" {
 		if _, ok := a.basic[s.User]; !ok {
@@ -154,29 +159,40 @@ func (a *Authenticator) clearSessionCookies(w http.ResponseWriter, r *http.Reque
 // the cookie. Every sign-in gets a new id; an id sent by the client is never
 // reused.
 func (a *Authenticator) StartSession(w http.ResponseWriter, r *http.Request, user, method string) error {
+	_, err := a.startSession(w, r, user, method)
+	return err
+}
+
+// startSession is StartSession returning the hash of the new session id.
+func (a *Authenticator) startSession(w http.ResponseWriter, r *http.Request, user, method string) (string, error) {
 	if a.store == nil {
-		return errors.New("no session store")
+		return "", errors.New("no session store")
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return err
+		return "", err
 	}
 	id := base64.RawURLEncoding.EncodeToString(b)
 	now := a.Now()
+	life := a.sessionMax()
+	if method == "oidc" && a.sessionTTL() < life {
+		life = a.sessionTTL() // the provider is asked again after that long
+	}
 	ua := r.UserAgent()
 	if len(ua) > maxUserAgent {
 		ua = strings.ToValidUTF8(ua[:maxUserAgent], "")
 	}
+	hash := hashID(id)
 	err := a.store.CreateSession(store.Session{
-		IDHash: hashID(id), User: user, Method: method,
-		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(a.sessionMax()),
+		IDHash: hash, User: user, Method: method,
+		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(life),
 		Remote: ClientAddr(r, a.trustedNets()).String(), UserAgent: ua,
 	})
 	if err != nil {
-		return fmt.Errorf("create session: %w", err)
+		return "", fmt.Errorf("create session: %w", err)
 	}
-	a.setSessionCookie(w, r, id, int(a.sessionMax().Seconds()))
-	return nil
+	a.setSessionCookie(w, r, id, int(life.Seconds()))
+	return hash, nil
 }
 
 // page writes a small server-rendered page with no script and no outside

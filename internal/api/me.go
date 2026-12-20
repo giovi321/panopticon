@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -73,6 +74,13 @@ func (s *Server) mePassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	// Read before the password is checked, so the write below applies only
+	// while the hash is still the one that was checked.
+	u, found, err := s.Accounts.UserByName(p.Name)
+	if err != nil || !found {
+		writeStatus(w, http.StatusNotFound, "no such user")
+		return
+	}
 	if err := s.Auth.Reauth(r, p, in.Current); err != nil {
 		// Reauth has audited the failure.
 		writeStatus(w, switchStatus(err), err.Error())
@@ -91,13 +99,12 @@ func (s *Server) mePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	u, found, err := s.Accounts.UserByName(p.Name)
-	if err != nil || !found {
-		writeStatus(w, http.StatusNotFound, "no such user")
-		return
-	}
 	now, no := time.Now(), false
-	if err := s.Accounts.UpdateUser(u.ID, store.UserPatch{PasswordHash: &hash, PasswordChangedAt: &now, MustChangePassword: &no}); err != nil {
+	if err := s.Accounts.UpdateUserIfHash(u.ID, u.PasswordHash, store.UserPatch{PasswordHash: &hash, PasswordChangedAt: &now, MustChangePassword: &no}); err != nil {
+		if errors.Is(err, store.ErrHashChanged) {
+			writeStatus(w, http.StatusConflict, "The password changed meanwhile. Try again")
+			return
+		}
 		writeErr(w, err)
 		return
 	}

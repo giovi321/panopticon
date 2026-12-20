@@ -244,3 +244,21 @@ func TestSessionUserCaseInsensitive(t *testing.T) {
 		t.Error("session of ALICE not revoked")
 	}
 }
+
+func TestUpdateUserIfHash(t *testing.T) {
+	s := openTemp(t)
+	id, _ := s.CreateUser(User{Username: "bob", Role: "viewer", PasswordHash: "$old"})
+	role := "admin"
+	if err := s.UpdateUserIfHash(id, "$other", UserPatch{Role: &role}); !errors.Is(err, ErrHashChanged) {
+		t.Fatalf("stale hash: %v", err)
+	}
+	if u, _, _ := s.UserByName("bob"); u.Role != "viewer" {
+		t.Fatal("a stale write changed the row")
+	}
+	if err := s.UpdateUserIfHash(id, "$old", UserPatch{Role: &role}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateUserIfHash(9999, "$old", UserPatch{Role: &role}); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("unknown id: %v", err)
+	}
+}
