@@ -176,6 +176,9 @@ func (e *Engine) Load() error {
 		if err := rs.SeedRuleSet(SmartRulesKey, SmartRules()); err != nil {
 			return fmt.Errorf("seed smart rules: %w", err)
 		}
+		if err := rs.SeedRuleSet(KernelRulesKey, KernelRules()); err != nil {
+			return fmt.Errorf("seed kernel rules: %w", err)
+		}
 	}
 	rules, err := e.repo.ListRules()
 	if err != nil {

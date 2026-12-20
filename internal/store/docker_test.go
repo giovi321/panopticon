@@ -311,3 +311,38 @@ func TestStorageRulesSeedOnceAndKeepOthers(t *testing.T) {
 		t.Fatal("deleted rule seeded again")
 	}
 }
+
+func TestKernelRulesSeedOnceAndKeepOthers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	oldDB(t, path)
+	o, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	before := len(ruleNames(t, o))
+	for i := 0; i < 2; i++ {
+		if err := o.SeedRuleSet(engine.KernelRulesKey, engine.KernelRules()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rs := ruleNames(t, o)
+	if len(rs) != before+3 {
+		t.Fatalf("existing database: %d rules, was %d", len(rs), before)
+	}
+	for _, name := range []string{"Disk link errors", "Disk dropped by kernel", "Kernel log unreadable"} {
+		r, ok := rs[name]
+		if !ok || !r.Enabled || len(r.Routes) != 0 {
+			t.Fatalf("rule %q: %+v", name, r)
+		}
+	}
+	if err := o.DeleteRule(rs["Disk dropped by kernel"].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.SeedRuleSet(engine.KernelRulesKey, engine.KernelRules()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ruleNames(t, o)["Disk dropped by kernel"]; ok {
+		t.Fatal("deleted rule seeded again")
+	}
+}

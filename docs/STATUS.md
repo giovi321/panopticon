@@ -67,6 +67,12 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 - Forward mode (`mode: forward`): each post becomes a `webhook_forward` notice to `forward_channels` (default the paging channels) with no item and no issue; `forward_node` ties a post to a node so maintenance holds it (decisions 270 to 273)
 - Deploying: no schema migration. The route is public; put a location for `/panopticon/<id>` on the hooks host that proxies to it
 
+## Kernel log rules (2026-12-20)
+
+- Three seeded rules on the server-status agent's kernel items, meta key `rules_seeded_kernel`: "Disk link errors" (`*/ata_link_errors_recent`, warning), "Disk dropped by kernel" (`*/ata_disabled_recent`, critical) and "Kernel log unreadable" (`kernel_log/readable`, warning after 15 minutes). They carry no routes (decisions 274 to 279)
+- The two `_recent` leaves join the storage title path, so an issue is titled from the item's `title` attribute. The `ata_*` items do not feed the disk health score
+- Deploying: no schema migration. The rules are inert until server-status v1.8.0 publishes the items; set the routes on the three rules after the deploy
+
 ## What is next
 
 - Compare Panopticon against an existing alerting system with `record`, `replay` and `compare` before moving channels over

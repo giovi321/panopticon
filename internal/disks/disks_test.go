@@ -258,3 +258,24 @@ func TestOnScoreCalledOnChange(t *testing.T) {
 		t.Fatalf("calls after a change: %+v", calls)
 	}
 }
+
+func TestATAItemsDoNotMoveHealthScore(t *testing.T) {
+	c := &clock{time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)}
+	st := state.New(c.now, 10*time.Minute)
+	st.EnsureNode("orion", "host", "server-status")
+	comp := "disk-wd1234"
+	feed(st, c.t, "orion", comp+"/disk_temperature", "52")
+	feed(st, c.t, "orion", comp+"/disk_pending_sectors", "3")
+	feed(st, c.t, "orion", comp+"/disk_rotation", "7200 rpm")
+	before := Collect(st, "orion")
+	if len(before) != 1 {
+		t.Fatalf("rows %+v", before)
+	}
+	feed(st, c.t, "orion", comp+"/ata_exceptions", "50")
+	feed(st, c.t, "orion", comp+"/ata_link_errors_recent", "9")
+	feed(st, c.t, "orion", comp+"/ata_disabled_recent", "1")
+	after := Collect(st, "orion")
+	if len(after) != 1 || after[0].Score != before[0].Score || len(after[0].Reasons) != len(before[0].Reasons) {
+		t.Fatalf("score moved: before %+v after %+v", before[0], after[0])
+	}
+}

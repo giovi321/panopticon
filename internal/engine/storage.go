@@ -29,9 +29,13 @@ func StorageRules() []Rule {
 	}
 }
 
-// storageLeaves are the item keys' last elements internal/disklayout writes.
-// This is a copy of the list in internal/disklayout/items.go; keep both in step.
-var storageLeaves = []string{"/zfs_device_errors", "/md_member_faulty", "/array_member_left"}
+// storageLeaves are the item keys' last elements whose title attribute names
+// the issue. It is a superset of the list in internal/disklayout/items.go: the
+// disklayout leaves, which disklayout writes, plus the agent's kernel leaves,
+// which it does not (that list decides what disklayout retires). Keep the
+// disklayout part in step.
+var storageLeaves = []string{"/zfs_device_errors", "/md_member_faulty", "/array_member_left",
+	"/ata_link_errors_recent", "/ata_disabled_recent"}
 
 // storageTitle names the host and the item's own title attribute, for
 // example "host1 Disk sdd: 12 ZFS errors (tank mirror-0)". ok is false for

@@ -29,3 +29,16 @@ The score starts at 100. Pending and offline uncorrectable sectors cost the most
 ## The rule
 
 "Disk health low" is seeded on. It raises a warning when a disk's score is below 60 for 5 minutes, turns critical below 30, and closes at 60 or more. It is seeded once; you can edit, mute or delete it on the Rules screen, and a deleted rule is not created again.
+
+## Kernel log rules
+
+Three more rules are seeded on the items the server-status agent builds from the kernel log (agent version 1.8.0 or later). All are enabled, with no routes: set the channels on each rule.
+
+| Rule | Opens when |
+|---|---|
+| Disk link errors | A disk had ATA exceptions or link resets within the agent's recent window; closes after 5 minutes at 0 |
+| Disk dropped by kernel | The kernel disabled an ATA link within the window; critical; closes after 5 minutes at 0 |
+| Kernel log unreadable | The agent could not read the kernel log for 15 minutes |
+
+A port with no disk mapped raises under the name `ata-<port>`. The issue title names the disk, the port and the counts. These counts do not change the health score above.
+
