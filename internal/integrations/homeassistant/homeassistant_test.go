@@ -300,6 +300,9 @@ func TestRunIngestsSelectedEntities(t *testing.T) {
 	if n, _ := r.st.Node("home-assistant-core"); n.Kind != "service" {
 		t.Fatalf("service device kind %q", n.Kind)
 	}
+	// The availability comes from a later entity than the node itself, so
+	// wait for it instead of reading it once.
+	r.eventually("the proxmox node online", func() bool { n, _ := r.st.Node("orion"); return n.Availability == "online" })
 	if n, _ := r.st.Node("orion"); n.Kind != "host" || n.Availability != "online" {
 		t.Fatalf("proxmox node %+v", n)
 	}
