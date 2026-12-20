@@ -113,3 +113,20 @@ func TestServerStatusDiscoveryReportsEntityRefs(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// A node segment with glob characters is dropped: no node, no item, no
+// maintenance request.
+func TestServerStatusDropsGlobNodeIDs(t *testing.T) {
+	ss, st, _ := newSS()
+	for _, node := range []string{"*", "node-*", "no?de", "no[de"} {
+		ss.Handle("server-status/"+node+"/availability", []byte("online"), false)
+		ss.Handle("server-status/"+node+"/cpu_usage", []byte("1"), false)
+		ss.Handle("server-status/"+node+"/panopticon/maintenance", []byte(`{"v":1,"on":true}`), true)
+	}
+	if n := st.Nodes(); len(n) != 0 {
+		t.Errorf("nodes %+v", n)
+	}
+	if r := st.AgentMaintenanceRequests(); len(r) != 0 {
+		t.Errorf("requests %+v", r)
+	}
+}

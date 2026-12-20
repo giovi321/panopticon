@@ -81,14 +81,15 @@ func (s *ServerStatus) Handle(topic string, payload []byte, retained bool) {
 	}
 }
 
-// split returns the node and the item key for a state topic.
+// split returns the node and the item key for a state topic. A node with
+// glob characters is refused: the id reaches maintenance scopes.
 func (s *ServerStatus) split(topic string) (node, key string, ok bool) {
 	rest, found := strings.CutPrefix(topic, s.Base+"/")
 	if !found {
 		return "", "", false
 	}
 	node, key, found = strings.Cut(rest, "/")
-	if !found || node == "" || key == "" {
+	if !found || node == "" || key == "" || state.HasGlobChars(node) {
 		return "", "", false
 	}
 	return node, key, true

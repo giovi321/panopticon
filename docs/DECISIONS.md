@@ -468,3 +468,7 @@ Builder's calls (the build's own judgement where the brief was silent; overrule 
 277. **No routes in the seeded rules:** channel ids are install-specific and no seeded rule carries routes. Each install sets them after the deploy; on the author's lab they route to `mqtt` and `vault` until the old alert path is removed (decision 160) (gap G4)
 278. **The `_recent` leaves join the storage title path (gap G2):** both leaves carry the same `title` attribute. The engine's leaf list is a superset of the disklayout list: the disklayout leaves plus the agent's kernel leaves, because the disklayout list decides which items disklayout retires and these items belong to the agent
 279. **ATA, NVMe and I/O error counts do not feed the disk health score (owner 356):** `ata_*` items are not inputs of `disks.Score`; a guard test keeps it so. The host item is `kernel_log` with instance `readable` (gap G6)
+
+## 2026-12-20, node id characters
+
+280. **Agent maintenance windows match one node exactly:** the glob matcher has no escape, so a window with source agent compares its `node:<id>` value to the node id literally, and `syncAgents` skips a request whose node holds `*`, `?` or `[`. The MQTT server-status topic split also drops any topic whose node segment holds those characters, so such a node id is never created. Windows made by an operator keep glob scopes

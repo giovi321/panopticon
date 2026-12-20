@@ -267,12 +267,25 @@ func (m *Manager) Muted(node string, at time.Time) bool {
 	}
 	m.mu.Unlock()
 	for _, w := range ws {
-		sc, err := ParseScope(w.Scope)
-		if err == nil && sc.Matches(node, m.st) {
+		if w.covers(node, m.st) {
 			return true
 		}
 	}
 	return false
+}
+
+// covers reports whether the window's scope takes in node. The node of an
+// agent window is a literal id, never a glob: an id with glob characters
+// must not reach other nodes.
+func (w Window) covers(node string, st *state.State) bool {
+	sc, err := ParseScope(w.Scope)
+	if err != nil {
+		return false
+	}
+	if w.Source == SourceAgent && sc.Type == "node" {
+		return sc.Value == node
+	}
+	return sc.Matches(node, st)
 }
 
 // AnyActive reports whether any window is active at time at, whatever its
@@ -438,6 +451,9 @@ func (m *Manager) Patch(id int64, in Input) (Window, error) {
 	}
 	if cur.stateAt(now) == StateEnded {
 		return Window{}, fmt.Errorf("%w: maintenance window %d has ended", engine.ErrConflict, id)
+	}
+	if cur.Source == SourceAgent && in.Scope != nil {
+		return Window{}, invalid("an agent window's scope is its node")
 	}
 	w := *cur
 	if err := apply(&w, in, now, false); err != nil {
@@ -664,10 +680,9 @@ func (m *Manager) summary(w Window) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	sc, _ := ParseScope(w.Scope)
 	var opened, still, recovered []engine.Issue
 	for _, p := range ps {
-		if !sc.Matches(p.Node, m.st) {
+		if !w.covers(p.Node, m.st) {
 			continue
 		}
 		in := w.ActiveAt(p.Opened)
@@ -756,6 +771,9 @@ func (m *Manager) syncAgents() error {
 	}
 	sort.Strings(nodes)
 	for _, node := range nodes {
+		if state.HasGlobChars(node) {
+			continue
+		}
 		req := reqs[node]
 		until := req.Until
 		if until.IsZero() {
