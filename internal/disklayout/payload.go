@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Source is the item source of everything derived from the payload.
@@ -21,6 +22,13 @@ const (
 	maxDevices    = 2000
 	maxZFSDevices = 1000
 	maxMounts     = 1000
+	// Real names and device fields are short, an id is at most "zfs:" and
+	// a 255-byte dataset name plus a child, and a Linux path is at most 4096
+	// bytes. A device or mount whose id or target is longer is dropped,
+	// other fields are cut.
+	maxFieldLen = 256
+	maxIDLen    = 512
+	maxPathLen  = 4096
 )
 
 // Payload is the agent's storage payload. A nil list means "not read",
@@ -105,7 +113,8 @@ type Mount struct {
 }
 
 // Parse decodes a payload. It fails on bad JSON and on a version other
-// than 1, caps the list sizes and drops devices without an id.
+// than 1, caps the list sizes and string lengths and drops devices without
+// an id.
 func Parse(b []byte) (Payload, error) {
 	var p Payload
 	if err := json.Unmarshal(b, &p); err != nil {
@@ -117,23 +126,79 @@ func Parse(b []byte) (Payload, error) {
 	if p.Devices != nil {
 		kept := make([]Device, 0, min(len(p.Devices), maxDevices))
 		for _, d := range p.Devices {
-			if d.ID == "" {
+			if d.ID == "" || len(d.ID) > maxIDLen {
 				continue
 			}
 			if len(kept) == maxDevices {
 				break
 			}
-			kept = append(kept, d)
+			kept = append(kept, d.capped())
 		}
 		p.Devices = kept
 	}
 	if len(p.ZFSDevices) > maxZFSDevices {
 		p.ZFSDevices = p.ZFSDevices[:maxZFSDevices]
 	}
-	if len(p.Mounts) > maxMounts {
-		p.Mounts = p.Mounts[:maxMounts]
+	for i := range p.ZFSDevices {
+		z := &p.ZFSDevices[i]
+		capStrings(maxIDLen, &z.Vdev, &z.ID)
+		capStrings(maxFieldLen, &z.State, &z.Role)
+		capStrings(maxPathLen, &z.Path)
+	}
+	if p.Mounts != nil {
+		kept := make([]Mount, 0, min(len(p.Mounts), maxMounts))
+		for _, m := range p.Mounts {
+			if len(m.Target) > maxPathLen {
+				continue
+			}
+			if len(kept) == maxMounts {
+				break
+			}
+			capStrings(maxIDLen, &m.Device)
+			capStrings(maxFieldLen, &m.FSType)
+			capStrings(maxPathLen, &m.Source, &m.Root)
+			kept = append(kept, m)
+		}
+		p.Mounts = kept
 	}
 	return p, nil
+}
+
+// capped returns d with its strings cut to their caps and parents with an
+// over-long id dropped.
+func (d Device) capped() Device {
+	capStrings(maxFieldLen, &d.Name, &d.Type, &d.FSType, &d.UUID, &d.Label, &d.PartLabel,
+		&d.Model, &d.Serial, &d.WWN, &d.Tran, &d.Component, &d.KName)
+	capStrings(maxIDLen, &d.Vdev)
+	capStrings(maxPathLen, &d.Mountpoint)
+	if slices.ContainsFunc(d.Parents, func(s string) bool { return len(s) > maxIDLen }) {
+		d.Parents = slices.DeleteFunc(d.Parents, func(s string) bool { return len(s) > maxIDLen })
+	}
+	if d.MD != nil {
+		capStrings(maxFieldLen, &d.MD.Level, &d.MD.State)
+		for i := range d.MD.Members {
+			capStrings(maxIDLen, &d.MD.Members[i].ID)
+			capStrings(maxFieldLen, &d.MD.Members[i].Role)
+		}
+	}
+	if d.ZFS != nil {
+		capStrings(maxFieldLen, &d.ZFS.State)
+	}
+	return d
+}
+
+// capStrings cuts each string to at most n bytes, on a rune boundary.
+func capStrings(n int, ss ...*string) {
+	for _, s := range ss {
+		if len(*s) <= n {
+			continue
+		}
+		i := n
+		for i > 0 && !utf8.RuneStart((*s)[i]) {
+			i--
+		}
+		*s = (*s)[:i]
+	}
 }
 
 // Key identifies the content of a payload: the sha256 hex of its JSON with

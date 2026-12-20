@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/giovi321/panopticon/internal/docker"
 	"github.com/giovi321/panopticon/internal/integrations/proxmox"
 )
 
@@ -643,6 +644,8 @@ func (t *Tracker) ChainsAll() func(host, component string) []Chain {
 	idx := t.newLinkIndex()
 	hosts := map[string]*Host{}
 	joiners := map[string]*joiner{}
+	walks := map[string]*chainWalk{}
+	reqLeft := maxChainRequestOutput
 	return func(host, component string) []Chain {
 		if component == "" {
 			return nil
@@ -676,11 +679,34 @@ func (t *Tracker) ChainsAll() func(host, component string) []Chain {
 				if joiners[host] == nil {
 					joiners[host] = newJoiner(t.State, host, l.Payload)
 				}
-				return chainsFor(*h, l.Payload, component, joiners[host])
+				if walks[host] == nil {
+					walks[host] = newChainWalk(*h, l.Payload)
+					walks[host].reqLeft = &reqLeft
+				}
+				cs, cut := chainsFor(*h, l.Payload, component, joiners[host], walks[host])
+				if cut {
+					t.warnChainsCut(host)
+				}
+				return cs
 			}
 		}
 		return nil
 	}
+}
+
+// warnChainsCut logs that a walk limit left a host's chains incomplete, at
+// most once per host every docker.TopicWarnEvery.
+func (t *Tracker) warnChainsCut(host string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.init()
+	now := stamp(t.now())
+	key := "chains:" + host
+	if last, ok := t.warnedAt[key]; ok && now.Sub(last) < docker.TopicWarnEvery {
+		return
+	}
+	t.warnedAt[key] = now
+	t.warn("storage layout chains cut short by the walk limit", "node", host)
 }
 
 func cut(s string, n int) string {

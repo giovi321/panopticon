@@ -249,6 +249,7 @@ func (t *Tracker) Forget(node string) {
 	defer t.mu.Unlock()
 	delete(t.layouts, node)
 	delete(t.warnedAt, node)
+	delete(t.warnedAt, "chains:"+node)
 	for k := range t.cleared {
 		if strings.HasPrefix(k, node+"\x00") {
 			delete(t.cleared, k)

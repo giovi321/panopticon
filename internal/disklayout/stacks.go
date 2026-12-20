@@ -28,7 +28,11 @@ func buildStacks(p Payload) []Stack {
 			heads = append(heads, d)
 		}
 	}
-	sort.SliceStable(heads, func(i, j int) bool { return b.height(heads[i].ID, nil) > b.height(heads[j].ID, nil) })
+	heights := map[string]int{}
+	for _, d := range heads {
+		heights[d.ID] = b.height(d.ID, map[string]bool{}, heights)
+	}
+	sort.SliceStable(heads, func(i, j int) bool { return heights[heads[i].ID] > heights[heads[j].ID] })
 	seenGroup := map[string]bool{}
 	for _, d := range heads {
 		kind := b.headKind(d)
@@ -186,8 +190,8 @@ func (b *stackBuilder) headKind(d Device) string {
 	case d.Type == "lvm":
 		return "lvm"
 	case d.Type == "crypt":
-		for _, par := range b.parents(d) {
-			if b.onDisk(par) {
+		for _, par := range d.Parents {
+			if id, ok := b.resolve(par); ok && b.onDisk(b.byID[id]) {
 				return "crypt"
 			}
 		}
@@ -270,19 +274,23 @@ func (b *stackBuilder) folds(id string) bool {
 	return len(heads) == 1 && !bare
 }
 
-// height is the number of head levels below a head.
-func (b *stackBuilder) height(id string, path map[string]bool) int {
+// height is the number of head levels below a head. memo holds the heights
+// already computed, so each head is walked once. A head met again on the
+// current path counts as 0, which stops cycles.
+func (b *stackBuilder) height(id string, path map[string]bool, memo map[string]int) int {
 	if path[id] {
 		return 0
 	}
-	next := map[string]bool{id: true}
-	for k := range path {
-		next[k] = true
+	if h, ok := memo[id]; ok {
+		return h
 	}
+	path[id] = true
 	h := 0
 	for low := range b.lowerHeads(id) {
-		h = max(h, 1+b.height(low, next))
+		h = max(h, 1+b.height(low, path, memo))
 	}
+	delete(path, id)
+	memo[id] = h
 	return h
 }
 
@@ -582,18 +590,18 @@ func (b *stackBuilder) finish(h Device, kind string, rows []Row) Stack {
 // run of characters outside [a-z0-9] one "-", trimmed of "-", "root" when
 // nothing is left.
 func mountSlug(target string) string {
-	var sb strings.Builder
+	b := make([]byte, 0, len(target))
 	dash := false
 	for _, c := range strings.ToLower(target) {
 		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
-			sb.WriteRune(c)
+			b = append(b, byte(c))
 			dash = false
 		} else if !dash {
-			sb.WriteByte('-')
+			b = append(b, '-')
 			dash = true
 		}
 	}
-	s := strings.Trim(sb.String(), "-")
+	s := strings.Trim(string(b), "-")
 	if s == "" {
 		return "root"
 	}

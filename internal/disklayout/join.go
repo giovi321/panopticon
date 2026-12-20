@@ -227,6 +227,7 @@ type joiner struct {
 	// slugOwner maps a mount slug to the target that gets its figures;
 	// a slug shared by mounts none of which is "/" has no entry.
 	slugOwner map[string]string
+	usage     map[string]*disks.MountUsage // mountUsage by target
 }
 
 func newJoiner(st *state.State, node string, p Payload) *joiner {
