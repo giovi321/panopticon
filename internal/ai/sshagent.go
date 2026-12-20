@@ -351,6 +351,11 @@ func (a *SSHAgent) AnswersInCall() bool { return true }
 // deadline or its context names the session, so the owner can resume it on
 // the host.
 func (a *SSHAgent) Run(ctx context.Context, req Request) (Answer, error) {
+	// The runner's gate accepts only "<command> <uuid>"; a caller without a
+	// session of its own (the SMART review) gets a fresh one.
+	if req.Session == "" {
+		req.Session = NewSessionID()
+	}
 	body, err := req.payload(a.ModelHint)
 	if err != nil {
 		return Answer{}, err

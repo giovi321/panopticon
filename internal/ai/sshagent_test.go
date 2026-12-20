@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -418,5 +419,33 @@ func TestIsKnownHostsText(t *testing.T) {
 		if got := IsKnownHostsText(text); got != want {
 			t.Errorf("IsKnownHostsText(%q) = %v", text, got)
 		}
+	}
+}
+
+var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// A request without a session (the SMART review sends none) still names one
+// on the command line: the runner gate only accepts "<command> <uuid>".
+func TestSSHAgentAddsSessionWhenMissing(t *testing.T) {
+	f, a := agentFixture(t)
+	f.Gate.Reply = func(string, []byte) string {
+		return `{"v":1,"status":"ok","result":"{\"verdict\":\"healthy\"}"}`
+	}
+	req := Request{Kind: KindSmartReview, Deadline: 30 * time.Second,
+		Fields: map[string]any{"component": "disk-a", "node": "host1", "bundle": "# disk", "instructions": "x"}}
+	ans, err := a.Run(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmds := f.Gate.Commands()
+	if len(cmds) != 1 {
+		t.Fatalf("commands %v", cmds)
+	}
+	sid, ok := strings.CutPrefix(cmds[0], "/usr/local/bin/runner ")
+	if !ok || !uuidRE.MatchString(sid) {
+		t.Fatalf("command %q has no session uuid", cmds[0])
+	}
+	if ans.Session != sid {
+		t.Errorf("answer session %q, command session %q", ans.Session, sid)
 	}
 }
