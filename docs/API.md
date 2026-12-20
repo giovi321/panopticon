@@ -301,7 +301,7 @@ The Status screen's host list (`GET /api/hosts`) holds the nodes of kind `host` 
 
 ## Channels and deliveries
 
-Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`, `reported`) becomes one delivery per channel it is routed to. Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order. Events from before the outbox first ran are not sent.
+Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`, `reported`) becomes one delivery per channel it is routed to. A channel's `events` may also name `rule_changed` (a change of a node's rule limits; never paged). Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order. Events from before the outbox first ran are not sent.
 
 ### Routing
 

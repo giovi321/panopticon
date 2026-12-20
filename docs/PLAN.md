@@ -63,7 +63,7 @@ sources ──► ingest ──► state ──► rules ──► issues ──
 - **Own probes:** TCP connect, HTTP(S) with expected status and keyword, and TLS certificate expiry, run from the Panopticon host. They replace external reachability scripts (decision D6)
 - **Absence:** every item has `stale after`. When an item stops reporting, the rule can raise a "stale" issue. This replaces the OpenObserve absence alerts for anything that reports to Panopticon
 
-Probes as built (`internal/probe`, `probes:` in the config file):
+Probes as built (`internal/probe`, settings in Settings > Probes, stored in the database):
 
 - **No raw ICMP.** The container runs as nonroot without `NET_RAW`, so reachability is a TCP connect, port 22 by default. A host that answers neither SSH nor a configured port counts as down
 - **Types:** `tcp` (`host[:port]`), `http` (URL, `expect_status` default 200, optional `keyword` in the first 1 MiB of the body), `tls` (certificate expiry). The chain is verified unless `insecure: true`; an expired certificate still reports its negative days
@@ -158,7 +158,7 @@ M6 as built (API contracts in [API.md](API.md)):
 | `hosts.<key>.path` | tag `path:<lan, vmnet, wg, hop>` | |
 | `hosts.<key>.probe` | tag `probe:local` or `probe:none` | `tcp22` is the default and adds no tag |
 | `hosts.<key>.parent` | link `<key>` runs_on `<parent>` | The nine VMs on orion; marlin on kestrel |
-| `hosts.<key>.via` | link `<key>` network_via `<via>` | Only when via differs from parent; in the file it never does |
+| `hosts.<key>.via` | link `<key>` network_via `<via>` | Only when via differs from parent; in the old file it never does |
 | `hosts.<key>.group`, `groups.<g>` | node `<g>`, kind `network`, named by the group label; link `<key>` network_via `<g>`; tag `group:<g>` | `vpn-remote`: finch, kestrel, heron. marlin reaches it through kestrel |
 | `services.*` with `depends_on` | node `<service>`, kind `service`; link `<service>` runs_on each host | home-assistant and mqtt on wren, openobserve on nimbus |
 
@@ -170,7 +170,7 @@ Not carried over:
 | `hosts.*.public`, `ssh_opts`, `down_after`, `why` | Probe and recovery settings, not dependencies |
 | `hosts.*.rows`, `evidence`, `ref` | Provenance of the file |
 | `groups.*.min_down` | Not imported. Set it in `probes.groups` (A3): the probes derive the group node's state from its members going down together |
-| wg hosts without a group (heron, phone, laptop) | No group in the file, so no network_via link; they are not probed |
+| wg hosts without a group (heron, phone, laptop) | No group in the old file, so no network_via link; they are not probed |
 | `rules` | They tie alert texts to hosts. In Panopticon an issue belongs to a node, so the node's own links replace them. |
 | `services` as such | Only the services become nodes |
 | `delivery_dependencies` | Paths on which alerts are lost, not failure parents; nothing to fold |
@@ -272,7 +272,7 @@ The thinking orb shows the triage state of an issue: idle, thinking, answered, f
 - `GET /api/issues`, `GET /api/issues/{ref}`, `POST /api/issues/{ref}/decisions`, `POST /api/issues/{ref}/notes`
 - `POST /api/ingest`
 - `GET /api/map`, `POST /api/map/nodes`, `PATCH|DELETE /api/map/nodes/{id}`, `POST /api/map/links`, `PATCH|DELETE /api/map/links/{id}`, `POST /api/map/import`. Contract in [API.md](API.md)
-- `GET /api/channels`, `POST /api/channels/{id}/test`, `GET /api/issues/{ref}/deliveries` (channels come from the config file; no `POST /api/channels`)
+- `GET /api/channels`, `POST /api/channels/{id}/test`, `GET /api/issues/{ref}/deliveries` (channels are saved through `PUT /api/config/channels`; there is no `POST /api/channels`)
 - `GET /api/events` (server-sent events for the UI)
 
 ## A12. Storage
@@ -291,7 +291,7 @@ SQLite in WAL mode through `modernc.org/sqlite`, so the binary stays free of cgo
 
 ```
 cmd/panopticon        entry point
-internal/config       config file and env
+internal/config       environment, the settings model and the one-time config file import
 internal/store        SQLite, migrations
 internal/ingest       MQTT, webhook, probes
 internal/engine       state, rules, dependencies, outage logic
@@ -324,20 +324,19 @@ docs                  plan, decisions, inspiration, UI, status
 
 Replay as built (`internal/replay`, subcommands of the binary):
 
-- `panopticon record -config panopticon.yaml -out week.jsonl` subscribes to the same topics as the live service, with its own client id (`<client_id>-record`; the live id is refused, since the broker would drop one of the two sessions), and appends each message as a JSON line `{"t", "topic", "payload", "retained"}` (payloads that are not UTF-8 in base64 with `"b64": true`). Each line is flushed; a recording cut short loses at most its last line. Only MQTT is recorded: probe results and webhook posts are not, so availability in a replay comes from `server-status` alone
-- `panopticon replay -config panopticon.yaml -in week.jsonl [-rules-from copy.db] [-map outage-dependencies.json] [-json out.json] [-tail 10m] [-tz Europe/Berlin]` runs a fresh engine on a temporary database and a fake clock that follows the recording: an evaluation every 15 s and one second after each message, as the live loop does. Settle window, boot grace and stale time come from the config. Without `-rules-from` the default rules apply; with it, the rules, nodes and links of that database (pass a copy, never the live file: opening it applies migrations). It prints one line per issue with open and close times and folds; `-json -` prints JSON instead, `-json <file>` writes it as well
+- `panopticon record -database panopticon.db -out week.jsonl` subscribes to the same topics as the live service, with its own client id (`<client_id>-record`; the live id is refused, since the broker would drop one of the two sessions), and appends each message as a JSON line `{"t", "topic", "payload", "retained"}` (payloads that are not UTF-8 in base64 with `"b64": true`). Each line is flushed; a recording cut short loses at most its last line. Only MQTT is recorded: probe results and webhook posts are not, so availability in a replay comes from `server-status` alone
+- `panopticon replay -database panopticon.db -in week.jsonl [-rules-from copy.db] [-map outage-dependencies.json] [-json out.json] [-tail 10m] [-tz Europe/Berlin]` runs a fresh engine on a temporary database and a fake clock that follows the recording: an evaluation every 15 s and one second after each message, as the live loop does. Settle window, boot grace and stale time come from the settings in the database named by `-database`. Without `-rules-from` the default rules apply; with it, the rules, nodes and links of that database (pass a copy, never the live file: opening it applies migrations). It prints one line per issue with open and close times and folds; `-json -` prints JSON instead, `-json <file>` writes it as well
 - `panopticon compare -replay out.json -alerts alerts.csv [-tolerance 10m] [-tz Europe/Berlin] [-json]` reads the existing system's alerts of the same week as CSV (`time,host,text`, header optional; times without a zone in `-tz`) and pairs each with a replay issue on the same host: an alert with the issue's opening or the time the host was folded into it, an alert containing "Recovered" with the close, nearest in time within the tolerance. It prints the matches, the alerts without an issue (misses) and the issues no alert matched (to be explained)
 
-A week-long recording on nimbus, without touching the live service: a second container from the same image and config, own data directory, its own client id, defined in your configuration repository next to `compose.yaml`:
+A week-long recording on nimbus, without touching the live service: a second container from the same image and a copy of the database, own data directory, its own client id, defined in your configuration repository next to `compose.yaml`:
 
 ```yaml
 services:
   panopticon-record:
     image: ghcr.io/giovi321/panopticon@sha256:<same digest as the live service>
-    command: ["record", "-config", "/config/panopticon.yaml", "-out", "/record/week.jsonl"]
-    env_file: .env                     # PANOPTICON_MQTT_PASSWORD and the variables the config names
+    command: ["record", "-database", "/data/panopticon.db", "-out", "/record/week.jsonl"]
     volumes:
-      - ./panopticon.yaml:/config/panopticon.yaml:ro
+      - ./record-data:/data            # a copy of the live database's folder; record reads the default MQTT broker from it
       - ./record:/record               # writable by uid 65532
     restart: unless-stopped
     profiles: ["record"]               # only with: docker compose --profile record up -d panopticon-record

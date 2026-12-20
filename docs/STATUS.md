@@ -9,7 +9,7 @@ Panopticon is in active development and runs in production on its author's lab. 
 Core, milestones M0 to M7
 
 - M0 scaffold: Go server, React front end, demo mode with an invented sample estate, container image
-- M1 ingest and state: MQTT ingest of server-status agents (status, manifest, events, maintenance), the `cmd/refresh` helper
+- M1 ingest and state: MQTT ingest of server-status agents (status, manifest, events, maintenance), the node refresh command
 - M2 rules: rules with raise and clear thresholds, hysteresis and hold times, the Rules screen, rule tests against history (own 7-day history, Home Assistant recorder and OpenObserve as sources, chosen through `history.sources`)
 - M3 map: nodes, dependency links, root-cause folding, the Map screen, own probes (decision D6)
 - M4 channels: outbox, MQTT, webhook and Telegram channels, vault issue notes with read-back, the issue page (`#/issues/<ref>`)

@@ -38,6 +38,8 @@ Panopticon checks its settings at start and refuses to start with a message nami
 panopticon [-addr :8080] [-demo] [-import-map file.json] [-config panopticon.yaml]
 panopticon hash-password      reads a password on stdin, prints an argon2id hash
 panopticon health [url]       exits 0 when /api/health answers 200
+panopticon user | auth        manage accounts and the auth mode
+panopticon record | replay | compare | vault-plan | runner-test
 ```
 
 | Flag | Meaning |
@@ -270,9 +272,7 @@ Every target connection must pass `network.allow` (see below): add the provider 
 
 ## triage
 
-**Removed:** the keys below are read only by the one-time import of an old config file, which turns them into `ai.targets` entries. Add targets in Settings > AI targets.
-
-Agent triage runs only for the targets you enable. See [Issues](../../user-guide/issues/) for how a run is asked for.
+Agent triage runs only for the targets you enable. The first six keys below are live settings (Settings > AI tasks). The `triage.claudecode.*`, `triage.claudeapi.*`, `triage.webhook.*` and `triage.mqtt.*` keys are import-only: they are read only by the one-time import of an old config file, which turns them into `ai.targets` entries. Add targets in Settings > AI targets. See [Issues](../../user-guide/issues/) for how a run is asked for.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -285,7 +285,7 @@ Agent triage runs only for the targets you enable. See [Issues](../../user-guide
 | `triage.claudecode.enabled` | `false` | Claude Code headless on another machine through an SSH gate |
 | `triage.claudecode.host`, `port`, `user` | `22`, `triage` for port and user | SSH address. `host`, `key_file` and `known_hosts` are required when enabled |
 | `triage.claudecode.key_file`, `known_hosts` | | Private key and the pinned host key, mounted into the container |
-| `triage.claudecode.command` | `<triage home>/bin/triage-run.sh --panopticon` | The SSH command; the session id is appended |
+| `triage.claudecode.command` | `/home/ops/bin/triage-run.sh --panopticon` | The SSH command; the session id is appended |
 | `triage.claudecode.model` | `opus` | `sonnet` or `opus` |
 | `triage.claudecode.timeout` | `330s` | Covers the SSH round trip |
 | `triage.claudecode.daily_cap_usd` | `0` | Cap from the cost Claude Code reports; `0` is no cap |
@@ -323,7 +323,7 @@ The source names in answers (`series[].source`, the rule test's `sources`) are t
 
 ### Old keys
 
-The `history.home_assistant.*` and `history.openobserve.*` keys of an old config file (url, token and password variables, timeout, registry refresh, step, map) are not settings any more. The one-time import ([Upgrades](../upgrades/#the-config-file-is-gone)) moves them into integration instances: it binds an existing instance of that type with the same address (and, for OpenObserve, the same organization), or creates `home-assistant` or `openobserve-1`. The token or password is read from the variable the old key named and stored sealed as `secret:int.<id>.token` or `secret:int.<id>.password`. The OpenObserve organization, stream, user, step, timeout and key map are copied; the old Home Assistant timeout and registry refresh are dropped. `history.sources` is rewritten to name the instances. Without `PANOPTICON_SECRETS_KEY` nothing is written and the file keeps being read until a restart with the key.
+This list of old keys is not exhaustive: every `history.home_assistant.*` and `history.openobserve.*` key, and `mqtt.server_status.*`, is import-only. The `history.home_assistant.*` and `history.openobserve.*` keys of an old config file (url, token and password variables, timeout, registry refresh, step, map) are not settings any more. The one-time import ([Upgrades](../upgrades/#the-config-file-is-gone)) moves them into integration instances: it binds an existing instance of that type with the same address (and, for OpenObserve, the same organization), or creates `home-assistant` or `openobserve-1`. The token or password is read from the variable the old key named and stored sealed as `secret:int.<id>.token` or `secret:int.<id>.password`. The OpenObserve organization, stream, user, step, timeout and key map are copied; the old Home Assistant timeout and registry refresh are dropped. `history.sources` is rewritten to name the instances. Without `PANOPTICON_SECRETS_KEY` nothing is written and the file keeps being read until a restart with the key.
 
 The new Home Assistant instance has no entities selected, so nothing comes in as items until you choose entities in the picker. An OpenObserve key map, with the queries, is described on the [OpenObserve](../../integrations/openobserve/#the-key-map) page.
 
