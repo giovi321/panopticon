@@ -85,7 +85,7 @@ Signing in creates a server-side session. The cookie `panopticon_session` (`__Ho
 
 | Key | Default | Meaning |
 |---|---|---|
-| `auth.session_ttl` | `12h` | A session ends after this long without use. A provider session also ends this long after sign-in, used or not |
+| `auth.session_ttl` | `12h` | A session ends after this long without use |
 | `auth.session_max` | `720h` (30 days) | A session ends this long after sign-in, used or not |
 
 A person sees and ends their own sessions in Settings > Your account, and can sign out everywhere. Changing your own password ends your other sessions. A sign-in that started before a password change or reset never leaves a session behind it. Wrong current passwords on the change form count toward the account lock like wrong sign-in passwords. Disabling, demoting or deleting a person, and resetting their password, ends all their sessions.

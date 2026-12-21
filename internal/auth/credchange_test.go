@@ -136,9 +136,10 @@ func postFormWith(h http.Handler, path, addr string, c *http.Cookie, v url.Value
 	return w.Code
 }
 
-// A provider session is refused once it is older than session_ttl, so the
-// provider's groups are read again at least that often.
-func TestProviderSessionNeedsSignInAfterTTL(t *testing.T) {
+// A provider session in use lives like a local one: session_ttl is an idle
+// limit only and session_max ends it, so a person is not sent back to the
+// provider every session_ttl (decision 289, reversed 2026-12-21).
+func TestProviderSessionOutlivesTTLWhileUsed(t *testing.T) {
 	st := testStore(t)
 	o := idpAuth("ops")
 	a, err := New(t.Context(), config.Auth{Mode: "both", OIDC: &o, SessionTTL: config.Duration{Duration: 12 * time.Hour},
@@ -147,23 +148,14 @@ func TestProviderSessionNeedsSignInAfterTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.CreateUser(store.User{Username: "viv", Source: "oidc", Role: "admin", CreatedBy: "oidc"})
-	st.CreateUser(store.User{Username: "loc", Source: "local", Role: "admin", PasswordHash: cachedHash(t)})
 	start := time.Now()
 	a.Now = func() time.Time { return start }
-	oc, lc := startAs(t, a, "viv", "oidc"), startAs(t, a, "loc", "local")
-	// Used every few hours, so the idle limit never ends either.
-	for h := 3; h <= 15; h += 3 {
+	oc := startAs(t, a, "viv", "oidc")
+	// Used every few hours, so the idle limit never ends it.
+	for h := 3; h <= 30; h += 3 {
 		a.Now = func() time.Time { return start.Add(time.Duration(h) * time.Hour) }
-		_, okO := a.Principal(withCookie(oc))
-		_, okL := a.Principal(withCookie(lc))
-		if !okL {
-			t.Fatalf("local session refused at %dh", h)
-		}
-		if h < 12 && !okO {
-			t.Fatalf("provider session refused at %dh", h)
-		}
-		if h >= 12 && okO {
-			t.Fatalf("provider session older than session_ttl accepted at %dh", h)
+		if _, ok := a.Principal(withCookie(oc)); !ok {
+			t.Fatalf("provider session in use refused at %dh", h)
 		}
 	}
 }

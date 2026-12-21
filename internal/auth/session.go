@@ -98,11 +98,6 @@ func (a *Authenticator) sessionPrincipal(r *http.Request) (Principal, bool) {
 	if slices.Contains(RefusedMethods(a.effMode()), s.Method) {
 		return Principal{}, false
 	}
-	// A provider session lives at most session_ttl from sign-in, so a role or
-	// group removed at the provider is read again at the next sign-in.
-	if s.Method == "oidc" && now.Sub(s.CreatedAt) > a.sessionTTL() {
-		return Principal{}, false
-	}
 	p := Principal{Name: s.User, Method: s.Method, SessionHash: h}
 	if s.Method == "env" {
 		if _, ok := a.basic[s.User]; !ok {
@@ -175,9 +170,6 @@ func (a *Authenticator) startSession(w http.ResponseWriter, r *http.Request, use
 	id := base64.RawURLEncoding.EncodeToString(b)
 	now := a.Now()
 	life := a.sessionMax()
-	if method == "oidc" && a.sessionTTL() < life {
-		life = a.sessionTTL() // the provider is asked again after that long
-	}
 	ua := r.UserAgent()
 	if len(ua) > maxUserAgent {
 		ua = strings.ToValidUTF8(ua[:maxUserAgent], "")
