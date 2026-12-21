@@ -111,6 +111,10 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 		return fmt.Errorf("digest.timezone: %w", err)
 	}
 	ob.SetZone(loc)
+	// Telegram buttons and the pollers of their presses follow the channels.
+	tb := startTelegramButtons(ctx, live, db, srv, ob.Zone, now, log)
+	tb.wire(specs)
+	tb.apply(specs)
 	ob.SetMaintenance(mm)
 	ob.SetHolds(channels.MuterFunc(eng.HeldAt))
 	// The notification gate: paging events in scope wait for its decision;
@@ -165,11 +169,12 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 	// Channels saved in Settings join the running outbox: the connections
 	// and the waiting deliveries stay.
 	// The paging channels are a maintenance setting, so both sections reload.
-	channels.Follow(ctx, subscribeAll(ctx, live, channelSections), ob, func() ([]channels.Spec, []string) {
+	channels.FollowThen(ctx, subscribeAll(ctx, live, channelSections), ob, func() ([]channels.Spec, []string) {
 		c := live.Get().Config
 		specs, _ := build(c, false)
+		tb.wire(specs)
 		return specs, c.Maintenance.PagingChannels
-	}, log)
+	}, tb.apply, log)
 	var poll pollSetter
 	if vault != nil {
 		poll = vault

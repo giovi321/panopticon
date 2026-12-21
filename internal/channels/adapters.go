@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -132,6 +133,13 @@ type Telegram struct {
 	ChatID   string
 	ThreadID int64 // forum topic; 0 for none
 	Client   *http.Client
+	// Actions stores the inline buttons; nil sends no buttons.
+	Actions ActionStore
+	// Buttons gives the button settings at each send; nil sends no buttons.
+	Buttons func() ButtonConfig
+	// Inbound reports the state of the poller that reads button presses for
+	// this channel, shown as the channel's status; nil for none.
+	Inbound func() string
 }
 
 // TelegramText is the message: severity, title, kind, age and a link.
@@ -185,6 +193,28 @@ func (t *Telegram) Send(ctx context.Context, d Delivery) error {
 	if t.ThreadID != 0 {
 		body["message_thread_id"] = t.ThreadID
 	}
+	if kb := t.replyMarkup(d); kb != nil {
+		// Telegram may refuse a keyboard (an Open URL it does not take, for
+		// one): try again without the URL buttons, then without any, so the
+		// page still goes out.
+		for _, k := range []*InlineKeyboard{kb, kb.withoutURLs()} {
+			if k == nil {
+				continue
+			}
+			body["reply_markup"] = k
+			err := t.sendMessage(ctx, body)
+			if err == nil || !IsPermanent(err) {
+				return err
+			}
+			slog.Warn("telegram: buttons refused", "channel", d.Channel, "kind", d.Kind, "delivery", d.ID, "err", err)
+		}
+		delete(body, "reply_markup")
+	}
+	return t.sendMessage(ctx, body)
+}
+
+// sendMessage posts a sendMessage body.
+func (t *Telegram) sendMessage(ctx context.Context, body map[string]any) error {
 	raw, _ := json.Marshal(body)
 	base := strings.TrimRight(t.APIURL, "/")
 	if base == "" {

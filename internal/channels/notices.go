@@ -29,7 +29,8 @@ const (
 // IsNotice reports whether a delivery kind is a notice.
 func IsNotice(kind string) bool {
 	switch kind {
-	case KindMaintenanceStarted, KindMaintenanceSummary, KindDigest, KindMuteEnded, KindHoldEnded, KindWebhookForward, KindGatePaused:
+	case KindMaintenanceStarted, KindMaintenanceSummary, KindDigest, KindMuteEnded, KindHoldEnded, KindWebhookForward,
+		KindGateSummary, KindGateAlarm, KindGatePaused:
 		return true
 	}
 	return false

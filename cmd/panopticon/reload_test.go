@@ -409,7 +409,7 @@ var hotAppliers = []struct {
 	{"network.allow", networkSections, "followNetwork: SetAllow"},
 	{"auth.", signInSections, "followSignIn: Authenticator.Reload"},
 	{"gate.", gateSections, "followGate: Outbox.SetGate (enabled, paused_until, kinds, timeouts); the gate service reads the rest from the live config at each use"},
-	{"telegram.", channelSections, "read from the live config at each use: Telegram buttons and the press poller"},
+	{"telegram.", channelSections, "followChannels: telegramButtons.wire, then apply after the reload (keyboards read the live config at each send)"},
 }
 
 func applierFor(path string) int {
