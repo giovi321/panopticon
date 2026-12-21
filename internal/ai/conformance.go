@@ -14,6 +14,15 @@ import (
 //go:embed testdata/triage-fixture.json
 var triageFixture []byte
 
+//go:embed testdata/notify-gate-fixture.json
+var notifyGateFixture []byte
+
+// ReplyParser checks the text of a notify-gate reply against the ids the
+// request asked about and returns an error naming what is wrong. It is a
+// parameter because the parser lives in the gate package, which imports this
+// one.
+type ReplyParser func(text string, want []int64) error
+
 // DefaultConformanceDeadline is the deadline_s a conformance run tells the
 // runner: long enough for a real triage.
 const DefaultConformanceDeadline = 300 * time.Second
@@ -99,17 +108,36 @@ func isNonNegNumber(b json.RawMessage) bool {
 // is the deadline_s sent to the runner and the time each request may take; 0
 // means DefaultConformanceDeadline.
 func RunConformance(ctx context.Context, r Runner, command string, deadline time.Duration) []string {
+	return RunConformanceKind(ctx, r, command, deadline, KindTriage, nil)
+}
+
+// RunConformanceKind is RunConformance for one kind: KindTriage, or
+// KindNotifyGate with the fixture batch of two events. A notify-gate run also
+// checks that the probe lists the kind and that the reply text passes parse,
+// which must not be nil for that kind.
+func RunConformanceKind(ctx context.Context, r Runner, command string, deadline time.Duration, kind string, parse ReplyParser) []string {
 	if deadline <= 0 {
 		deadline = DefaultConformanceDeadline
 	}
+	raw := triageFixture
+	switch kind {
+	case KindTriage:
+	case KindNotifyGate:
+		raw = notifyGateFixture
+		if parse == nil {
+			return []string{"internal: no reply parser for " + kind}
+		}
+	default:
+		return []string{"internal: no fixture for kind " + kind}
+	}
 	var fixture map[string]any
-	if err := json.Unmarshal(triageFixture, &fixture); err != nil {
+	if err := json.Unmarshal(raw, &fixture); err != nil {
 		return []string{"internal: fixture is not JSON: " + err.Error()}
 	}
 	var out []string
 	for _, req := range []Request{
 		{Kind: KindProbe},
-		{Kind: KindTriage, Fields: fixture},
+		{Kind: kind, Fields: fixture},
 	} {
 		req.Session = NewSessionID()
 		req.Deadline = deadline
@@ -125,9 +153,32 @@ func RunConformance(ctx context.Context, r Runner, command string, deadline time
 			continue
 		}
 		a, _ := ParseRunnerOutput(stdout)
-		for _, f := range CheckReply(req.Kind, a, stdout) {
+		fails := CheckReply(req.Kind, a, stdout)
+		if kind == KindNotifyGate {
+			switch {
+			case req.Kind == KindProbe && len(fails) == 0 && !slices.Contains(a.Kinds, KindNotifyGate):
+				fails = append(fails, "probe kinds does not list "+KindNotifyGate)
+			case req.Kind == KindNotifyGate && len(fails) == 0:
+				if err := parse(a.Text, fixtureEvents(fixture)); err != nil {
+					fails = append(fails, "result is not a valid gate reply: "+err.Error())
+				}
+			}
+		}
+		for _, f := range fails {
 			out = append(out, req.Kind+": "+f)
 		}
 	}
 	return out
+}
+
+// fixtureEvents returns the event ids of a notify-gate fixture.
+func fixtureEvents(fixture map[string]any) []int64 {
+	list, _ := fixture["events"].([]any)
+	ids := make([]int64, 0, len(list))
+	for _, v := range list {
+		if f, ok := v.(float64); ok {
+			ids = append(ids, int64(f))
+		}
+	}
+	return ids
 }

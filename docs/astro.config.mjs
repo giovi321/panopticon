@@ -70,6 +70,7 @@ export default defineConfig({
             { label: 'Webhook ingest', link: '/admin-guide/webhook-ingest/' },
             { label: 'Probes', link: '/admin-guide/probes/' },
             { label: 'Channels', link: '/admin-guide/channels/' },
+            { label: 'Notification gate', link: '/admin-guide/notification-gate/' },
             { label: 'MCP access', link: '/admin-guide/mcp-access/' },
             { label: 'MCP write tools', link: '/admin-guide/mcp-write-tools/' },
             { label: 'Vault sync', link: '/admin-guide/vault-sync/' },

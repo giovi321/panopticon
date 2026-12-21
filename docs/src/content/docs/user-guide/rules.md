@@ -77,6 +77,7 @@ Every item has a time after which it counts as stale. The default is the global 
 | `severity` | `warning` (default for threshold) or `critical` (default for availability) |
 | `routes` | Per event kind, the channel ids that get it. Kinds left out use each channel's defaults. See [Channels](../../admin-guide/channels/) |
 | `track` | `lasting` (default), `always` or `never`: which issues get a vault issue note. See [Issue notes in the vault](../issue-notes/) |
+| `gate` | How the [notification gate](../../admin-guide/notification-gate/) treats the rule's events: `ai` (default, the AI decides whether to page), `always` (page without asking) or `never` (hold without asking). The rule editor shows it as "AI decides", "Always page" and "Never page" |
 | `enabled` | Switch a rule off without deleting it |
 
 ## On the screen

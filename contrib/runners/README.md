@@ -16,6 +16,8 @@ A triage reply over 100000 bytes is cut and ends with a marker; a review reply o
 
 Codex CLI and Gemini CLI report no cost, so their targets count runs only and a daily cost cap cannot be enforced for them. Both can still read files in headless mode, so `codex.sh` and `gemini.sh` answer a smart review with `refused` and do not list it in the probe; give them the triage task only. `claude-code.sh` runs a review with no tools.
 
+The notification gate's kind `panopticon.notify-gate` is handled like a review: `claude-code.sh` runs it with no tools and lists it in the probe; `codex.sh` and `gemini.sh` answer it with `refused` and do not list it. Check it with `panopticon runner-test -kind notify-gate`.
+
 ## Requirements on the runner host
 
 - `sh`, `jq`, and coreutils `timeout`

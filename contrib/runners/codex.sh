@@ -20,6 +20,7 @@ REVIEW=no
 # itself 300 s; a deadline_s under 20 is refused as too short for a run.
 set -u
 START=$(date +%s)
+TEXTKIND=no
 SESSION=
 EXTRA='{}'
 dir=
@@ -97,8 +98,9 @@ panopticon.probe)
 	emit ok ""
 	;;
 panopticon.triage) ;;
-panopticon.smart-review)
-	[ "$REVIEW" = yes ] || emit refused "this runner cannot run a review without tools"
+panopticon.smart-review | panopticon.notify-gate)
+	[ "$REVIEW" = yes ] || emit refused "this runner cannot run a review or a gate decision without tools"
+	TEXTKIND=yes
 	;;
 *) emit refused "unknown kind" ;;
 esac
@@ -107,7 +109,7 @@ jq -e '(.bundle | type) == "string" and (.bundle | length) > 0' "$dir/in" >/dev/
 	emit error "the payload has no bundle"
 
 # The prompt goes to the CLI on stdin, never through the shell.
-if [ "$kind" = panopticon.smart-review ]; then
+if [ "$TEXTKIND" = yes ]; then
 	jq -e '(.instructions | type) == "string" and (.instructions | length) > 0' "$dir/in" >/dev/null 2>&1 ||
 		emit error "the payload has no instructions"
 	jq -j '.instructions' "$dir/in" >"$dir/instructions"
@@ -149,7 +151,7 @@ failed_exit() {
 }
 
 # finish TEXT [IS_ERROR] [COST_USD] maps the CLI's text to the answer. A triage
-# reply over 100000 bytes is cut and says so; a review reply is one JSON object
+# reply over 100000 bytes is cut and says so; a review or gate reply is JSON
 # that must not be cut, so a longer one is an error.
 finish() {
 	text=$(printf '%s' "$1" | head -c 100001)
@@ -158,7 +160,7 @@ finish() {
 		fail "${text:-the CLI exited with status $rc}"
 	fi
 	if [ "$(printf '%s' "$text" | wc -c | tr -d ' ')" -gt 100000 ]; then
-		[ "$kind" = panopticon.smart-review ] && emit error "review reply longer than 100000 bytes; not cut"
+		[ "$TEXTKIND" = yes ] && emit error "reply longer than 100000 bytes; not cut"
 		text="$(printf '%s' "$text" | head -c 99950)
 [reply cut at 100000 bytes]"
 	fi

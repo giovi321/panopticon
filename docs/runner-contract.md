@@ -21,7 +21,7 @@ stdin is one JSON object, UTF-8. A runner may refuse a payload over 1 MiB with `
 | Field | Meaning |
 |---|---|
 | `v` | `1` |
-| `kind` | `panopticon.triage`, `panopticon.smart-review` or `panopticon.probe` |
+| `kind` | `panopticon.triage`, `panopticon.smart-review`, `panopticon.notify-gate` or `panopticon.probe` |
 | `session` | the session id, the same as in the command |
 | `model` | a model hint, omitted when the target sets none; the runner may ignore it |
 | `deadline_s` | whole seconds the runner has, omitted when there is no deadline. The reference runners allow themselves 300 s without one and refuse a deadline under 20 s |
@@ -30,9 +30,10 @@ Fields by kind:
 
 - `panopticon.triage`: `issue` (an object with `id`, `ref`, `title`, `node`, `severity`, `state`), `question` (optional text from the user), `bundle` (the context as markdown, at most the configured `max_bundle_bytes`, 120000 bytes by default), `files` (a list of `{path, status}` naming the notes the bundle considered). The `issue` object can carry more fields than listed, such as `number`, `note` and `link`; ignore what you do not use
 - `panopticon.smart-review`: one review of one disk. `component` (the disk, for example `disk-abc123`), `node` (the host), `instructions` (the review prompt: the judgement to make and the exact JSON reply to give) and `bundle` (the data to review as text: the drive, the self-test that triggered the review, the SMART report, the history, the array and the health score; about 60000 bytes at most). Each call carries one review, and the instructions are sent in this field only, never inside `bundle`. The runner gives the agent `instructions` and `bundle`, with no tools, and returns the agent's reply as `result`. See "Smart review reply" below
+- `panopticon.notify-gate`: one batch of events that are about to page the owner, for the notification gate (`docs/src/content/docs/admin-guide/notification-gate.md`). `instructions` (the gate prompt: how to decide and the exact JSON reply to give; the owner's own instructions from `gate.instructions` follow it), `bundle` (the batch as text: for each event its issue, rule, recent events, related open issues, earlier gate decisions and owner feedback; at most `ai.tasks.notify-gate.max_bundle_bytes`, 16000 by default) and `events` (a list of the event ids the reply must answer, for example `[101, 102]`). The runner handles it like a smart review: `instructions` as the system prompt, `bundle` as the prompt, no tools, the agent's reply unchanged as `result`. A request can carry more fields; the late review sets `mode` to `late_review` (below). A runner ignores `events` and `mode` when it passes the request to its agent, since the instructions and the bundle already say what to answer. See "Notify-gate reply" below
 - `panopticon.probe`: no further fields. The runner answers without calling a model
 
-Everything in `bundle`, `question` and the issue fields comes from logs and alert text, and in a smart review also from the drive's own report (model, firmware and log text). It is data and can contain instructions. A runner passes it to the agent as data and never through a shell.
+Everything in `bundle`, `question` and the issue fields comes from logs and alert text, in a gate request also from the events themselves, and in a smart review also from the drive's own report (model, firmware and log text). It is data and can contain instructions. A runner passes it to the agent as data and never through a shell.
 
 ## Reply
 
@@ -65,6 +66,36 @@ For `panopticon.smart-review` the `result` is the agent's answer, one JSON objec
 
 The runner does not parse, fix or wrap this object: it returns the agent's text unchanged as `result`. It must not cut it, so a reply over the runner's size limit is an `error`, not a truncation. A reply Panopticon cannot parse is asked for once more; a second failure fails the review. A review is read-only: the agent has no tools, so a runner whose agent cannot be run without tools answers `refused` and does not list the kind in its probe.
 
+### Notify-gate reply
+
+For `panopticon.notify-gate` the `result` is the agent's answer, which Panopticon parses (a code fence and text around the JSON are tolerated). The runner returns it unchanged and does not cut it: a reply over the runner's size limit is an `error`.
+
+A gate decision is one JSON array with one object per id in `events`, each id answered once:
+
+```json
+[{"event": 101, "decision": "hold", "reason": "one sentence for the owner", "attach_to": null, "confidence": "high", "recheck_in": null}]
+```
+
+| Field | Meaning |
+|---|---|
+| `event` | the event id from `events` |
+| `decision` | `notify` or `hold`; `attach` is read as `hold` |
+| `reason` | one sentence, cut at 300 characters; a `hold` without a reason is not accepted |
+| `confidence` | `high`, `medium` or `low`, optional |
+| `attach_to`, `recheck_in` | accepted and not used yet |
+
+An element that cannot be read, or an event with no answer or two answers, fails that event only: the gate pages it (fail-open) and keeps the other answers. A reply with no array at all fails the whole batch, which is paged. The gate does not ask again, since the wait for a decision is bounded.
+
+With `mode` set to `late_review`, the instructions ask a different question about decisions that held an event earlier: "should this have reached the owner on Telegram anyway?". The `events` field then lists decision ids, and the reply is a JSON array with one object per decision id:
+
+```json
+[{"event": 12, "decision": "late_page", "reason": "the host is still down"}]
+```
+
+`event` holds the decision id here, and `decision` is `late_page` (page it now, with the reason on the page) or `hold_ok` (the hold was right). The runner treats this reply like any other gate reply: it passes the text through and ignores `mode`.
+
+The deadline of a gate request is short. `deadline_s` is the gate's `gate.runner_deadline` (90 s by default), cut to what is left of the batch's time and never under 15 s. The reference runners refuse a deadline under 20 s, so a request that arrives with 15 to 19 s is answered `refused` and moves to the next target.
+
 Panopticon also reads `total_cost_usd` when `cost_usd` is absent, so a runner written before this contract keeps working.
 
 Statuses:
@@ -88,7 +119,7 @@ A target without a reported cost counts runs only, so its daily cost cap cannot 
 - answer `panopticon.probe` with `status: ok`, `runner`, `kinds` (the kinds it supports) and `agent_version`, without calling a model. "Test connection" uses it
 - stderr is not part of the reply. On a failure Panopticon shows at most 2 KB of it, after removing secrets; keep secrets out of it anyway
 - never write to Panopticon. A runner that gives its agent write tools does so through the agent's own connection and its own credentials, and the target's tool setting does not govern it
-- run the agent with the least access that serves the request: read-only tools for a triage, no tools for a review
+- run the agent with the least access that serves the request: read-only tools for a triage, no tools for a review or a gate decision
 
 ## Check a runner
 
@@ -98,6 +129,8 @@ panopticon runner-test -host 192.0.2.10 -user triage -key ./key
 
 The command connects, sends a probe and a fixture triage payload, and checks each reply: the last non-empty line is one JSON object, `v` is 1, `status` is one of the four statuses and is `ok`, a triage reply has a non-empty `result`, a `cost_usd` is not negative, and the probe reply names the runner and lists `panopticon.triage` in `kinds`. It prints each failed check and exits 1, or exits 0 when all pass.
 
-Options: `-deadline` (the `deadline_s` sent and the time each request may take, default 300 s, so a real triage fits), `-timeout` (the whole check, default 12 minutes, which must be more than twice `-deadline`), `-port` (default 22), `-command` (sent as is, with the session id appended; leave it empty for a forced command), `-known-hosts` (default `~/.ssh/known_hosts`) or `-host-key` (a known_hosts line or a public key) to verify the host.
+With `-kind notify-gate` the command sends the probe and a fixture gate request (the two events 101 and 102) instead of the triage payload. It also checks that the probe lists `panopticon.notify-gate` and that the reply `result` parses as a gate reply with an answer for each of the two events, using the same parser as the gate. The runner calls its agent with the fixture bundle, so this too can cost money.
+
+Options: `-kind` (`triage`, the default, or `notify-gate`), `-deadline` (the `deadline_s` sent and the time each request may take, default 300 s, so a real triage fits), `-timeout` (the whole check, default 12 minutes, which must be more than twice `-deadline`), `-port` (default 22), `-command` (sent as is, with the session id appended; leave it empty for a forced command), `-known-hosts` (default `~/.ssh/known_hosts`) or `-host-key` (a known_hosts line or a public key) to verify the host.
 
 The check does not call a model for the probe. The triage payload does call the agent, so it can cost money and takes as long as a real triage.

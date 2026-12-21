@@ -20,7 +20,8 @@ description: The rules endpoints, the issue list and detail, and decisions.
   "severity": "warning",
   "enabled": true,
   "routes": {"raised": ["telegram", "mqtt"], "recovered": ["mqtt"]},
-  "track": "lasting"
+  "track": "lasting",
+  "gate": "ai"
 }
 ```
 
@@ -42,6 +43,7 @@ description: The rules endpoints, the issue list and detail, and decisions.
 | `enabled` | Boolean |
 | `routes` | Event kind to channel ids. Left out or `null`: channel defaults. An unknown kind or channel id is a `400` |
 | `track` | `lasting` (default), `always` or `never` |
+| `gate` | The notification gate's mode for this rule: `ai` (default; an empty or missing value reads as `ai`), `always` (page without asking) or `never` (hold without asking). Any other value is a `400`. It applies to judged event kinds only. The triage actor cannot set it |
 | `mutedUntil` | RFC 3339 time or `null`. While it lies in the future the paging channels get none of the rule's events; the rule still evaluates. Must be in the future and within 366 days when set. Unmute with `null` |
 | `mutedBy` | Read only: the signed-in user who set the mute |
 | `overrides` | Read only, `[]` when none: the rule's per-node limits, see Per-node limits below. A patch never changes them |
@@ -239,7 +241,8 @@ Errors: `400` for a missing node or key, more than 32 items, a bad time, range o
 | `snoozedUntil` | Set while snoozed |
 | `resolved` | Set once resolved |
 | `triage` | Triage state: `idle`, `thinking`, `answered` or `failed`, from the latest triage event. See the Triage section of `docs/API.md` |
-| `events` | The thread, oldest first. `who` is `core`, `me` or `vault` |
+| `gate` | `GET /api/issues/{ref}` only, and only once the notification gate has decided on the issue: the newest applied decision, `{"decisionId", "decision", "reason", "source", "confidence", "at", "feedback"}` (`feedback` lists the verdict names and is left out when there are none). See the Notification gate section of `docs/API.md` |
+| `events` | The thread, oldest first. `who` is `core`, `me`, `vault` or `gate`. The kind `gate_hold` is the gate's "Held: <reason>" line and never pages |
 
 ### GET /api/issues
 

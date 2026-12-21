@@ -13,7 +13,7 @@ The outbox sits between the engine and the channels. It makes delivery durable: 
    - any other kind goes to every channel whose `events` includes it (or `all`)
    - disabled channels get nothing
    - the vault gets only tracked issues; Telegram gets only decisions, recovery and close while the issue is snoozed or ignored
-3. It stores one delivery per channel, status `pending`
+3. It stores one delivery per channel, status `pending`. For a paging channel the [notification gate](../../admin-guide/notification-gate/) can step in first (see "Gated and held deliveries")
 
 Events from before the outbox first ran are not sent, so upgrading an existing database does not replay history.
 
@@ -23,8 +23,26 @@ When an issue becomes tracked (open 1 h, critical, or recurring), the vault gets
 
 Each channel has one worker. It takes that channel's pending deliveries that are due and sends them through the channel's `Send`. A delivery carries the issue as it is now, the event, the rule name and a link built from `public_url`.
 
-- **Order.** A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order on every channel
+- **Order.** A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order on every channel. Older deliveries that are `pending` or `gated` block; `held` ones do not
 - **Isolation.** A failing channel only delays its own deliveries
+
+## Gated and held deliveries
+
+With `gate.enabled` on, a delivery to a paging channel whose event kind is judged (`gate.kinds`) is stored with status `gated` and a deadline instead of `pending`. Vault and MQTT deliveries are never gated, and a notice never is.
+
+| Status | Meaning |
+|---|---|
+| `gated` | Waiting for the gate's decision. Workers skip it. It ends as `pending` or `held` |
+| `held` | The gate decided not to page. Workers never send it. It becomes `pending` only through a release: a late review, the maximum hold, a `missed` verdict or the "Page me" button |
+
+The decision is stored in `gate_decisions`, and the delivery points to it. A decision that pages moves the delivery to `pending` with its next attempt at once. Two guarantees do not depend on the gate service:
+
+- At the start of every dispatch pass, before it decides new events, the outbox moves each `gated` delivery whose deadline has passed to `pending`, with a stored decision of source `fail-open`. A dead gate worker therefore delays a page by at most the gate timeout (150 s; 60 s for availability rules)
+- The update that applies a decision is conditional on the row still being `gated`, so a decision that arrives after the release changes nothing
+
+A better, recovered or closed event of an issue with a gated raise waits as `gated` too, up to 15 s past the raise's deadline, so the worker can settle it from the raise's decision: silent when the issue was only ever held, paged otherwise. The event kind `gate_hold` is the thread text "Held: <reason>"; a vault or MQTT channel can list it in its `events`, and it never goes to a paging channel.
+
+`GET /api/channels/{id}/deliveries` counts `gated` and `held`, and `panopticon_gate_gated` and `panopticon_gate_held_open` are in the metrics.
 
 ## Retries
 

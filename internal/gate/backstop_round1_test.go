@@ -102,7 +102,7 @@ func TestLateReviewReadsTheAIHoldNotTheFollowHold(t *testing.T) {
 			}
 			if !resolved {
 				d := b.decisions(issue)[0]
-				if d.Source != channels.GateSourceLateReview || !strings.Contains(d.Reason, "because sibling noise") {
+				if d.Source != channels.GateSourceLateReview || !strings.HasPrefix(d.Reason, "late ") {
 					t.Errorf("newest decision %+v, want a late page naming the AI's reason", d)
 				}
 			}

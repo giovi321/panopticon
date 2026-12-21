@@ -480,7 +480,7 @@ func (b *Backstops) lateApply(cfg Config, it lateItem, a LateAnswer, res Result,
 				return false
 			}
 			d := channels.NewGateDecision{Decision: channels.GateNotify, Source: channels.GateSourceLateReview,
-				Reason: lateReason(it.hold, a.Reason, cfg.zone(), now), Target: res.Target, Model: res.Model,
+				Reason: lateReason(a.Reason), Target: res.Target, Model: res.Model,
 				CostUSD: share, LatencyMS: res.Latency.Milliseconds()}
 			n, err := b.Store.ReleaseHeldOf(holds, d, now)
 			if err != nil {
@@ -523,18 +523,13 @@ func (b *Backstops) stretchHolds(it lateItem) ([]int64, error) {
 	return ids, nil
 }
 
-// lateReason is the reason of a late page; the page shows it after "Late
-// page: ".
-func lateReason(hold channels.GateDecision, late string, loc *time.Location, at time.Time) string {
-	when := hold.Created.In(loc)
-	stamp := when.Format("15:04")
-	if y, m, d := at.In(loc).Date(); when.Year() != y || when.Month() != m || when.Day() != d {
-		stamp = when.Format("2 Jan 15:04")
-	}
+// lateReason is the reason of a late page: the AI's own. The page line adds
+// when the event was held and why, from the hold the release supersedes.
+func lateReason(late string) string {
 	if late == "" {
-		late = "the late review pages it"
+		return "the late review pages it"
 	}
-	return fmt.Sprintf("held at %s because %s; now: %s", stamp, clean(hold.Reason, 120), late)
+	return late
 }
 
 // sinceSection tells, per hold, what happened to the issue after the held

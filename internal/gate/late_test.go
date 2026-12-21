@@ -311,7 +311,7 @@ func TestLatePageReleasesAndStoresAIReviewFeedback(t *testing.T) {
 	if rel.Decision != channels.GateNotify || rel.Source != channels.GateSourceLateReview || rel.Supersedes != hold {
 		t.Errorf("release %+v, want a late_review notify superseding %d", rel, hold)
 	}
-	if want := "held at 20 Dec 14:02 because sibling noise; now: late " + fmt.Sprint(hold); rel.Reason != want {
+	if want := "late " + fmt.Sprint(hold); rel.Reason != want {
 		t.Errorf("reason %q, want %q", rel.Reason, want)
 	}
 	fs := b.feedback(hold)
@@ -489,3 +489,34 @@ func TestParseLate(t *testing.T) {
 var errTest = errors.New("test failure")
 
 func itoa(n int64) string { return fmt.Sprint(n) }
+
+// A late page reads "Late page: held at T because R; now: X" once: the
+// release stores only the AI's reason, and the page line adds the rest from
+// the hold it supersedes.
+func TestLatePageLineIsNotRepeated(t *testing.T) {
+	b := newBackstops(t)
+	b.cfg.LateCriticalEvery = 0
+	b.at(time.Date(2026, 12, 20, 14, 2, 0, 0, time.UTC))
+	issue, _, hold := b.held(engine.SevWarning, "tg")
+	b.setMeta(MetaLateLast, time.Date(2026, 12, 20, 7, 30, 0, 0, time.UTC))
+	b.lateAnswer(map[int64]string{hold: LatePage})
+	b.at(time.Date(2026, 12, 21, 7, 30, 0, 0, time.UTC))
+	b.tick()
+
+	rel := b.decisions(issue)[0]
+	if rel.Source != channels.GateSourceLateReview {
+		t.Fatalf("newest decision %+v, want the late review release", rel)
+	}
+	held, ok, err := b.st.GateDecision(rel.Supersedes)
+	if err != nil || !ok {
+		t.Fatalf("superseded hold: %v %v", ok, err)
+	}
+	// What the outbox's gateNote hands to the page.
+	note := &channels.GateNote{DecisionID: rel.ID, Decision: rel.Decision, Source: rel.Source, Reason: rel.Reason,
+		HeldAt: held.Created, HeldReason: held.Reason}
+	line := channels.GateLine(note, b.now)
+	want := fmt.Sprintf("Late page: held at 20 Dec 14:02 because sibling noise; now: late %d", hold)
+	if line != want {
+		t.Errorf("page line %q, want %q", line, want)
+	}
+}

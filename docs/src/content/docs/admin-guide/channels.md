@@ -58,7 +58,25 @@ Settings in the editor: id `telegram`, type Telegram, on, events `raised` and `w
 2. Add the bot to the group or channel and find the chat id (negative for groups)
 3. For a forum group, set `message_thread_id` to the topic id
 
-Messages are HTML: severity, title, event kind, age, and a link to `<public_url>/#/issues/<ref>`. Set `public_url` so the link works. A `400` from Telegram (for example a wrong chat id) fails the delivery at once; other errors are retried.
+Messages are HTML: severity, title, event kind, age, the [notification gate](../notification-gate/)'s line when the gate decided the page (for example `Gate: <reason>`), and a link to `<public_url>/#/issues/<ref>`. Set `public_url` so the link works. A `400` from Telegram (for example a wrong chat id) fails the delivery at once; other errors are retried.
+
+### Buttons
+
+Pages, the gate summary and the gate alarm can carry inline buttons: Ack, Snooze, feedback on the gate's decision, Open, "Page me", "All fine" and "Gate off 24h". The buttons are on by default and work only once an allowed user id is set, so a fresh install shows none. They are for one person in a private chat with the bot.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `telegram.buttons` | `true` | Switches the buttons and their poller |
+| `telegram.inbound` | `poll` | How presses arrive. `poll` is the only value: Panopticon calls `getUpdates` on the bot |
+| `telegram.allowed_user_ids` | empty | Telegram user ids whose presses are accepted. Empty: no buttons are sent and every press is refused. Ids are numbers above 0 |
+| `telegram.button_ttl` | `168h` | How long the buttons of a page and of an alarm work. Summary buttons work for 30 days |
+| `telegram.snooze_for` | `24h` | Length of the Snooze button, and its label |
+
+These keys are global and the bot token is per channel. Several Telegram channels on one bot share one poller, one poller runs per distinct token, and the poller needs no inbound port or webhook. Panopticon has to be the only reader of the bot: Telegram gives updates to one reader, so a second program calling `getUpdates` or setting a webhook on the same bot makes the poller see a conflict (`409`) and retry every 5 minutes.
+
+The `chat_id` of the channel must be the numeric id of the private chat. A press from another user, from another chat, with an expired, used or unknown token changes nothing and is logged. At most 30 presses a minute are accepted per chat. The poller uses its own HTTP client (65 s timeout, since a long poll waits up to 50 s). Neither the poller nor the channel's sends are checked against `network.allow`.
+
+Settings > Channels > Telegram > Test sends a message with a "Test button" that answers "Button works" and changes nothing. What each button does is described on the [notification gate](../notification-gate/#telegram-buttons) page. A failure to build the buttons, or a `400` from Telegram on a message with buttons, sends the message again without them: a button never costs a page.
 
 ## MQTT
 

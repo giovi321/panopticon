@@ -301,7 +301,7 @@ The Status screen's host list (`GET /api/hosts`) holds the nodes of kind `host` 
 
 ## Channels and deliveries
 
-Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`, `reported`) becomes one delivery per channel it is routed to. A channel's `events` may also name `rule_changed` (a change of a node's rule limits; never paged). Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order. Events from before the outbox first ran are not sent.
+Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`, `reported`, `gate_hold`) becomes one delivery per channel it is routed to. `gate_hold` (the notification gate's "Held: <reason>" line) is never sent to a paging channel. A channel's `events` may also name `rule_changed` (a change of a node's rule limits; never paged). Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older `pending` and `gated` deliveries of the same issue on the same channel, so a thread keeps its order. A delivery to a paging channel can also be `gated` (waiting for the notification gate) or `held` (the gate decided not to page); see [Notification gate](#notification-gate). Events from before the outbox first ran are not sent.
 
 ### Routing
 
@@ -327,6 +327,7 @@ Rules (`GET|POST /api/rules`, `PATCH /api/rules/{id}`) carry two more fields. Cl
 |---|---|
 | `routes` | Object: event kind to a list of channel ids. Left out or `null`: the channel defaults. A `PATCH` with `routes` replaces the whole object. An unknown kind or a channel id not in the config is a `400` |
 | `informational` | Boolean, default `false`. A rule whose issues wait for the owner without being an incident. The seeded "Container image update available" rule is the one such rule (migration 0020 sets it on any rule that selects `container/update_available`, by selector, not by name). Its issues carry `informational: true`, light no lamp of the node and estate towers and count in no open figure (map `issues`, `GET /metrics`); their own issue tower still shows. The 08:00 digest is unchanged |
+| `gate` | `ai` (default; empty or missing reads as `ai`), `always` or `never`: how the [notification gate](#notification-gate) treats this rule's judged events. `always` pages without asking the AI, `never` holds without asking it. Another value is a `400`. The triage actor cannot set it |
 | `track` | `lasting` (default), `always` or `never`: which issues get a vault issue note. `lasting` means active for at least `vault.grace` (default 10 minutes; for a resolved issue the time from opened to resolved), or the third opening of the same rule, node and item within 7 days; there is no severity shortcut. `always` gives a note at once. `never` gives none. An issue of an informational rule never gets a note, whatever `track` says. An issue that reopens within 24 h of a tracked one's recovery appends to the same note at once |
 | `overrides` | Read only on every rule answer, `[]` when none: the per-node limits (see Per-node limits). A patch never changes them; they change only through the override routes |
 
@@ -448,7 +449,7 @@ The number is one more than the highest of the leading numbers of the files in t
 ]
 ```
 
-`status` is `pending`, `sent` or `failed`. `nextAt` is set while pending, `done` once sent or failed. `kind` is the event kind, or `tracked` for the delivery that starts a vault note. `404` when the issue does not exist.
+`status` is `pending`, `sent`, `failed`, `gated` or `held`. `nextAt` is set while pending, `done` once sent or failed. A `gated` row has `gateUntil`, the time the outbox pages it if the gate has not decided. A row the gate decided on has `gateDecisionId`, `gateReason` and `gateSource` (masked like every text the API shows). `kind` is the event kind, or `tracked` for the delivery that starts a vault note. `404` when the issue does not exist.
 
 ### Channel types
 
@@ -1048,6 +1049,9 @@ The sign-in settings are the section `sign-in` of [the settings API](#settings):
 | `panopticon_open_issues` | | Open and snoozed issues, without those of informational rules |
 | `panopticon_informational_issues` | | Open and snoozed issues of informational rules (image updates) |
 | `panopticon_triage_target_up` | `target` | 0 only when the target's last run failed |
+| `panopticon_gate_gated` | | Deliveries waiting for the notification gate |
+| `panopticon_gate_held_open` | | Unresolved issues whose newest gate decision is a hold |
+| `panopticon_gate_fail_open` | | Kept gate decisions with source `fail-open` or `cap` (pages sent because the gate failed, ran late or reached its budget). It can fall when `storage.retention.gate_days` prunes |
 
 Access is the API sign-in: a session, or basic auth (`basic_auth` in a Prometheus scrape config). A bearer token of an `ingest.senders` entry also opens `GET /metrics` and nothing else but the maintenance switch, so a scraper can use `authorization: {credentials: <token>}` without a user password.
 
@@ -1673,9 +1677,11 @@ For a saved `ssh-agent` target with a `command` set. Makes an ed25519 key, store
 
 ### GET /api/ai/tasks/{task}
 
-`{"task", "targets": [ids], "saved": bool, "accepts": [types]}` for `triage` or `smart-review` (`404` otherwise). `saved: false` means no list is saved: triage then tries the targets of the old `triage.order`, then the other enabled targets in `ai.targets` order; smart-review has none. `accepts` lists the target types the task takes: `smart-review` needs its answer in the same call and refuses `webhook` and `mqtt`. `503` when task lists are off.
+`{"task", "targets": [ids], "saved": bool, "accepts": [types]}` for `triage`, `smart-review` or `notify-gate` (`404` otherwise). `saved: false` means no list is saved: triage then tries the targets of the old `triage.order`, then the other enabled targets in `ai.targets` order; smart-review has none. `accepts` lists the target types the task takes: `smart-review` and `notify-gate` need their answer in the same call and refuse `webhook` and `mqtt`. `503` when task lists are off.
 
 The `smart-review` task has two settings (Settings > AI tasks, `ai.tasks.smart-review.*`): `cap_share` (default 0.5, above 0 up to 1) is the share of a target's daily cost cap the reviews may spend, so issue triage keeps the rest; it applies to any target with a daily cap, and a target without one (for example an `ssh-agent` target whose runner reports no cost) is not limited by it. A review that would pass the share waits until the next UTC midnight. `model` is the model hint sent with each review, `sonnet` by default; an explicit empty value uses the target's own model. Only `ssh-agent` targets use the hint; an API target (anthropic, openai, openrouter, ollama, openai-compatible) always uses its own configured model. An API target gets the review instructions as system text, the report in the user turn and no tools.
+
+The `notify-gate` task is the [notification gate](#notification-gate)'s: its targets are tried in order (a runner first, an API target as fallback), it reads `ai.tasks.notify-gate.cap_share` (default 0.2), `model` (default `sonnet`, a hint for runners only) and `max_bundle_bytes` (default 16000, at least 4000), and an API target gets the gate prompt as system text, the batch as the user turn and no tools. A task's target list is stored in the database and is not part of the settings export.
 
 ### PUT /api/ai/tasks/{task}
 
@@ -1692,6 +1698,83 @@ Every AI target connection goes through `network.allow`: the private ranges unle
 ### GET /api/agents/configs and GET /api/agents/{node}/config
 
 The configuration each host's `server-status` agent published (agent 1.6.0 and later), read-only. `GET /api/agents/configs` answers an array, one row per node that has an agent or a stored config, sorted by node: `{"node", "version", "publishesConfig", "receivedAt", "config"}`. `config` is the payload the agent published with `receivedAt` added, passed through as received; `receivedAt` and `config` are absent until the agent has published. `publishesConfig` is `false` for an agent that predates the feature. `GET /api/agents/{node}/config` answers that payload alone, or `404` `{"error": "no config published"}`. A payload that is not a JSON object is withheld. The config is removed when the node is deleted. Nothing here changes an agent: it is edited in the agent's own file on its host.
+
+## Notification gate
+
+The notification gate decides whether an event that would page the owner pages now (admin guide: `docs/src/content/docs/admin-guide/notification-gate.md`). Everything below is read-only except feedback. The routes need the gate store; without it they answer `503`.
+
+### Deliveries and events
+
+- A delivery to a paging channel in gate scope is stored `gated` with a deadline, then becomes `pending` (notify) or `held` (hold). The channel workers send `pending` rows only. At the deadline the outbox pages a `gated` row itself, with a decision of source `fail-open`
+- The event kind `gate_hold` is added to the thread with the text "Held: <reason>" (who `gate`). It is never sent to a paging channel and can be listed in the `events` of a vault or MQTT channel
+- The webhook payload of a page the gate decided carries `"gate": {"decision": "notify", "source": "ai", "reason": "..."}`; the field is left out when no decision exists. The Telegram text adds one line (`Gate: <reason>`, `Gate: not decided (<reason>), sent anyway`, `Late page: ...`, `(released by you)`); rule, pause and follow decisions add none
+
+### Notices
+
+The kinds `gate_summary` (the monthly summary), `gate_alarm` (the hold-rate alarm) and `gate_paused` ("Gate paused until <time>") are notices: they go to the paging channels (the summary to `gate.summary.channels` when set) and are never gated. On the webhook channel they arrive as the other notices do. A notice's `notices.data` holds, for the summary, the listed still-open decisions, which the Telegram adapter turns into buttons.
+
+### GET /api/gate/decisions
+
+Viewer. Newest first, a bare array:
+
+```json
+[{"id": 12, "eventId": 9182, "issueId": 41, "ruleId": 3, "channels": ["telegram"], "decision": "hold",
+  "reason": "Review tooling failure, not disk health", "confidence": "high", "source": "ai",
+  "target": "runner", "model": "m", "costUsd": 0, "latencyMs": 0, "runId": "r-1", "applied": true,
+  "created": "2026-12-21T10:00:00Z", "issueRef": "L41", "title": "SMART review failed", "node": "node-a",
+  "feedback": [{"id": 3, "decisionId": 12, "verdict": "ok_hold", "origin": "owner", "actor": "alex", "via": "ui", "created": "2026-12-21T10:05:00Z"}]}]
+```
+
+`supersedes`, `attachTo`, `groupKey`, `confidence`, `target`, `model` and `runId` are left out when empty or 0, and `issueRef`, `title` and `node` when the issue is gone. `feedback` is always a list. `decision` is `notify`, `hold` or `attach` (an `attach` answer is stored as `hold` for now). `source` is `ai`, `rule`, `fail-open`, `cap`, `paused`, `follow`, `late_review`, `max_hold` or `released`. `applied` is false for a decision that moved no delivery (it came after the timeout release); such a decision is no gate state and takes no verdict. Reasons are stripped of secrets.
+
+| Query | Meaning |
+|---|---|
+| `decision` | `notify`, `hold` or `attach` |
+| `source` | One of the sources above |
+| `since` | RFC 3339 or a span such as `24h` or `7d` |
+| `rule` | A rule id |
+| `issue` | An issue reference such as `L41`; a bad reference is a `400` |
+| `open` | `1` keeps applied holds that are not superseded, on unresolved issues |
+| `before` | A decision id: only older decisions, to page through the list |
+| `limit` | `0` or left out is 100; above 500 reads as 500 |
+
+### GET /api/gate/decisions/{id}
+
+One decision of the same shape. `404` for an unknown id, `400` for a non-numeric one.
+
+### POST /api/gate/decisions/{id}/feedback
+
+Administrator. Body `{"verdict": "missed", "note": "real disk"}`; unknown fields are a `400`. Answers `{"id": 5, "decisionId": 12, "verdict": "missed", "released": 1}`.
+
+| Verdict | Valid on | Effect |
+|---|---|---|
+| `missed` | a hold | Releases the held deliveries of that decision to `pending` first, with a decision of source `released` that supersedes the hold, then stores the verdict. `released` is the number of rows moved; a repeated `missed` stores the verdict and reports `0` |
+| `ok_hold` | a hold | Stores the verdict |
+| `noise` | a notify | Stores the verdict |
+| `useful` | a notify | Stores the verdict |
+
+A verdict that does not fit the decision, a note over 1000 characters, or a decision that moved no delivery is a `400`; `404` for an unknown id; `403` for a viewer. A note is cut to one line and stripped of secrets. A verdict equal to the newest owner verdict on the decision stores nothing and answers the existing row. Feedback is used as examples in the gate's prompt (most useful first, at most `gate.feedback_examples`). The actor is the signed-in user, or `telegram:<user id>` for a button, with `via` of `ui`, `telegram`, `mcp`, `vault` or `api`. The late review's own verdicts, in the decision's `feedback`, have origin `ai_review`, actor `late review` and via `late_review`.
+
+### The issue and its deliveries
+
+`GET /api/issues/{ref}` carries, once the gate decided on the issue, `"gate": {"decisionId": 12, "decision": "hold", "reason": "...", "source": "ai", "confidence": "high", "at": "...", "feedback": ["ok_hold"]}` (`feedback` lists the verdict names and is left out when there are none). The issue list does not. `GET /api/issues/{ref}/deliveries` shows `gated` and `held` rows with `gateDecisionId`, `gateReason`, `gateSource` and, for a waiting row, `gateUntil`. `GET /api/channels/{id}/deliveries` counts `gated` and `held`.
+
+### Pausing
+
+The gate is paused through the setting `gate.paused_until` (an RFC 3339 time; empty clears it): save it with `PUT /api/config/ai-tasks` like any hot setting, or press "Gate off 24h" on an alarm in Telegram. There is no separate pause route. Only the button queues a notice, "Gate paused until <time>" (kind `gate_paused`), to the paging channels, and only when the stored value changes; a key pinned by the environment makes the button fail with a `409`, and the audit lists the button as via `api` with the actor `telegram:<user id>`.
+
+### MCP tools
+
+| Tool | Input | Does |
+|---|---|---|
+| `list_gate_decisions` | `decision`, `source`, `since`, `rule`, `issue`, `open`, `before`, `limit` (default 25) | As `GET /api/gate/decisions` |
+| `gate_feedback` | `decision` (id), `verdict`, `note` | As the feedback route; audited as the caller; refused for the actor `triage` |
+
+`get_issue` carries the issue's `gate`. The triage actor also cannot create or patch a rule with a gate mode other than `ai`.
+
+### Retention
+
+`storage.retention.gate_days` (default 400, `0` keeps everything) deletes decisions and their feedback older than that, nightly. It keeps a decision that a held or gated delivery still points to and a decision that a kept decision supersedes. The Telegram button rows are a second store, "Telegram buttons", deleted 30 days after they expire; it has no setting. Both are in `GET /api/data/stores`.
 
 ## Stack light
 

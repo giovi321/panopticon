@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-18.
+Updated 2026-12-21.
 
 Panopticon is in active development and runs in production on its author's lab. Decision numbers refer to [DECISIONS.md](DECISIONS.md), milestones to [PLAN.md](PLAN.md). The full reference is the [documentation site](https://giovi321.github.io/panopticon/).
 
@@ -73,6 +73,14 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 - The two `_recent` leaves join the storage title path, so an issue is titled from the item's `title` attribute. The `ata_*` items do not feed the disk health score
 - Deploying: no schema migration. The rules are inert until server-status v1.8.0 publishes the items; set the routes on the three rules after the deploy
 
+## Notification gate (2026-12-21)
+
+- An AI step before the paging channels: an event of a judged kind to Telegram or a webhook is stored `gated`, an AI task (`notify-gate`, the runner first and an API target as fallback) answers `notify` or `hold` with a reason, and a hold stays in the thread, the vault and MQTT (decisions 290 to 304 are the owner's answers, the rest are the build's own calls). Fail-open everywhere: the outbox pages a gated row at its deadline whether or not the gate runs
+- Backstops for a wrong hold: a daily late review (07:30) and an hourly one for critical holds, a maximum hold of 72 h (12 h for critical), a hold-rate alarm and a monthly summary on the 15th. A per-rule `gate` field (`ai`, `always`, `never`), feedback from the issue page, the Gate list (`#/gate`), the API and MCP, and Telegram buttons by long polling for a private chat and an allowed user id
+- Migration 0037 adds `gate_decisions`, `gate_feedback`, `telegram_actions`, the `gated` and `held` delivery statuses and `rules.gate`. The gate is off until `gate.enabled` is set; there is no shadow mode
+- Deploying: back up the database first. Going back to an older image needs `UPDATE deliveries SET status = 'pending', next_ms = <now ms> WHERE status = 'gated'` first, because an older binary sends `pending` rows only. See [Notification gate](src/content/docs/admin-guide/notification-gate.md) for the order of a deploy and the rollback
+- Known limits: `attach` is stored as `hold` and `attach_to` is dropped; no decision cache and no re-check of open holds before the late review; the weekly summary is not built; the poller and the channel's sends are not checked against `network.allow`; the AI task's target list is not in the settings export; switching the gate off or pausing it does not cancel a request already in flight
+
 ## What is next
 
 - Compare Panopticon against an existing alerting system with `record`, `replay` and `compare` before moving channels over
@@ -86,13 +94,14 @@ The UI follows the trail-sign direction in [DESIGN.md](../DESIGN.md); the logo i
 2. Pin the image by digest in your Compose file and redeploy. Panopticon runs its migrations at start
 3. Back up the database before every migration that cannot be rolled back (below)
 
-Back up the database before migrations 0025 to 0029 and 0031. Copy the data folder while the service is stopped, or take a snapshot from `storage.snapshot.dir`.
+Back up the database before migrations 0025 to 0029, 0031 and 0037. Copy the data folder while the service is stopped, or take a snapshot from `storage.snapshot.dir`.
 
 - 0025 (node holds): back up first
 - 0026 (dashboard pages): going back to an older image needs the backup restored, because an older binary fails on the `home` row with an empty layout
 - 0027 (storage layouts): going back needs the backup restored. Ship it only after server-status v1.5.0 is on the hosts, because no host publishes the topic before that
 - 0028 (issues): going back needs the backup restored, because an older binary looks for the `problems` table. Deploy together with 0029, and only after any triage runner accepts both the `issue` and the old `problem` payload key. The first start with the broker connected clears the old retained `<prefix>/problems/<id>` topics once. A browser tab left open across this deploy runs the old bundle, which has no reload code: reload it once by hand; later deploys reload open tabs by themselves
 - 0029 (issue numbers): going back needs the backup restored. Before deploying, run `vault-plan` against a copy of the database and read its output: `docker run --rm -e PANOPTICON_DATABASE=/data/panopticon.db -v <copy of data>:/data -v <vault>:/vault:ro ghcr.io/giovi321/panopticon@<digest> vault-plan -issues-dir /vault/Issues`. It opens and migrates the database it is given, so never point it at the live one. It reads the vault folder only. Expected output: the renumbers of clashing notes, the backfill list for active issues past the grace, and the link rows of existing notes
+- 0037 (notification gate): back up first. An older binary ignores the new tables and columns but never sends a delivery that is `gated` or `held`; run the `UPDATE` above before going back
 
 ## Working rules
 

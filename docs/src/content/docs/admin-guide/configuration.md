@@ -246,13 +246,14 @@ See [Probes](../probes/).
 | `storage.retention.settings_audit_days` | `0` | Settings activity rows older than this many days are deleted. `0` keeps everything |
 | `storage.retention.auth_events_days` | `365` | Sign-in events older than this many days are deleted. `0` keeps everything |
 | `storage.retention.sessions_days` | `7` | Expired and revoked sessions are deleted this many days after they ended. `0` keeps everything |
+| `storage.retention.gate_days` | `400` | Notification gate decisions and their feedback older than this many days are deleted, except decisions a held or waiting delivery still points to. `0` keeps everything. Telegram button rows are deleted 30 days after they expire, with no key |
 | `storage.retention.smart_payload_days` | `730` | The raw `smartctl` payload of SMART test results older than this many days is cleared, except on the 3 newest tests of each disk. The result rows stay. `0` keeps every payload |
 
 Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. The retention keys `storage.retention.notices_days`, `storage.retention.mcp_audit_days`, `storage.retention.spend_days` and `storage.retention.settings_audit_days` apply at the next run after they are saved; the upgrade deletes nothing because they start at `0`. See [Backups](../backups/).
 
 ## ai
 
-AI targets are where AI tasks (triage, smart review) run. They are saved in Settings > AI targets and stored in the database. The old `triage:` block below is imported once into targets by the file import.
+AI targets are where AI tasks (triage, smart review, notification gate) run. They are saved in Settings > AI targets and stored in the database. The old `triage:` block below is imported once into targets by the file import.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -265,10 +266,52 @@ AI targets are where AI tasks (triage, smart review) run. They are saved in Sett
 | `ai.tasks.triage.max_bundle_bytes` | `120000` | Cap of the context bundle, at least `8000`. Alias of `triage.max_bundle_bytes` |
 | `ai.tasks.smart-review.cap_share` | `0.5` | Share of a target's daily cost cap (above 0, up to 1) that SMART reviews may spend, so triage keeps the rest. A target without a cap is not limited by it |
 | `ai.tasks.smart-review.model` | `sonnet` | Model hint sent with each review. An explicit empty string uses the target's own model. Only `ssh-agent` targets use the hint |
+| `ai.tasks.notify-gate.cap_share` | `0.2` | Share of a target's daily cost cap (0 to 1) that the notification gate may spend |
+| `ai.tasks.notify-gate.model` | `sonnet` | Model hint sent to a runner with each gate request. API targets use their own model |
+| `ai.tasks.notify-gate.max_bundle_bytes` | `16000` | Cap of what the gate reads for a batch, at least `4000` |
 
 A `*_env` field holds a reference (`env:NAME`, `file:NAME`, or `secret:NAME` for a key stored in the database), never a value. Targets saved in Settings may only use `env:` names that start with `PANOPTICON_INT_`. A paid target (`anthropic`, `openai`, `openrouter`, `openai-compatible` with prices) needs `daily_cap_usd` above 0, `tokens_per_run` above 0 and prices unless the provider reports cost or the model has a built-in price (`claude-opus-5-5`: USD 4 in, 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: no cap is needed. A cap set on one is enforced only for a runner that reports its cost (an `ssh-agent` runner with `total_cost_usd`); for the others it is not. A stored API key stays with the endpoint it was stored for: changing scheme, host or port clears it. The order each task tries its targets in is saved in Settings > AI tasks; without a saved list, triage uses the other enabled targets in the order they were added.
 
 Every target connection must pass `network.allow` (see below): add the provider host (`api.anthropic.com`) or the webhook receiver. The SSH connection of an `ssh-agent` target is not checked against `network.allow`.
+
+## gate
+
+The notification gate. All keys are hot and are edited in Settings > AI tasks. See [Notification gate](../notification-gate/) for what each does.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `gate.enabled` | `false` | The gate is on |
+| `gate.paused_until` | empty | RFC 3339 time until which judged events page at once |
+| `gate.kinds` | `raised`, `worse`, `reminder`, `unfolded` | Judged event kinds; an empty list means these four |
+| `gate.batch_window` | `30s` | Wait for more events before asking, at least 1 s |
+| `gate.timeout` | `2m30s` | A gated event is sent anyway after this |
+| `gate.runner_deadline` | `1m30s` | Most a runner gets for one request, at least 15 s |
+| `gate.availability.batch_window` | `0s` | Batch window for availability rules |
+| `gate.availability.timeout` | `1m` | Send-anyway time for availability rules, at least 30 s |
+| `gate.max_runs_per_day` | `300` | Gate requests per UTC day, at least 1 |
+| `gate.max_hold` | `72h` | A held issue still open this long pages anyway, at least 1 h |
+| `gate.max_hold_critical` | `12h` | The same for a critical issue, at least 1 h |
+| `gate.hold_alarm_per_hour` | `10` | Holds in a rolling hour that start an alarm, at least 1 |
+| `gate.instructions` | empty | The owner's words for the gate, appended to its prompt |
+| `gate.feedback_examples` | `20` | Past verdicts the gate sees, 0 to 100 |
+| `gate.late_review.at` | `07:30` | Daily late review, `HH:MM` in `digest.timezone` |
+| `gate.late_review.critical_every` | `1h` | Late review of critical holds; `0` is off |
+| `gate.summary.day` | `15` | Day of the month of the summary, 1 to 31 |
+| `gate.summary.at` | `09:00` | Time of the summary, `HH:MM` in `digest.timezone` |
+| `gate.summary.channels` | empty | Channels of the summary; empty means the paging channels |
+| `gate.summary.send_empty` | `true` | Send a one-line summary when nothing was held |
+
+## telegram
+
+Button settings for Telegram channels, in Settings > Channels. They are global; the token and `chat_id` are per channel. See [Channels](../channels/#buttons).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `telegram.buttons` | `true` | Send buttons and poll for presses |
+| `telegram.inbound` | `poll` | How presses arrive; `poll` is the only value |
+| `telegram.allowed_user_ids` | empty | Telegram user ids whose presses are accepted; empty switches the buttons off |
+| `telegram.button_ttl` | `168h` | How long page buttons work, at least 1 min |
+| `telegram.snooze_for` | `24h` | Length of the Snooze button, at least 1 min |
 
 ## triage
 

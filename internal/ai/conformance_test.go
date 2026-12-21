@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,6 +54,73 @@ func TestConformanceGoodRunner(t *testing.T) {
 		if fails := check(t, tc.kind, tc.raw); len(fails) != 0 {
 			t.Errorf("%s: %v", tc.kind, fails)
 		}
+	}
+}
+
+const goodGateProbe = `{"v":1,"status":"ok","result":"","runner":"fake/1","kinds":["panopticon.triage","panopticon.notify-gate","panopticon.probe"]}`
+const goodGateReply = `{"v":1,"status":"ok","result":"[{\"event\":101,\"decision\":\"hold\",\"reason\":\"disk is slowly filling\"},{\"event\":102,\"decision\":\"notify\",\"reason\":\"host is down\"}]","runner":"fake/1"}`
+
+// wantEvents is a stand-in for the gate package's reply parser: the reply
+// must name every wanted id.
+func wantEvents(text string, want []int64) error {
+	for _, id := range want {
+		if !strings.Contains(text, fmt.Sprintf(`"event":%d`, id)) {
+			return fmt.Errorf("no answer for event %d", id)
+		}
+	}
+	return nil
+}
+
+func gateRunner(t *testing.T, probe, reply string) (*aitest.Fixture, Runner) {
+	t.Helper()
+	f := aitest.Start(t)
+	f.Gate.Reply = func(_ string, stdin []byte) string {
+		var p struct{ Kind string }
+		_ = json.Unmarshal(stdin, &p)
+		if p.Kind == KindProbe {
+			return probe + "\n"
+		}
+		return "thinking...\n" + reply + "\n"
+	}
+	r, err := NewSSHRunner(f.Host, f.Port, "triage", plainKey(f.KeyPEM), HostKeys{Pinned: f.KnownHostsLine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, r
+}
+
+func TestConformanceNotifyGateFixture(t *testing.T) {
+	f, r := gateRunner(t, goodGateProbe, goodGateReply)
+	if fails := RunConformanceKind(context.Background(), r, "", 0, KindNotifyGate, wantEvents); len(fails) != 0 {
+		t.Fatalf("good gate runner failed: %v", fails)
+	}
+	var p map[string]any
+	if err := json.Unmarshal(f.Gate.Stdin()[1], &p); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := p["events"].([]any)
+	if p["kind"] != KindNotifyGate || len(events) != 2 || p["instructions"] == "" || p["bundle"] == "" || p["deadline_s"] == nil {
+		t.Errorf("gate payload %v", p)
+	}
+}
+
+func TestConformanceNotifyGateFailures(t *testing.T) {
+	for _, tc := range []struct{ name, probe, reply, want string }{
+		{"probe without the kind", goodProbe, goodGateReply, "probe kinds does not list " + KindNotifyGate},
+		{"reply misses an event", goodGateProbe, `{"v":1,"status":"ok","result":"[{\"event\":101,\"decision\":\"hold\",\"reason\":\"x\"}]"}`, "result is not a valid gate reply: no answer for event 102"},
+		{"refused", goodGateProbe, `{"v":1,"status":"refused","result":"unknown kind"}`, KindNotifyGate + ": status is refused"},
+		{"empty result", goodGateProbe, `{"v":1,"status":"ok","result":""}`, "field result is empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, r := gateRunner(t, tc.probe, tc.reply)
+			fails := strings.Join(RunConformanceKind(context.Background(), r, "", 0, KindNotifyGate, wantEvents), "\n")
+			if !strings.Contains(fails, tc.want) {
+				t.Errorf("fails %q lack %q", fails, tc.want)
+			}
+		})
+	}
+	if fails := RunConformanceKind(context.Background(), nil, "", 0, KindNotifyGate, nil); len(fails) != 1 || !strings.Contains(fails[0], "no reply parser") {
+		t.Errorf("no parser: %v", fails)
 	}
 }
 
@@ -172,6 +240,7 @@ esac`,
 const (
 	stubSession = "11111111-2222-4333-8444-555555555555"
 	stubReview  = `{"v":1,"kind":"panopticon.smart-review","session":"` + stubSession + `","instructions":"the system rules","bundle":"the data","deadline_s":60}`
+	stubGate    = `{"v":1,"kind":"panopticon.notify-gate","session":"` + stubSession + `","instructions":"the gate rules","bundle":"the batch","events":[101,102],"mode":"late_review","deadline_s":60}`
 	stubTriage  = `{"v":1,"kind":"panopticon.triage","session":"` + stubSession + `","issue":{"ref":"L1","title":"t"},"bundle":"b","deadline_s":60}`
 )
 
@@ -269,6 +338,31 @@ func TestReferenceRunners(t *testing.T) {
 				if in, _ := os.ReadFile(stdin); string(in) != "the data" {
 					t.Errorf("review stdin %q", in)
 				}
+				// A gate decision runs like a review: instructions as the
+				// system prompt, the bundle on stdin, no tools; events and
+				// mode are not passed to the CLI.
+				if a := run("big", stubGate); a.Status != StatusFailed || !strings.Contains(a.Text, "not cut") {
+					t.Errorf("big gate reply: status %s %.80q", a.Status, a.Text)
+				}
+				if a := run("ok", `{"v":1,"kind":"panopticon.notify-gate","bundle":"b"}`); a.Status != StatusFailed || !strings.Contains(a.Text, "instructions") {
+					t.Errorf("gate without instructions: %+v", a)
+				}
+				a = run("ok", stubGate, "STUB_ARGV="+argv, "STUB_STDIN="+stdin)
+				if a.Status != StatusOK || a.Text != "stub answer" {
+					t.Errorf("gate: %+v", a)
+				}
+				got, _ = os.ReadFile(argv)
+				for _, want := range []string{"--system-prompt\nthe gate rules\n", "--tools\n\n", "--strict-mcp-config", "--disallowedTools\nRead\n"} {
+					if !strings.Contains(string(got), want) {
+						t.Errorf("gate argv lacks %q:\n%s", want, got)
+					}
+				}
+				if strings.Contains(string(got), "late_review") || strings.Contains(string(got), "101") {
+					t.Errorf("gate argv carries request fields:\n%s", got)
+				}
+				if in, _ := os.ReadFile(stdin); string(in) != "the batch" {
+					t.Errorf("gate stdin %q", in)
+				}
 				run("ok", stubTriage, "STUB_ARGV="+argv)
 				got, _ = os.ReadFile(argv)
 				if !strings.Contains(string(got), "--strict-mcp-config") || !strings.Contains(string(got), "--disallowedTools\nWrite\nEdit\nNotebookEdit\nBash") || strings.Contains(string(got), "--tools") {
@@ -278,9 +372,12 @@ func TestReferenceRunners(t *testing.T) {
 				if a := run("ok", stubReview); a.Status != StatusRefused {
 					t.Errorf("review: %+v", a)
 				}
+				if a := run("ok", stubGate); a.Status != StatusRefused {
+					t.Errorf("gate: %+v", a)
+				}
 				out, _, _ := localRunner{script: script, env: []string{"RUNNER_CLI=" + cli}}.Run(context.Background(), "", []byte(`{"v":1,"kind":"panopticon.probe"}`))
-				if strings.Contains(string(out), KindSmartReview) {
-					t.Errorf("probe advertises a review: %s", out)
+				if strings.Contains(string(out), KindSmartReview) || strings.Contains(string(out), KindNotifyGate) {
+					t.Errorf("probe advertises a review or a gate decision: %s", out)
 				}
 			}
 		})
