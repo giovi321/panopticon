@@ -99,6 +99,9 @@ type Server struct {
 	// Backlog reports the pending deliveries and notices and the creation
 	// time of the oldest (zero when none); nil leaves the outbox fields out.
 	Backlog func() (int, time.Time, error)
+	// GateCounts reports the notification gate's self-metrics at a time; nil
+	// leaves the gate metrics out.
+	GateCounts func(now time.Time) (channels.GateCounts, error)
 	// LastSnapshot reports the last nightly database snapshot: its time and
 	// the error of the last attempt, if any. nil leaves the snapshot fields
 	// out. main.go wires it to the snapshotter.

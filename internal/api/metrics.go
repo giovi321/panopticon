@@ -72,6 +72,17 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if s.GateCounts != nil {
+		if c, err := s.GateCounts(now); err == nil {
+			gauge("panopticon_gate_fail_open", "Gate decisions kept (gate retention) that paged because the gate failed, did not decide in time or reached its budget.")
+			fmt.Fprintf(&b, "panopticon_gate_fail_open %d\n", c.FailOpen)
+			gauge("panopticon_gate_gated", "Deliveries waiting for the notification gate.")
+			fmt.Fprintf(&b, "panopticon_gate_gated %d\n", c.Gated)
+			gauge("panopticon_gate_held_open", "Unresolved issues whose newest gate decision is a hold.")
+			fmt.Fprintf(&b, "panopticon_gate_held_open %d\n", c.HeldOpen)
+		}
+	}
+
 	if t, _ := s.snapshot(); !t.IsZero() {
 		gauge("panopticon_last_snapshot_timestamp_seconds", "Unix time of the last database snapshot.")
 		fmt.Fprintf(&b, "panopticon_last_snapshot_timestamp_seconds %d\n", t.Unix())

@@ -15,6 +15,7 @@ import (
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/auth"
+	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/triage"
@@ -212,13 +213,38 @@ func TestMetricsFormatAndValues(t *testing.T) {
 	}
 }
 
+func TestMetricsGateValues(t *testing.T) {
+	var at time.Time
+	r := selfRig(t, nil, func(r *rig, s *api.Server) {
+		s.GateCounts = func(now time.Time) (channels.GateCounts, error) {
+			at = now
+			return channels.GateCounts{FailOpen: 3, Gated: 2, HeldOpen: 1}, nil
+		}
+	})
+	body := r.do("GET", "/metrics", "").Body.String()
+	for _, want := range []string{
+		"# TYPE panopticon_gate_fail_open gauge\n",
+		"panopticon_gate_fail_open 3\n",
+		"# TYPE panopticon_gate_gated gauge\n",
+		"panopticon_gate_gated 2\n",
+		"panopticon_gate_held_open 1\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %q:\n%s", want, body)
+		}
+	}
+	if !at.Equal(r.now) {
+		t.Errorf("counted at %v, want the server clock %v", at, r.now)
+	}
+}
+
 func TestMetricsOmitUnknownValues(t *testing.T) {
 	r := selfRig(t, nil, func(r *rig, s *api.Server) {
 		s.MQTT = func() bool { return true }
 		s.LastSnapshot = func() (time.Time, error) { return time.Time{}, nil }
 	})
 	body := r.do("GET", "/metrics", "").Body.String()
-	for _, not := range []string{"last_snapshot", "outbox", "triage", `ingest_age_seconds{`} {
+	for _, not := range []string{"last_snapshot", "outbox", "triage", `ingest_age_seconds{`, "gate"} {
 		if strings.Contains(body, not) {
 			t.Errorf("metrics have %s although unknown:\n%s", not, body)
 		}

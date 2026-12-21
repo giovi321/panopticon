@@ -71,14 +71,16 @@ type Track struct {
 	ReopenOf    int64
 }
 
-// Pending is a queued delivery that is due.
+// Pending is a queued delivery that is due. GateDecisionID is the gate
+// decision that let it out, 0 when the gate took none.
 type Pending struct {
-	ID       int64
-	IssueID  int64
-	EventID  int64
-	Channel  string
-	Kind     string
-	Attempts int
+	ID             int64
+	IssueID        int64
+	EventID        int64
+	Channel        string
+	Kind           string
+	Attempts       int
+	GateDecisionID int64
 }
 
 // Attempt is one try of a delivery.
@@ -119,11 +121,14 @@ type ChannelDelivery struct {
 	LastError string    `json:"lastError,omitempty"`
 }
 
-// OutboxCounts counts a channel's messages per status.
+// OutboxCounts counts a channel's messages per status. Gated deliveries wait
+// for the notification gate; held ones were held by it.
 type OutboxCounts struct {
 	Pending int `json:"pending"`
 	Sent    int `json:"sent"`
 	Failed  int `json:"failed"`
+	Gated   int `json:"gated"`
+	Held    int `json:"held"`
 }
 
 // ChannelOutbox is a channel's outbox state and its newest messages.
@@ -160,6 +165,17 @@ type Store interface {
 	ReopenSource(fingerprint string, since time.Time, exclude int64) (int64, bool, error)
 	// ReopenOf is the issue a tracked reopen appends to, or 0.
 	ReopenOf(issueID int64) (int64, error)
+	GateState
+	// GateDecision is one gate decision by id, for the gate line of a page.
+	GateDecision(id int64) (GateDecision, bool, error)
+	// ReleaseGatedPast sends every gated delivery whose deadline is at or
+	// before now, with a fail-open decision per event, and returns their ids.
+	ReleaseGatedPast(now time.Time) ([]int64, error)
+	// GateDecisions lists the gate decisions f selects, newest first.
+	GateDecisions(f GateFilter) ([]GateDecision, error)
+	// IssueGatedUntil is the latest deadline of the issue's deliveries still
+	// waiting for the gate; zero when none waits.
+	IssueGatedUntil(issueID int64) (time.Time, error)
 	// CommitDispatch stores deliveries, tracks, held digest events and gate
 	// decisions taken during dispatch, and moves the cursor, in one
 	// transaction. A delivery whose event and channel a decision in gs covers
@@ -206,6 +222,12 @@ type Outbox struct {
 
 	maint Muter
 	holds Muter
+
+	// gate is the notification gate's dispatch settings (SetGate); nil is
+	// off. onHold and onGated run after a dispatch commit.
+	gate    atomic.Pointer[GateConfig]
+	onHold  atomic.Pointer[func(issueID int64, text string)]
+	onGated atomic.Pointer[func()]
 }
 
 // specSet is the channels at one moment. It is never changed once stored.
@@ -535,6 +557,17 @@ func (o *Outbox) Dispatch() error {
 	o.dmu.Lock()
 	defer o.dmu.Unlock()
 	now := o.now()
+	// Gated deliveries past their deadline go out now, decided or not: the
+	// gate fails open even when its worker is stopped or the rest of this
+	// pass fails. This runs first, so the events of this pass see the
+	// released rows as paged.
+	released, err := o.store.ReleaseGatedPast(now)
+	if err != nil {
+		o.log.Error("gate: gated deliveries past their deadline not released; next pass tries again", "err", err)
+	}
+	if len(released) > 0 {
+		defer o.wakeAll()
+	}
 	p, err := o.plan(now)
 	if err != nil {
 		return err
@@ -544,6 +577,7 @@ func (o *Outbox) Dispatch() error {
 	ss := o.cur.Load()
 	var ds []NewDelivery
 	var dg []DigestEvent
+	gp := o.newGatePass(now)
 	for _, ev := range evs {
 		f, known := facts[ev.IssueID]
 		var rule engine.Rule
@@ -594,7 +628,13 @@ func (o *Outbox) Dispatch() error {
 					}
 				}
 			}
-			ds = append(ds, NewDelivery{IssueID: ev.IssueID, EventID: ev.ID, Channel: s.ID, Kind: ev.Kind})
+			nd := NewDelivery{IssueID: ev.IssueID, EventID: ev.ID, Channel: s.ID, Kind: ev.Kind}
+			if ss.paging[s.ID] {
+				// The notification gate goes last: what holds, windows, mutes
+				// and digests took never reaches it.
+				nd.Status, nd.GateUntil = gp.decide(ev, rule, hasRule, s.ID)
+			}
+			ds = append(ds, nd)
 		}
 	}
 
@@ -608,9 +648,10 @@ func (o *Outbox) Dispatch() error {
 		}
 	}
 	if len(evs) > 0 || len(ts) > 0 {
-		if err := o.store.CommitDispatch(upTo, ds, ts, dg, nil, now); err != nil {
+		if err := o.store.CommitDispatch(upTo, ds, ts, dg, gp.decisions(), now); err != nil {
 			return err
 		}
+		gp.afterCommit()
 	}
 	flushed, err := o.flushDigests(now)
 	if err != nil {
@@ -796,6 +837,9 @@ func (o *Outbox) build(p Pending, now time.Time) (Delivery, error) {
 			}
 		}
 	}
+	if p.GateDecisionID != 0 {
+		d.Gate = o.gateNote(p.GateDecisionID)
+	}
 	if p.Kind == KindTracked {
 		if d.Thread, err = o.store.EventsOf(p.IssueID, p.EventID); err != nil {
 			return Delivery{}, err
@@ -805,6 +849,29 @@ func (o *Outbox) build(p Pending, now time.Time) (Delivery, error) {
 		}
 	}
 	return d, nil
+}
+
+// gateNote reads the gate decision a delivery names, and the hold it
+// replaced. A read that fails leaves the line out: the page still goes.
+func (o *Outbox) gateNote(id int64) *GateNote {
+	g, ok, err := o.store.GateDecision(id)
+	if err != nil || !ok {
+		if err != nil {
+			o.log.Warn("gate: decision not read; the page goes without its gate line", "decision", id, "err", err)
+		}
+		return nil
+	}
+	n := &GateNote{DecisionID: g.ID, Decision: g.Decision, Source: g.Source, Reason: g.Reason}
+	if g.Supersedes != 0 {
+		h, ok, err := o.store.GateDecision(g.Supersedes)
+		if err != nil {
+			o.log.Warn("gate: held decision not read", "decision", g.Supersedes, "err", err)
+		}
+		if ok {
+			n.HeldAt, n.HeldReason = h.Created.In(o.Zone()), h.Reason
+		}
+	}
+	return n
 }
 
 func (o *Outbox) reopenOf(issueID int64) (int64, bool) {

@@ -36,8 +36,9 @@ var (
 	networkSections  = []string{"network"}
 	signInSections   = []string{"sign-in"}
 	triageSections   = []string{"ai-targets", "ai-tasks"}
+	gateSections     = []string{"ai-tasks"} // the notification gate's dispatch settings
 	listenedSections = [][]string{storageSections, maintSections, channelSections, outboxSections, historySections,
-		probeSections, senderSections, networkSections, signInSections, triageSections}
+		probeSections, senderSections, networkSections, signInSections, triageSections, gateSections}
 )
 
 // onChange runs apply with the current config each time one of sections
@@ -270,4 +271,14 @@ func followTriage(ctx context.Context, live *settings.Live, svc *triage.Service,
 		svc.SetMinInterval(cfg.AI.Tasks.Triage.MinInterval.Duration)
 		b.SetMaxBytes(cfg.AI.Tasks.Triage.MaxBundleBytes)
 	}, triageSections...)
+}
+
+// gateSetter takes the gate settings dispatch applies.
+type gateSetter interface{ SetGate(channels.GateConfig) }
+
+// followGate applies the gate switch, pause, judged kinds and timeouts to the
+// outbox; the next dispatch uses them. Deliveries already gated keep their
+// deadline.
+func followGate(ctx context.Context, live *settings.Live, ob gateSetter) {
+	onChange(ctx, live, func(cfg config.Config) { ob.SetGate(channels.GateConfigFrom(cfg.Gate)) }, gateSections...)
 }

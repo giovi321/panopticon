@@ -308,6 +308,39 @@ func TestTriageHotReload(t *testing.T) {
 	}
 }
 
+type gateRec struct {
+	mu  sync.Mutex
+	cfg channels.GateConfig
+	n   int
+}
+
+func (g *gateRec) SetGate(c channels.GateConfig) { g.mu.Lock(); g.cfg = c; g.n++; g.mu.Unlock() }
+func (g *gateRec) get() (channels.GateConfig, int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cfg, g.n
+}
+
+// The gate switch, pause, kinds and timeouts saved in Settings reach the
+// outbox's dispatch without a restart.
+func TestGateFollowsSettings(t *testing.T) {
+	live, _ := liveFrom(t, "")
+	g := &gateRec{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	followGate(ctx, live, g)
+	save(t, live, "ai-tasks", map[string]string{"gate.enabled": "true", "gate.timeout": `"3m"`,
+		"gate.availability.timeout": `"45s"`, "gate.kinds": `["raised"]`, "gate.paused_until": `"2026-12-21T12:00:00Z"`})
+	waitUntil(t, "the gate settings", func() bool { c, _ := g.get(); return c.Enabled })
+	c, _ := g.get()
+	want := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	if c.Timeout != 3*time.Minute || c.AvailTimeout != 45*time.Second || strings.Join(c.Kinds, ",") != "raised" || !c.PausedUntil.Equal(want) {
+		t.Errorf("gate config %+v", c)
+	}
+	save(t, live, "ai-tasks", map[string]string{"gate.enabled": "false"})
+	waitUntil(t, "the gate off", func() bool { c, _ := g.get(); return !c.Enabled })
+}
+
 type srcName string
 
 func (s srcName) Name() string { return string(s) }
@@ -375,7 +408,7 @@ var hotAppliers = []struct {
 	{"ai.tasks.", triageSections, "followTriage: router.Set, SetMinInterval, SetMaxBytes"},
 	{"network.allow", networkSections, "followNetwork: SetAllow"},
 	{"auth.", signInSections, "followSignIn: Authenticator.Reload"},
-	{"gate.", triageSections, "read from the live config at each use: outbox gate config and the gate service"},
+	{"gate.", gateSections, "followGate: Outbox.SetGate (enabled, paused_until, kinds, timeouts); the gate service reads the rest from the live config at each use"},
 	{"telegram.", channelSections, "read from the live config at each use: Telegram buttons and the press poller"},
 }
 

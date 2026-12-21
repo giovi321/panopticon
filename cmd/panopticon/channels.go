@@ -113,6 +113,14 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 	ob.SetZone(loc)
 	ob.SetMaintenance(mm)
 	ob.SetHolds(channels.MuterFunc(eng.HeldAt))
+	// The notification gate: paging events in scope wait for its decision;
+	// an event dispatch holds gets its hold note in the thread.
+	ob.SetGate(channels.GateConfigFrom(cfg.Gate))
+	ob.SetOnHold(func(id int64, text string) {
+		if err := eng.AddNote(id, engine.EvGateHold, "gate", text); err != nil {
+			log.Warn("gate: hold note not written", "issue", id, "err", err)
+		}
+	})
 	eng.SetHoldNotifier(ob)
 	mm.SetNotifier(ob)
 	log.Info("paging channels", "ids", ob.Paging())
@@ -167,6 +175,7 @@ func startChannels(ctx context.Context, cfg config.Config, live *settings.Live, 
 		poll = vault
 	}
 	followOutbox(ctx, live, ob, poll, log)
+	followGate(ctx, live, ob)
 	followMaintenance(ctx, live, mm, ob, log)
 	startVaultThenOutbox(ctx, run, func() { go ob.Run(ctx, changed) }, log)
 	return nil

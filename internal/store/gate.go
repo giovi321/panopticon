@@ -119,6 +119,30 @@ func (s *Store) GatedDue(now time.Time, limit int) ([]channels.GatedDelivery, er
 	return out, rows.Err()
 }
 
+// IssueGatedUntil is the latest deadline of the issue's deliveries still
+// gated; zero when none is.
+func (s *Store) IssueGatedUntil(issueID int64) (time.Time, error) {
+	var until int64
+	err := s.db.QueryRow(`SELECT coalesce(max(gate_until_ms), 0) FROM deliveries WHERE issue_id = ? AND status = 'gated'`, issueID).Scan(&until)
+	return fromMS(until), err
+}
+
+// GateCounts counts the fail-open decisions kept (sources fail-open and cap;
+// pruned with the gate retention), the deliveries waiting for the gate and
+// the unresolved issues held at now.
+func (s *Store) GateCounts(now time.Time) (channels.GateCounts, error) {
+	var c channels.GateCounts
+	if err := s.db.QueryRow(`SELECT count(*) FROM gate_decisions WHERE source IN ('fail-open', 'cap')`).Scan(&c.FailOpen); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRow(`SELECT count(*) FROM deliveries WHERE status = 'gated'`).Scan(&c.Gated); err != nil {
+		return c, err
+	}
+	held, err := s.HeldOpen(now)
+	c.HeldOpen = len(held)
+	return c, err
+}
+
 // DecideGated stores d and moves the listed deliveries that are still gated
 // to status, naming d as their decision, in one transaction. status is
 // StatusPending for a notify and StatusHeld for a hold or an attach; a

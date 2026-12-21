@@ -202,6 +202,15 @@ const (
 	UseUsed    UseResult = "used"
 )
 
+// GateCounts are the gate's self-metrics: fail-open decisions kept (sources
+// fail-open and cap), deliveries
+// waiting for the gate, and unresolved issues whose newest decision is a hold.
+type GateCounts struct {
+	FailOpen int
+	Gated    int
+	HeldOpen int
+}
+
 // GateStore is what the notification gate needs from the database: the
 // outbox, the gate worker, the backstops, the API and the Telegram buttons
 // share it. Every method is implemented by the store; times are stored in

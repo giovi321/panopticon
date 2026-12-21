@@ -52,6 +52,22 @@ type Delivery struct {
 	// empty without a number or a template.
 	NoteLink string
 	Now      time.Time
+	// Gate is the notification gate's decision that let the delivery out;
+	// nil when the gate took none.
+	Gate *GateNote
+}
+
+// GateNote is the gate decision a page carries: one line on Telegram, a
+// gate object in the webhook payload.
+type GateNote struct {
+	DecisionID int64
+	Decision   string
+	Source     string
+	Reason     string
+	// HeldAt and HeldReason are the hold a late page or a release replaced,
+	// HeldAt in the outbox's time zone.
+	HeldAt     time.Time
+	HeldReason string
 }
 
 // Channel sends deliveries. An error means the delivery is retried, unless

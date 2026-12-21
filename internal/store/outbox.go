@@ -269,11 +269,14 @@ func dispatchStatus(d channels.NewDelivery, decision int64) string {
 	return channels.StatusPending
 }
 
+// Due keeps an issue's order on a channel: a delivery waits for older ones
+// that are pending or gated (waiting for the notification gate). A held
+// delivery does not block: it may never be sent.
 func (s *Store) Due(channel string, now time.Time, limit int) ([]channels.Pending, error) {
-	rows, err := s.db.Query(`SELECT d.id, d.issue_id, d.event_id, d.channel, d.kind, d.attempts FROM deliveries d
+	rows, err := s.db.Query(`SELECT d.id, d.issue_id, d.event_id, d.channel, d.kind, d.attempts, d.gate_decision_id FROM deliveries d
 		WHERE d.channel = ? AND d.status = 'pending' AND d.next_ms <= ?
 		  AND NOT EXISTS (SELECT 1 FROM deliveries e WHERE e.channel = d.channel AND e.issue_id = d.issue_id
-		                  AND e.status = 'pending' AND e.id < d.id)
+		                  AND e.status IN ('pending', 'gated') AND e.id < d.id)
 		ORDER BY d.id LIMIT ?`, channel, ms(now), limit)
 	if err != nil {
 		return nil, err
@@ -282,7 +285,7 @@ func (s *Store) Due(channel string, now time.Time, limit int) ([]channels.Pendin
 	var out []channels.Pending
 	for rows.Next() {
 		var p channels.Pending
-		if err := rows.Scan(&p.ID, &p.IssueID, &p.EventID, &p.Channel, &p.Kind, &p.Attempts); err != nil {
+		if err := rows.Scan(&p.ID, &p.IssueID, &p.EventID, &p.Channel, &p.Kind, &p.Attempts, &p.GateDecisionID); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -404,6 +407,10 @@ func (s *Store) ChannelOutbox(channel string, limit int) (channels.ChannelOutbox
 			out.Counts.Sent = n
 		case channels.StatusFailed:
 			out.Counts.Failed = n
+		case channels.StatusGated:
+			out.Counts.Gated = n
+		case channels.StatusHeld:
+			out.Counts.Held = n
 		}
 	}
 	rows.Close()

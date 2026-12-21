@@ -72,6 +72,59 @@ func kindLabel(kind string) string {
 	return kind
 }
 
+// maxGateReason is how much of a gate reason a page shows.
+const maxGateReason = 300
+
+// cutReason cuts by runes: it may split a grapheme, and it bounds the gate
+// line only, not the whole message (the title is not cut).
+func cutReason(s string) string {
+	if r := []rune(s); len(r) > maxGateReason {
+		return string(r[:maxGateReason]) + "..."
+	}
+	return s
+}
+
+// GateLine is the line a page carries about the gate decision that let it
+// out: the AI's reason, a fail-open, a late page or a release by the owner.
+// A decision of the rule, a pause or a follow, or none, has no line.
+func GateLine(n *GateNote, now time.Time) string {
+	if n == nil {
+		return ""
+	}
+	reason := cutReason(n.Reason)
+	switch n.Source {
+	case GateSourceAI:
+		if reason == "" {
+			reason = "no reason given"
+		}
+		return "Gate: " + reason
+	case GateSourceFailOpen, GateSourceCap:
+		return "Gate: not decided (" + reason + "), sent anyway"
+	case GateSourceLateReview:
+		if n.HeldAt.IsZero() {
+			return "Late page: now: " + reason
+		}
+		at := n.HeldAt.Format("15:04")
+		if n.HeldAt.Format("2006-01-02") != now.In(n.HeldAt.Location()).Format("2006-01-02") {
+			at = n.HeldAt.Format("2 Jan 15:04")
+		}
+		return "Late page: held at " + at + " because " + cutReason(n.HeldReason) + "; now: " + reason
+	case GateSourceMaxHold:
+		// The backstop writes the held time in its reason; the hours since
+		// the superseded hold are the fallback.
+		if reason != "" {
+			return "Late page: " + reason
+		}
+		if n.HeldAt.IsZero() {
+			return "Late page: held too long and still open"
+		}
+		return fmt.Sprintf("Late page: held %d h and still open", int(now.Sub(n.HeldAt).Hours()))
+	case GateSourceReleased:
+		return "(released by you)"
+	}
+	return ""
+}
+
 // Telegram sends a short HTML message through the Bot API (sendMessage).
 type Telegram struct {
 	APIURL   string // default https://api.telegram.org
@@ -108,6 +161,9 @@ func TelegramText(d Delivery) string {
 	b.WriteString(html.EscapeString(line))
 	if d.Kind == KindTest {
 		b.WriteString("\n" + html.EscapeString(d.Event.Text))
+	}
+	if g := GateLine(d.Gate, d.Now); g != "" {
+		b.WriteString("\n" + html.EscapeString(g))
 	}
 	if d.Link != "" {
 		label := "Panopticon"
@@ -182,6 +238,15 @@ type Payload struct {
 	Kind     string       `json:"kind"`
 	Event    PayloadEvent `json:"event"`
 	Issue    PayloadIssue `json:"issue"`
+	// Gate is the notification gate's decision that let the page out.
+	Gate *PayloadGate `json:"gate,omitempty"`
+}
+
+// PayloadGate is a gate decision in a payload.
+type PayloadGate struct {
+	Decision string `json:"decision"`
+	Source   string `json:"source"`
+	Reason   string `json:"reason"`
 }
 
 type PayloadEvent struct {
@@ -225,8 +290,12 @@ func issuePayload(d Delivery) PayloadIssue {
 }
 
 func payloadOf(d Delivery) Payload {
-	return Payload{Delivery: d.ID, Kind: d.Kind, Issue: issuePayload(d),
+	p := Payload{Delivery: d.ID, Kind: d.Kind, Issue: issuePayload(d),
 		Event: PayloadEvent{ID: d.Event.ID, At: d.Event.At, Kind: d.Event.Kind, Who: d.Event.Who, Text: d.Event.Text}}
+	if g := d.Gate; g != nil {
+		p.Gate = &PayloadGate{Decision: g.Decision, Source: g.Source, Reason: g.Reason}
+	}
+	return p
 }
 
 // Sign is the signature header value for body.
