@@ -39,7 +39,7 @@ func (s *Store) DeleteNode(id string) error {
 	return tx.Commit()
 }
 
-const ruleCols = `id, name, type, sel_node, sel_key, sel_kinds, sel_tags, raise_cond, raise_for, clear_cond, clear_for, worse_cond, worse_for, stale_after, severity, enabled, routes, track, digest, triage, muted_until_ms, muted_by, mute_set_ms, informational`
+const ruleCols = `id, name, type, sel_node, sel_key, sel_kinds, sel_tags, raise_cond, raise_for, clear_cond, clear_for, worse_cond, worse_for, stale_after, severity, enabled, routes, track, digest, triage, muted_until_ms, muted_by, mute_set_ms, informational, gate`
 
 func scanRule(sc interface{ Scan(...any) error }) (engine.Rule, error) {
 	var r engine.Rule
@@ -48,7 +48,7 @@ func scanRule(sc interface{ Scan(...any) error }) (engine.Rule, error) {
 	var mutedMS, muteSet int64
 	var info int
 	err := sc.Scan(&r.ID, &r.Name, &r.Type, &r.Selector.Node, &r.Selector.Key, &kinds, &tags,
-		&r.Raise, &r.RaiseFor, &r.Clear, &r.ClearFor, &r.Worse, &r.WorseFor, &r.StaleAfter, &r.Severity, &en, &routes, &r.Track, &r.Digest, &r.Triage, &mutedMS, &r.MutedBy, &muteSet, &info)
+		&r.Raise, &r.RaiseFor, &r.Clear, &r.ClearFor, &r.Worse, &r.WorseFor, &r.StaleAfter, &r.Severity, &en, &routes, &r.Track, &r.Digest, &r.Triage, &mutedMS, &r.MutedBy, &muteSet, &info, &r.Gate)
 	r.Enabled = en != 0
 	r.Informational = info != 0
 	if mutedMS != 0 {
@@ -125,10 +125,10 @@ type execer interface {
 }
 
 func insertRule(x execer, r engine.Rule) (engine.Rule, error) {
-	res, err := x.Exec(`INSERT INTO rules (name, type, sel_node, sel_key, sel_kinds, sel_tags, raise_cond, raise_for, clear_cond, clear_for, worse_cond, worse_for, stale_after, severity, enabled, routes, track, digest, triage, muted_until_ms, muted_by, mute_set_ms, informational)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := x.Exec(`INSERT INTO rules (name, type, sel_node, sel_key, sel_kinds, sel_tags, raise_cond, raise_for, clear_cond, clear_for, worse_cond, worse_for, stale_after, severity, enabled, routes, track, digest, triage, muted_until_ms, muted_by, mute_set_ms, informational, gate)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Name, r.Type, r.Selector.Node, r.Selector.Key, listJSON(r.Selector.Kinds), listJSON(r.Selector.Tags), r.Raise, r.RaiseFor, r.Clear, r.ClearFor,
-		r.Worse, r.WorseFor, r.StaleAfter, r.Severity, b2i(r.Enabled), routesJSON(r.Routes), trackOf(r), r.Digest, triageOf(r), mutedMS(r), r.MutedBy, ms(r.MuteSet), b2i(r.Informational))
+		r.Worse, r.WorseFor, r.StaleAfter, r.Severity, b2i(r.Enabled), routesJSON(r.Routes), trackOf(r), r.Digest, triageOf(r), mutedMS(r), r.MutedBy, ms(r.MuteSet), b2i(r.Informational), gateOf(r))
 	if err != nil {
 		return r, err
 	}
@@ -159,9 +159,9 @@ func (s *Store) InsertRule(r engine.Rule) (engine.Rule, error) { return insertRu
 
 func (s *Store) UpdateRule(r engine.Rule) error {
 	res, err := s.db.Exec(`UPDATE rules SET name=?, type=?, sel_node=?, sel_key=?, sel_kinds=?, sel_tags=?, raise_cond=?, raise_for=?, clear_cond=?, clear_for=?,
-		worse_cond=?, worse_for=?, stale_after=?, severity=?, enabled=?, routes=?, track=?, digest=?, triage=?, muted_until_ms=?, muted_by=?, mute_set_ms=?, informational=? WHERE id=?`,
+		worse_cond=?, worse_for=?, stale_after=?, severity=?, enabled=?, routes=?, track=?, digest=?, triage=?, muted_until_ms=?, muted_by=?, mute_set_ms=?, informational=?, gate=? WHERE id=?`,
 		r.Name, r.Type, r.Selector.Node, r.Selector.Key, listJSON(r.Selector.Kinds), listJSON(r.Selector.Tags), r.Raise, r.RaiseFor, r.Clear, r.ClearFor,
-		r.Worse, r.WorseFor, r.StaleAfter, r.Severity, b2i(r.Enabled), routesJSON(r.Routes), trackOf(r), r.Digest, triageOf(r), mutedMS(r), r.MutedBy, ms(r.MuteSet), b2i(r.Informational), r.ID)
+		r.Worse, r.WorseFor, r.StaleAfter, r.Severity, b2i(r.Enabled), routesJSON(r.Routes), trackOf(r), r.Digest, triageOf(r), mutedMS(r), r.MutedBy, ms(r.MuteSet), b2i(r.Informational), gateOf(r), r.ID)
 	if err != nil {
 		return err
 	}
@@ -401,6 +401,13 @@ func trackOf(r engine.Rule) string {
 		return engine.TrackLasting
 	}
 	return r.Track
+}
+
+func gateOf(r engine.Rule) string {
+	if r.Gate == "" {
+		return engine.GateAI
+	}
+	return r.Gate
 }
 
 func triageOf(r engine.Rule) string {

@@ -26,6 +26,8 @@ const (
 const (
 	TaskTriage      = "triage"
 	TaskSmartReview = "smart-review"
+	// TaskNotifyGate is the notification gate's decision on paging events.
+	TaskNotifyGate = "notify-gate"
 )
 
 // Types lists the target types.
@@ -102,8 +104,8 @@ type MQTTConfig struct {
 }
 
 // TasksAccept reports whether a task can use a target of targetType. An
-// unknown task or type is refused. smart-review needs an answer in the call,
-// so a webhook or an MQTT target cannot be added to it.
+// unknown task or type is refused. smart-review and notify-gate need an
+// answer in the call, so a webhook or an MQTT target cannot be added to them.
 func TasksAccept(task, targetType string) bool {
 	if !slices.Contains(Types, targetType) {
 		return false
@@ -111,7 +113,7 @@ func TasksAccept(task, targetType string) bool {
 	switch task {
 	case TaskTriage:
 		return true
-	case TaskSmartReview:
+	case TaskSmartReview, TaskNotifyGate:
 		return targetType != TypeWebhook && targetType != TypeMQTT
 	}
 	return false

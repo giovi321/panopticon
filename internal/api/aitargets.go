@@ -828,7 +828,7 @@ func (s *Server) aiTaskReady(w http.ResponseWriter, task string) bool {
 		configError(w, http.StatusServiceUnavailable, "task lists are off", nil)
 		return false
 	}
-	if task != ai.TaskTriage && task != ai.TaskSmartReview {
+	if task != ai.TaskTriage && task != ai.TaskSmartReview && task != ai.TaskNotifyGate {
 		configError(w, http.StatusNotFound, "unknown task", nil)
 		return false
 	}

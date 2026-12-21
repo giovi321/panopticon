@@ -869,3 +869,42 @@ func TestReportedNeverReachesPagingChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestGateHoldEventNeverReachesPagingChannels(t *testing.T) {
+	r := newRig(t)
+	tg, hook, vault, mq := &fake{}, &fake{}, &fake{}, &fake{}
+	o := r.outbox(
+		channels.Spec{ID: "tg", Type: "telegram", Enabled: true, Events: []string{"all"}, Channel: tg},
+		channels.Spec{ID: "hook", Type: "webhook", Enabled: true, Events: []string{"all"}, Channel: hook},
+		channels.Spec{ID: "vault", Type: "vault", Enabled: true, Events: []string{"all"}, Channel: vault},
+		channels.Spec{ID: "mq", Type: "mqtt", Enabled: true, Events: []string{"all"}, Channel: mq},
+	)
+	routes := engine.Routes{}
+	for _, k := range engine.RouteKinds {
+		routes[k] = []string{"tg", "hook", "vault", "mq"}
+	}
+	r.rule("disk", engine.SevWarning, engine.TrackNever, routes)
+	r.feed("a", "disk", "95")
+	step(t, o, "tg", "hook", "vault", "mq")
+	ps := r.issues()
+	if len(ps) != 1 {
+		t.Fatalf("issues %d", len(ps))
+	}
+	if err := r.eng.AddNote(ps[0].ID, engine.EvGateHold, "gate", "Held: review tooling failure"); err != nil {
+		t.Fatal(err)
+	}
+	step(t, o, "tg", "hook", "vault", "mq")
+	for name, f := range map[string]*fake{"tg": tg, "hook": hook} {
+		if got := f.kinds(); got != "raised" {
+			t.Errorf("%s got %q, want only raised", name, got)
+		}
+	}
+	for name, f := range map[string]*fake{"vault": vault, "mq": mq} {
+		if got := f.kinds(); got != "raised,"+engine.EvGateHold {
+			t.Errorf("%s got %q", name, got)
+		}
+	}
+	if !channels.KnownEvent(engine.EvGateHold) {
+		t.Error("gate_hold is not a known channel event")
+	}
+}

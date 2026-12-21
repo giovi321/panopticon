@@ -505,3 +505,30 @@ func deref(p *string) string {
 	}
 	return *p
 }
+
+func TestAITaskEndpointKnowsNotifyGate(t *testing.T) {
+	r := newAIRig(t, "")
+	r.ok("PUT", "/api/ai/targets/hook1", `{"type":"webhook","webhook":{"url":"https://hooks.example.net/in"}}`)
+	r.ok("PUT", "/api/ai/targets/cloud1", anthropicRow)
+	var d struct {
+		Task    string   `json:"task"`
+		Targets []string `json:"targets"`
+		Accepts []string `json:"accepts"`
+	}
+	json.Unmarshal([]byte(r.ok("GET", "/api/ai/tasks/notify-gate", "")), &d)
+	if d.Task != "notify-gate" || len(d.Targets) != 0 {
+		t.Errorf("GET = %+v", d)
+	}
+	for _, typ := range d.Accepts {
+		if typ == "webhook" || typ == "mqtt" {
+			t.Errorf("accepts %v", d.Accepts)
+		}
+	}
+	if w := r.do("PUT", "/api/ai/tasks/notify-gate", `{"targets":["cloud1","hook1"]}`); w.Code != 400 || !strings.Contains(w.Body.String(), "webhook") {
+		t.Fatalf("PUT with a webhook = %d %s", w.Code, w.Body)
+	}
+	r.ok("PUT", "/api/ai/tasks/notify-gate", `{"targets":["cloud1"]}`)
+	if lists, _ := r.db.TaskTargets(); len(lists["notify-gate"]) != 1 {
+		t.Errorf("stored: %v", lists)
+	}
+}

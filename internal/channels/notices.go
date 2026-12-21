@@ -91,6 +91,9 @@ type NewNotice struct {
 	// IssueID is the issue the notice is about, or 0 for none. The
 	// delivery then carries that issue and its link.
 	IssueID int64
+	// Data is JSON the notice's kind defines (a gate summary lists its
+	// decision ids); empty for most kinds.
+	Data string
 }
 
 // PendingNotice is a queued notice that is due.
@@ -104,6 +107,8 @@ type PendingNotice struct {
 	Attempts int
 	// IssueID is the issue the notice is about, or 0.
 	IssueID int64
+	// Data is the notice's JSON data, as NewNotice.Data.
+	Data string
 }
 
 // NoticeStore is what notices and digests need from the database.

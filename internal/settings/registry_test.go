@@ -351,3 +351,61 @@ func TestHistoryKeysDeprecated(t *testing.T) {
 		}
 	}
 }
+
+func TestGateKeysRegistered(t *testing.T) {
+	want := []struct {
+		path, section, typ string
+		def                any
+	}{
+		{"gate.enabled", "ai-tasks", "bool", false},
+		{"gate.paused_until", "ai-tasks", "string", ""},
+		{"gate.kinds", "ai-tasks", "strings", []string{"raised", "worse", "reminder", "unfolded"}},
+		{"gate.timeout", "ai-tasks", "duration", "2m30s"},
+		{"gate.runner_deadline", "ai-tasks", "duration", "1m30s"},
+		{"gate.batch_window", "ai-tasks", "duration", "30s"},
+		{"gate.availability.batch_window", "ai-tasks", "duration", "0s"},
+		{"gate.availability.timeout", "ai-tasks", "duration", "1m"},
+		{"gate.max_runs_per_day", "ai-tasks", "int", 300},
+		{"gate.max_hold", "ai-tasks", "duration", "72h"},
+		{"gate.max_hold_critical", "ai-tasks", "duration", "12h"},
+		{"gate.hold_alarm_per_hour", "ai-tasks", "int", 10},
+		{"gate.instructions", "ai-tasks", "string", ""},
+		{"gate.feedback_examples", "ai-tasks", "int", 20},
+		{"gate.late_review.at", "ai-tasks", "string", "07:30"},
+		{"gate.late_review.critical_every", "ai-tasks", "duration", "1h"},
+		{"gate.summary.day", "ai-tasks", "int", 15},
+		{"gate.summary.at", "ai-tasks", "string", "09:00"},
+		{"gate.summary.channels", "ai-tasks", "strings", []string{}},
+		{"gate.summary.send_empty", "ai-tasks", "bool", true},
+		{"ai.tasks.notify-gate.cap_share", "ai-tasks", "float", 0.2},
+		{"ai.tasks.notify-gate.model", "ai-tasks", "string", "sonnet"},
+		{"ai.tasks.notify-gate.max_bundle_bytes", "ai-tasks", "int", 16000},
+		{"telegram.buttons", "channels", "bool", true},
+		{"telegram.inbound", "channels", "enum", "poll"},
+		{"telegram.allowed_user_ids", "channels", "strings", []string{}},
+		{"telegram.button_ttl", "channels", "duration", "168h"},
+		{"telegram.snooze_for", "channels", "duration", "24h"},
+		{"storage.retention.gate_days", "data", "int", 400},
+	}
+	for _, w := range want {
+		k, ok := Lookup(w.path)
+		if !ok {
+			t.Errorf("%s is not registered", w.path)
+			continue
+		}
+		if k.Section != w.section || k.Type != w.typ || k.Class != Hot || !Shown(k) || !reflect.DeepEqual(k.Default, w.def) {
+			t.Errorf("%s = section %s type %s class %v default %#v, want %s %s Hot %#v", w.path, k.Section, k.Type, k.Class, k.Default, w.section, w.typ, w.def)
+		}
+	}
+	if k, _ := Lookup("gate.batch_window"); k.Min == nil || *k.Min != 1 {
+		t.Errorf("gate.batch_window min %v, want 1 s (0 would read as the default)", k.Min)
+	}
+	if k, _ := Lookup("telegram.inbound"); !reflect.DeepEqual(k.Enum, []string{"poll"}) {
+		t.Errorf("telegram.inbound enum %v, want only poll in phase 1", k.Enum)
+	}
+	for _, p := range []string{"gate.summary.weekly", "gate.summary.vault", "gate.recheck_after", "gate.cache_ttl", "telegram.webhook_secret_env"} {
+		if _, ok := Lookup(p); ok {
+			t.Errorf("%s is a later phase key and must not be registered", p)
+		}
+	}
+}

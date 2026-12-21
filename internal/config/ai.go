@@ -17,6 +17,7 @@ type AI struct {
 type AITasks struct {
 	Triage      AITriageTask      `yaml:"triage"`
 	SmartReview AISmartReviewTask `yaml:"smart-review"`
+	NotifyGate  AINotifyGateTask  `yaml:"notify-gate"`
 }
 
 // AISmartReviewTask is how the SMART review task spends its targets.

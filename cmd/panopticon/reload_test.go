@@ -363,6 +363,7 @@ var hotAppliers = []struct {
 	{"storage.retention.auth_events_days", storageSections, "followRetention: storage.PolicyFrom"},
 	{"storage.retention.sessions_days", storageSections, "followRetention: storage.PolicyFrom"},
 	{"storage.retention.smart_payload_days", storageSections, "followRetention: storage.PolicyFrom"},
+	{"storage.retention.gate_days", storageSections, "followRetention: storage.PolicyFrom"},
 	{"storage.snapshot.", storageSections, "followStorage: SetOptions"},
 	{"channels", channelSections, "outbox.Reload (followChannels)"},
 	{"vault.", outboxSections, "followOutbox: SetGrace, SetPollEvery"},
@@ -374,6 +375,8 @@ var hotAppliers = []struct {
 	{"ai.tasks.", triageSections, "followTriage: router.Set, SetMinInterval, SetMaxBytes"},
 	{"network.allow", networkSections, "followNetwork: SetAllow"},
 	{"auth.", signInSections, "followSignIn: Authenticator.Reload"},
+	{"gate.", triageSections, "read from the live config at each use: outbox gate config and the gate service"},
+	{"telegram.", channelSections, "read from the live config at each use: Telegram buttons and the press poller"},
 }
 
 func applierFor(path string) int {

@@ -154,3 +154,21 @@ func TestGetNodeDetail(t *testing.T) {
 	}
 	r.want(r.signed("GET", "/api/nodes/nosuch", ""), 404)
 }
+
+func TestPatchRuleGateOverAPI(t *testing.T) {
+	r, rule := overrideRig(t)
+	if rule.Gate != engine.GateAI {
+		t.Fatalf("new rule gate %q, want ai", rule.Gate)
+	}
+	r.want(r.signed("PATCH", "/api/rules/"+itoa(rule.ID), `{"gate":"always"}`), 200)
+	w := r.signed("GET", "/api/rules/"+itoa(rule.ID), "")
+	r.want(w, 200)
+	if got := decode[engine.Rule](t, w); got.Gate != engine.GateAlways {
+		t.Errorf("gate %q after PATCH", got.Gate)
+	}
+	w = r.signed("PATCH", "/api/rules/"+itoa(rule.ID), `{"gate":"sometimes"}`)
+	r.want(w, 400)
+	if !strings.Contains(w.Body.String(), "gate: ai, always or never") {
+		t.Errorf("body %s", w.Body.String())
+	}
+}

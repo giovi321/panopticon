@@ -41,6 +41,9 @@ type Retention struct {
 	// older than this many days, except on the 3 newest tests per disk; the
 	// rows stay. Default 730; 0 keeps every payload.
 	SmartPayloadDays *int `yaml:"smart_payload_days"`
+	// GateDays deletes notification gate decisions and their feedback older
+	// than this many days. Default 400; 0 keeps everything.
+	GateDays *int `yaml:"gate_days"`
 }
 
 // newRetention lists the keys of Retention that default to 0, by yaml name.
@@ -84,6 +87,10 @@ func (s *Storage) applyDefaults() {
 		v := 730
 		s.Retention.SmartPayloadDays = &v
 	}
+	if s.Retention.GateDays == nil {
+		v := 400
+		s.Retention.GateDays = &v
+	}
 	for _, p := range s.Retention.newRetention() {
 		if *p == nil {
 			v := 0
@@ -110,6 +117,9 @@ func (s *Storage) validate() error {
 	}
 	if *s.Retention.SmartPayloadDays < 0 {
 		return fmt.Errorf("storage.retention.smart_payload_days: must not be negative; 0 keeps every payload")
+	}
+	if *s.Retention.GateDays < 0 {
+		return fmt.Errorf("storage.retention.gate_days: must not be negative; 0 keeps everything")
 	}
 	for name, p := range s.Retention.newRetention() {
 		if **p < 0 {

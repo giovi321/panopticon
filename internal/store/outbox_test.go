@@ -25,7 +25,7 @@ func TestReopenSourceIsOlderThanTheIssue(t *testing.T) {
 			t.Fatal(err)
 		}
 		ids[i] = p.ID
-		if err := s.CommitDispatch(0, nil, []channels.Track{{IssueID: p.ID, Fingerprint: "fp", At: now, Reason: channels.ReasonAlways}}, nil, now); err != nil {
+		if err := s.CommitDispatch(0, nil, []channels.Track{{IssueID: p.ID, Fingerprint: "fp", At: now, Reason: channels.ReasonAlways}}, nil, nil, now); err != nil {
 			t.Fatal(err)
 		}
 	}

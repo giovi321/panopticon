@@ -15,6 +15,12 @@ const (
 
 	SevWarning  = "warning"
 	SevCritical = "critical"
+
+	// Gate modes of a rule: the notification gate's AI decides (default),
+	// every paging event of the rule is sent (always) or held (never).
+	GateAI     = "ai"
+	GateAlways = "always"
+	GateNever  = "never"
 )
 
 // Selector picks items by node id, item key, node kinds and node tags. Node
@@ -147,6 +153,9 @@ type Rule struct {
 	// being an incident (an image update). They stay listed, but light no
 	// lamp of the stack light and count in no open-issues figure.
 	Informational bool `json:"informational"`
+	// Gate is the rule's notification gate mode: ai (default), always or
+	// never. It applies only while the gate is on.
+	Gate string `json:"gate,omitempty"`
 	// MutedUntil holds the rule's issues back from the paging channels
 	// until that time; the rule still evaluates. A time in the past, or
 	// null, means not muted. MutedBy is the user who set it.
@@ -232,6 +241,12 @@ func compile(r Rule) (*compiled, error) {
 	}
 	if err := r.normalizeTriage(); err != nil {
 		return nil, err
+	}
+	if r.Gate == "" {
+		r.Gate = GateAI
+	}
+	if r.Gate != GateAI && r.Gate != GateAlways && r.Gate != GateNever {
+		return nil, fmt.Errorf("gate: ai, always or never, not %q", r.Gate)
 	}
 	if d, err := NormalizeDigest(r.Digest); err != nil {
 		return nil, err

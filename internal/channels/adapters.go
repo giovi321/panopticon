@@ -66,6 +66,8 @@ func kindLabel(kind string) string {
 		return "Forwarded"
 	case engine.EvHold:
 		return "Hold"
+	case engine.EvGateHold:
+		return "Held by gate"
 	}
 	return kind
 }

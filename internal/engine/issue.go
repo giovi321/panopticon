@@ -27,6 +27,9 @@ const (
 	// EvReported records a changed message of a script's report on an open
 	// issue (at most one per 10 minutes). It never pages.
 	EvReported = "reported"
+	// EvGateHold records that the notification gate held a paging event
+	// ("Held: <reason>"). It never pages and no rule routes it.
+	EvGateHold = "gate_hold"
 )
 
 // Event is one line of an issue's thread. Who is core or me.

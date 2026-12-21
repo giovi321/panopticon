@@ -34,6 +34,7 @@ func ruleFieldProps() map[string]any {
 		"digest":        str("daily HH:MM collects the rule's events for the paging channels into one message a day; empty sends each event"),
 		"triage":        map[string]any{"type": "string", "enum": []string{"on_open", "on_request", "off"}, "description": "When the rule's issues go to triage; default on_request"},
 		"informational": map[string]any{"type": "boolean", "description": "Issues wait for the owner without being an incident and light no lamp"},
+		"gate":          map[string]any{"type": "string", "enum": []string{engine.GateAI, engine.GateAlways, engine.GateNever}, "description": "Notification gate mode while the gate is on: ai (default) lets the gate decide, always pages without it, never holds every paging event"},
 	}
 }
 
@@ -54,14 +55,14 @@ func (t *Toolset) ruleTools() []triage.Tool {
 		{
 			Name: "create_rule", Write: true,
 			Description: "Create a rule. It goes through the same checks and store as POST /api/rules: a bad condition, duration, severity or an unknown channel is refused with the reason. A new rule is switched on unless enabled is false, and starts evaluating at once. " +
-				"Run test_rule first to see what it would have done over the last days.",
+				"Run test_rule first to see what it would have done over the last days. The triage actor may not set gate.",
 			Properties: map[string]any{"rule": map[string]any{"type": "object", "properties": ruleFieldProps(), "required": []string{"name"}, "additionalProperties": false, "description": "The rule"}},
 			Required:   []string{"rule"},
 			Run:        t.createRule,
 		},
 		{
 			Name: "update_rule", Write: true, Idempotent: true,
-			Description: "Change a rule: patch holds only the fields to change, with the same checks as PATCH /api/rules/{id}. selector fields not sent stay; routes, when sent, replace the whole object. The triage actor may not set mutedUntil, set enabled to false or change routes or digest.",
+			Description: "Change a rule: patch holds only the fields to change, with the same checks as PATCH /api/rules/{id}. selector fields not sent stay; routes, when sent, replace the whole object. The triage actor may not set mutedUntil, set enabled to false or change routes, digest or gate.",
 			Properties:  map[string]any{"id": idProp["id"], "patch": map[string]any{"type": "object", "properties": ruleFieldProps(), "additionalProperties": false, "description": "The fields to change"}},
 			Required:    []string{"id", "patch"},
 			Run:         t.updateRule,
@@ -167,7 +168,7 @@ func (t *Toolset) getRule(_ context.Context, in json.RawMessage) (string, error)
 	return "", fmt.Errorf("%w: no rule %d", engine.ErrNotFound, a.ID)
 }
 
-func (t *Toolset) createRule(_ context.Context, in json.RawMessage) (string, error) {
+func (t *Toolset) createRule(ctx context.Context, in json.RawMessage) (string, error) {
 	var a struct {
 		Rule json.RawMessage `json:"rule"`
 	}
@@ -180,6 +181,9 @@ func (t *Toolset) createRule(_ context.Context, in json.RawMessage) (string, err
 	rule := ruleops.NewRule()
 	if err := ruleops.DecodeRule(a.Rule, &rule); err != nil {
 		return "", fmt.Errorf("rule: %v", err)
+	}
+	if actor.IsTriage(actor.From(ctx)) && rule.Gate != "" && rule.Gate != engine.GateAI {
+		return "", errors.New("triage does not set the rule's gate mode")
 	}
 	saved, err := t.Rules.Create(rule)
 	if err != nil {

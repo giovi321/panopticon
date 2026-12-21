@@ -44,6 +44,7 @@ func optionsOf(task string) TaskOptions {
 func init() {
 	RegisterTask(TaskTriage, TaskOptions{})
 	RegisterTask(TaskSmartReview, TaskOptions{NeedsAnswerInCall: true, CapShareKey: "ai.tasks.smart-review.cap_share"})
+	RegisterTask(TaskNotifyGate, TaskOptions{NeedsAnswerInCall: true, CapShareKey: "ai.tasks.notify-gate.cap_share"})
 }
 
 // ErrDeferred is returned by a target that accepted the request and will

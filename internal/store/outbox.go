@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -203,7 +204,7 @@ func (s *Store) ReopenOf(issueID int64) (int64, error) {
 	return id, err
 }
 
-func (s *Store) CommitDispatch(cursor int64, ds []channels.NewDelivery, tracks []channels.Track, dg []channels.DigestEvent, now time.Time) error {
+func (s *Store) CommitDispatch(cursor int64, ds []channels.NewDelivery, tracks []channels.Track, dg []channels.DigestEvent, gs []channels.NewGateDecision, now time.Time) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -215,9 +216,30 @@ func (s *Store) CommitDispatch(cursor int64, ds []channels.NewDelivery, tracks [
 			return err
 		}
 	}
+	// Each decision covers its event on its channels.
+	type evChan struct {
+		event   int64
+		channel string
+	}
+	decided := map[evChan]int64{}
+	for _, g := range gs {
+		id, err := insertGateDecision(tx, g, now)
+		if err != nil {
+			return err
+		}
+		for _, c := range g.Channels {
+			decided[evChan{g.EventID, c}] = id
+		}
+	}
 	for _, d := range ds {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO deliveries (issue_id, event_id, channel, kind, created_ms, next_ms)
-			VALUES (?, ?, ?, ?, ?, ?)`, d.IssueID, d.EventID, d.Channel, d.Kind, ms(now), ms(now)); err != nil {
+		status := dispatchStatus(d, decided[evChan{d.EventID, d.Channel}])
+		if d.Status != "" && d.Status != status {
+			slog.Warn("gate: delivery stored pending; the status it asked for cannot be honoured", "issue", d.IssueID, "event", d.EventID,
+				"channel", d.Channel, "status", d.Status, "gate_until", d.GateUntil)
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO deliveries (issue_id, event_id, channel, kind, status, created_ms, next_ms, gate_until_ms, gate_decision_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.IssueID, d.EventID, d.Channel, d.Kind, status, ms(now), ms(now), ms(d.GateUntil),
+			decided[evChan{d.EventID, d.Channel}]); err != nil {
 			return err
 		}
 	}
@@ -232,6 +254,19 @@ func (s *Store) CommitDispatch(cursor int64, ds []channels.NewDelivery, tracks [
 		return err
 	}
 	return tx.Commit()
+}
+
+// dispatchStatus is the status a new delivery starts with. Input the gate
+// cannot honour fails open to pending: an unknown status, a gated row
+// without a deadline, a held row without a decision.
+func dispatchStatus(d channels.NewDelivery, decision int64) string {
+	switch {
+	case d.Status == channels.StatusGated && !d.GateUntil.IsZero():
+		return channels.StatusGated
+	case d.Status == channels.StatusHeld && decision != 0:
+		return channels.StatusHeld
+	}
+	return channels.StatusPending
 }
 
 func (s *Store) Due(channel string, now time.Time, limit int) ([]channels.Pending, error) {

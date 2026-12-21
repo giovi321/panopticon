@@ -20,13 +20,13 @@ func (s *Store) InsertNotices(ns []channels.NewNotice, now time.Time) error {
 }
 
 func insertNotice(x execer, n channels.NewNotice, now time.Time) error {
-	_, err := x.Exec(`INSERT OR IGNORE INTO notices (channel, kind, title, body, ref, issue_id, created_ms, next_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.Channel, n.Kind, n.Title, n.Body, n.Ref, n.IssueID, ms(now), ms(now))
+	_, err := x.Exec(`INSERT OR IGNORE INTO notices (channel, kind, title, body, ref, issue_id, data, created_ms, next_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.Channel, n.Kind, n.Title, n.Body, n.Ref, n.IssueID, n.Data, ms(now), ms(now))
 	return err
 }
 
 func (s *Store) DueNotices(channel string, now time.Time, limit int) ([]channels.PendingNotice, error) {
-	rows, err := s.db.Query(`SELECT id, channel, kind, title, body, issue_id, created_ms, attempts FROM notices
+	rows, err := s.db.Query(`SELECT id, channel, kind, title, body, issue_id, data, created_ms, attempts FROM notices
 		WHERE channel = ? AND status = 'pending' AND next_ms <= ? ORDER BY id LIMIT ?`, channel, ms(now), limit)
 	if err != nil {
 		return nil, err
@@ -36,7 +36,7 @@ func (s *Store) DueNotices(channel string, now time.Time, limit int) ([]channels
 	for rows.Next() {
 		var p channels.PendingNotice
 		var created int64
-		if err := rows.Scan(&p.ID, &p.Channel, &p.Kind, &p.Title, &p.Body, &p.IssueID, &created, &p.Attempts); err != nil {
+		if err := rows.Scan(&p.ID, &p.Channel, &p.Kind, &p.Title, &p.Body, &p.IssueID, &p.Data, &created, &p.Attempts); err != nil {
 			return nil, err
 		}
 		p.Created = fromMS(created)

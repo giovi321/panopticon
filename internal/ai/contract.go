@@ -17,6 +17,11 @@ const (
 	KindTriage      = "panopticon.triage"
 	KindSmartReview = "panopticon.smart-review"
 	KindProbe       = "panopticon.probe"
+	// KindNotifyGate asks whether each event of a batch should page now.
+	// Fields: instructions (system text), bundle (the batch, markdown) and
+	// events (the event ids); the answer is a JSON array, one object per
+	// event.
+	KindNotifyGate = "panopticon.notify-gate"
 )
 
 // ContractVersion is the version of the runner contract and of the payload.

@@ -58,7 +58,15 @@ func TestTriageCannotMuteDisableOrDeleteARule(t *testing.T) {
 	cases = append(cases,
 		struct{ tool, args, want string }{"update_rule", `{"id":` + id + `,"patch":{"routes":{"raised":[],"worse":[],"reminder":[]}}}`, "triage does not change rule routing"},
 		struct{ tool, args, want string }{"update_rule", `{"id":` + id + `,"patch":{"digest":"daily 08:00"}}`, "triage does not change rule routing"},
+		struct{ tool, args, want string }{"update_rule", `{"id":` + id + `,"patch":{"gate":"never"}}`, "triage does not change the rule's gate mode"},
 	)
+	if err := runAs(t, ts, triage.ActorName, "create_rule", `{"rule":{"name":"quiet","selector":{"key":"x/*"},"raise":"[VALUE] > 1","clear":"[VALUE] < 1","gate":"never"}}`); err == nil ||
+		!strings.Contains(err.Error(), "triage does not set the rule's gate mode") {
+		t.Errorf("create_rule gate never as triage: %v", err)
+	}
+	if err := runAs(t, ts, "ops-laptop", "create_rule", `{"rule":{"name":"quiet","selector":{"key":"x/*"},"raise":"[VALUE] > 1","clear":"[VALUE] < 1","gate":"never"}}`); err != nil {
+		t.Errorf("create_rule gate never as a person: %v", err)
+	}
 	// The actor name is compared ignoring case.
 	if err := runAs(t, ts, "Triage", "delete_rule", `{"id":`+id+`}`); err == nil || !strings.Contains(err.Error(), "triage does not delete rules") {
 		t.Errorf("Triage delete_rule: %v", err)

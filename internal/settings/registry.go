@@ -183,12 +183,20 @@ var keys = []Key{
 	k("storage.retention.auth_events_days", "data", "Keep sign-in events for (days)", "int", Hot, def(365), atLeast(0)),
 	k("storage.retention.sessions_days", "data", "Keep ended sessions for (days)", "int", Hot, def(7), atLeast(0)),
 	k("storage.retention.smart_payload_days", "data", "Keep SMART report payloads for (days)", "int", Hot, def(730), atLeast(0)),
+	k("storage.retention.gate_days", "data", "Keep notification gate decisions for (days)", "int", Hot, def(400), atLeast(0)),
 	k("storage.snapshot.keep", "data", "Snapshots to keep", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.at", "data", "Snapshot and retention time", "string", Hot, def("03:30"), pat(hhmm)),
 	k("storage.snapshot.dir", "data", "Snapshot folder", "string", Hot),
 
 	// channels
 	k("channels", "channels", "Channels", "list", Hot),
+	// Telegram inline buttons, shared by every Telegram channel. No buttons
+	// are sent while no user id is allowed.
+	k("telegram.buttons", "channels", "Telegram buttons", "bool", Hot, def(true)),
+	k("telegram.inbound", "channels", "Telegram button presses arrive by", "enum", Hot, def("poll"), enum("poll")),
+	k("telegram.allowed_user_ids", "channels", "Telegram user ids allowed to press", "strings", Hot, def([]string{})),
+	k("telegram.button_ttl", "channels", "Page buttons work for", "duration", Hot, def("168h"), atLeast(60)),
+	k("telegram.snooze_for", "channels", "Snooze button length", "duration", Hot, def("24h"), atLeast(60)),
 
 	// vault and outbox
 	k("vault.issues_dir", "vault", "Issue notes folder", "string", Restart),
@@ -278,6 +286,30 @@ var keys = []Key{
 	// Applies to any target with a daily cap; a target without one (for example an ssh-agent target whose runner reports no cost) is not limited by it.
 	k("ai.tasks.smart-review.cap_share", "ai-tasks", "Share of a target's daily cap (targets with a cap)", "float", Hot, def(0.5), rng(0, 1)),
 	k("ai.tasks.smart-review.model", "ai-tasks", "Model hint for coding agents (empty: the target's own)", "string", Hot, def("sonnet")),
+	// The notify-gate task and the notification gate.
+	k("ai.tasks.notify-gate.cap_share", "ai-tasks", "Share of a target's daily cap (targets with a cap)", "float", Hot, def(0.2), rng(0, 1)),
+	k("ai.tasks.notify-gate.model", "ai-tasks", "Model hint for coding agents (empty: the target's own)", "string", Hot, def("sonnet")),
+	k("ai.tasks.notify-gate.max_bundle_bytes", "ai-tasks", "Decision bundle limit (bytes)", "int", Hot, def(16000), atLeast(4000)),
+	k("gate.enabled", "ai-tasks", "Notification gate on", "bool", Hot, def(false)),
+	k("gate.paused_until", "ai-tasks", "Paused until (RFC 3339, empty: not paused)", "string", Hot, def("")),
+	k("gate.kinds", "ai-tasks", "Judged event kinds", "strings", Hot, def([]string{"raised", "worse", "reminder", "unfolded"})),
+	k("gate.timeout", "ai-tasks", "Send anyway after", "duration", Hot, def("2m30s"), atLeast(1)),
+	k("gate.runner_deadline", "ai-tasks", "Runner deadline", "duration", Hot, def("1m30s"), atLeast(15)),
+	k("gate.batch_window", "ai-tasks", "Batch window", "duration", Hot, def("30s"), atLeast(1)),
+	k("gate.availability.batch_window", "ai-tasks", "Batch window, availability rules", "duration", Hot, def("0s"), atLeast(0)),
+	k("gate.availability.timeout", "ai-tasks", "Send anyway after, availability rules", "duration", Hot, def("1m"), atLeast(30)),
+	k("gate.max_runs_per_day", "ai-tasks", "AI runs per day (UTC)", "int", Hot, def(300), atLeast(1)),
+	k("gate.max_hold", "ai-tasks", "Page a held issue still open after", "duration", Hot, def("72h"), atLeast(3600)),
+	k("gate.max_hold_critical", "ai-tasks", "Page a held critical issue still open after", "duration", Hot, def("12h"), atLeast(3600)),
+	k("gate.hold_alarm_per_hour", "ai-tasks", "Alarm above this many holds per hour", "int", Hot, def(10), atLeast(1)),
+	k("gate.instructions", "ai-tasks", "Owner instructions for the gate", "string", Hot, def("")),
+	k("gate.feedback_examples", "ai-tasks", "Past verdicts shown to the gate", "int", Hot, def(20), rng(0, 100)),
+	k("gate.late_review.at", "ai-tasks", "Late review time", "string", Hot, def("07:30"), pat(hhmm)),
+	k("gate.late_review.critical_every", "ai-tasks", "Late review of critical holds every (0s: off)", "duration", Hot, def("1h"), atLeast(0)),
+	k("gate.summary.day", "ai-tasks", "Summary day of the month", "int", Hot, def(15), rng(1, 31)),
+	k("gate.summary.at", "ai-tasks", "Summary time", "string", Hot, def("09:00"), pat(hhmm)),
+	k("gate.summary.channels", "ai-tasks", "Summary channels (empty: paging channels)", "strings", Hot, def([]string{})),
+	k("gate.summary.send_empty", "ai-tasks", "Send the summary when nothing was held", "bool", Hot, def(true)),
 	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),
 	k("triage.docs_dir", "ai-tasks", "Docs folder", "string", Restart),
 	k("triage.issues_dir", "ai-tasks", "Issue notes folder", "string", Restart),

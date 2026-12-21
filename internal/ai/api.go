@@ -202,14 +202,19 @@ func (t *APITarget) Run(ctx context.Context, req Request) (Answer, error) {
 }
 
 func (b *apiBase) modelFor(req Request) string {
-	// A review's hint names a runner model; an API target uses its own.
-	if req.Model != "" && req.Kind != KindSmartReview {
+	// A review's or the gate's hint names a runner model; an API target uses
+	// its own.
+	if req.Model != "" && req.Kind != KindSmartReview && req.Kind != KindNotifyGate {
 		return req.Model
 	}
 	return b.cfg.API.Model
 }
 
 func (b *apiBase) maxTurns() int { return defaultMaxTurns }
+
+// NotifyGateQuestion opens the user turn of a notify-gate request; the bundle
+// follows it.
+const NotifyGateQuestion = "Decide for each event in this batch. Reply with the JSON array only.\n\n"
 
 // prompt is what a request becomes for a model: the system text, the context
 // to read, the question, and whether tools are offered.
@@ -242,6 +247,13 @@ func buildPrompt(req Request, toolMode string) prompt {
 		// bundle rides in the user turn, and no tools are offered.
 		p.system = str(req.Fields, "instructions")
 		p.user = "Review the drive in this report. Reply with the JSON object only.\n\n" + p.bundle
+		p.bundle = ""
+		return p
+	case KindNotifyGate:
+		// The gate's decision is read-only too: instructions as system text,
+		// the batch in the user turn, no tools.
+		p.system = str(req.Fields, "instructions")
+		p.user = NotifyGateQuestion + p.bundle
 		p.bundle = ""
 		return p
 	default:

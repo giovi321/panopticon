@@ -113,6 +113,9 @@ func (o *Ops) Patch(id int64, patch json.RawMessage, actor string) (engine.Rule,
 			if !reflect.DeepEqual(stored.Routes, cur.Routes) || stored.Digest != cur.Digest {
 				return errors.New("triage does not change rule routing")
 			}
+			if cur.Gate != stored.Gate && !(cur.Gate == "" && stored.Gate == engine.GateAI) {
+				return errors.New("triage does not change the rule's gate mode")
+			}
 		}
 		if !sameTime(before, cur.MutedUntil) && cur.MutedUntil != nil {
 			if cur.MutedBy = actor; cur.MutedBy == "" {

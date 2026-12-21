@@ -58,7 +58,12 @@ type Config struct {
 	Integrations Integrations `yaml:"integrations"`
 	// Network is the outbound allowlist (network.allow).
 	Network Network `yaml:"network"`
-	Notify  `yaml:",inline"`
+	// Gate is the notification gate (gate.*).
+	Gate Gate `yaml:"gate"`
+	// Telegram holds the inline button keys shared by every Telegram
+	// channel (telegram.*).
+	Telegram TelegramButtons `yaml:"telegram"`
+	Notify   `yaml:",inline"`
 }
 
 // Maintenance configures the maintenance windows.
@@ -223,6 +228,9 @@ func (c *Config) applyDefaults() {
 		c.Maintenance.SwitchFor.Duration = 2 * time.Hour
 	}
 	c.Storage.applyDefaults()
+	c.Gate.applyDefaults()
+	c.Telegram.applyDefaults()
+	c.AI.Tasks.NotifyGate.applyDefaults()
 	c.Probes.applyDefaults()
 	c.History.applyDefaults()
 	if c.Auth.SessionTTL.Duration == 0 {
@@ -383,7 +391,13 @@ func (c *Config) Resolve(getenv func(string) string) error {
 	} else if s.CapShare < 0 || s.CapShare > 1 {
 		return fmt.Errorf("ai.tasks.smart-review.cap_share: must be above 0 and at most 1")
 	}
-	return nil
+	if err := c.AI.Tasks.NotifyGate.validate(); err != nil {
+		return err
+	}
+	if err := c.Gate.validate(); err != nil {
+		return err
+	}
+	return c.Telegram.validate()
 }
 
 // resolveParity checks the paging channels and the digest time zone.

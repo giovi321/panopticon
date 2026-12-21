@@ -56,6 +56,10 @@ type NewDelivery struct {
 	EventID int64
 	Channel string
 	Kind    string
+	// Status is the starting status: empty means StatusPending; StatusGated
+	// waits for the gate until GateUntil; StatusHeld is held at once.
+	Status    string
+	GateUntil time.Time
 }
 
 // Track records that an issue gets a vault issue note.
@@ -156,9 +160,11 @@ type Store interface {
 	ReopenSource(fingerprint string, since time.Time, exclude int64) (int64, bool, error)
 	// ReopenOf is the issue a tracked reopen appends to, or 0.
 	ReopenOf(issueID int64) (int64, error)
-	// CommitDispatch stores deliveries, tracks and held digest events and
-	// moves the cursor in one transaction.
-	CommitDispatch(cursor int64, ds []NewDelivery, ts []Track, dg []DigestEvent, now time.Time) error
+	// CommitDispatch stores deliveries, tracks, held digest events and gate
+	// decisions taken during dispatch, and moves the cursor, in one
+	// transaction. A delivery whose event and channel a decision in gs covers
+	// carries that decision's id.
+	CommitDispatch(cursor int64, ds []NewDelivery, ts []Track, dg []DigestEvent, gs []NewGateDecision, now time.Time) error
 	// Due lists pending deliveries of a channel whose time has come, at most
 	// one per issue: the oldest, so an issue's deliveries keep their order.
 	Due(channel string, now time.Time, limit int) ([]Pending, error)
@@ -560,9 +566,11 @@ func (o *Outbox) Dispatch() error {
 				continue
 			}
 			if ss.paging[s.ID] {
-				// A hold's own thread events never page (the end notice tells), and
-				// the vault's number announcement and a change of limits are not alerts.
-				if ev.Kind == engine.EvHold || ev.Kind == engine.EvNoted || ev.Kind == engine.EvRuleChanged || ev.Kind == engine.EvReported {
+				// A hold's own thread events never page (the end notice tells), the
+				// vault's number announcement and a change of limits are not alerts,
+				// and the gate's hold note is the record of an event held back.
+				if ev.Kind == engine.EvHold || ev.Kind == engine.EvNoted || ev.Kind == engine.EvRuleChanged || ev.Kind == engine.EvReported ||
+					ev.Kind == engine.EvGateHold {
 					continue
 				}
 				// Held by a node hold: the notice at the end of the hold tells.
@@ -600,7 +608,7 @@ func (o *Outbox) Dispatch() error {
 		}
 	}
 	if len(evs) > 0 || len(ts) > 0 {
-		if err := o.store.CommitDispatch(upTo, ds, ts, dg, now); err != nil {
+		if err := o.store.CommitDispatch(upTo, ds, ts, dg, nil, now); err != nil {
 			return err
 		}
 	}
