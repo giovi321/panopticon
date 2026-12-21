@@ -440,6 +440,7 @@ const STATUS_CLASS: Record<ChannelDelivery["status"], string> = {
   failed: "font-bold text-blaze",
   gated: "font-semibold text-ochre",
   held: "font-semibold text-ochre",
+  superseded: "text-ink-3",
 }
 
 function TestFeedback({ c, r }: { c: Channel; r?: TestResult }) {
@@ -650,6 +651,12 @@ export function Detail({
               <span>
                 <span className="tabular font-mono font-bold text-ochre">{o.counts.gated ?? 0}</span> <span className="text-ink-2">waiting for the gate</span>,{" "}
                 <span className="tabular font-mono font-bold text-ochre">{o.counts.held ?? 0}</span> <span className="text-ink-2">held</span>
+              </span>
+            )}
+            {(o.counts.superseded ?? 0) > 0 && (
+              <span>
+                <span className="tabular font-mono font-bold text-ink-3">{o.counts.superseded}</span>{" "}
+                <span className="text-ink-2">superseded (released with another page, not sent)</span>
               </span>
             )}
           </p>

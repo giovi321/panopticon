@@ -414,6 +414,8 @@ func (s *Store) ChannelOutbox(channel string, limit int) (channels.ChannelOutbox
 			out.Counts.Gated = n
 		case channels.StatusHeld:
 			out.Counts.Held = n
+		case channels.StatusSuperseded:
+			out.Counts.Superseded = n
 		}
 	}
 	rows.Close()

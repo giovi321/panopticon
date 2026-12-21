@@ -47,12 +47,13 @@ func twoHolds(t *testing.T, s *Store) (iss int64, evs [2]int64, dels [2]int64, h
 
 func checkTwoReleased(t *testing.T, s *Store, evs, dels, holds [2]int64) {
 	t.Helper()
-	for i := range dels {
+	// The newer row pages; the older one on the same channel is superseded.
+	for i, want := range []string{channels.StatusSuperseded, channels.StatusPending} {
 		st, _, _, dec := deliveryRow(t, s, dels[i])
 		d, ok, _ := s.GateDecision(dec)
-		if st != channels.StatusPending || !ok || d.EventID != evs[i] || d.Supersedes != holds[i] || d.Source != channels.GateSourceMaxHold ||
+		if st != want || !ok || d.EventID != evs[i] || d.Supersedes != holds[i] || d.Source != channels.GateSourceMaxHold ||
 			len(d.Channels) != 1 || d.Channels[0] != "tg" {
-			t.Errorf("row %d: %s, decision %+v; want pending under a release of event %d superseding %d", i, st, d, evs[i], holds[i])
+			t.Errorf("row %d: %s, decision %+v; want %s under a release of event %d superseding %d", i, st, d, want, evs[i], holds[i])
 		}
 	}
 	if open, _ := s.GateDecisions(channels.GateFilter{Open: true}); len(open) != 0 {

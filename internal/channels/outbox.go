@@ -129,13 +129,15 @@ type ChannelDelivery struct {
 }
 
 // OutboxCounts counts a channel's messages per status. Gated deliveries wait
-// for the notification gate; held ones were held by it.
+// for the notification gate; held ones were held by it; superseded ones were
+// released with a newer delivery of their issue that carried the page.
 type OutboxCounts struct {
-	Pending int `json:"pending"`
-	Sent    int `json:"sent"`
-	Failed  int `json:"failed"`
-	Gated   int `json:"gated"`
-	Held    int `json:"held"`
+	Pending    int `json:"pending"`
+	Sent       int `json:"sent"`
+	Failed     int `json:"failed"`
+	Gated      int `json:"gated"`
+	Held       int `json:"held"`
+	Superseded int `json:"superseded"`
 }
 
 // ChannelOutbox is a channel's outbox state and its newest messages.

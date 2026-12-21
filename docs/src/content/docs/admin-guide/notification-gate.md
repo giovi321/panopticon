@@ -116,7 +116,7 @@ Every day at `gate.late_review.at` (07:30) the AI re-reads the holds and answers
 
 - What the daily review reads: every held issue that is still open, and the holds made since the last run on issues that have resolved in the meantime. A resolved issue cannot be paged, so those answers only teach the gate through feedback. It judges the newest hold the gate itself decided on the issue
 - What the hourly review reads: held issues that are critical at that moment and whose newest hold has no verdict yet. It runs every `gate.late_review.critical_every` (1 h) after the last finished run; set it to 0 to turn it off. The issue's severity at review time counts, so an issue that became critical after its hold is included
-- `late_page`: every hold of the issue's current held stretch is released and paged now. The page reads `Late page: held at 09:12 because <reason>; now: <reason>`. If the issue resolved while the request ran, nothing is paged and only the verdict is stored; the summary lists such late pages as not sent
+- `late_page`: every hold of the issue's current held stretch is released and the issue is paged now, once per channel (see Releases below). The page reads `Late page: held at 09:12 because <reason>; now: <reason>`. If the issue resolved while the request ran, nothing is paged and only the verdict is stored; the summary lists such late pages as not sent
 - Either answer is stored as feedback with origin `ai_review` and the actor "late review" (`missed` for a late page, `ok_hold` otherwise), so later decisions see it
 - A run is split into requests of 40 holds, one request per tick, holds without a verdict first, critical ones before others, newest first. The other backstops run between the requests. Every request counts against `gate.max_runs_per_day`; when the budget is spent the run is treated as failed and retried
 - If a request fails, the budget is spent, the reply has no usable answer or a release moved nothing, the review is tried again every 10 minutes. 6 hours after the first failed try it is recorded as missed and given up; the summary counts missed reviews, and the maximum hold still applies
@@ -127,7 +127,13 @@ Every day at `gate.late_review.at` (07:30) the AI re-reads the holds and answers
 
 ### Maximum hold
 
-A held issue that is still open `gate.max_hold` (72 h) after the first hold of its current held stretch pages without asking anyone. A critical issue, judged at that moment, does it after `gate.max_hold_critical` (12 h). Every hold of the stretch is released with source `max_hold`, and the page reads `Late page: held 72 h and still open`. It pages once per held stretch: the release ends the stretch, and a later hold starts a new count. A resolved, snoozed or ignored issue is skipped (a snooze that ends pages at the next check if the issue is past its cap), and so is an issue of a rule whose gate mode is `never` at that moment. The maximum hold needs no AI and keeps running while the gate is paused or switched off.
+A held issue that is still open `gate.max_hold` (72 h) after the first hold of its current held stretch pages without asking anyone. A critical issue, judged at that moment, does it after `gate.max_hold_critical` (12 h). Every hold of the stretch is released with source `max_hold`, and the page reads `Late page: held 72 h and still open`, with "(covers N held events)" when it covers more than one. It pages once per held stretch: the release ends the stretch, and a later hold starts a new count. A resolved, snoozed or ignored issue is skipped (a snooze that ends pages at the next check if the issue is past its cap), and so is an issue of a rule whose gate mode is `never` at that moment. The maximum hold needs no AI and keeps running while the gate is paused or switched off.
+
+### Releases
+
+A release (a late page, the maximum hold, a `missed` verdict or "Page me") pages an issue once per channel, however many of its events were held. On each channel the page is the newest released delivery of a judged kind (raised, worse, reminder, unfolded); only when the release holds none of those on the channel is it the newest released delivery, a better for example. Its release reason ends with "(covers N held events)" when it covers more than one held event on that channel. The other released deliveries on that channel get status `superseded`: they are released with it, so their holds are no longer open anywhere, and they are never sent. A warning held on its raise and three reminders therefore arrives at its maximum hold as one page, the newest reminder, not four. A warning held on its raise, a worse and a better pages the worse.
+
+The summary counts one release as one page, and one late page for the late review, however many hold decisions it ended. `noise` and `useful` are refused on a release whose deliveries were all superseded, since it sent nothing.
 
 ### Hold-rate alarm
 
@@ -152,7 +158,7 @@ Feedback is how the gate learns what you wanted. It reaches the prompt as exampl
 
 | Verdict | On | Meaning |
 |---|---|---|
-| `missed` | a hold | You wanted this page. The held page is sent now |
+| `missed` | a hold | You wanted this page. While the hold is still open, every open hold of the issue is released and the issue is paged now, once per channel. On a hold a release already ended, only the verdict is stored |
 | `ok_hold` | a hold | The hold was right |
 | `noise` | a page | You did not need this page |
 | `useful` | a page | The page was right |
@@ -202,7 +208,7 @@ Cheapest first:
 
 - The gate misbehaves: set `gate.enabled` to false. It is hot. Events waiting for a decision are paged at once with the reason "gate switched off", and the outbox releases any other waiting event at its deadline. Held events stay held and are listed by `GET /api/gate/decisions?open=1`; release what matters with a `missed` verdict or with "Page me". A request already in flight is not cancelled (see Pause)
 - The buttons misbehave: empty `telegram.allowed_user_ids`. Buttons stop being sent and every press is refused
-- The release is broken and you go back to an older image: migration 0037 only adds columns and tables, and the older binary ignores them, except that it never sends a delivery with status `gated` or `held`, because it sends `pending` ones only. Before the downgrade, with the new version stopped and a verified backup, run this against the database
+- The release is broken and you go back to an older image: migration 0037 only adds columns and tables, and the older binary ignores them, except that it never sends a delivery with status `gated` or `held`, because it sends `pending` ones only. Rows with status `superseded` need nothing: they were never meant to be sent, and the older binary ignores them. Before the downgrade, with the new version stopped and a verified backup, run this against the database
 
   ```sql
   UPDATE deliveries SET status = 'pending', next_ms = <now in Unix milliseconds> WHERE status = 'gated';

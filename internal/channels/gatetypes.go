@@ -4,10 +4,14 @@ import "time"
 
 // Delivery statuses of the notification gate. A gated delivery waits for the
 // gate's decision until GateUntil, then goes out anyway (fail-open). A held
-// delivery was held by the gate and is sent only when released.
+// delivery was held by the gate and is sent only when released. A superseded
+// delivery was held and then released together with a newer held delivery of
+// its issue on the same channel: the newer one carries the page and this one
+// is never sent (a final status, like sent and failed).
 const (
-	StatusGated = "gated"
-	StatusHeld  = "held"
+	StatusGated      = "gated"
+	StatusHeld       = "held"
+	StatusSuperseded = "superseded"
 )
 
 // Gate decisions.
@@ -234,9 +238,11 @@ type GateStore interface {
 	ReleaseGatedPast(now time.Time) ([]int64, error)
 	// ReleaseHeld stores one release per hold that held a listed row still
 	// held: d with that hold's event, issue, rule and moved channels, and
-	// Supersedes set to the hold. The rows move to pending, due now, each
-	// pointing at the release of its own event. d must be a notify (else an
-	// error, nothing stored). It returns how many rows moved; when none was
+	// Supersedes set to the hold. Each row points at the release of its own
+	// event. Per issue and channel one row pages (pending, due now): the
+	// newest of a judged kind, else the newest; the others go
+	// StatusSuperseded. d must be a notify (else an error, nothing stored).
+	// It returns how many rows moved, pending and superseded; when none was
 	// still held it stores nothing and returns 0.
 	ReleaseHeld(deliveryIDs []int64, d NewGateDecision, now time.Time) (int, error)
 	// ReleaseHeldOf is ReleaseHeld for every row still held by one of the
@@ -249,6 +255,9 @@ type GateStore interface {
 	// GateDecisions lists the decisions f selects, newest first.
 	GateDecisions(f GateFilter) ([]GateDecision, error)
 	GateDecision(id int64) (GateDecision, bool, error)
+	// DecisionSentNothing is true when every delivery naming the decision
+	// was superseded: a release that paged nothing.
+	DecisionSentNothing(id int64) (bool, error)
 	// AddGateFeedback stores a verdict and returns its id.
 	AddGateFeedback(f NewGateFeedback, now time.Time) (int64, error)
 	// GateFeedbackOf lists the verdicts on one decision, oldest first.

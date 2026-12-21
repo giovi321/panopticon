@@ -24,7 +24,7 @@ export type ChannelDelivery = {
   issueId?: number
   title: string
   kind: string
-  status: "pending" | "sent" | "failed" | "gated" | "held"
+  status: "pending" | "sent" | "failed" | "gated" | "held" | "superseded"
   attempts: number
   created: string
   nextAt?: string
@@ -34,7 +34,7 @@ export type ChannelDelivery = {
 
 export type ChannelOutbox = {
   channel: string
-  counts: { pending: number; sent: number; failed: number; gated?: number; held?: number }
+  counts: { pending: number; sent: number; failed: number; gated?: number; held?: number; superseded?: number }
   oldestPending?: string
   deliveries: ChannelDelivery[]
 }

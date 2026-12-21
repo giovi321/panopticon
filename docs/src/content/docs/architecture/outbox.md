@@ -33,7 +33,8 @@ With `gate.enabled` on, a delivery to a paging channel whose event kind is judge
 | Status | Meaning |
 |---|---|
 | `gated` | Waiting for the gate's decision. Workers skip it. It ends as `pending` or `held` |
-| `held` | The gate decided not to page. Workers never send it. It becomes `pending` only through a release: a late review, the maximum hold, a `missed` verdict or the "Page me" button |
+| `held` | The gate decided not to page. Workers never send it. It becomes `pending` or `superseded` only through a release: a late review, the maximum hold, a `missed` verdict or the "Page me" button |
+| `superseded` | Released together with another held delivery of the same issue on the same channel, which carries the page. Final: never sent, no longer held, and it blocks nothing |
 
 The decision is stored in `gate_decisions`, and the delivery points to it. A decision that pages moves the delivery to `pending` with its next attempt at once. Two guarantees do not depend on the gate service:
 
@@ -42,7 +43,9 @@ The decision is stored in `gate_decisions`, and the delivery points to it. A dec
 
 A better, recovered or closed event of an issue with a gated raise waits as `gated` too, up to 15 s past the raise's deadline, so the worker can settle it from the raise's decision: silent when the issue was only ever held, paged otherwise. The event kind `gate_hold` is the thread text "Held: <reason>"; a vault or MQTT channel can list it in its `events`, and it never goes to a paging channel.
 
-`GET /api/channels/{id}/deliveries` counts `gated` and `held`, and `panopticon_gate_gated` and `panopticon_gate_held_open` are in the metrics.
+A release pages an issue once per channel: of the deliveries it releases, the newest of each issue on each channel whose kind is judged (raised, worse, reminder, unfolded), or the newest when there is none, goes `pending` and the others go `superseded`. Every hold still gets its own release decision that supersedes it.
+
+`GET /api/channels/{id}/deliveries` counts `gated`, `held` and `superseded`, and `panopticon_gate_gated` and `panopticon_gate_held_open` are in the metrics.
 
 ## Retries
 

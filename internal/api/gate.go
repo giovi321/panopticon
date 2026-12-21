@@ -282,10 +282,12 @@ func (s *Server) GateDecision(id int64) (GateDecisionView, error) {
 
 // GateFeedback stores the owner's verdict on a decision. A hold or attach
 // takes missed and ok_hold, a notify takes noise and useful; anything else is
-// refused, as is a decision that moved no delivery. missed also releases
-// every delivery the decision still holds (a notify decision of source
-// released, reason "(released by you)", superseding the hold) and wakes the
-// channel workers. via says where the verdict came from: ui, telegram, mcp,
+// refused, as is a decision that moved no delivery and a release that sent
+// nothing (all its rows superseded). missed also releases every delivery the
+// decision still holds and, while the decision is still open, those of the
+// issue's other open holds (a notify decision of source released, reason
+// "(released by you)", per hold, superseding it), so the issue pages once
+// per channel, and wakes the channel workers. via says where the verdict came from: ui, telegram, mcp,
 // vault or api. The actor is read from ctx. The Telegram buttons and the MCP
 // tool call it too (decision 255).
 func (s *Server) GateFeedback(ctx context.Context, id int64, verdict, note, via string) (GateFeedbackResult, error) {
@@ -323,10 +325,38 @@ func (s *Server) GateFeedback(ctx context.Context, id int64, verdict, note, via 
 	if !d.Applied {
 		return GateFeedbackResult{}, invalid("this decision moved no delivery: the gate's time ran out first and the page went out")
 	}
+	if !held {
+		nothing, err := s.Gate.DecisionSentNothing(id)
+		if err != nil {
+			return GateFeedbackResult{}, err
+		}
+		if nothing {
+			return GateFeedbackResult{}, invalid(verdict + " applies to a page that was sent; this release sent nothing, a newer held event of the issue carried the page")
+		}
+	}
 	released := 0
 	if verdict == channels.VerdictMissed {
+		// While the judged hold is still open, the issue's other open holds
+		// go with it: a release pages one row per channel and supersedes the
+		// others, so a later release of the rest would page the issue a
+		// second time. A hold a release already ended releases nothing, and
+		// never pulls in a newer stretch.
+		holds := []int64{id}
+		open, err := s.Gate.GateDecisions(channels.GateFilter{IssueID: d.IssueID, Open: true, Limit: 500})
+		if err != nil {
+			return GateFeedbackResult{}, err
+		}
+		judgedOpen := false
+		for _, o := range open {
+			judgedOpen = judgedOpen || o.ID == id
+		}
+		for _, o := range open {
+			if judgedOpen && o.ID != id {
+				holds = append(holds, o.ID)
+			}
+		}
 		rel := channels.NewGateDecision{Decision: channels.GateNotify, Reason: gateReleaseReason, Source: channels.GateSourceReleased}
-		if released, err = s.Gate.ReleaseHeldOf([]int64{id}, rel, s.gateNow()); err != nil {
+		if released, err = s.Gate.ReleaseHeldOf(holds, rel, s.gateNow()); err != nil {
 			return GateFeedbackResult{}, err
 		}
 		if released > 0 && s.Outbox != nil {

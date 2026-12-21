@@ -119,7 +119,7 @@ export type Delivery = {
   eventId: number
   channel: string
   kind: string
-  status: "pending" | "sent" | "failed" | "gated" | "held"
+  status: "pending" | "sent" | "failed" | "gated" | "held" | "superseded"
   attempts: { at: string; ok: boolean; error?: string }[] | null
   created: string
   nextAt?: string

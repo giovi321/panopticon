@@ -65,6 +65,17 @@ describe("deliveries", () => {
     expect(html).toContain("waiting for the gate")
     expect(html).toContain("sent anyway at")
   })
+  it("counts superseded rows of a release and does not call them held", () => {
+    const rows = [1, 2, 3].map((id) => delivery({ id, status: "superseded", gateDecisionId: 20 + id }))
+    const html = as("admin", <Deliveries ds={ds([...rows, delivery({ id: 4, status: "pending", gateDecisionId: 24 })])} onGateChanged={() => {}} />)
+    expect(html).toContain("1 pending, 3 superseded")
+    expect(html).not.toContain("Held")
+  })
+  it("heads a channel of sent and superseded rows sent, not all sent", () => {
+    const html = as("admin", <Deliveries ds={ds([delivery({ id: 1, status: "superseded" }), delivery({ id: 2, status: "sent" })])} onGateChanged={() => {}} />)
+    expect(html).toContain(">sent<")
+    expect(html).not.toContain("all sent")
+  })
   it("puts the gate line in the panel", () => {
     const html = as("admin", <Deliveries ds={ds([delivery({})])} gate={gate} onGateChanged={() => {}} />)
     expect(html).toContain("data-gate-line")

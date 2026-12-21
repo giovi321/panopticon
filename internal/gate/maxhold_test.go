@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -31,12 +32,15 @@ func TestMaxHoldPagesAt72h(t *testing.T) {
 	}
 	b.at(start.Add(72 * time.Hour))
 	b.tick()
+	// One page per channel: the newer worse on tg, the raise on hook (its
+	// only row there); the raise on tg is superseded by the worse.
 	for _, c := range []struct {
-		ev int64
-		ch string
-	}{{ev, "tg"}, {ev, "hook"}, {ev2, "tg"}} {
-		if st := b.statusOf(issue, c.ev, c.ch); st != channels.StatusPending {
-			t.Errorf("event %d on %s is %s at 72 h, want pending", c.ev, c.ch, st)
+		ev   int64
+		ch   string
+		want string
+	}{{ev, "tg", channels.StatusSuperseded}, {ev, "hook", channels.StatusPending}, {ev2, "tg", channels.StatusPending}} {
+		if st := b.statusOf(issue, c.ev, c.ch); st != c.want {
+			t.Errorf("event %d on %s is %s at 72 h, want %s", c.ev, c.ch, st, c.want)
 		}
 	}
 	var rel []channels.GateDecision
@@ -49,7 +53,7 @@ func TestMaxHoldPagesAt72h(t *testing.T) {
 		t.Fatalf("max-hold decisions %+v, want one per hold", rel)
 	}
 	for _, d := range rel {
-		if d.Decision != channels.GateNotify || d.Reason != "held 72 h and still open" {
+		if d.Decision != channels.GateNotify || !strings.HasPrefix(d.Reason, "held 72 h and still open") {
 			t.Errorf("release %+v, want notify with the max-hold reason", d)
 		}
 	}

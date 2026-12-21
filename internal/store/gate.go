@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/engine"
 )
 
 // The notification gate's tables: gate_decisions, gate_feedback and
@@ -203,11 +204,17 @@ func (s *Store) DecideGated(deliveryIDs []int64, d channels.NewGateDecision, sta
 
 // ReleaseHeld stores a release (d, a notify from the late review, the
 // maximum hold or the owner) for each hold that held one of the listed
-// deliveries, and moves those still held to pending, due now. Each release
-// is d with the event, issue, rule and channels of its hold's moved rows and
-// Supersedes set to that hold, so every released row points at the release
-// of its own event. It returns how many rows moved; when none was still held
-// it stores nothing. A d that is not a notify is an error and stores nothing.
+// deliveries, and settles those still held. Each release is d with the
+// event, issue, rule and channels of its hold's moved rows and Supersedes
+// set to that hold, so every released row points at the release of its own
+// event. A release pages once per issue and channel: the newest released row
+// of an issue on a channel whose kind the gate judges (raised, worse,
+// reminder, unfolded), or the newest row when the channel has none of those,
+// goes pending, due now; the other released rows go superseded and are never
+// sent. When the page covers more than one held event of its issue on its
+// channel, its release's reason ends with "(covers N held events)". It returns how many rows moved, pending and superseded; when
+// none was still held it stores nothing. A d that is not a notify is an
+// error and stores nothing.
 func (s *Store) ReleaseHeld(deliveryIDs []int64, d channels.NewGateDecision, now time.Time) (int, error) {
 	if d.Decision != channels.GateNotify {
 		return 0, fmt.Errorf("gate: a release is a notify, not %q", d.Decision)
@@ -232,13 +239,18 @@ func (s *Store) ReleaseHeldOf(decisionIDs []int64, d channels.NewGateDecision, n
 	return s.releaseHeld(`d.gate_decision_id IN (`+in+`)`, args, d, now)
 }
 
+// releasePages are the event kinds a release prefers as its page: the kinds
+// the gate judges. A follow kind (better, recovered, closed) pages only when
+// the release holds no judged row on the channel.
+var releasePages = map[string]bool{engine.EvRaised: true, engine.EvWorse: true, engine.EvReminder: true, engine.EvUnfolded: true}
+
 func (s *Store) releaseHeld(where string, args []any, d channels.NewGateDecision, now time.Time) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT d.id, d.gate_decision_id, d.event_id, d.issue_id, d.channel, coalesce(g.rule_id, 0)
+	rows, err := tx.Query(`SELECT d.id, d.gate_decision_id, d.event_id, d.issue_id, d.channel, d.kind, coalesce(g.rule_id, 0)
 		FROM deliveries d LEFT JOIN gate_decisions g ON g.id = d.gate_decision_id
 		WHERE `+where+` AND d.status = 'held' ORDER BY d.id`, args...)
 	if err != nil {
@@ -251,12 +263,23 @@ func (s *Store) releaseHeld(where string, args []any, d channels.NewGateDecision
 		d   channels.NewGateDecision
 		ids []int64
 	}
+	type line struct {
+		issue int64
+		ch    string
+	}
 	var order []key
 	groups := map[key]*group{}
+	// newest is the newest released row per issue and channel, judged is
+	// the newest of a judged kind; the page is judged, or newest when the
+	// line has none. events counts the released events per line.
+	newest := map[line]int64{}
+	judged := map[line]int64{}
+	events := map[line]map[int64]bool{}
+	pageLine := map[int64]line{}
 	for rows.Next() {
 		var id, hold, event, issue, rule int64
-		var ch string
-		if err := rows.Scan(&id, &hold, &event, &issue, &ch, &rule); err != nil {
+		var ch, kind string
+		if err := rows.Scan(&id, &hold, &event, &issue, &ch, &kind, &rule); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -277,29 +300,69 @@ func (s *Store) releaseHeld(where string, args []any, d channels.NewGateDecision
 		}
 		g.d.Channels = append(g.d.Channels, ch)
 		g.ids = append(g.ids, id)
+		l := line{issue, ch}
+		newest[l] = id // rows come oldest first
+		if releasePages[kind] {
+			judged[l] = id
+		}
+		if events[l] == nil {
+			events[l] = map[int64]bool{}
+		}
+		events[l][event] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	pages := map[int64]bool{}
+	for l, id := range newest {
+		if j, ok := judged[l]; ok {
+			id = j
+		}
+		pages[id] = true
+		pageLine[id] = l
+	}
 	total := int64(0)
 	for _, k := range order {
 		g := groups[k]
+		var page, rest []int64
+		covers := 0
+		for _, id := range g.ids {
+			if pages[id] {
+				page = append(page, id)
+				covers = max(covers, len(events[pageLine[id]]))
+			} else {
+				rest = append(rest, id)
+			}
+		}
+		if n := covers; n > 1 {
+			g.d.Reason = strings.TrimSpace(fmt.Sprintf("%s (covers %d held events)", g.d.Reason, n))
+		}
 		id, err := insertGateDecision(tx, g.d, now)
 		if err != nil {
 			return 0, err
 		}
-		in, iargs := idList(g.ids)
-		res, err := tx.Exec(`UPDATE deliveries SET status = 'pending', next_ms = ?, gate_decision_id = ? WHERE id IN (`+in+`) AND status = 'held'`,
-			append([]any{ms(now), id}, iargs...)...)
-		if err != nil {
-			return 0, err
+		for _, part := range []struct {
+			ids []int64
+			q   string
+		}{
+			{page, `UPDATE deliveries SET status = 'pending', next_ms = ?, gate_decision_id = ?`},
+			{rest, `UPDATE deliveries SET status = 'superseded', done_ms = ?, gate_decision_id = ?`},
+		} {
+			if len(part.ids) == 0 {
+				continue
+			}
+			in, iargs := idList(part.ids)
+			res, err := tx.Exec(part.q+` WHERE id IN (`+in+`) AND status = 'held'`, append([]any{ms(now), id}, iargs...)...)
+			if err != nil {
+				return 0, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return 0, err
+			}
+			total += n
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return 0, err
-		}
-		total += n
 	}
 	if total == 0 {
 		return 0, nil
@@ -665,4 +728,13 @@ func (s *Store) UseAction(token string, now time.Time, by string) (channels.Tele
 	}
 	a.Used, a.UsedBy = now.UTC(), by
 	return a, channels.UseOK, nil
+}
+
+// DecisionSentNothing reports whether every delivery that names the decision
+// was superseded: a release that only settled older rows and paged nothing.
+// A decision no delivery names reports false.
+func (s *Store) DecisionSentNothing(id int64) (bool, error) {
+	var all, superseded int
+	err := s.db.QueryRow(`SELECT count(*), coalesce(sum(status = 'superseded'), 0) FROM deliveries WHERE gate_decision_id = ?`, id).Scan(&all, &superseded)
+	return all > 0 && all == superseded, err
 }

@@ -344,8 +344,17 @@ export function IssueMute({ p, refresh, iconOnly }: { p: Issue; refresh: () => v
   )
 }
 
-const DELIVERY_WORD: Record<Delivery["status"], string> = { sent: "sent", pending: "pending", failed: "failed", gated: "waiting for the gate", held: "held by gate" }
-const DELIVERY_ORDER = ["sent", "pending", "gated", "held", "failed"] as const
+// A superseded delivery was released with another one of the issue on the
+// same channel, which carried the page; it is never sent.
+const DELIVERY_WORD: Record<Delivery["status"], string> = {
+  sent: "sent",
+  pending: "pending",
+  failed: "failed",
+  gated: "waiting for the gate",
+  held: "held by gate",
+  superseded: "not sent, covered by another page",
+}
+const DELIVERY_ORDER = ["sent", "pending", "gated", "held", "superseded", "failed"] as const
 
 // One row per channel: the newest delivery's state, and how many of the
 // issue's deliveries are in each state. The last error is shown for a
@@ -393,7 +402,7 @@ export function Deliveries({ ds, gate, onGateChanged }: { ds: ReturnType<typeof 
                       worst === "sent" && "text-ink-2",
                     )}
                   >
-                    {worst === "sent" ? "all sent" : DELIVERY_WORD[worst]}
+                    {worst === "sent" ? (count("superseded") > 0 ? "sent" : "all sent") : DELIVERY_WORD[worst]}
                   </span>
                   <span className="tabular font-mono text-xs text-ink-3">
                     {DELIVERY_ORDER

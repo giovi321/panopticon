@@ -449,7 +449,7 @@ The number is one more than the highest of the leading numbers of the files in t
 ]
 ```
 
-`status` is `pending`, `sent`, `failed`, `gated` or `held`. `nextAt` is set while pending, `done` once sent or failed. A `gated` row has `gateUntil`, the time the outbox pages it if the gate has not decided. A row the gate decided on has `gateDecisionId`, `gateReason` and `gateSource` (masked like every text the API shows). `kind` is the event kind, or `tracked` for the delivery that starts a vault note. `404` when the issue does not exist.
+`status` is `pending`, `sent`, `failed`, `gated`, `held` or `superseded` (released with another held delivery of the issue on the channel, which carried the page; never sent). `nextAt` is set while pending, `done` once sent, failed or superseded. A `gated` row has `gateUntil`, the time the outbox pages it if the gate has not decided. A row the gate decided on has `gateDecisionId`, `gateReason` and `gateSource` (masked like every text the API shows). `kind` is the event kind, or `tracked` for the delivery that starts a vault note. `404` when the issue does not exist.
 
 ### Channel types
 
@@ -1705,7 +1705,7 @@ The notification gate decides whether an event that would page the owner pages n
 
 ### Deliveries and events
 
-- A delivery to a paging channel in gate scope is stored `gated` with a deadline, then becomes `pending` (notify) or `held` (hold). The channel workers send `pending` rows only. At the deadline the outbox pages a `gated` row itself, with a decision of source `fail-open`
+- A delivery to a paging channel in gate scope is stored `gated` with a deadline, then becomes `pending` (notify) or `held` (hold). A release pages an issue once per channel: on each channel the newest released row of a judged kind (raised, worse, reminder, unfolded), or the newest released row when there is none, becomes `pending` and the others `superseded`, and the page's release reason ends with "(covers N held events)" when it covers more than one held event on that channel. The channel workers send `pending` rows only. At the deadline the outbox pages a `gated` row itself, with a decision of source `fail-open`
 - The event kind `gate_hold` is added to the thread with the text "Held: <reason>" (who `gate`). It is never sent to a paging channel and can be listed in the `events` of a vault or MQTT channel
 - The webhook payload of a page the gate decided carries `"gate": {"decision": "notify", "source": "ai", "reason": "..."}`; the field is left out when no decision exists. The Telegram text adds one line (`Gate: <reason>`, `Gate: not decided (<reason>), sent anyway`, `Late page: ...`, `(released by you)`); rule, pause and follow decisions add none
 
@@ -1748,16 +1748,16 @@ Administrator. Body `{"verdict": "missed", "note": "real disk"}`; unknown fields
 
 | Verdict | Valid on | Effect |
 |---|---|---|
-| `missed` | a hold | Releases the held deliveries of that decision to `pending` first, with a decision of source `released` that supersedes the hold, then stores the verdict. `released` is the number of rows moved; a repeated `missed` stores the verdict and reports `0` |
+| `missed` | a hold | Releases the deliveries held by that decision first and, while the decision is still an open hold, those of the issue's other open holds, with a decision of source `released` per hold that supersedes it (one page per channel, the other rows `superseded`), then stores the verdict on the judged hold. A hold a release already ended releases nothing. `released` is the number of rows released, made pending or superseded; a repeated `missed` stores the verdict and reports `0` |
 | `ok_hold` | a hold | Stores the verdict |
-| `noise` | a notify | Stores the verdict |
-| `useful` | a notify | Stores the verdict |
+| `noise` | a notify | Stores the verdict; `400` on a release whose rows were all superseded (it sent nothing) |
+| `useful` | a notify | Stores the verdict; `400` on a release whose rows were all superseded |
 
 A verdict that does not fit the decision, a note over 1000 characters, or a decision that moved no delivery is a `400`; `404` for an unknown id; `403` for a viewer. A note is cut to one line and stripped of secrets. A verdict equal to the newest owner verdict on the decision stores nothing and answers the existing row. Feedback is used as examples in the gate's prompt (most useful first, at most `gate.feedback_examples`). The actor is the signed-in user, or `telegram:<user id>` for a button, with `via` of `ui`, `telegram`, `mcp`, `vault` or `api`. The late review's own verdicts, in the decision's `feedback`, have origin `ai_review`, actor `late review` and via `late_review`.
 
 ### The issue and its deliveries
 
-`GET /api/issues/{ref}` carries, once the gate decided on the issue, `"gate": {"decisionId": 12, "decision": "hold", "reason": "...", "source": "ai", "confidence": "high", "at": "...", "feedback": ["ok_hold"]}` (`feedback` lists the verdict names and is left out when there are none). The issue list does not. `GET /api/issues/{ref}/deliveries` shows `gated` and `held` rows with `gateDecisionId`, `gateReason`, `gateSource` and, for a waiting row, `gateUntil`. `GET /api/channels/{id}/deliveries` counts `gated` and `held`.
+`GET /api/issues/{ref}` carries, once the gate decided on the issue, `"gate": {"decisionId": 12, "decision": "hold", "reason": "...", "source": "ai", "confidence": "high", "at": "...", "feedback": ["ok_hold"]}` (`feedback` lists the verdict names and is left out when there are none). The issue list does not. `GET /api/issues/{ref}/deliveries` shows `gated` and `held` rows with `gateDecisionId`, `gateReason`, `gateSource` and, for a waiting row, `gateUntil`. `GET /api/channels/{id}/deliveries` counts `gated`, `held` and `superseded`.
 
 ### Pausing
 

@@ -191,6 +191,7 @@ func (b *Backstops) report(cfg Config, start, end, now time.Time) (*report, erro
 		return g, nil
 	}
 	var notifies []channels.GateDecision
+	releases := map[string]bool{}
 	for before := int64(0); ; {
 		ds, err := b.Store.GateDecisions(channels.GateFilter{Since: start, BeforeID: before, Limit: 500})
 		if err != nil {
@@ -200,8 +201,19 @@ func (b *Backstops) report(cfg Config, start, end, now time.Time) (*report, erro
 			if !d.Created.Before(end) {
 				continue
 			}
+			// One release call stores a decision per hold it ends but
+			// sends one page per channel: count it once, by issue, source
+			// and time.
+			again := false
+			if releaseSources[d.Source] {
+				k := fmt.Sprintf("%d\x00%s\x00%d", d.IssueID, d.Source, d.Created.UnixMilli())
+				again = releases[k]
+				releases[k] = true
+			}
 			r.decisions++
-			r.sources[d.Source]++
+			if !again {
+				r.sources[d.Source]++
+			}
 			if d.Source == channels.GateSourceAI {
 				r.ai++
 				if d.Target != "" {
@@ -230,6 +242,9 @@ func (b *Backstops) report(cfg Config, start, end, now time.Time) (*report, erro
 					g.reasons[clean(d.Reason, 120)]++
 				}
 			case channels.GateNotify:
+				if again {
+					continue
+				}
 				r.paged++
 				notifies = append(notifies, d)
 				if d.Source == channels.GateSourceLateReview {
@@ -539,3 +554,7 @@ func commonReason(reasons map[string]int) string {
 	}
 	return best
 }
+
+// releaseSources are the sources of a release: one call may store several
+// decisions (one per hold) for one page per channel.
+var releaseSources = map[string]bool{channels.GateSourceLateReview: true, channels.GateSourceMaxHold: true, channels.GateSourceReleased: true}
