@@ -35,6 +35,28 @@ type Config struct {
 	Model string
 	// MaxBundleBytes caps the bundle.
 	MaxBundleBytes int
+
+	// The backstops (late review, maximum hold, hold-rate alarm, summary).
+	// LateAt is the daily late review, "HH:MM" in Zone; LateCriticalEvery
+	// the extra review of critical holds (0: off).
+	LateAt            string
+	LateCriticalEvery time.Duration
+	// MaxHold and MaxHoldCritical page a held issue still open that long
+	// after its first hold.
+	MaxHold         time.Duration
+	MaxHoldCritical time.Duration
+	// HoldAlarmPerHour: more holds than this in a rolling hour send an alarm.
+	HoldAlarmPerHour int
+	// SummaryDay and SummaryAt are when the monthly summary is due, in Zone;
+	// SummaryChannels get it (empty: the paging channels).
+	SummaryDay       int
+	SummaryAt        string
+	SummaryChannels  []string
+	SummarySendEmpty bool
+	// Zone is digest.timezone; nil is UTC. PublicURL is the UI's address
+	// for the summary's link.
+	Zone      *time.Location
+	PublicURL string
 }
 
 // ConfigOf reads the gate's settings from the effective configuration.
@@ -52,6 +74,19 @@ func ConfigOf(c config.Config) Config {
 		Model:            "sonnet",
 		MaxBundleBytes:   c.AI.Tasks.NotifyGate.MaxBundleBytes,
 	}
+	cfg.LateAt = g.LateReview.At
+	if g.LateReview.CriticalEvery != nil {
+		cfg.LateCriticalEvery = g.LateReview.CriticalEvery.Duration
+	}
+	cfg.MaxHold, cfg.MaxHoldCritical = g.MaxHold.Duration, g.MaxHoldCritical.Duration
+	cfg.HoldAlarmPerHour = g.HoldAlarmPerHour
+	cfg.SummaryDay, cfg.SummaryAt = g.Summary.Day, g.Summary.At
+	cfg.SummaryChannels = append([]string(nil), g.Summary.Channels...)
+	cfg.SummarySendEmpty = g.Summary.SendEmpty == nil || *g.Summary.SendEmpty
+	cfg.PublicURL = c.PublicURL
+	if loc, err := time.LoadLocation(c.Digest.Timezone); err == nil && c.Digest.Timezone != "" {
+		cfg.Zone = loc
+	}
 	if t, err := time.Parse(time.RFC3339, g.PausedUntil); err == nil {
 		cfg.PausedUntil = t
 	}
@@ -62,4 +97,12 @@ func ConfigOf(c config.Config) Config {
 		cfg.Model = *m
 	}
 	return cfg
+}
+
+// zone is Zone, or UTC when unset.
+func (c Config) zone() *time.Location {
+	if c.Zone == nil {
+		return time.UTC
+	}
+	return c.Zone
 }

@@ -54,5 +54,18 @@ func startGate(ctx context.Context, live *settings.Live, db *store.Store, router
 		log.Warn("no notify-gate target enabled: with the gate on, every gated event is sent unjudged")
 	}
 	go svc.Run(ctx)
+	startBackstops(ctx, svc, db, ob, now, log)
 	return svc
+}
+
+// startBackstops runs the gate's backstops on their own tick next to the
+// worker: the late review, the maximum hold, the hold-rate alarm and the
+// monthly summary. They read the same live settings as the worker.
+func startBackstops(ctx context.Context, svc *gate.Service, db *store.Store, ob *channels.Outbox, now func() time.Time, log *slog.Logger) *gate.Backstops {
+	bs := &gate.Backstops{Svc: svc, Store: db, Config: svc.Config, Now: now, Log: log}
+	if ob != nil {
+		bs.Notices = ob
+	}
+	go bs.Run(ctx)
+	return bs
 }

@@ -136,3 +136,65 @@ func guard(t *testing.T, what string, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// lateRunner answers hold_ok for every decision of a late review.
+type lateRunner struct {
+	late atomic.Int32
+}
+
+func (l *lateRunner) Run(_ context.Context, _ string, req ai.Request) (ai.Answer, string, error) {
+	if req.Fields["mode"] == "late_review" {
+		l.late.Add(1)
+	}
+	var items []map[string]any
+	for _, id := range req.Fields["events"].([]int64) {
+		items = append(items, map[string]any{"event": id, "decision": "hold_ok", "reason": "test"})
+	}
+	b, _ := json.Marshal(items)
+	return ai.Answer{Status: ai.StatusOK, Text: string(b)}, "runner", nil
+}
+
+// TestStartGateRunsBackstops: the backstops start with the worker and run
+// their first tick at once; with no late review on record the daily one is
+// due, and it asks about the open hold.
+func TestStartGateRunsBackstops(t *testing.T) {
+	live, _ := liveFrom(t, "")
+	db, err := store.Open(filepath.Join(t.TempDir(), "g.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	now := func() time.Time { return t0 }
+	p, err := db.InsertIssue(engine.Issue{Fingerprint: "fp", Node: "node-a", Root: "node-a", Title: "t", State: engine.StateOpen, Severity: "warning", Opened: t0},
+		engine.Event{At: t0, Kind: engine.EvRaised, Who: "core", Text: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := db.EventsOf(p.ID, 1<<62)
+	if err != nil || len(evs) == 0 {
+		t.Fatal(evs, err)
+	}
+	ev := evs[len(evs)-1].ID
+	if err := db.CommitDispatch(ev, []channels.NewDelivery{{IssueID: p.ID, EventID: ev, Channel: "tg", Kind: engine.EvRaised,
+		Status: channels.StatusGated, GateUntil: t0.Add(time.Minute)}}, nil, nil, nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Deliveries(p.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	if _, err := db.DecideGated([]int64{rows[0].ID}, channels.NewGateDecision{EventID: ev, IssueID: p.ID, Channels: []string{"tg"},
+		Decision: channels.GateHold, Reason: "noise", Source: channels.GateSourceAI}, channels.StatusHeld, t0); err != nil {
+		t.Fatal(err)
+	}
+	runner := &lateRunner{}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	startGate(ctx, live, db, runner, nil, nil, nil, nil, now, quietLog)
+	guard(t, "a late review request", func() bool { return runner.late.Load() >= 1 })
+	guard(t, "the late review's verdict", func() bool {
+		fs, err := db.GateFeedbackOf(func() int64 { d, _, _, _ := db.IssueGateState(p.ID); return d.ID }())
+		return err == nil && len(fs) == 1 && fs[0].Verdict == channels.VerdictOKHold
+	})
+}
