@@ -268,7 +268,9 @@ AI targets are where AI tasks (triage, smart review, notification gate) run. The
 | `ai.tasks.smart-review.model` | `sonnet` | Model hint sent with each review. An explicit empty string uses the target's own model. Only `ssh-agent` targets use the hint |
 | `ai.tasks.notify-gate.cap_share` | `0.2` | Share of a target's daily cost cap (0 to 1) that the notification gate may spend |
 | `ai.tasks.notify-gate.model` | `sonnet` | Model hint sent to a runner with each gate request. API targets use their own model |
-| `ai.tasks.notify-gate.max_bundle_bytes` | `16000` | Cap of what the gate reads for a batch, at least `4000` |
+| `ai.tasks.notify-gate.max_bundle_bytes` | `40000` | Cap of what the gate reads for a batch, at least `4000` |
+| `gate.bundle.related_max` | `20` | Related issues in the gate's bundle, 0 to 100. 0 shows none |
+| `gate.bundle.related_max_bytes` | `16384` | Byte limit of the related issues section of the gate's bundle, 1024 to 65536 |
 
 A `*_env` field holds a reference (`env:NAME`, `file:NAME`, or `secret:NAME` for a key stored in the database), never a value. Targets saved in Settings may only use `env:` names that start with `PANOPTICON_INT_`. A paid target (`anthropic`, `openai`, `openrouter`, `openai-compatible` with prices) needs `daily_cap_usd` above 0, `tokens_per_run` above 0 and prices unless the provider reports cost or the model has a built-in price (`claude-opus-5-5`: USD 4 in, 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: no cap is needed. A cap set on one is enforced only for a runner that reports its cost (an `ssh-agent` runner with `total_cost_usd`); for the others it is not. A stored API key stays with the endpoint it was stored for: changing scheme, host or port clears it. The order each task tries its targets in is saved in Settings > AI tasks; without a saved list, triage uses the other enabled targets in the order they were added.
 

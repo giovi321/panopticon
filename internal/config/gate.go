@@ -47,6 +47,17 @@ type Gate struct {
 	FeedbackExamples *int           `yaml:"feedback_examples"`
 	LateReview       GateLateReview `yaml:"late_review"`
 	Summary          GateSummary    `yaml:"summary"`
+	Bundle           GateBundle     `yaml:"bundle"`
+}
+
+// GateBundle limits the related issues in the gate's decision bundle.
+type GateBundle struct {
+	// RelatedMax is how many related issues the bundle shows. Default 20;
+	// 0 shows none; at most 100.
+	RelatedMax *int `yaml:"related_max"`
+	// RelatedMaxBytes is the byte limit of the related section. Default
+	// 16384, 1024 to 65536.
+	RelatedMaxBytes int `yaml:"related_max_bytes"`
 }
 
 // GateAvailability are the gate's times for events of availability rules.
@@ -104,7 +115,7 @@ type AINotifyGateTask struct {
 	// Model is a model hint for coding agents. Absent it is "sonnet"; an
 	// explicit empty string uses the target's own.
 	Model *string `yaml:"model"`
-	// MaxBundleBytes caps the decision bundle. Default 16000.
+	// MaxBundleBytes caps the decision bundle. Default 40000.
 	MaxBundleBytes int `yaml:"max_bundle_bytes"`
 }
 
@@ -128,6 +139,13 @@ func (g *Gate) applyDefaults() {
 	if g.FeedbackExamples == nil {
 		v := 20
 		g.FeedbackExamples = &v
+	}
+	if g.Bundle.RelatedMax == nil {
+		v := 20
+		g.Bundle.RelatedMax = &v
+	}
+	if g.Bundle.RelatedMaxBytes == 0 {
+		g.Bundle.RelatedMaxBytes = 16384
 	}
 	if g.LateReview.At == "" {
 		g.LateReview.At = "07:30"
@@ -198,6 +216,12 @@ func (g *Gate) validate() error {
 	}
 	if *g.FeedbackExamples < 0 || *g.FeedbackExamples > 100 {
 		return fmt.Errorf("gate.feedback_examples: 0 to 100")
+	}
+	if *g.Bundle.RelatedMax < 0 || *g.Bundle.RelatedMax > 100 {
+		return fmt.Errorf("gate.bundle.related_max: 0 to 100")
+	}
+	if g.Bundle.RelatedMaxBytes < 1024 || g.Bundle.RelatedMaxBytes > 65536 {
+		return fmt.Errorf("gate.bundle.related_max_bytes: 1024 to 65536")
 	}
 	if !validHHMM(g.LateReview.At) {
 		return fmt.Errorf("gate.late_review.at %q: want HH:MM, for example 07:30", g.LateReview.At)
@@ -288,7 +312,7 @@ func (n *AINotifyGateTask) applyDefaults() {
 		n.CapShare = 0.2
 	}
 	if n.MaxBundleBytes == 0 {
-		n.MaxBundleBytes = 16000
+		n.MaxBundleBytes = 40000
 	}
 }
 

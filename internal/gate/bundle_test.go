@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/engine"
 )
 
@@ -23,12 +24,13 @@ type fakeReader struct {
 	examples []channels.GateExample
 	attrs    map[string]json.RawMessage
 	parents  map[string][]string
+	units    map[string][2]string
 }
 
 func newReader() *fakeReader {
 	return &fakeReader{issues: map[int64]engine.Issue{}, events: map[int64][]channels.Event{}, rules: map[int64]engine.Rule{},
 		states: map[int64][2]channels.GateDecision{}, byRule: map[int64][]channels.GateDecision{}, attrs: map[string]json.RawMessage{},
-		parents: map[string][]string{}}
+		parents: map[string][]string{}, units: map[string][2]string{}}
 }
 
 func (r *fakeReader) addIssue(id int64, rule int64, node, title, state string) engine.Issue {
@@ -64,6 +66,13 @@ func (r *fakeReader) EventsOf(issue, upTo int64) ([]channels.Event, error) {
 		}
 	}
 	return out, nil
+}
+func (r *fakeReader) EventsTail(issue int64, n int) ([]channels.Event, error) {
+	evs := r.events[issue]
+	if len(evs) > n {
+		evs = evs[len(evs)-n:]
+	}
+	return evs, nil
 }
 func (r *fakeReader) Rule(id int64) (engine.Rule, bool, error) {
 	ru, ok := r.rules[id]
@@ -101,6 +110,10 @@ func (r *fakeReader) ItemAttributes(node, key string) (string, json.RawMessage, 
 	a, ok := r.attrs[node+"/"+key]
 	return "-1", a, ok
 }
+func (r *fakeReader) ItemValue(node, key string) (string, string, bool) {
+	v, ok := r.units[node+"/"+key]
+	return v[0], v[1], ok
+}
 func (r *fakeReader) IssueGateState(issue int64) (channels.GateDecision, channels.GateDecision, bool, error) {
 	s, ok := r.states[issue]
 	return s[0], s[1], ok, nil
@@ -127,7 +140,8 @@ func pend(event, issue, rule int64, node string) Pending {
 
 func testConfig() Config {
 	return Config{Enabled: true, Timeout: 150 * time.Second, RunnerDeadline: 90 * time.Second, BatchWindow: 30 * time.Second,
-		AvailTimeout: 60 * time.Second, MaxRunsPerDay: 300, FeedbackExamples: 20, Model: "sonnet", MaxBundleBytes: 16000}
+		AvailTimeout: 60 * time.Second, MaxRunsPerDay: 300, FeedbackExamples: 20, Model: "sonnet", MaxBundleBytes: 16000,
+		RelatedMax: 20, RelatedMaxBytes: 16384}
 }
 
 // siblings builds the plan's burst: n open issues of rule 1 on three nodes,
@@ -286,6 +300,8 @@ func TestBundleCutOrder(t *testing.T) {
 	for _, limit := range []int{16000, 9000, 6000, 4500, 4000} {
 		cfg := testConfig()
 		cfg.MaxBundleBytes = limit
+		// The related section's own caps are not under test here.
+		cfg.RelatedMaxBytes, cfg.RelatedMax = 65536, 100
 		out, _, err := Build(r, batch, cfg, t0)
 		if err != nil {
 			t.Fatal(err)
@@ -309,5 +325,219 @@ func TestBundleCutOrder(t *testing.T) {
 		if relatedCut && historyShown {
 			t.Errorf("limit %d: related issues were cut while history remains", limit)
 		}
+	}
+}
+
+// relatedPart is the related section of a bundle.
+func relatedPart(out string) string {
+	i := strings.Index(out, "## Related issues")
+	if i < 0 {
+		return ""
+	}
+	rel := out[i:]
+	if j := strings.Index(rel[2:], "\n## "); j >= 0 {
+		rel = rel[:j+2]
+	}
+	return rel
+}
+
+func TestBundleRelatedFields(t *testing.T) {
+	r, batch := siblings(4)
+	r.rules[1] = engine.Rule{ID: 1, Name: "Disk temperature", Type: engine.TypeThreshold, Severity: "warning", Raise: "value > 55", Clear: "value < 50", Gate: engine.GateAI}
+	r.units["node-b/smart_verdict"] = [2]string{"61", "C"}
+	r.addEvent(5001, 101, engine.EvComment, "first note")
+	r.addEvent(5002, 101, engine.EvWorse, "second note")
+	r.addEvent(5003, 101, engine.EvComment, "third note")
+	out, _, err := Build(r, batch, testConfig(), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := relatedPart(out)
+	for _, want := range []string{`rule Disk temperature`, `item smart_verdict = 61C`, `raise "value > 55"`, `clear "value < 50"`,
+		`severity warning`, `opened ` + stamp(t0.Add(-time.Hour)), "worse core: second note", "comment core: third note"} {
+		if !strings.Contains(rel, want) {
+			t.Errorf("related section lacks %q:\n%s", want, rel)
+		}
+	}
+	if strings.Contains(rel, "first note") {
+		t.Errorf("only the last two events show:\n%s", rel)
+	}
+}
+
+func TestBundleRelatedNearestNodeFirst(t *testing.T) {
+	r := newReader()
+	r.rules[1] = engine.Rule{ID: 1, Name: "R1", Type: engine.TypeThreshold, Severity: "warning"}
+	r.rules[2] = engine.Rule{ID: 2, Name: "R2", Type: engine.TypeThreshold, Severity: "warning"}
+	r.parents["node-a"] = []string{"node-p"}
+	r.addIssue(10, 1, "node-a", "batch issue", engine.StateOpen)
+	r.addEvent(110, 10, engine.EvRaised, "x")
+	r.addIssue(20, 1, "node-z", "same rule far newest", engine.StateOpen) // distance 2, same rule
+	r.addIssue(21, 2, "node-a", "same node other rule", engine.StateOpen) // distance 0
+	r.addIssue(22, 1, "node-a", "same node same rule", engine.StateOpen)  // distance 0, same rule
+	r.addIssue(23, 2, "node-p", "parent node", engine.StateOpen)          // distance 1
+	r.addIssue(24, 2, "node-a", "same node newest other rule", engine.StateOpen)
+	out, _, err := Build(r, []Pending{pend(110, 10, 1, "node-a")}, testConfig(), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := relatedPart(out)
+	var got []int
+	for _, id := range []int{22, 24, 21, 23, 20} {
+		i := strings.Index(rel, fmt.Sprintf("- L%d ", id))
+		if i < 0 {
+			t.Fatalf("L%d missing:\n%s", id, rel)
+		}
+		got = append(got, i)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i] < got[i-1] {
+			t.Errorf("order wrong (want 22, 24, 21, 23, 20):\n%s", rel)
+			break
+		}
+	}
+}
+
+func TestBundleRelatedCapCount(t *testing.T) {
+	r, batch := siblings(30) // 29 related
+	cfg := testConfig()
+	cfg.RelatedMax = 10
+	out, _, err := Build(r, batch, cfg, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := relatedPart(out)
+	if n := strings.Count(rel, "\n- L"); n != 10 {
+		t.Errorf("%d related issues shown, want 10:\n%s", n, rel)
+	}
+	if !strings.Contains(rel, "- ... and 19 more related issues left out (cap)") {
+		t.Errorf("left-out line missing or wrong:\n%s", rel)
+	}
+	if !strings.Contains(rel, "(29)") {
+		t.Errorf("heading should count all 29:\n%s", rel)
+	}
+}
+
+func TestBundleRelatedCapBytes(t *testing.T) {
+	r, batch := siblings(30)
+	cfg := testConfig()
+	cfg.RelatedMax = 100
+	cfg.MaxBundleBytes = 0
+	cfg.RelatedMaxBytes = 3000
+	out, _, err := Build(r, batch, cfg, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := relatedPart(out)
+	if len(rel) > 3000 {
+		t.Errorf("related section is %d bytes, cap 3000", len(rel))
+	}
+	shown := strings.Count(rel, "\n- L")
+	if shown == 0 || shown >= 29 {
+		t.Errorf("%d shown, want some but not all", shown)
+	}
+	want := fmt.Sprintf("- ... and %d more related issues left out (cap)", 29-shown)
+	if !strings.Contains(rel, want) {
+		t.Errorf("want %q:\n%s", want, rel)
+	}
+	// One byte more room per block never lets the section pass the cap.
+	cfg.RelatedMaxBytes = 1024
+	out, _, _ = Build(r, batch, cfg, t0)
+	if rel := relatedPart(out); len(rel) > 1024 {
+		t.Errorf("section %d bytes at cap 1024", len(rel))
+	}
+}
+
+func TestBundleRelatedSecretsStripped(t *testing.T) {
+	r, batch := siblings(3)
+	r.rules[1] = engine.Rule{ID: 1, Name: "token=abcd1234abcd1234 rule", Type: engine.TypeThreshold, Severity: "warning",
+		Raise: "api_key: sk-ant-abcdefghijklmnop", Clear: "password: hunter2hunter2"}
+	r.addEvent(5001, 101, engine.EvComment, "password: hunter3hunter3")
+	r.addEvent(5002, 101, engine.EvComment, "call https://user:pw98765@host.example/x now")
+	r.events[101][len(r.events[101])-1].Who = "token=whoSecret987654321"
+	r.addEvent(5003, 102, engine.EvComment, "x")
+	r.events[102][len(r.events[102])-1].Who = "token=whoSecret987654321"
+	r.units["node-b/smart_verdict"] = [2]string{"Authorization: Bearer abcdefghijklmnop12345", ""}
+	out, _, err := Build(r, batch, testConfig(), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"sk-ant-abcdefgh", "hunter2", "hunter3", "pw98765", "abcd1234abcd1234", "abcdefghijklmnop12345", "whoSecret987654321"} {
+		if strings.Contains(relatedPart(out), leak) {
+			t.Errorf("related section leaks %q:\n%s", leak, relatedPart(out))
+		}
+	}
+}
+
+func TestBundleRelatedZeroShowsNone(t *testing.T) {
+	r, batch := siblings(5)
+	cfg := testConfig()
+	cfg.RelatedMax = 0
+	out, _, err := Build(r, batch, cfg, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Related issues") || strings.Contains(out, "- L101 ") {
+		t.Errorf("related section shown with related_max 0:\n%s", out)
+	}
+}
+
+func TestBundleRelatedHotSettings(t *testing.T) {
+	// The caps are read from the Config of each Build, so a new Config
+	// applies to the next bundle with no state kept between them.
+	r, batch := siblings(30)
+	cfg := testConfig()
+	cfg.RelatedMax = 5
+	a, _, _ := Build(r, batch, cfg, t0)
+	cfg.RelatedMax = 15
+	b, _, _ := Build(r, batch, cfg, t0)
+	// The settings reach the worker through ConfigOf, as the service reads it
+	// on every build.
+	c := config.Default()
+	if g := ConfigOf(c); g.RelatedMax != 20 || g.RelatedMaxBytes != 16384 {
+		t.Errorf("ConfigOf: related max %d bytes %d, want 20 and 16384", g.RelatedMax, g.RelatedMaxBytes)
+	}
+	zero := 0
+	c.Gate.Bundle.RelatedMax, c.Gate.Bundle.RelatedMaxBytes = &zero, 2048
+	if g := ConfigOf(c); g.RelatedMax != 0 || g.RelatedMaxBytes != 2048 {
+		t.Errorf("ConfigOf after a change: related max %d bytes %d, want 0 and 2048", g.RelatedMax, g.RelatedMaxBytes)
+	}
+	if x, y := strings.Count(relatedPart(a), "\n- L"), strings.Count(relatedPart(b), "\n- L"); x != 5 || y != 15 {
+		t.Errorf("shown %d then %d, want 5 then 15", x, y)
+	}
+}
+
+func TestBundleRelatedCapCountAndBytes(t *testing.T) {
+	// 59 related issues; related_max keeps 40, the byte cap keeps fewer. The
+	// left-out count adds up to all 59 either way.
+	r, batch := siblings(60)
+	cfg := testConfig()
+	cfg.RelatedMax, cfg.RelatedMaxBytes, cfg.MaxBundleBytes = 40, 3000, 0
+	out, _, err := Build(r, batch, cfg, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLeftOut(t, relatedPart(out), 59)
+	// The same with a small whole-bundle limit.
+	cfg.RelatedMaxBytes, cfg.MaxBundleBytes = 16384, 4500
+	out, _, err = Build(r, batch, cfg, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLeftOut(t, relatedPart(out), 59)
+}
+
+func checkLeftOut(t *testing.T, rel string, total int) {
+	t.Helper()
+	shown := strings.Count(rel, "\n- L")
+	var n int
+	i := strings.Index(rel, "- ... and ")
+	if i < 0 {
+		t.Fatalf("no left-out line:\n%s", rel)
+	}
+	if _, err := fmt.Sscanf(rel[i:], "- ... and %d more related issues left out (cap)", &n); err != nil {
+		t.Fatalf("left-out line: %v:\n%s", err, rel[i:])
+	}
+	if shown == 0 || shown+n != total {
+		t.Errorf("shown %d + left out %d, want %d", shown, n, total)
 	}
 }

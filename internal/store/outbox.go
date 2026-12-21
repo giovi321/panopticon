@@ -92,6 +92,26 @@ func (s *Store) EventsOf(issueID, upTo int64) ([]channels.Event, error) {
 	return scanEvents(rows)
 }
 
+// EventsTail lists the last n events of an issue, oldest first. The index
+// events_issue (issue_id, id) covers it.
+func (s *Store) EventsTail(issueID int64, n int) ([]channels.Event, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT id, issue_id, at, kind, actor, body FROM events WHERE issue_id = ? ORDER BY id DESC LIMIT ?`, issueID, n)
+	if err != nil {
+		return nil, err
+	}
+	evs, err := scanEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(evs)-1; i < j; i, j = i+1, j-1 {
+		evs[i], evs[j] = evs[j], evs[i]
+	}
+	return evs, nil
+}
+
 func idList(ids []int64) (string, []any) {
 	if len(ids) == 0 {
 		return "NULL", nil

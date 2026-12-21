@@ -41,6 +41,9 @@ func TestGateDefaultsAfterLoad(t *testing.T) {
 	if g.MaxRunsPerDay != 300 || g.HoldAlarmPerHour != 10 || *g.FeedbackExamples != 20 {
 		t.Errorf("runs %d alarm %d examples %d", g.MaxRunsPerDay, g.HoldAlarmPerHour, *g.FeedbackExamples)
 	}
+	if *g.Bundle.RelatedMax != 20 || g.Bundle.RelatedMaxBytes != 16384 {
+		t.Errorf("bundle %+v", g.Bundle)
+	}
 	if g.LateReview.At != "07:30" || g.Summary.Day != 15 || g.Summary.At != "09:00" || !*g.Summary.SendEmpty || len(g.Summary.Channels) != 0 {
 		t.Errorf("late review %q summary %+v", g.LateReview.At, g.Summary)
 	}
@@ -48,7 +51,7 @@ func TestGateDefaultsAfterLoad(t *testing.T) {
 		t.Error("paused with no paused_until")
 	}
 	n := c.AI.Tasks.NotifyGate
-	if n.CapShare != 0.2 || n.Model == nil || *n.Model != "sonnet" || n.MaxBundleBytes != 16000 {
+	if n.CapShare != 0.2 || n.Model == nil || *n.Model != "sonnet" || n.MaxBundleBytes != 40000 {
 		t.Errorf("notify-gate task %+v", n)
 	}
 	tg := c.Telegram
@@ -66,11 +69,11 @@ func TestGateDefaultsAfterLoad(t *testing.T) {
 }
 
 func TestGateExplicitZeroKept(t *testing.T) {
-	c, err := loadTriage(t, "gate:\n  feedback_examples: 0\n  late_review:\n    critical_every: 0s\n  summary:\n    send_empty: false\ntelegram:\n  buttons: false\nstorage:\n  retention:\n    gate_days: 0\nai:\n  tasks:\n    notify-gate:\n      model: \"\"\n", nil)
+	c, err := loadTriage(t, "gate:\n  feedback_examples: 0\n  bundle:\n    related_max: 0\n  late_review:\n    critical_every: 0s\n  summary:\n    send_empty: false\ntelegram:\n  buttons: false\nstorage:\n  retention:\n    gate_days: 0\nai:\n  tasks:\n    notify-gate:\n      model: \"\"\n", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *c.Gate.FeedbackExamples != 0 || c.Gate.LateReview.CriticalEvery.Duration != 0 || *c.Gate.Summary.SendEmpty || *c.Telegram.Buttons ||
+	if *c.Gate.FeedbackExamples != 0 || *c.Gate.Bundle.RelatedMax != 0 || c.Gate.LateReview.CriticalEvery.Duration != 0 || *c.Gate.Summary.SendEmpty || *c.Telegram.Buttons ||
 		*c.Storage.Retention.GateDays != 0 || *c.AI.Tasks.NotifyGate.Model != "" {
 		t.Errorf("explicit zeros lost: gate %+v telegram %+v", c.Gate, c.Telegram)
 	}
@@ -105,6 +108,10 @@ func TestGateValidation(t *testing.T) {
 		{"gate:\n  max_runs_per_day: -1\n", "gate.max_runs_per_day"},
 		{"gate:\n  hold_alarm_per_hour: -1\n", "gate.hold_alarm_per_hour"},
 		{"gate:\n  feedback_examples: -1\n", "gate.feedback_examples"},
+		{"gate:\n  bundle:\n    related_max: 101\n", "gate.bundle.related_max"},
+		{"gate:\n  bundle:\n    related_max: -1\n", "gate.bundle.related_max"},
+		{"gate:\n  bundle:\n    related_max_bytes: 1000\n", "gate.bundle.related_max_bytes"},
+		{"gate:\n  bundle:\n    related_max_bytes: 70000\n", "gate.bundle.related_max_bytes"},
 		{"gate:\n  late_review:\n    critical_every: -1h\n", "gate.late_review.critical_every"},
 		{"telegram:\n  allowed_user_ids: [\"abc\"]\n", "telegram.allowed_user_ids"},
 		{"telegram:\n  inbound: webhook\n", "telegram.inbound"},

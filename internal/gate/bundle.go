@@ -22,8 +22,13 @@ const (
 	// RelatedWindow is how far back issues of the same rule count when they
 	// are no longer open.
 	RelatedWindow = 24 * time.Hour
-	// relatedMax bounds the related issues read before the size cut.
+	// relatedMax bounds the related issues read before the size cut; it is
+	// also the upper bound of gate.bundle.related_max.
 	relatedMax = 100
+	// relatedEvents is how many of a related issue's last events show.
+	relatedEvents = 2
+	// clipRelatedEvent bounds the text of one of those events.
+	clipRelatedEvent = 200
 	// ruleDecisions is how many recent decisions of a rule the bundle shows.
 	ruleDecisions = 5
 	// clipEvent and clipTitle bound free text.
@@ -76,6 +81,8 @@ type Reader interface {
 	Event(id int64) (channels.Event, bool, error)
 	// EventsOf lists the events of an issue up to and including event upTo.
 	EventsOf(issueID, upTo int64) ([]channels.Event, error)
+	// EventsTail lists the last n events of an issue, oldest first.
+	EventsTail(issueID int64, n int) ([]channels.Event, error)
 	Rule(id int64) (engine.Rule, bool, error)
 	// IssuesByFingerprint lists earlier openings of a fingerprint since a
 	// time, except one issue.
@@ -88,6 +95,8 @@ type Reader interface {
 	Parents(node string) []string
 	// ItemAttributes is the value and the attributes JSON of an item.
 	ItemAttributes(node, key string) (value string, attrs json.RawMessage, ok bool)
+	// ItemValue is the current value and unit of an item.
+	ItemValue(node, key string) (value, unit string, ok bool)
 	IssueGateState(issueID int64) (first, last channels.GateDecision, ok bool, err error)
 	GateDecisions(f channels.GateFilter) ([]channels.GateDecision, error)
 	GateFeedbackExamples(ruleID int64, n int) ([]channels.GateExample, error)
@@ -116,11 +125,22 @@ type related struct {
 	issue engine.Issue
 	why   []string
 	state string
+	// distance is 0 for an issue on a node of the batch, 1 on a node the
+	// batch's nodes depend on, 2 for the rest.
+	distance int
+	rule     engine.Rule
+	hasRule  bool
+	itemVal  string
+	itemUnit string
+	hasItem  bool
+	events   []channels.Event
 }
 
 // shared is what the sections after the events show.
 type shared struct {
-	related  []related
+	related []related
+	// leftOut counts related issues cut by gate.bundle.related_max.
+	leftOut  int
 	ruleDecs map[int64][]channels.GateDecision
 	ruleOrd  []int64
 	examples []channels.GateExample
@@ -129,6 +149,8 @@ type shared struct {
 // params are the size knobs the cut turns down, least important first.
 type params struct {
 	examples, history, related, text int
+	// relatedBytes caps the related section (0: no cap).
+	relatedBytes int
 }
 
 // Build writes the decision bundle of a batch: markdown, one section per
@@ -171,7 +193,7 @@ func BuildWith(r Reader, batch []Pending, cfg Config, now time.Time, opts BuildO
 	if err != nil {
 		return "", nil, err
 	}
-	pr := params{examples: len(sh.examples), history: HistoryEvents, related: len(sh.related), text: clipEvent}
+	pr := params{examples: len(sh.examples), history: HistoryEvents, related: len(sh.related), text: clipEvent, relatedBytes: cfg.RelatedMaxBytes}
 	max := cfg.MaxBundleBytes
 	for {
 		out := render(evs, sh, pr, now, opts)
@@ -258,6 +280,7 @@ func gatherShared(r Reader, evs []evData, inBatch map[int64]bool, cfg Config, no
 	}
 	rules := map[int64]bool{}
 	nodes := map[string]bool{}
+	parents := map[string]bool{}
 	for _, d := range evs {
 		if d.p.RuleID != 0 && !rules[d.p.RuleID] {
 			rules[d.p.RuleID] = true
@@ -294,6 +317,7 @@ func gatherShared(r Reader, evs []evData, inBatch map[int64]bool, cfg Config, no
 			add(is, "same node")
 		}
 		for _, parent := range r.Parents(node) {
+			parents[parent] = true
 			plist, err := r.OpenIssuesOnNode(parent)
 			if err != nil {
 				return sh, err
@@ -303,17 +327,36 @@ func gatherShared(r Reader, evs []evData, inBatch map[int64]bool, cfg Config, no
 			}
 		}
 	}
-	// The same rule first, then the rest, newest first inside each group.
+	// Nearest node first, then the same rule, then newest.
+	for _, id := range order {
+		x := byID[id]
+		switch {
+		case nodes[x.issue.Node]:
+			x.distance = 0
+		case parents[x.issue.Node]:
+			x.distance = 1
+		default:
+			x.distance = 2
+		}
+	}
 	sort.SliceStable(order, func(i, j int) bool {
 		a, b := byID[order[i]], byID[order[j]]
+		if a.distance != b.distance {
+			return a.distance < b.distance
+		}
 		ra, rb := hasWhy(a, "same rule"), hasWhy(b, "same rule")
 		if ra != rb {
 			return ra
 		}
 		return a.issue.ID > b.issue.ID
 	})
-	if len(order) > relatedMax {
-		order = order[:relatedMax]
+	keep := min(cfg.RelatedMax, relatedMax)
+	if keep < 0 {
+		keep = 0
+	}
+	if len(order) > keep {
+		sh.leftOut = len(order) - keep
+		order = order[:keep]
 	}
 	for _, id := range order {
 		x := byID[id]
@@ -323,6 +366,17 @@ func gatherShared(r Reader, evs []evData, inBatch map[int64]bool, cfg Config, no
 		}
 		if ok {
 			x.state = decisionText(last)
+		}
+		if x.issue.RuleID != 0 {
+			if x.rule, x.hasRule, err = r.Rule(x.issue.RuleID); err != nil {
+				return sh, err
+			}
+		}
+		if x.issue.ItemKey != "" {
+			x.itemVal, x.itemUnit, x.hasItem = r.ItemValue(x.issue.Node, x.issue.ItemKey)
+		}
+		if x.events, err = r.EventsTail(id, relatedEvents); err != nil {
+			return sh, err
 		}
 		sh.related = append(sh.related, *x)
 	}
@@ -394,19 +448,7 @@ func render(evs []evData, sh shared, pr params, now time.Time, opts BuildOpts) s
 		renderEvent(&b, d, pr, now, opts.Noun)
 	}
 	if len(sh.related) > 0 {
-		fmt.Fprintf(&b, "\n## Related issues (%d)\n", len(sh.related))
-		for i, x := range sh.related {
-			if i >= pr.related {
-				fmt.Fprintf(&b, "- ... and %d more\n", len(sh.related)-i)
-				break
-			}
-			is := x.issue
-			fmt.Fprintf(&b, "- %s \"%s\" node %s, %s, %s; %s", engine.LocalRef(is.ID), clean(is.Title, clipTitle), is.Node, is.State, is.Severity, strings.Join(x.why, ", "))
-			if x.state != "" {
-				fmt.Fprintf(&b, "; gate %s", x.state)
-			}
-			b.WriteString("\n")
-		}
+		renderRelated(&b, sh, pr)
 	}
 	for _, rid := range sh.ruleOrd {
 		recs := sh.ruleDecs[rid]
@@ -432,6 +474,68 @@ func render(evs []evData, sh shared, pr params, now time.Time, opts BuildOpts) s
 			}
 			b.WriteString("\n")
 		}
+	}
+	return b.String()
+}
+
+// renderRelated writes the related issues: lines until the next block would
+// pass the byte cap or the count the whole-bundle cut allows, then one line
+// saying how many were left out, counting the cut of gate.bundle.related_max.
+func renderRelated(b *strings.Builder, sh shared, pr params) {
+	head := fmt.Sprintf("\n## Related issues (%d)\n", len(sh.related)+sh.leftOut)
+	// The closing line is budgeted for up front so the section stays under
+	// the cap with it.
+	reserve := len(leftOutLine(len(sh.related) + sh.leftOut))
+	used := len(head)
+	var body strings.Builder
+	shown := 0
+	for i, x := range sh.related {
+		if i >= pr.related {
+			break
+		}
+		blk := relatedBlock(x)
+		if pr.relatedBytes > 0 && used+len(blk)+reserve > pr.relatedBytes {
+			break
+		}
+		body.WriteString(blk)
+		used += len(blk)
+		shown++
+	}
+	b.WriteString(head)
+	b.WriteString(body.String())
+	if left := len(sh.related) - shown + sh.leftOut; left > 0 {
+		b.WriteString(leftOutLine(left))
+	}
+}
+
+func leftOutLine(n int) string {
+	return fmt.Sprintf("- ... and %d more related issues left out (cap)\n", n)
+}
+
+func relatedBlock(x related) string {
+	var b strings.Builder
+	is := x.issue
+	fmt.Fprintf(&b, "- %s \"%s\" node %s, %s, %s; %s", engine.LocalRef(is.ID), clean(is.Title, clipTitle), is.Node, is.State, is.Severity, strings.Join(x.why, ", "))
+	if x.state != "" {
+		fmt.Fprintf(&b, "; gate %s", x.state)
+	}
+	b.WriteString("\n")
+	var parts []string
+	if x.hasRule {
+		parts = append(parts, fmt.Sprintf("rule %s", clean(x.rule.Name, clipTitle)))
+	}
+	if x.hasItem {
+		parts = append(parts, fmt.Sprintf("item %s = %s%s", clean(is.ItemKey, 80), clean(x.itemVal, 80), clean(x.itemUnit, 16)))
+	} else if is.ItemKey != "" {
+		parts = append(parts, fmt.Sprintf("item %s", clean(is.ItemKey, 80)))
+	}
+	if x.hasRule {
+		parts = append(parts, fmt.Sprintf("raise \"%s\"", clean(x.rule.Raise, 120)), fmt.Sprintf("clear \"%s\"", clean(x.rule.Clear, 120)))
+	}
+	parts = append(parts, "severity "+is.Severity, "opened "+stamp(is.Opened))
+	fmt.Fprintf(&b, "  %s\n", strings.Join(parts, ", "))
+	for _, e := range x.events {
+		fmt.Fprintf(&b, "  - %s %s %s: %s\n", stamp(e.At), e.Kind, clean(e.Who, 40), clean(e.Text, clipRelatedEvent))
 	}
 	return b.String()
 }

@@ -139,6 +139,9 @@ describe("settings", () => {
   it("lists the gate keys the registry holds late review and max holds under", () => {
     for (const k of ["gate.late_review.at", "gate.late_review.critical_every", "gate.max_hold", "gate.max_hold_critical"]) expect(GATE_KEYS).toContain(k)
   })
+  it("lists the related-issue limits of the bundle next to the bundle limit", () => {
+    for (const k of ["gate.bundle.related_max", "gate.bundle.related_max_bytes", "ai.tasks.notify-gate.max_bundle_bytes"]) expect(GATE_KEYS).toContain(k)
+  })
   it("lists the notification gate task", () => {
     expect(TASKS.map((t) => t.id)).toContain("notify-gate")
     expect(TASKS.find((t) => t.id === "notify-gate")?.label).toBe("Notification gate")

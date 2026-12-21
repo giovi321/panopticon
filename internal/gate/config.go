@@ -35,6 +35,10 @@ type Config struct {
 	Model string
 	// MaxBundleBytes caps the bundle.
 	MaxBundleBytes int
+	// RelatedMax is how many related issues the bundle shows (0: none) and
+	// RelatedMaxBytes the byte limit of that section.
+	RelatedMax      int
+	RelatedMaxBytes int
 
 	// The backstops (late review, maximum hold, hold-rate alarm, summary).
 	// LateAt is the daily late review, "HH:MM" in Zone; LateCriticalEvery
@@ -93,6 +97,10 @@ func ConfigOf(c config.Config) Config {
 	if g.FeedbackExamples != nil {
 		cfg.FeedbackExamples = *g.FeedbackExamples
 	}
+	if g.Bundle.RelatedMax != nil {
+		cfg.RelatedMax = *g.Bundle.RelatedMax
+	}
+	cfg.RelatedMaxBytes = g.Bundle.RelatedMaxBytes
 	if m := c.AI.Tasks.NotifyGate.Model; m != nil {
 		cfg.Model = *m
 	}

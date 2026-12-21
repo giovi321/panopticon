@@ -289,7 +289,7 @@ var keys = []Key{
 	// The notify-gate task and the notification gate.
 	k("ai.tasks.notify-gate.cap_share", "ai-tasks", "Share of a target's daily cap (targets with a cap)", "float", Hot, def(0.2), rng(0, 1)),
 	k("ai.tasks.notify-gate.model", "ai-tasks", "Model hint for coding agents (empty: the target's own)", "string", Hot, def("sonnet")),
-	k("ai.tasks.notify-gate.max_bundle_bytes", "ai-tasks", "Decision bundle limit (bytes)", "int", Hot, def(16000), atLeast(4000)),
+	k("ai.tasks.notify-gate.max_bundle_bytes", "ai-tasks", "Decision bundle limit (bytes)", "int", Hot, def(40000), atLeast(4000)),
 	k("gate.enabled", "ai-tasks", "Notification gate on", "bool", Hot, def(false)),
 	k("gate.paused_until", "ai-tasks", "Paused until (RFC 3339, empty: not paused)", "string", Hot, def("")),
 	k("gate.kinds", "ai-tasks", "Judged event kinds", "strings", Hot, def([]string{"raised", "worse", "reminder", "unfolded"})),
@@ -310,6 +310,8 @@ var keys = []Key{
 	k("gate.summary.at", "ai-tasks", "Summary time", "string", Hot, def("09:00"), pat(hhmm)),
 	k("gate.summary.channels", "ai-tasks", "Summary channels (empty: paging channels)", "strings", Hot, def([]string{})),
 	k("gate.summary.send_empty", "ai-tasks", "Send the summary when nothing was held", "bool", Hot, def(true)),
+	k("gate.bundle.related_max", "ai-tasks", "Related issues shown to the gate", "int", Hot, def(20), rng(0, 100)),
+	k("gate.bundle.related_max_bytes", "ai-tasks", "Related issues, byte limit", "int", Hot, def(16384), rng(1024, 65536)),
 	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),
 	k("triage.docs_dir", "ai-tasks", "Docs folder", "string", Restart),
 	k("triage.issues_dir", "ai-tasks", "Issue notes folder", "string", Restart),

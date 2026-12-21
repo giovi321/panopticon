@@ -46,6 +46,8 @@ export const GATE_KEYS = [
   "gate.summary.at",
   "gate.summary.channels",
   "gate.summary.send_empty",
+  "gate.bundle.related_max",
+  "gate.bundle.related_max_bytes",
   "ai.tasks.notify-gate.cap_share",
   "ai.tasks.notify-gate.model",
   "ai.tasks.notify-gate.max_bundle_bytes",

@@ -18,6 +18,7 @@ type Store interface {
 	Issue(id int64) (engine.Issue, bool, error)
 	Event(id int64) (channels.Event, bool, error)
 	EventsOf(issueID, upTo int64) ([]channels.Event, error)
+	EventsTail(issueID int64, n int) ([]channels.Event, error)
 	ListRules() ([]engine.Rule, error)
 	// CountGateRun adds one AI request to the day's run count for a caller
 	// that stores no decision carrying a run id.
@@ -43,6 +44,9 @@ type Source struct {
 func (s *Source) Issue(id int64) (engine.Issue, bool, error)    { return s.Store.Issue(id) }
 func (s *Source) Event(id int64) (channels.Event, bool, error)  { return s.Store.Event(id) }
 func (s *Source) EventsOf(i, u int64) ([]channels.Event, error) { return s.Store.EventsOf(i, u) }
+func (s *Source) EventsTail(i int64, n int) ([]channels.Event, error) {
+	return s.Store.EventsTail(i, n)
+}
 func (s *Source) OpenIssuesOnNode(n string) ([]engine.Issue, error) {
 	return s.Store.OpenIssuesOnNode(n)
 }
@@ -100,6 +104,18 @@ func (s *Source) ItemAttributes(node, key string) (string, json.RawMessage, bool
 		return "", nil, false
 	}
 	return it.Value, it.Attributes, true
+}
+
+// ItemValue is the current value and unit of an item.
+func (s *Source) ItemValue(node, key string) (string, string, bool) {
+	if s.Item == nil {
+		return "", "", false
+	}
+	it, ok := s.Item(node, key)
+	if !ok {
+		return "", "", false
+	}
+	return it.Value, it.Unit, true
 }
 
 // dependency reports whether a link type means the node depends on its

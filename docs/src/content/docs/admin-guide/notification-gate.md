@@ -55,7 +55,9 @@ All settings are in Settings > AI tasks (section "Notification gate") and are ho
 | `gate.summary.send_empty` | `true` | Send a one-line summary when nothing was held |
 | `ai.tasks.notify-gate.cap_share` | `0.2` | The share of a target's daily cost cap this task may spend |
 | `ai.tasks.notify-gate.model` | `sonnet` | The model hint sent to a runner. An API target uses its own model |
-| `ai.tasks.notify-gate.max_bundle_bytes` | `16000` | Size limit of what the gate reads for a batch. At least 4000 |
+| `gate.bundle.related_max` | `20` | How many related issues the gate sees. 0 to 100; 0 shows none |
+| `gate.bundle.related_max_bytes` | `16384` | Size limit of the related issues section. 1024 to 65536 |
+| `ai.tasks.notify-gate.max_bundle_bytes` | `40000` | Size limit of what the gate reads for a batch. At least 4000 |
 | `storage.retention.gate_days` | `400` | Gate decisions and feedback are kept this long. 0 keeps everything |
 
 ## Rule gate modes
@@ -77,7 +79,7 @@ The modes apply to judged kinds only. Nothing is seeded `always`: no rule skips 
 3. The reply is one answer per event. `notify` moves the delivery to `pending`, and the channel sends it. `hold` moves it to `held`: no channel sends it, and the issue thread gets the event "Held: <reason>" (kind `gate_hold`, which never pages)
 4. A page that the gate let out carries one line, for example `Gate: part of a burst of nine sibling issues, the first one was paged`
 
-What the gate reads for a batch: the event and its issue, the rule, the issue's last 20 events and earlier openings on the same rule, node and item in 30 days, related issues (the same rule on any node, open or opened in the last 24 h, other open issues on the node, open issues on the node's parents on the map), each with its state and last gate decision, the latest triage note of the issue itself, its item attributes (for a SMART verdict, the review error text), the last 5 gate decisions on the rule, the owner's recent verdicts, and your `gate.instructions`. Secrets are stripped as for triage. Everything in it is alert content and the prompt treats it as data.
+What the gate reads for a batch: the event and its issue, the rule, the issue's last 20 events and earlier openings on the same rule, node and item in 30 days, related issues (the same rule on any node, open or opened in the last 24 h, other open issues on the node, open issues on the node's parents on the map), each with its state and last gate decision, its rule name, item key and current value with unit, the rule's raise and clear expressions, its severity and opened time, and the last two events of its thread, the latest triage note of the issue itself, its item attributes (for a SMART verdict, the review error text), the last 5 gate decisions on the rule, the owner's recent verdicts, and your `gate.instructions`. Related issues are listed nearest first: issues on the node of the batch, then on the nodes it depends on, then the same rule elsewhere, the same rule before other rules and newer before older inside each group. The section stops at `gate.bundle.related_max` issues or `gate.bundle.related_max_bytes` bytes, whichever comes first, and ends with a line that says how many were left out. Both limits sit inside `ai.tasks.notify-gate.max_bundle_bytes`, which cuts the whole bundle if it is still too long. Secrets are stripped as for triage. Everything in it is alert content and the prompt treats it as data.
 
 ### Order
 

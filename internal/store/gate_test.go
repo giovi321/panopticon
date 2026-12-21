@@ -571,3 +571,32 @@ func TestRuleGateRoundTripsStore(t *testing.T) {
 func gateRuleNormalized(gate string) (engine.Rule, error) {
 	return engine.Rule{Name: "disk", Selector: engine.Selector{Key: "fs_usage/*"}, Raise: "[VALUE] > 90", Clear: "[VALUE] < 85", Gate: gate}.Normalize()
 }
+
+func TestEventsTail(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	iss, _ := gateIssue(t, s, "tail", 1)
+	other, _ := gateIssue(t, s, "tail-other", 1)
+	for i := 0; i < 4; i++ {
+		if err := s.AddEvent(iss, engine.Event{At: gateT0, Kind: engine.EvComment, Who: "core", Text: string(rune('a' + i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, _ := s.EventsOf(iss, 1<<62)
+	got, err := s.EventsTail(iss, 2)
+	if err != nil || len(got) != 2 || got[0].ID != all[len(all)-2].ID || got[1].ID != all[len(all)-1].ID {
+		t.Errorf("tail %v %v, want the last two of %d oldest first", got, err, len(all))
+	}
+	if got, _ := s.EventsTail(iss, 100); len(got) != len(all) {
+		t.Errorf("tail of 100 returned %d of %d", len(got), len(all))
+	}
+	if got, _ := s.EventsTail(other, 2); len(got) != 1 || got[0].IssueID != other {
+		t.Errorf("other issue's tail %v", got)
+	}
+	if got, _ := s.EventsTail(iss, 0); len(got) != 0 {
+		t.Errorf("tail of 0 returned %v", got)
+	}
+}
