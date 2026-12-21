@@ -51,6 +51,9 @@ type Gate struct {
 	// Burst caps the pages of one rule on one node per paging channel. It
 	// applies with the gate off too.
 	Burst GateBurst `yaml:"burst"`
+	// Flood is the hard ceiling of pages per paging channel per clock hour.
+	// It applies with the gate off too.
+	Flood GateFlood `yaml:"flood"`
 }
 
 // GateBundle limits the related issues in the gate's decision bundle.
@@ -71,6 +74,13 @@ type GateBurst struct {
 	MaxPages *int `yaml:"max_pages"`
 	// Window is the sliding window. Default 15m; 1m to 24h.
 	Window Duration `yaml:"window"`
+}
+
+// GateFlood is the flood guard: at most MaxPerHour pages go out on a paging
+// channel in a clock hour; the rest come as one summary at the hour's end.
+type GateFlood struct {
+	// MaxPerHour defaults to 10; 0 turns the guard off. At most 1000.
+	MaxPerHour *int `yaml:"max_per_hour"`
 }
 
 // GateAvailability are the gate's times for events of availability rules.
@@ -181,6 +191,10 @@ func (g *Gate) applyDefaults() {
 		g.Burst.MaxPages = &v
 	}
 	setDur(&g.Burst.Window, 15*time.Minute)
+	if g.Flood.MaxPerHour == nil {
+		v := 10
+		g.Flood.MaxPerHour = &v
+	}
 }
 
 func setDur(d *Duration, def time.Duration) {
@@ -258,6 +272,9 @@ func (g *Gate) validate() error {
 	}
 	if g.Burst.Window.Duration < time.Minute || g.Burst.Window.Duration > 24*time.Hour {
 		return fmt.Errorf("gate.burst.window: 1m to 24h")
+	}
+	if *g.Flood.MaxPerHour < 0 || *g.Flood.MaxPerHour > 1000 {
+		return fmt.Errorf("gate.flood.max_per_hour: 0 to 1000; 0 turns the flood guard off")
 	}
 	return nil
 }

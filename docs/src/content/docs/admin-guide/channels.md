@@ -139,6 +139,10 @@ Sends a test message at once, whether the channel is enabled or not, and stores 
 
 A delivery to a paging channel can also read `capped` (over the [burst cap](../notification-gate/#burst-cap), waiting for the follow-up at the end of the window) or `covered` (listed in another page or in a follow-up, never sent on its own). The channel's outbox card counts both.
 
+## Flood guard
+
+The [flood guard](../notification-gate/#flood-guard) caps the pages of each paging channel at `gate.flood.max_per_hour` (default 10) per clock hour, with the gate on or off. Over the ceiling a delivery reads `flooded` (held by the flood guard, in the hour's summary), the channel gets one "Flood guard" notice at once and one "N alerts held by the flood guard" notice at the end of the hour, after which the held deliveries read `covered`. The channel's outbox card counts `flooded`.
+
 ## Not built yet
 
 Email (SMTP) is not built. Channels are saved through Settings > Channels or `PUT /api/config/channels`, see [Configuration](../configuration/#settings-in-the-ui). Triage targets are set in Settings > AI targets, see [Configuration](../configuration/#ai).

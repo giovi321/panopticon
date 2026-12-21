@@ -23,7 +23,7 @@ When an issue becomes tracked (open 1 h, critical, or recurring), the vault gets
 
 Each channel has one worker. It takes that channel's pending deliveries that are due and sends them through the channel's `Send`. A delivery carries the issue as it is now, the event, the rule name and a link built from `public_url`.
 
-- **Order.** A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order on every channel. Older deliveries that are `pending` or `gated` block; `held`, `capped` and `covered` ones do not
+- **Order.** A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order on every channel. Older deliveries that are `pending` or `gated` block; `held`, `capped`, `flooded` and `covered` ones do not
 - **Isolation.** A failing channel only delays its own deliveries
 
 ## Gated and held deliveries
@@ -56,7 +56,17 @@ Just before a worker sends a delivery to a paging channel, the [burst cap](../..
 
 The count reads the sent deliveries of the channel (`done_ms` inside the window), so it needs no state in memory and survives a restart. The page that takes the last place of the window lists the pending deliveries of the same rule and node and, once it is sent, marks them `covered`; a send that fails covers nothing. The follow-up notices (kind `burst_summary`) are queued in the dispatch pass, next to the digests. A `capped` or `covered` row is never sent by an older version of Panopticon: after a downgrade such rows stay in the issue's delivery history unsent.
 
-`GET /api/channels/{id}/deliveries` counts `gated`, `held`, `superseded`, `capped` and `covered`, and `panopticon_gate_gated` and `panopticon_gate_held_open` are in the metrics.
+## Flood guard
+
+After the burst cap lets a delivery through, the [flood guard](../../admin-guide/notification-gate/#flood-guard) checks it on a paging channel: when the channel has sent `gate.flood.max_per_hour` pages in the current clock hour (in `digest.timezone`), the delivery becomes `flooded` with `next_ms` at the hour's end and is not sent. The count reads the sent deliveries of the channel with `done_ms` in the hour, of the kinds a maintenance window holds, leaving out the owner's releases, plus the `burst_summary` notices created for the channel in the hour. Nothing is kept in memory.
+
+| Status | Meaning |
+|---|---|
+| `flooded` | Over the flood ceiling of its channel. Workers skip it; at the hour's end it is listed in the `flood_summary` notice and becomes `covered` (`covered_notice`) |
+
+The first delivery flooded in an hour queues a `flood_tripped` notice to the channel (ref `flood:<channel>:<hour start>`, so once per hour), sent by the same worker run after the pages before it. The dispatch pass queues the `flood_summary` notices after the burst follow-ups; a burst follow-up due while its channel is over the ceiling moves its `capped` rows to `flooded` instead. A `flooded` row is never sent by an older version of Panopticon.
+
+`GET /api/channels/{id}/deliveries` counts `gated`, `held`, `superseded`, `capped`, `covered` and `flooded`, and `panopticon_gate_gated` and `panopticon_gate_held_open` are in the metrics.
 
 ## Retries
 

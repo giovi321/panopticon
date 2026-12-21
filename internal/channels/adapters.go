@@ -75,6 +75,10 @@ func kindLabel(kind string) string {
 		return "Gate alarm"
 	case KindBurstSummary:
 		return "Burst summary"
+	case KindFloodTripped:
+		return "Flood guard"
+	case KindFloodSummary:
+		return "Flood summary"
 	}
 	return kind
 }

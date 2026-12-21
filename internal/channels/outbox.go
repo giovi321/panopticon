@@ -137,7 +137,8 @@ type ChannelDelivery struct {
 // for the notification gate; held ones were held by it; superseded ones were
 // released with a newer delivery of their issue that carried the page. Capped
 // ones were over the burst cap and wait for the window's follow-up; covered
-// ones were listed in another page or a summary.
+// ones were listed in another page or a summary. Flooded ones were over the
+// flood ceiling and wait for the hour's summary.
 type OutboxCounts struct {
 	Pending    int `json:"pending"`
 	Sent       int `json:"sent"`
@@ -147,6 +148,7 @@ type OutboxCounts struct {
 	Superseded int `json:"superseded"`
 	Capped     int `json:"capped"`
 	Covered    int `json:"covered"`
+	Flooded    int `json:"flooded"`
 }
 
 // ChannelOutbox is a channel's outbox state and its newest messages.
@@ -209,6 +211,7 @@ type Store interface {
 
 	NoticeStore
 	BurstStore
+	FloodStore
 }
 
 // Outbox owns the channels: it routes events into deliveries and sends them.
@@ -238,6 +241,8 @@ type Outbox struct {
 	setMu sync.Mutex
 
 	dmu sync.Mutex // one dispatch at a time
+	// floodMu holds a *sync.Mutex per channel, see floodLock.
+	floodMu sync.Map
 
 	maint Muter
 	holds Muter
@@ -681,6 +686,11 @@ func (o *Outbox) Dispatch() error {
 		return err
 	}
 	flushed += bursts
+	floods, err := o.flushFloods(now)
+	if err != nil {
+		return err
+	}
+	flushed += floods
 	told, err := o.tellMuteEnds(ruleList, now)
 	if err != nil {
 		return err
@@ -777,12 +787,12 @@ func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
 		progressed := false
 		// covered are the rows a page of this batch listed: they are not
 		// sent, whatever the batch read before.
-		covered := map[int64]bool{}
+		b := &batch{covered: map[int64]bool{}}
 		for _, p := range due {
 			if ctx.Err() != nil {
 				return sent, ctx.Err()
 			}
-			if covered[p.ID] {
+			if b.covered[p.ID] {
 				continue
 			}
 			// Each attempt goes through the channel as configured now: a
@@ -795,11 +805,27 @@ func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
 			if !cur.Enabled {
 				return sent, nil
 			}
-			ok, moved := o.attempt(ctx, cur, p, covered)
+			ok, moved := o.attempt(ctx, cur, p, b)
 			if ok {
 				sent++
 			}
 			progressed = progressed || ok || moved
+		}
+		if b.tripped {
+			// The flood guard's trip notice goes out at once, after the
+			// pages it follows, through the channel as configured now.
+			cur, ok := o.cur.Load().byID[channel]
+			if !ok {
+				return sent, ErrUnknownChannel
+			}
+			if !cur.Enabled {
+				return sent, nil
+			}
+			n, err := o.deliverNotices(ctx, cur)
+			sent += n
+			if err != nil {
+				return sent, err
+			}
 		}
 		if !progressed {
 			return sent, nil
@@ -807,15 +833,36 @@ func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
 	}
 }
 
+// batch is what one round of DeliverDue learns while it sends: the rows a
+// sent page listed (covered) and whether the flood guard queued its trip
+// notice.
+type batch struct {
+	covered map[int64]bool
+	tripped bool
+}
+
 // attempt sends one delivery and records the attempt. It reports success,
-// and moved when the burst cap took the row instead of sending it. The rows
-// a sent page listed are added to covered.
-func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending, covered map[int64]bool) (sent, moved bool) {
+// and moved when the burst cap or the flood guard took the row instead of
+// sending it. The rows a sent page listed are added to the batch's covered.
+func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending, b *batch) (sent, moved bool) {
+	if o.floodOn(s.ID) {
+		// The flood count, the send and its record are one step for the
+		// channel: a burst follow-up of the dispatch pass waits for it.
+		mu := o.floodLock(s.ID)
+		mu.Lock()
+		defer mu.Unlock()
+	}
 	now := o.now()
 	n := p.Attempts + 1
-	// The burst cap goes first: a row it takes is not built or sent.
+	// The burst cap goes first: a row it takes is not built or sent and
+	// costs no flood budget.
 	hold, note := o.burstCheck(s, p, now)
 	if hold {
+		return false, true
+	}
+	// Then the flood guard: a page it holds covers no siblings.
+	if hold, tripped := o.floodCheck(s, p, now); hold {
+		b.tripped = b.tripped || tripped
 		return false, true
 	}
 	d, err := o.build(p, now)
@@ -833,7 +880,7 @@ func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending, covered map[in
 		if note != nil {
 			o.cover(p, note, now)
 			for _, l := range note.Lines {
-				covered[l.DeliveryID] = true
+				b.covered[l.DeliveryID] = true
 			}
 		}
 		return true, false

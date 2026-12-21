@@ -116,7 +116,7 @@ func (o *Outbox) burstCheck(s *Spec, p Pending, now time.Time) (hold bool, note 
 	if followKind(p.Kind) {
 		// A recovery never meets the cap; the recovery of an issue that was
 		// only listed (covered or capped) stays silent, as the recovery of a
-		// held issue does.
+		// held issue does. An issue listed in a flood summary counts as paged.
 		paged, covered, err := o.store.IssuePagedOn(s.ID, p.IssueID, kinds)
 		if err != nil {
 			o.log.Error("burst cap: issue pages not read; the delivery goes out", "channel", s.ID, "delivery", p.ID, "err", err)
@@ -253,13 +253,45 @@ func (o *Outbox) flushBursts(now time.Time) (int, error) {
 				continue
 			}
 		}
-		nn, ids := burstSummary(g)
-		if err := o.store.FlushBurst(ids, nn, now); err != nil {
+		queued, err := o.flushBurst(g, now)
+		if err != nil {
 			return n, err
 		}
-		n++
+		if queued {
+			n++
+		}
 	}
 	return n, nil
+}
+
+// flushBurst queues the follow-up of one group, or moves its rows into the
+// hour's flood summary when the channel is over the flood ceiling. With the
+// flood guard on it runs under the channel's flood lock, so the count and the
+// follow-up cannot interleave with a send of the channel's worker; when the
+// worker holds the lock the group waits for the next pass (queued false).
+func (o *Outbox) flushBurst(g BurstGroup, now time.Time) (queued bool, err error) {
+	if o.floodOn(g.Channel) {
+		mu := o.floodLock(g.Channel)
+		if !mu.TryLock() {
+			return false, nil
+		}
+		defer mu.Unlock()
+	}
+	// Over the flood ceiling the capped rows go into the hour's flood
+	// summary instead; rows a failed move left capped get the follow-up.
+	flooded, rest := o.floodBurst(g, now)
+	if flooded {
+		return true, nil
+	}
+	g.Rows = rest
+	if len(g.Rows) == 0 {
+		return false, nil
+	}
+	nn, ids := burstSummary(g)
+	if err := o.store.FlushBurst(ids, nn, now); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // burstSummary is the follow-up notice of a group and the deliveries it

@@ -304,6 +304,7 @@ The notification gate. All keys are hot and are edited in Settings > AI tasks. S
 | `gate.summary.send_empty` | `true` | Send a one-line summary when nothing was held |
 | `gate.burst.max_pages` | `1` | Pages of one rule on one node per paging channel within the window, 0 to 50; `0` is off. Applies with the gate off too |
 | `gate.burst.window` | `15m` | Sliding window of the burst cap, 1 min to 24 h |
+| `gate.flood.max_per_hour` | `10` | Pages per paging channel per clock hour (in `digest.timezone`), 0 to 1000; `0` is off. Applies with the gate off too |
 
 ## telegram
 

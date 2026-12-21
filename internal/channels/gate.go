@@ -25,6 +25,10 @@ type GateConfig struct {
 	// gate is on or off.
 	BurstMax    int
 	BurstWindow time.Duration
+	// FloodPerHour is how many pages a paging channel sends in a clock hour
+	// before the rest wait for the hour's summary; 0 is off. The flood guard
+	// applies whether the gate is on or off.
+	FloodPerHour int
 }
 
 // GateConfigFrom is the dispatch part of the gate settings. An empty kind
@@ -35,6 +39,9 @@ func GateConfigFrom(g config.Gate) GateConfig {
 		BatchWindow: g.BatchWindow.Duration, AvailTimeout: g.Availability.Timeout.Duration, BurstWindow: g.Burst.Window.Duration}
 	if g.Burst.MaxPages != nil {
 		c.BurstMax = *g.Burst.MaxPages
+	}
+	if g.Flood.MaxPerHour != nil {
+		c.FloodPerHour = *g.Flood.MaxPerHour
 	}
 	if len(c.Kinds) == 0 {
 		c.Kinds = append([]string(nil), config.GateKinds...)

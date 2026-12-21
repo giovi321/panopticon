@@ -443,6 +443,7 @@ const STATUS_CLASS: Record<ChannelDelivery["status"], string> = {
   superseded: "text-ink-3",
   capped: "font-semibold text-ochre",
   covered: "text-ink-3",
+  flooded: "font-semibold text-ochre",
 }
 
 function TestFeedback({ c, r }: { c: Channel; r?: TestResult }) {
@@ -667,6 +668,12 @@ export function Detail({
                 <span className="text-ink-2">over the burst cap, listed at the window's end</span>,{" "}
                 <span className="tabular font-mono font-bold text-ink-3">{o.counts.covered ?? 0}</span>{" "}
                 <span className="text-ink-2">listed in another page or a summary</span>
+              </span>
+            )}
+            {(o.counts.flooded ?? 0) > 0 && (
+              <span>
+                <span className="tabular font-mono font-bold text-ochre">{o.counts.flooded}</span>{" "}
+                <span className="text-ink-2">held by the flood guard, in the hour's summary</span>
               </span>
             )}
           </p>

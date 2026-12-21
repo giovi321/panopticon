@@ -60,6 +60,12 @@ export const BURST_KEYS = ["gate.burst.max_pages", "gate.burst.window"]
 export const BURST_INTRO =
   "At most this many pages of one rule on one node go out on a paging channel within the window, whatever the AI answers. The page that goes out lists the others; those that come later are listed in one follow-up at the end of the window. Works with the gate off too. The recovery of a paged issue always pages; the owner's Page me and Missed are never capped."
 
+// The setting of the flood guard, in the ai-tasks section under gate.* too.
+export const FLOOD_KEYS = ["gate.flood.max_per_hour"]
+
+export const FLOOD_INTRO =
+  "At most this many pages go out on each paging channel in a clock hour, whatever produced them: the AI, a fail-open, a backstop or a burst follow-up. Over the ceiling the channel gets one notice at once, and the held pages come as one summary at the end of the hour, critical first. Works with the gate off too. Recoveries are held like the rest; the owner's Page me and Missed are never held."
+
 export const GATE_INTRO =
   "Decides whether a page goes out now or is held for the late review. Rules can bypass it: set the Gate field of a rule to Always page or Never page. Decisions are listed on the Gate page."
 

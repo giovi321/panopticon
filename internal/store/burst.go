@@ -127,12 +127,17 @@ func (s *Store) CoverDeliveries(ids []int64, by int64, now time.Time) error {
 	return err
 }
 
+// IssuePagedOn counts a delivery listed in a flood summary as paged: the
+// flood guard held it, but the owner was told about the issue in the hour's
+// summary, so its recovery is no silent recovery of a listed issue.
 func (s *Store) IssuePagedOn(channel string, issueID int64, kinds []string) (bool, bool, error) {
 	in, kargs := kindList(kinds)
 	args := append([]any{channel, issueID}, kargs...)
 	var paged, covered int
-	err := s.db.QueryRow(`SELECT coalesce(max(status = 'sent'), 0), coalesce(max(status IN ('covered', 'capped')), 0) FROM deliveries
-		WHERE channel = ? AND issue_id = ? AND kind IN (`+in+`)`, args...).Scan(&paged, &covered)
+	err := s.db.QueryRow(`SELECT coalesce(max(d.status = 'sent' OR (d.status = 'covered' AND n.kind = '`+channels.KindFloodSummary+`')), 0),
+		  coalesce(max(d.status IN ('covered', 'capped')), 0)
+		FROM deliveries d LEFT JOIN notices n ON n.id = d.covered_notice AND d.covered_notice <> 0
+		WHERE d.channel = ? AND d.issue_id = ? AND d.kind IN (`+in+`)`, args...).Scan(&paged, &covered)
 	if err != nil {
 		return false, false, err
 	}

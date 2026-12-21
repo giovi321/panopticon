@@ -445,6 +445,8 @@ func (s *Store) ChannelOutbox(channel string, limit int) (channels.ChannelOutbox
 			out.Counts.Capped = n
 		case channels.StatusCovered:
 			out.Counts.Covered = n
+		case channels.StatusFlooded:
+			out.Counts.Flooded = n
 		}
 	}
 	rows.Close()

@@ -30,7 +30,7 @@ const (
 func IsNotice(kind string) bool {
 	switch kind {
 	case KindMaintenanceStarted, KindMaintenanceSummary, KindDigest, KindMuteEnded, KindHoldEnded, KindWebhookForward,
-		KindGateSummary, KindGateAlarm, KindGatePaused, KindBurstSummary:
+		KindGateSummary, KindGateAlarm, KindGatePaused, KindBurstSummary, KindFloodTripped, KindFloodSummary:
 		return true
 	}
 	return false

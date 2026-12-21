@@ -315,6 +315,8 @@ var keys = []Key{
 	k("gate.burst.window", "ai-tasks", "Burst window", "duration", Hot, def("15m"), rng(60, 86400)),
 	k("gate.bundle.related_max", "ai-tasks", "Related issues shown to the gate", "int", Hot, def(20), rng(0, 100)),
 	k("gate.bundle.related_max_bytes", "ai-tasks", "Related issues, byte limit", "int", Hot, def(16384), rng(1024, 65536)),
+	// The flood guard applies with the gate off too.
+	k("gate.flood.max_per_hour", "ai-tasks", "Pages per channel per hour (0: off)", "int", Hot, def(10), rng(0, 1000)),
 	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),
 	k("triage.docs_dir", "ai-tasks", "Docs folder", "string", Restart),
 	k("triage.issues_dir", "ai-tasks", "Issue notes folder", "string", Restart),

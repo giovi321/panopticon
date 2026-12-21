@@ -55,6 +55,7 @@ All settings are in Settings > AI tasks (section "Notification gate") and are ho
 | `gate.summary.send_empty` | `true` | Send a one-line summary when nothing was held |
 | `gate.burst.max_pages` | `1` | Pages of one rule on one node per paging channel within the burst window, see "Burst cap". 0 to 50; 0 turns the cap off. Applies with the gate off too |
 | `gate.burst.window` | `15m` | The sliding window of the burst cap. 1 min to 24 h |
+| `gate.flood.max_per_hour` | `10` | Pages per paging channel per clock hour, see "Flood guard". 0 to 1000; 0 turns the guard off. Applies with the gate off too |
 | `ai.tasks.notify-gate.cap_share` | `0.2` | The share of a target's daily cost cap this task may spend |
 | `ai.tasks.notify-gate.model` | `sonnet` | The model hint sent to a runner. An API target uses its own model |
 | `gate.bundle.related_max` | `20` | How many related issues the gate sees. 0 to 100; 0 shows none |
@@ -172,6 +173,23 @@ The burst cap limits how many issues of one rule on one node page within a windo
 - A database error while counting sends the page
 
 The monthly gate summary counts a notify as a page even when the burst cap listed it in another page.
+
+## Flood guard
+
+The flood guard is a hard ceiling on the pages a paging channel sends in one clock hour, whatever produced them: an AI notify, a fail-open, a backstop, a page with the gate off or a burst follow-up. It works with the gate off too, so it also bounds a fail-open storm when every gate target fails. With the default (`gate.flood.max_per_hour` 10) the 11th page of an hour on a channel is not sent. It is set in Settings > AI tasks, card "Flood guard", and is hot.
+
+- It acts on the paging channels only (Telegram and webhook, or `maintenance.paging_channels`) and counts per channel. The vault and MQTT get every event
+- The hour is the clock hour in `digest.timezone`. The count is read from the deliveries sent on the channel in that hour and the burst follow-ups queued for it, so a restart or a changed setting takes effect at the next send
+- When the ceiling is reached, the channel gets one notice at once: "Flood guard: more than 10 pages this hour", "The rest come as one summary at 12:00." Further pages of the hour get status `flooded`
+- At the end of the hour one notice "N alerts held by the flood guard" lists the held pages, one line per issue: severity, node, reference, title and state now, critical first, then warning, oldest first inside each. It names at most 50 issues and fits a Telegram message, then "... and N more". The listed deliveries become `covered`. The summary is sent even when the next hour is already over the ceiling
+- Recoveries are held like the other events of an issue: the summary shows the issue as "(resolved)". Only the burst cap spares recoveries. An issue listed in a flood summary counts as paged, so its recovery in a later hour pages
+- The burst cap goes first. A page it lets through then meets the flood guard; a page the flood guard holds lists no other pages, and those meet both on their own. A burst follow-up due while the channel is over the ceiling joins the hour's summary instead
+- Not counted and never held: decisions, comments and triage requests, the trip notice and the summary themselves, and the other notices (gate summary and alarm, pause, maintenance, digest, mute and hold ends), which have their own schedules
+- A release you ask for ("Page me" or a `missed` verdict) is never held and does not count
+- Setting the ceiling to 0 sends the waiting summaries at the next pass
+- A database error while counting sends the page
+
+The ceiling counts clock hours, so up to twice the ceiling can go out across the turn of an hour (10 pages at 10:59 and 10 at 11:00). The monthly gate summary counts a notify as a page even when the flood guard held it.
 
 ## Feedback
 
