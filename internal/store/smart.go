@@ -363,6 +363,19 @@ func (s *Store) ReleaseDeferredReviews(now time.Time) (int64, error) {
 	return res.RowsAffected()
 }
 
+// RequeueFailedReview makes a failed review pending again, keeping its test,
+// with created_at set to now so it is the newest review of its disk. It
+// reports false when the review is not failed.
+func (s *Store) RequeueFailedReview(id int64, now time.Time) (bool, error) {
+	res, err := s.db.Exec(`UPDATE smart_reviews SET state = 'pending', attempts = 0, not_before = '', finished_at = '',
+		created_at = ? WHERE id = ? AND state = 'failed'`, smartTS(now), id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // ClaimReview moves a pending review's not_before, so that a review that is
 // being run is not offered again until then.
 func (s *Store) ClaimReview(id int64, notBefore time.Time) error {

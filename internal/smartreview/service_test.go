@@ -576,3 +576,53 @@ func TestOnFinishedHookGetsDoneAndFailed(t *testing.T) {
 		t.Fatalf("hook calls %+v", got)
 	}
 }
+
+// A review asked for after the test's own review failed retries that review,
+// linked to the test, instead of queueing an unlinked one.
+func TestManualRetriesFailedTestReview(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{text: "not json"}, {text: "not json"}, {text: goodReply}}}
+	e := newEnv(t, 0, 0, tgt)
+	tid := e.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
+	e.svc.Step(context.Background())
+	revs, _ := e.db.SmartReviews("disk-abc123", 0)
+	if len(revs) != 1 || revs[0].State != "failed" {
+		t.Fatalf("setup: %+v", revs)
+	}
+	id, err := e.svc.Manual("disk-abc123", "admin")
+	if err != nil || id != revs[0].ID {
+		t.Fatalf("manual = %d %v, want the failed review %d", id, err, revs[0].ID)
+	}
+	e.svc.Step(context.Background())
+	revs, _ = e.db.SmartReviews("disk-abc123", 0)
+	if len(revs) != 1 || revs[0].State != "done" || revs[0].TestID == nil || *revs[0].TestID != tid {
+		t.Fatalf("after retry: %+v", revs)
+	}
+	// With a done review of the newest test, a request is an ordinary manual review.
+	id2, err := e.svc.Manual("disk-abc123", "admin")
+	if err != nil || id2 == id {
+		t.Fatalf("second manual = %d %v", id2, err)
+	}
+	r, _, _ := e.db.LatestReview("disk-abc123")
+	if r.ID != id2 || r.TestID != nil || r.Trigger != TriggerManual {
+		t.Fatalf("plain manual review %+v", r)
+	}
+}
+
+// A judged long test with no review at all gets a manual review linked to it.
+func TestManualLinksUnreviewedTest(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{text: goodReply}}}
+	e := newEnv(t, 0, 0, tgt)
+	tid, _, err := e.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: "disk-abc123", Serial: "ABC123", Device: "sda", Type: "long", RunID: "r",
+		StartedAt: time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC), EndedAt: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC), Result: "passed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.svc.Manual("disk-abc123", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _, _ := e.db.LatestReview("disk-abc123")
+	if r.ID != id || r.TestID == nil || *r.TestID != tid || r.Trigger != TriggerManual {
+		t.Fatalf("review %+v", r)
+	}
+}

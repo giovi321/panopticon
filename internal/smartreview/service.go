@@ -48,6 +48,7 @@ type Store interface {
 	LatestReview(component string) (store.SmartReview, bool, error)
 	LastScoredReview(component string) (store.SmartReview, bool, error)
 	ClaimReview(id int64, notBefore time.Time) error
+	RequeueFailedReview(id int64, now time.Time) (bool, error)
 }
 
 // Runner runs a task on the AI targets; *ai.Router is one.
@@ -193,10 +194,16 @@ func (s *Service) OnScore(node, component string, score float64, now time.Time) 
 
 // Manual queues a review of a disk on request and returns its id. A manual
 // review of the disk that is still waiting is returned instead of a second one.
+// When the newest passed or failed long test of the disk has a failed review
+// or none, the request reviews that test: the failed review is queued again,
+// or a new review is linked to it, so the test counts toward the first cycle.
 func (s *Service) Manual(component, actor string) (int64, error) {
 	revs, err := s.Store.SmartReviews(component, 0)
 	if err != nil {
 		return 0, err
+	}
+	if id, ok, err := s.reviewLatestTest(component, revs, actor); err != nil || ok {
+		return id, err
 	}
 	node := ""
 	for _, r := range revs {
@@ -229,6 +236,52 @@ func (s *Service) Manual(component, actor string) (int64, error) {
 	s.log().Info("smart review requested", "component", component, "by", actor, "review", id)
 	s.poke()
 	return id, nil
+}
+
+// reviewLatestTest handles a manual request for a disk whose newest judged
+// long test has a failed review or none. ok is false when the request is an
+// ordinary manual review.
+func (s *Service) reviewLatestTest(component string, revs []store.SmartReview, actor string) (int64, bool, error) {
+	tests, err := s.Store.SmartTests(store.SmartTestFilter{Component: component, Type: "long", Limit: 20})
+	if err != nil {
+		return 0, false, err
+	}
+	var t *store.SmartTest
+	for i := range tests {
+		if tests[i].Result == "passed" || tests[i].Result == "failed" {
+			t = &tests[i]
+			break
+		}
+	}
+	if t == nil {
+		return 0, false, nil
+	}
+	for _, r := range revs {
+		if r.TestID == nil || *r.TestID != t.ID {
+			continue
+		}
+		switch r.State {
+		case "failed":
+			ok, err := s.Store.RequeueFailedReview(r.ID, s.now())
+			if err != nil || !ok {
+				return 0, false, err
+			}
+			s.log().Info("smart review of a test queued again", "component", component, "by", actor, "review", r.ID, "test", t.ID)
+			s.poke()
+			return r.ID, true, nil
+		default:
+			// Done, or still on its way: the request is an ordinary manual review.
+			return 0, false, nil
+		}
+	}
+	tid := t.ID
+	id, err := s.Store.EnqueueReview(store.SmartReview{TestID: &tid, Node: t.Node, Component: component, Trigger: TriggerManual, CreatedAt: s.now()})
+	if err != nil {
+		return 0, false, err
+	}
+	s.log().Info("smart review of a test requested", "component", component, "by", actor, "review", id, "test", t.ID)
+	s.poke()
+	return id, true, nil
 }
 
 func nextUTCMidnight(t time.Time) time.Time {

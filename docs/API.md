@@ -823,6 +823,8 @@ The reviews of one disk, newest first. Query: `component` (required, else `400`)
 
 Body `{"component": "disk-ser0003"}`. Queues a manual review of the disk and answers `202 {"id": 18, "component": "disk-ser0003"}`. `400` for a value that is not a disk component, `404` for a disk no host reports, `503` when reviews are off. Administrators only.
 
+When the newest passed or failed long test of the disk has a failed review, that review is queued again, still linked to the test, and its id comes back. When that test has no review at all, the new review is linked to it. Either way the test then counts toward `firstCycleDone` once the review is done. In every other case the request is an ordinary manual review with no test.
+
 ### POST /api/smart/hosts/{node}/run
 
 Body (optional): `{"disks": ["disk-ser0003"], "type": "long"}`. `disks` are components or device names of that node and go to the agent as device names; `type` is `long` or `short`. An empty body leaves the choice to the agent. Publishes the agent command `smart-test-run` (not retained) and answers `202 {"node": "host1", "command": "smart-test-run", "topic": "<base>/host1/cmd/smart-test-run"}`. `400` for an unknown type or disk, `404` for an unknown node, `409` when the agent reports neither the `smart-tests` feature nor the command, `503` when MQTT is off. The agent's own checks (busy, maintenance, a running resync) still apply. Administrators only.
