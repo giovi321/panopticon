@@ -59,6 +59,40 @@ type View struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Health    Health    `json:"health"`
+	// secretKeys are the config keys that hold secret references.
+	secretKeys []string
+}
+
+// WithoutSecretRefs returns v with the values of its secret fields removed
+// from Config, and those references replaced in the health texts, for a
+// caller who may read the instance but not its secret references.
+func (v View) WithoutSecretRefs() View {
+	if len(v.secretKeys) == 0 {
+		return v
+	}
+	v.Config = v.Config.clone()
+	var refs []string
+	for _, k := range v.secretKeys {
+		if ref := v.Config.String(k); ref != "" {
+			refs = append(refs, ref)
+		}
+		delete(v.Config, k)
+	}
+	hide := func(s string) string {
+		for _, ref := range refs {
+			s = strings.ReplaceAll(s, ref, "(secret reference)")
+		}
+		return s
+	}
+	v.Health.Detail, v.Health.LastError = hide(v.Health.Detail), hide(v.Health.LastError)
+	if v.Health.Errors != nil {
+		errs := make([]ErrorEntry, len(v.Health.Errors))
+		for i, e := range v.Health.Errors {
+			errs[i] = ErrorEntry{At: e.At, Error: hide(e.Error)}
+		}
+		v.Health.Errors = errs
+	}
+	return v
 }
 
 func (m *Manager) view(r *runner, withErrors bool) View {
@@ -74,6 +108,7 @@ func (m *Manager) view(r *runner, withErrors bool) View {
 		CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt, Health: h}
 	for k, host := range rec.SecretHosts {
 		v.SecretHosts[k] = host
+		v.secretKeys = append(v.secretKeys, k)
 	}
 	if r.known {
 		v.TypeName = r.typ.Manifest().Name
@@ -81,6 +116,9 @@ func (m *Manager) view(r *runner, withErrors bool) View {
 		s := FullSchema(r.typ)
 		host := SecretHost(s, rec.Config)
 		for _, k := range SecretFields(s) {
+			if _, bound := rec.SecretHosts[k]; !bound {
+				v.secretKeys = append(v.secretKeys, k)
+			}
 			if rec.Config.String(k) != "" && rec.SecretHosts[k] != host {
 				v.Reselect = append(v.Reselect, k)
 			}

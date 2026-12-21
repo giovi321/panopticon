@@ -224,8 +224,22 @@ func (s *Server) intExport(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// seesSecretRefs reports whether the caller may see the secret references
+// in an instance's config: an admin, or a request without an identity, which
+// the sign-in and role layers already let through.
+func seesSecretRefs(r *http.Request) bool {
+	p, ok := principalOf(r)
+	return !ok || p.Role == "admin"
+}
+
 func (s *Server) intList(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.Integrations.List())
+	list := s.Integrations.List()
+	if !seesSecretRefs(r) {
+		for i := range list {
+			list[i] = list[i].WithoutSecretRefs()
+		}
+	}
+	writeJSON(w, list)
 }
 
 func (s *Server) intGet(w http.ResponseWriter, r *http.Request) {
@@ -233,6 +247,9 @@ func (s *Server) intGet(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		intErr(w, err)
 		return
+	}
+	if !seesSecretRefs(r) {
+		v = v.WithoutSecretRefs()
 	}
 	writeJSON(w, v)
 }

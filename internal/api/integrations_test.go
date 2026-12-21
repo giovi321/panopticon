@@ -258,3 +258,26 @@ func TestPasteKeyRefusesBearerToken(t *testing.T) {
 	}
 	r.want(r.as("PUT", "/api/integration-secrets/x", "", `{"value":"abc"}`), http.StatusOK)
 }
+
+// A viewer reads an instance without its secret references; an admin sees
+// them.
+func TestIntegrationSecretRefsHiddenFromViewers(t *testing.T) {
+	r, _, _ := intRigDir(t, nil, t.TempDir())
+	r.want(r.do("POST", "/api/integrations", `{"id":"lab","type":"demo","name":"Lab","config":{"url":"http://lab.lan","token":"file:lab_token"}}`), http.StatusCreated)
+	as := func(role, path string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{Name: "sam", Role: role, Method: "local"}))
+		w := httptest.NewRecorder()
+		r.h.ServeHTTP(w, req)
+		r.want(w, http.StatusOK)
+		return w.Body.String()
+	}
+	for _, path := range []string{"/api/integrations", "/api/integrations/lab"} {
+		if b := as("viewer", path); strings.Contains(b, "lab_token") || !strings.Contains(b, "lab.lan") {
+			t.Errorf("viewer %s: %s", path, b)
+		}
+		if b := as("admin", path); !strings.Contains(b, "file:lab_token") {
+			t.Errorf("admin %s: %s", path, b)
+		}
+	}
+}
