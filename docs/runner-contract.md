@@ -57,7 +57,8 @@ For `panopticon.smart-review` the `result` is the agent's answer, one JSON objec
 
 | Field | Meaning |
 |---|---|
-| `verdict` | `healthy`, `watch`, `replace_soon` or `replace_now` |
+| `base_verdict` | the verdict on the drive's own evidence, before the array raise: `healthy`, `watch`, `replace_soon` or `replace_now` |
+| `verdict` | the final verdict, `healthy`, `watch`, `replace_soon` or `replace_now`: the base verdict, or one step above it when `array_risk` is `at_risk` |
 | `confidence` | `low`, `medium` or `high` |
 | `summary` | 2 to 3 sentences |
 | `reasons` | a list of `{"signal", "evidence", "weight"}`: the attribute or field, its value with the earlier value and date where the history has one, and `major` or `minor` |

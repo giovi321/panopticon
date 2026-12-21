@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/ai"
@@ -106,6 +107,7 @@ func (g *smartInputs) Gather(node, component string) smartreview.Inputs {
 		}
 	}
 
+	counters := sectorCounters(g.st.Items(node))
 	for _, ch := range me.Chains {
 		if ch.Array == "" {
 			continue
@@ -117,13 +119,38 @@ func (g *smartInputs) Gather(node, component string) smartreview.Inputs {
 					continue
 				}
 				sc := o.Score
-				grp.Members = append(grp.Members, smartreview.Member{Component: o.ID, Device: o.Name, Serial: o.Serial, Score: &sc})
+				m := smartreview.Member{Component: o.ID, Device: o.Name, Serial: o.Serial, Score: &sc}
+				c := counters[o.ID]
+				m.Pending, m.Reallocated, m.OfflineUncor = c[disks.LeafPending], c[disks.LeafReallocated], c[disks.LeafOfflineUncor]
+				grp.Members = append(grp.Members, m)
 				break
 			}
 		}
 		in.Groups = append(in.Groups, grp)
 	}
 	return in
+}
+
+// sectorCounters reads the current pending, reallocated and offline
+// uncorrectable sector counts of each disk component in a node's items, so a
+// review sees each array partner's own condition.
+func sectorCounters(items []state.Item) map[string]map[string]*float64 {
+	out := map[string]map[string]*float64{}
+	for _, it := range items {
+		comp, leaf, ok := strings.Cut(it.Key, "/")
+		if !ok || it.Num == nil || !strings.HasPrefix(comp, disks.ComponentPrefix) {
+			continue
+		}
+		if leaf != disks.LeafPending && leaf != disks.LeafReallocated && leaf != disks.LeafOfflineUncor {
+			continue
+		}
+		if out[comp] == nil {
+			out[comp] = map[string]*float64{}
+		}
+		v := *it.Num
+		out[comp][leaf] = &v
+	}
+	return out
 }
 
 // startSmartReview runs the SMART review service beside triage, with the

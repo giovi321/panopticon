@@ -17,12 +17,15 @@ type Reason struct {
 
 // Verdict is the parsed reply of a review.
 type Verdict struct {
-	Verdict    string   `json:"verdict"`
-	Confidence string   `json:"confidence"`
-	Summary    string   `json:"summary"`
-	Reasons    []Reason `json:"reasons"`
-	ArrayRisk  string   `json:"array_risk"`
-	Actions    []string `json:"actions"`
+	// BaseVerdict is the drive's verdict on its own evidence, before any
+	// one-step raise for its array; Verdict is the final one.
+	BaseVerdict string   `json:"base_verdict"`
+	Verdict     string   `json:"verdict"`
+	Confidence  string   `json:"confidence"`
+	Summary     string   `json:"summary"`
+	Reasons     []Reason `json:"reasons"`
+	ArrayRisk   string   `json:"array_risk"`
+	Actions     []string `json:"actions"`
 }
 
 var (
@@ -39,6 +42,35 @@ func oneOf(field, v string, allowed []string) error {
 		}
 	}
 	return fmt.Errorf("%s %q is not one of %s", field, v, strings.Join(allowed, ", "))
+}
+
+// verdictRank orders the verdicts from healthy (0) to replace_now (3); -1
+// for a value that is not a verdict.
+func verdictRank(v string) int {
+	for i, a := range verdictValues {
+		if v == a {
+			return i
+		}
+	}
+	return -1
+}
+
+// checkBase holds the base verdict to the raise rule: the final verdict is
+// the base or one step above it, and the base unless array_risk is at_risk.
+func checkBase(v Verdict) error {
+	if err := oneOf("base_verdict", v.BaseVerdict, verdictValues); err != nil {
+		return err
+	}
+	base, final := verdictRank(v.BaseVerdict), verdictRank(v.Verdict)
+	switch {
+	case base > final:
+		return fmt.Errorf("base_verdict %q is above verdict %q; the raise only moves a verdict up", v.BaseVerdict, v.Verdict)
+	case final-base > 1:
+		return fmt.Errorf("base_verdict %q is more than one step below verdict %q; the raise is one step", v.BaseVerdict, v.Verdict)
+	case final != base && v.ArrayRisk != "at_risk":
+		return fmt.Errorf("base_verdict %q differs from verdict %q though array_risk is %s; only at_risk raises", v.BaseVerdict, v.Verdict, v.ArrayRisk)
+	}
+	return nil
 }
 
 // stripFence returns the body of the first code fence in s, or s itself.
@@ -90,6 +122,9 @@ func ParseReply(text string) (Verdict, error) {
 		return Verdict{}, err
 	}
 	if err := oneOf("array_risk", v.ArrayRisk, arrayRiskValues); err != nil {
+		return Verdict{}, err
+	}
+	if err := checkBase(v); err != nil {
 		return Verdict{}, err
 	}
 	for i, r := range v.Reasons {

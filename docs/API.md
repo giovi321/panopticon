@@ -809,7 +809,7 @@ The reviews of one disk, newest first. Query: `component` (required, else `400`)
 ```json
 [{
   "id": 17, "testId": 41, "node": "host1", "component": "disk-ser0003", "trigger": "test", "target": "claudecode",
-  "state": "done", "verdict": "watch", "confidence": "medium",
+  "state": "done", "verdict": "watch", "baseVerdict": "watch", "confidence": "medium",
   "summary": "Disk SER0003 passed its long test. Reallocated sectors rose from 0 to 2.",
   "reasons": [{"signal": "Reallocated_Sector_Ct", "evidence": "2, was 0 on 2026-11-15", "weight": "minor"}],
   "arrayRisk": "none", "actions": ["Re-check after the next long test"],
@@ -818,7 +818,7 @@ The reviews of one disk, newest first. Query: `component` (required, else `400`)
 }]
 ```
 
-`trigger` is `test` (a finished test), `score_drop` (the health score is 15 points or more below the score of the last finished review, at most once per disk per 7 days) or `manual`. `state` is `pending`, `deferred`, `done` or `failed`. `deferred`: the task's share of the target's daily cap (or the cap itself) was used up; the review becomes `pending` again at the next UTC midnight, and issue triage keeps the rest of the cap. `pending`: waiting to run; after a target error it waits 1 h and carries `attempts` above 0, and after 3 attempts without an answer it is `failed` with the last error in `summary`. A review with no target to run on stays `pending` without counting an attempt. `attempts` is left out when 0. `verdict` is `healthy`, `watch`, `replace_soon` or `replace_now`, `confidence` is `low`, `medium` or `high`, `arrayRisk` is `none`, `reduced` or `at_risk`. The raw reply text of the target is never served. A failed review has the error in `summary`.
+`trigger` is `test` (a finished test), `score_drop` (the health score is 15 points or more below the score of the last finished review, at most once per disk per 7 days) or `manual`. `state` is `pending`, `deferred`, `done` or `failed`. `deferred`: the task's share of the target's daily cap (or the cap itself) was used up; the review becomes `pending` again at the next UTC midnight, and issue triage keeps the rest of the cap. `pending`: waiting to run; after a target error it waits 1 h and carries `attempts` above 0, and after 3 attempts without an answer it is `failed` with the last error in `summary`. A review with no target to run on stays `pending` without counting an attempt. `attempts` is left out when 0. `verdict` is `healthy`, `watch`, `replace_soon` or `replace_now`, `confidence` is `low`, `medium` or `high`, `arrayRisk` is `none`, `reduced` or `at_risk`. `baseVerdict` is the verdict on the drive's own evidence, before the array raise: `verdict` is one step above it when `arrayRisk` is `at_risk` (the array is degraded or a partner drive is degrading) and equal to it otherwise. A partner counts as degrading only on its own condition: a failed self-test, pending, reallocated or offline uncorrectable sectors above 0, or a base verdict of `replace_soon` or worse. The review of a drive is shown each partner's base verdict and counters, never the partner's final verdict, so two mirrored drives cannot keep each other raised. `baseVerdict` is left out for reviews stored before it was kept; for those the partner's counters and newest test stand in. The raw reply text of the target is never served. A failed review has the error in `summary`.
 
 ### POST /api/smart/reviews
 
@@ -841,7 +841,7 @@ Two read-only tools in their own toolset, listed only when SMART diagnostics are
 | Tool | Input | Returns |
 |---|---|---|
 | `list_smart_tests` | `node` or `component` (one is required), `limit` (default 20, at most 100) | The tests newest first: `id`, `node`, `component`, `device`, `type`, `result`, `detail`, `startedAt`, `endedAt`, `powerOnHours` |
-| `get_smart_review` | `component` (required) | The newest finished (`done`) review of the disk: `id`, `component`, `trigger`, `state`, `verdict`, `confidence`, `summary`, `reasons`, `arrayRisk`, `actions`, `createdAt`, `finishedAt`; plus `newer` (`{"state", "createdAt"}`) when a later review exists that is queued, deferred or failed, so the drive's verdict is not hidden by a review in flight. With no finished review, the newest review in its own state. The error `no review of "<component>"` when there is none |
+| `get_smart_review` | `component` (required) | The newest finished (`done`) review of the disk: `id`, `component`, `trigger`, `state`, `verdict`, `baseVerdict`, `confidence`, `summary`, `reasons`, `arrayRisk`, `actions`, `createdAt`, `finishedAt`; plus `newer` (`{"state", "createdAt"}`) when a later review exists that is queued, deferred or failed, so the drive's verdict is not hidden by a review in flight. With no finished review, the newest review in its own state. The error `no review of "<component>"` when there is none |
 
 ## Storage layout
 

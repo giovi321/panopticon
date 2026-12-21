@@ -46,8 +46,8 @@ func sampleInput(t *testing.T) BundleInput {
 		},
 		Tests: tests, Reviews: reviews,
 		Groups: []Group{{Name: "md0", Level: "raid1", State: "clean", SyncAction: "idle", Members: []Member{
-			{Device: "sda", Serial: "ABC123", Score: &score, LatestTest: "failed", LatestVerdict: "watch"},
-			{Device: "sdb", Serial: "DEF456", Score: &partner, LatestTest: "passed", LatestVerdict: "healthy"},
+			{Device: "sda", Serial: "ABC123", Score: &score, LatestTest: "failed", BaseVerdict: "watch"},
+			{Device: "sdb", Serial: "DEF456", Score: &partner, LatestTest: "passed", BaseVerdict: "healthy"},
 		}}},
 		Score: &score, ScoreReasons: []disks.Reason{{Label: "pending sectors", Points: -30}},
 	}

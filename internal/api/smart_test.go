@@ -400,14 +400,14 @@ func TestReviewsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.db.FinishReview(id, store.ReviewOutcome{State: "done", Verdict: "watch", Summary: "one reallocated sector",
+	if err := r.db.FinishReview(id, store.ReviewOutcome{State: "done", Verdict: "watch", BaseVerdict: "healthy", ArrayRisk: "at_risk", Summary: "one reallocated sector",
 		Reasons: json.RawMessage(`["reallocated 1"]`), RawText: "secret raw", FinishedAt: r.now}); err != nil {
 		t.Fatal(err)
 	}
 	w := r.do("GET", "/api/smart/reviews?component=disk-ser0001", "")
 	r.want(w, 200)
 	rows := decode[[]map[string]any](t, w)
-	if len(rows) != 1 || rows[0]["verdict"] != "watch" || rows[0]["summary"] != "one reallocated sector" {
+	if len(rows) != 1 || rows[0]["verdict"] != "watch" || rows[0]["baseVerdict"] != "healthy" || rows[0]["summary"] != "one reallocated sector" {
 		t.Fatalf("rows: %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "secret raw") {

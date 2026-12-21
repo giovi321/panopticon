@@ -115,18 +115,20 @@ func (t smartTools) listTests(_ context.Context, in json.RawMessage) (string, er
 }
 
 type smartReviewOut struct {
-	ID         int64           `json:"id"`
-	Component  string          `json:"component"`
-	Trigger    string          `json:"trigger"`
-	State      string          `json:"state"`
-	Verdict    string          `json:"verdict,omitempty"`
-	Confidence string          `json:"confidence,omitempty"`
-	Summary    string          `json:"summary,omitempty"`
-	Reasons    json.RawMessage `json:"reasons,omitempty"`
-	ArrayRisk  string          `json:"arrayRisk,omitempty"`
-	Actions    json.RawMessage `json:"actions,omitempty"`
-	CreatedAt  time.Time       `json:"createdAt,omitzero"`
-	FinishedAt time.Time       `json:"finishedAt,omitzero"`
+	ID        int64  `json:"id"`
+	Component string `json:"component"`
+	Trigger   string `json:"trigger"`
+	State     string `json:"state"`
+	Verdict   string `json:"verdict,omitempty"`
+	// BaseVerdict is the verdict before any raise for an array partner.
+	BaseVerdict string          `json:"baseVerdict,omitempty"`
+	Confidence  string          `json:"confidence,omitempty"`
+	Summary     string          `json:"summary,omitempty"`
+	Reasons     json.RawMessage `json:"reasons,omitempty"`
+	ArrayRisk   string          `json:"arrayRisk,omitempty"`
+	Actions     json.RawMessage `json:"actions,omitempty"`
+	CreatedAt   time.Time       `json:"createdAt,omitzero"`
+	FinishedAt  time.Time       `json:"finishedAt,omitzero"`
 	// Newer is set when a later review exists than the one shown, for
 	// example one that is queued or deferred.
 	Newer *smartNewerOut `json:"newer,omitempty"`
@@ -168,7 +170,7 @@ func (t smartTools) getReview(_ context.Context, in json.RawMessage) (string, er
 		}
 	}
 	b, err := json.MarshalIndent(smartReviewOut{ID: r.ID, Component: r.Component, Trigger: r.Trigger, State: r.State,
-		Verdict: r.Verdict, Confidence: r.Confidence, Summary: r.Summary, Reasons: r.Reasons, ArrayRisk: r.ArrayRisk,
+		Verdict: r.Verdict, BaseVerdict: r.BaseVerdict, Confidence: r.Confidence, Summary: r.Summary, Reasons: r.Reasons, ArrayRisk: r.ArrayRisk,
 		Actions: r.Actions, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt, Newer: newer}, "", " ")
 	return string(b), err
 }

@@ -455,29 +455,31 @@ func (s *Server) smartTests(w http.ResponseWriter, r *http.Request) {
 // smartReviewView is a review as the API lists it; the raw reply text stays
 // in the database.
 type smartReviewView struct {
-	ID         int64           `json:"id"`
-	TestID     *int64          `json:"testId,omitempty"`
-	Node       string          `json:"node"`
-	Component  string          `json:"component"`
-	Trigger    string          `json:"trigger"`
-	Target     string          `json:"target,omitempty"`
-	State      string          `json:"state"`
-	Verdict    string          `json:"verdict,omitempty"`
-	Confidence string          `json:"confidence,omitempty"`
-	Summary    string          `json:"summary,omitempty"`
-	Reasons    json.RawMessage `json:"reasons,omitempty"`
-	ArrayRisk  string          `json:"arrayRisk,omitempty"`
-	Actions    json.RawMessage `json:"actions,omitempty"`
-	CostUSD    float64         `json:"costUsd,omitempty"`
-	Tokens     int64           `json:"tokens,omitempty"`
-	Attempts   int             `json:"attempts,omitempty"`
-	CreatedAt  *time.Time      `json:"createdAt,omitempty"`
-	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
+	ID        int64  `json:"id"`
+	TestID    *int64 `json:"testId,omitempty"`
+	Node      string `json:"node"`
+	Component string `json:"component"`
+	Trigger   string `json:"trigger"`
+	Target    string `json:"target,omitempty"`
+	State     string `json:"state"`
+	Verdict   string `json:"verdict,omitempty"`
+	// BaseVerdict is the verdict before any raise for an array partner.
+	BaseVerdict string          `json:"baseVerdict,omitempty"`
+	Confidence  string          `json:"confidence,omitempty"`
+	Summary     string          `json:"summary,omitempty"`
+	Reasons     json.RawMessage `json:"reasons,omitempty"`
+	ArrayRisk   string          `json:"arrayRisk,omitempty"`
+	Actions     json.RawMessage `json:"actions,omitempty"`
+	CostUSD     float64         `json:"costUsd,omitempty"`
+	Tokens      int64           `json:"tokens,omitempty"`
+	Attempts    int             `json:"attempts,omitempty"`
+	CreatedAt   *time.Time      `json:"createdAt,omitempty"`
+	FinishedAt  *time.Time      `json:"finishedAt,omitempty"`
 }
 
 func reviewView(r store.SmartReview) smartReviewView {
 	return smartReviewView{ID: r.ID, TestID: r.TestID, Node: r.Node, Component: r.Component, Trigger: r.Trigger, Target: r.Target,
-		State: r.State, Verdict: r.Verdict, Confidence: r.Confidence, Summary: r.Summary, Reasons: r.Reasons, ArrayRisk: r.ArrayRisk,
+		State: r.State, Verdict: r.Verdict, BaseVerdict: r.BaseVerdict, Confidence: r.Confidence, Summary: r.Summary, Reasons: r.Reasons, ArrayRisk: r.ArrayRisk,
 		Actions: r.Actions, CostUSD: r.CostUSD, Tokens: r.Tokens, Attempts: r.Attempts, CreatedAt: optTime(r.CreatedAt), FinishedAt: optTime(r.FinishedAt)}
 }
 

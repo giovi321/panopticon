@@ -1,6 +1,7 @@
 package store
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -91,7 +92,7 @@ func TestReviewQueueSurvivesReopenAndFinishes(t *testing.T) {
 	if err != nil || !ok || r.ID != first || r.State != "pending" || r.TestID == nil || *r.TestID != id1 {
 		t.Fatalf("next: %+v ok %v err %v", r, ok, err)
 	}
-	if err := s.FinishReview(first, ReviewOutcome{State: "done", Target: "claudecode", Verdict: "watch", Confidence: "medium",
+	if err := s.FinishReview(first, ReviewOutcome{State: "done", Target: "claudecode", Verdict: "watch", BaseVerdict: "healthy", Confidence: "medium",
 		Summary: "s", Reasons: []byte(`[{"signal":"x"}]`), ArrayRisk: "none", Actions: []byte(`["a"]`), RawText: "{}", CostUSD: 0.02, Tokens: 900,
 		FinishedAt: now.Add(2 * time.Hour)}); err != nil {
 		t.Fatal(err)
@@ -101,7 +102,7 @@ func TestReviewQueueSurvivesReopenAndFinishes(t *testing.T) {
 		t.Fatalf("finished review still pending: %+v", next)
 	}
 	l, ok, err := s.LatestReview("disk-abc123")
-	if err != nil || !ok || l.Verdict != "watch" || l.State != "done" || l.Target != "claudecode" || l.Tokens != 900 ||
+	if err != nil || !ok || l.Verdict != "watch" || l.BaseVerdict != "healthy" || l.State != "done" || l.Target != "claudecode" || l.Tokens != 900 ||
 		string(l.Actions) != `["a"]` || !l.FinishedAt.Equal(now.Add(2*time.Hour)) {
 		t.Fatalf("latest %+v ok %v err %v", l, ok, err)
 	}
@@ -209,5 +210,20 @@ func TestSmartReviewListsAndRelease(t *testing.T) {
 	}
 	if n, _ := s.ReleaseDeferredReviews(now.Add(2 * time.Hour)); n != 1 {
 		t.Fatalf("released %d, want 1", n)
+	}
+}
+
+// Migration 0039 adds the base verdict; reviews stored before it have none.
+func TestMigration0039(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.db")
+	s := openAt(t, path, 38)
+	t.Cleanup(func() { s.db.Close() })
+	mustExec(t, s.db, `INSERT INTO smart_reviews (node, component, trigger, state, verdict, created_at) VALUES ('host1', 'disk-ser0001', 'manual', 'done', 'replace_soon', '2026-12-20T04:00:00Z')`)
+	if err := s.migrateTo(0); err != nil {
+		t.Fatal(err)
+	}
+	r, ok, err := s.LatestReview("disk-ser0001")
+	if err != nil || !ok || r.Verdict != "replace_soon" || r.BaseVerdict != "" {
+		t.Fatalf("old review after migration: %+v ok %v err %v", r, ok, err)
 	}
 }

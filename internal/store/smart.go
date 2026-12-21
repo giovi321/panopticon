@@ -159,26 +159,29 @@ func (s *Store) queryTests(q string, args ...any) ([]SmartTest, error) {
 // SmartReview is a queued or finished review of a disk. State is pending,
 // done, deferred or failed. A pending review is offered from NotBefore on.
 type SmartReview struct {
-	ID         int64
-	TestID     *int64
-	Node       string
-	Component  string
-	Trigger    string // test, score_drop, manual
-	Target     string
-	State      string
-	Verdict    string // healthy, watch, replace_soon, replace_now; "" while none
-	Confidence string
-	Summary    string
-	Reasons    json.RawMessage
-	ArrayRisk  string
-	Actions    json.RawMessage
-	RawText    string
-	CostUSD    float64
-	Tokens     int64
-	Attempts   int
-	NotBefore  time.Time
-	CreatedAt  time.Time
-	FinishedAt time.Time
+	ID        int64
+	TestID    *int64
+	Node      string
+	Component string
+	Trigger   string // test, score_drop, manual
+	Target    string
+	State     string
+	Verdict   string // healthy, watch, replace_soon, replace_now; "" while none
+	// BaseVerdict is the verdict before any raise for an array partner; ""
+	// for a review stored before base verdicts were kept.
+	BaseVerdict string
+	Confidence  string
+	Summary     string
+	Reasons     json.RawMessage
+	ArrayRisk   string
+	Actions     json.RawMessage
+	RawText     string
+	CostUSD     float64
+	Tokens      int64
+	Attempts    int
+	NotBefore   time.Time
+	CreatedAt   time.Time
+	FinishedAt  time.Time
 	// Score is the disk's health score when the review was done; nil until then.
 	Score *int
 }
@@ -186,20 +189,22 @@ type SmartReview struct {
 // ReviewOutcome is what FinishReview writes to a review. State is the new
 // state: done, failed, deferred, or pending to try again at NotBefore.
 type ReviewOutcome struct {
-	State      string
-	Target     string
-	Verdict    string
-	Confidence string
-	Summary    string
-	Reasons    json.RawMessage
-	ArrayRisk  string
-	Actions    json.RawMessage
-	RawText    string
-	CostUSD    float64
-	Tokens     int64
-	Attempts   int
-	NotBefore  time.Time
-	FinishedAt time.Time
+	State   string
+	Target  string
+	Verdict string
+	// BaseVerdict is the verdict before any raise for an array partner.
+	BaseVerdict string
+	Confidence  string
+	Summary     string
+	Reasons     json.RawMessage
+	ArrayRisk   string
+	Actions     json.RawMessage
+	RawText     string
+	CostUSD     float64
+	Tokens      int64
+	Attempts    int
+	NotBefore   time.Time
+	FinishedAt  time.Time
 	// Score is the health score the review saw; set only on a done review.
 	Score *int
 }
@@ -230,7 +235,7 @@ func (s *Store) EnqueueReview(r SmartReview) (int64, error) {
 }
 
 const smartReviewCols = `id, test_id, node, component, trigger, target, state, verdict, confidence, summary, reasons, array_risk,
-	actions, raw_text, cost_usd, tokens, attempts, not_before, created_at, finished_at, score`
+	actions, raw_text, cost_usd, tokens, attempts, not_before, created_at, finished_at, score, base_verdict`
 
 func scanReview(row interface{ Scan(...any) error }) (SmartReview, error) {
 	var r SmartReview
@@ -239,7 +244,7 @@ func scanReview(row interface{ Scan(...any) error }) (SmartReview, error) {
 	var reasons, actions, notBefore, created, finished string
 	var score sql.NullInt64
 	if err := row.Scan(&r.ID, &testID, &r.Node, &r.Component, &r.Trigger, &r.Target, &r.State, &verdict, &r.Confidence, &r.Summary,
-		&reasons, &r.ArrayRisk, &actions, &r.RawText, &r.CostUSD, &r.Tokens, &r.Attempts, &notBefore, &created, &finished, &score); err != nil {
+		&reasons, &r.ArrayRisk, &actions, &r.RawText, &r.CostUSD, &r.Tokens, &r.Attempts, &notBefore, &created, &finished, &score, &r.BaseVerdict); err != nil {
 		return SmartReview{}, err
 	}
 	if testID.Valid {
@@ -284,10 +289,10 @@ func (s *Store) FinishReview(id int64, o ReviewOutcome) error {
 		score = *o.Score
 	}
 	res, err := s.db.Exec(`UPDATE smart_reviews SET state = ?, target = ?, verdict = ?, confidence = ?, summary = ?, reasons = ?,
-		array_risk = ?, actions = ?, raw_text = ?, cost_usd = ?, tokens = ?, attempts = ?, not_before = ?, finished_at = ?, score = ?
-		WHERE id = ?`,
+		array_risk = ?, actions = ?, raw_text = ?, cost_usd = ?, tokens = ?, attempts = ?, not_before = ?, finished_at = ?, score = ?,
+		base_verdict = ? WHERE id = ?`,
 		o.State, o.Target, verdict, o.Confidence, o.Summary, string(reasons), o.ArrayRisk, string(actions), o.RawText,
-		o.CostUSD, o.Tokens, o.Attempts, smartTS(o.NotBefore), smartTS(o.FinishedAt), score, id)
+		o.CostUSD, o.Tokens, o.Attempts, smartTS(o.NotBefore), smartTS(o.FinishedAt), score, o.BaseVerdict, id)
 	if err != nil {
 		return err
 	}

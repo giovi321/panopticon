@@ -348,14 +348,17 @@ func (s *Service) input(r store.SmartReview) (BundleInput, *store.SmartTest, err
 			}
 			if m.LatestTest == "" {
 				if ts, err := s.Store.SmartTests(store.SmartTestFilter{Component: m.Component, Limit: 1}); err == nil && len(ts) > 0 {
-					m.LatestTest = ts[0].Result
+					m.LatestTest, m.LatestTestType = ts[0].Result, ts[0].Type
 				}
 			}
-			if m.LatestVerdict == "" {
+			if m.BaseVerdict == "" {
+				// The partner's base verdict, never its final one: a final
+				// verdict may have been raised because of this drive. A review
+				// stored before base verdicts were kept leaves it unknown.
 				if rs, err := s.Store.SmartReviews(m.Component, 10); err == nil {
 					for _, p := range rs {
 						if p.State == "done" && p.Verdict != "" {
-							m.LatestVerdict = p.Verdict
+							m.BaseVerdict = p.BaseVerdict
 							break
 						}
 					}
@@ -453,6 +456,7 @@ func (s *Service) process(ctx context.Context, r store.SmartReview) bool {
 	reasons, _ := json.Marshal(append([]Reason{}, verdict.Reasons...))
 	actions, _ := json.Marshal(append([]string{}, verdict.Actions...))
 	out.State, out.Verdict, out.Confidence, out.Summary = "done", verdict.Verdict, verdict.Confidence, verdict.Summary
+	out.BaseVerdict = verdict.BaseVerdict
 	out.ArrayRisk, out.Reasons, out.Actions = verdict.ArrayRisk, reasons, actions
 	out.Score = bi.Score
 	return s.finish(r, out)

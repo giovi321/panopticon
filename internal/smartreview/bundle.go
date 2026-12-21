@@ -64,15 +64,27 @@ type Series struct {
 }
 
 // Member is one drive of a group, as the layout and the stored results know it.
+// For a partner the bundle shows the member's own condition only: its
+// counters, its newest test and its base verdict. Its final verdict is never
+// shown, since it may have been raised because of the drive under review.
 type Member struct {
 	// Component is the member's disk component; the service uses it to fill
-	// LatestTest and LatestVerdict when the caller left them empty.
-	Component     string
-	Device        string
-	Serial        string
-	Score         *int
-	LatestTest    string // result of the newest test, "" when none
-	LatestVerdict string // verdict of the newest review, "" when none
+	// LatestTest and BaseVerdict when the caller left them empty.
+	Component      string
+	Device         string
+	Serial         string
+	Score          *int
+	LatestTest     string // result of the newest test, "" when none
+	LatestTestType string // type of the newest test (short, long), "" when unknown
+	// Pending, Reallocated and OfflineUncor are the member's current sector
+	// counters; nil when unknown.
+	Pending      *float64
+	Reallocated  *float64
+	OfflineUncor *float64
+	// BaseVerdict is the base verdict of the member's newest review: its
+	// verdict on its own evidence, before any raise for a partner. "" when
+	// unknown, also for a review stored before base verdicts were kept.
+	BaseVerdict string
 }
 
 // Group is an array the drive belongs to.
@@ -346,18 +358,79 @@ func historySection(in BundleInput) string {
 	if len(revs) > MaxReviews {
 		revs = revs[:MaxReviews]
 	}
-	b.WriteString("\nRecent reviews (newest first):\n\n| date | verdict | confidence | summary |\n| --- | --- | --- | --- |\n")
+	b.WriteString("\nRecent reviews (newest first):\n\n| date | verdict | confidence | base verdict | summary |\n| --- | --- | --- | --- | --- |\n")
 	for _, r := range revs {
 		v := r.Verdict
 		if v == "" {
 			v = r.State
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", day(r.CreatedAt), cell(v), cell(r.Confidence), cell(r.Summary))
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", day(r.CreatedAt), cell(v), cell(r.Confidence), orNone(r.BaseVerdict), cell(r.Summary))
 	}
 	if len(revs) == 0 {
-		b.WriteString("| none | | | |\n")
+		b.WriteString("| none | | | | |\n")
 	}
 	return b.String()
+}
+
+// arrayLead explains the member lines of the array section.
+const arrayLead = "Each partner is shown by its own condition: its health score, its newest test, its sector counters " +
+	"and its base verdict (its verdict on its own evidence, before any raise for its partners). Its final verdict is not shown, " +
+	"because it may have been raised because of the drive under review.\n\n"
+
+func counter(name string, v *float64) string {
+	if v == nil {
+		return name + " unknown"
+	}
+	return name + " " + num(*v)
+}
+
+// partnerSigns lists the partner's own signs of degradation: a failed newest
+// test, pending, reallocated or offline uncorrectable sectors above 0, or a
+// base verdict of replace_soon or worse. known is false when none of these
+// values is known.
+func partnerSigns(m Member) (signs []string, known bool) {
+	known = m.LatestTest != "" || m.Pending != nil || m.Reallocated != nil || m.OfflineUncor != nil || m.BaseVerdict != ""
+	if m.LatestTest == "failed" {
+		signs = append(signs, "latest test failed")
+	}
+	for _, c := range []struct {
+		name string
+		v    *float64
+	}{{"pending sectors", m.Pending}, {"reallocated sectors", m.Reallocated}, {"offline uncorrectable sectors", m.OfflineUncor}} {
+		if c.v != nil && *c.v > 0 {
+			signs = append(signs, c.name+" "+num(*c.v))
+		}
+	}
+	if verdictRank(m.BaseVerdict) >= verdictRank("replace_soon") {
+		signs = append(signs, "base verdict "+m.BaseVerdict)
+	}
+	return signs, known
+}
+
+func partnerLine(m Member, reviewed string) string {
+	score := "none"
+	if m.Score != nil {
+		score = fmt.Sprintf("%d of 100", *m.Score)
+	}
+	if m.Serial != "" && m.Serial == reviewed {
+		return fmt.Sprintf("- serial %s (the reviewed drive), device now %s: health score %s\n", m.Serial, orNone(m.Device), score)
+	}
+	test := orNone(m.LatestTest)
+	if m.LatestTest != "" && m.LatestTestType != "" {
+		test += " (" + m.LatestTestType + ")"
+	}
+	signs, known := partnerSigns(m)
+	verdict := "none"
+	switch {
+	case !known:
+		verdict = "unknown"
+	case len(signs) > 0:
+		verdict = strings.Join(signs, "; ")
+	}
+	return fmt.Sprintf("- serial %s, device now %s: partner's own condition: health score %s, latest test %s, %s, %s, %s, base verdict %s; degradation signs: %s\n",
+		orNone(m.Serial), orNone(m.Device), score, cell(test),
+		counter("pending sectors", m.Pending), counter("reallocated sectors", m.Reallocated),
+		counter("offline uncorrectable sectors", m.OfflineUncor), orNone(m.BaseVerdict), verdict)
 }
 
 func arraySection(in BundleInput) string {
@@ -365,19 +438,11 @@ func arraySection(in BundleInput) string {
 		return "The drive is in no array.\n"
 	}
 	var b strings.Builder
+	b.WriteString(arrayLead)
 	for _, g := range in.Groups {
 		fmt.Fprintf(&b, "### %s (level %s, state %s, sync action %s)\n", orNone(g.Name), orNone(g.Level), orNone(g.State), orNone(g.SyncAction))
 		for _, m := range g.Members {
-			score := "none"
-			if m.Score != nil {
-				score = fmt.Sprintf("%d of 100", *m.Score)
-			}
-			self := ""
-			if m.Serial != "" && m.Serial == in.Drive.Serial {
-				self = " (the reviewed drive)"
-			}
-			fmt.Fprintf(&b, "- serial %s%s, device now %s: health score %s, latest test %s, latest verdict %s\n",
-				orNone(m.Serial), self, orNone(m.Device), score, orNone(m.LatestTest), orNone(m.LatestVerdict))
+			b.WriteString(partnerLine(m, in.Drive.Serial))
 		}
 		b.WriteString("\n")
 	}
