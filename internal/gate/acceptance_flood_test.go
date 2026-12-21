@@ -119,3 +119,80 @@ func TestAcceptanceFailOpenStormFlood(t *testing.T) {
 		t.Errorf("the vault got %d notes, want all %d", got, n)
 	}
 }
+
+// The same storm, then all 30 issues recover inside the same clock hour: the
+// 10 issues that paged send their recovery at once, the 20 the guard held are
+// in the hour's summary as resolved, and the recoveries trip nothing more.
+func TestAcceptanceFloodWaveOfRecoveries(t *testing.T) {
+	start := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	hourEnd := start.Add(time.Hour)
+	r := newReplay(t, start)
+	r.failTargets()
+	limit := *r.cfg.Gate.Flood.MaxPerHour
+	if _, err := r.eng.CreateRule(engine.Rule{Name: "CPU temperature high", Type: engine.TypeThreshold,
+		Selector: engine.Selector{Node: "*", Key: "cpu_temp_1", Kinds: []string{"host"}},
+		Raise:    "[VALUE] > 90", RaiseFor: "0s", Clear: "[VALUE] < 80", ClearFor: "0s",
+		Severity: engine.SevWarning, Track: engine.TrackAlways, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	const n = 30
+	node := func(i int) string { return fmt.Sprintf("node-%02d", i) }
+	for i := 1; i <= n; i++ {
+		r.runTo(start.Add(time.Duration(i) * time.Minute))
+		r.observe(node(i), "cpu_temp_1", "CPU temperature", "C", "95", nil)
+		r.work()
+	}
+	r.settle()
+	if got := r.tg.count(engine.EvRaised); got != limit {
+		t.Fatalf("tg got %d raised pages, want %d", got, limit)
+	}
+	for i := 1; i <= n; i++ {
+		r.runTo(start.Add(30*time.Minute + time.Duration(i)*50*time.Second))
+		r.observe(node(i), "cpu_temp_1", "CPU temperature", "C", "70", nil)
+		r.work()
+	}
+	r.settle()
+	if !r.now.Before(hourEnd) {
+		t.Fatalf("recoveries ran past the hour: %s", r.now.Format(time.RFC3339))
+	}
+	recovered := map[string]bool{}
+	for _, d := range r.tg.all() {
+		if d.Kind == engine.EvRecovered {
+			recovered[d.Issue.Node] = true
+		}
+	}
+	if got := r.tg.count(engine.EvRecovered); got != limit || len(recovered) != limit {
+		t.Fatalf("tg got %d recovery pages, want %d", got, limit)
+	}
+	for i := 1; i <= limit; i++ {
+		if !recovered[node(i)] {
+			t.Errorf("%s paged and recovered without a recovery page", node(i))
+		}
+	}
+	if got := r.tg.count(channels.KindFloodTripped); got != 1 {
+		t.Errorf("tg got %d trip notices, want one", got)
+	}
+	r.runTo(hourEnd)
+	var sums []channels.Delivery
+	for _, d := range r.tg.all() {
+		if d.Kind == channels.KindFloodSummary {
+			sums = append(sums, d)
+		}
+	}
+	if len(sums) != 1 {
+		t.Fatalf("tg got %d summaries, want one", len(sums))
+	}
+	lines := strings.Split(sums[0].Event.Text, "\n")
+	if len(lines) != n-limit {
+		t.Fatalf("summary has %d lines, want %d: %q", len(lines), n-limit, sums[0].Event.Text)
+	}
+	for k, l := range lines {
+		if want := "WARNING " + node(limit+1+k) + " "; !strings.HasPrefix(l, want) || !strings.HasSuffix(l, "(resolved)") {
+			t.Errorf("summary line %d %q, want %q...(resolved)", k, l, want)
+		}
+	}
+	r.runTo(hourEnd.Add(time.Hour))
+	if got := r.tg.count(engine.EvRecovered); got != limit {
+		t.Errorf("tg got %d recovery pages after the summary, want %d", got, limit)
+	}
+}

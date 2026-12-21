@@ -58,7 +58,7 @@ The count reads the sent deliveries of the channel (`done_ms` inside the window)
 
 ## Flood guard
 
-After the burst cap lets a delivery through, the [flood guard](../../admin-guide/notification-gate/#flood-guard) checks it on a paging channel: when the channel has sent `gate.flood.max_per_hour` pages in the current clock hour (in `digest.timezone`), the delivery becomes `flooded` with `next_ms` at the hour's end and is not sent. The count reads the sent deliveries of the channel with `done_ms` in the hour, of the kinds a maintenance window holds, leaving out the owner's releases, plus the `burst_summary` notices created for the channel in the hour. Nothing is kept in memory.
+After the burst cap lets a delivery through, the [flood guard](../../admin-guide/notification-gate/#flood-guard) checks it on a paging channel: when the channel has sent `gate.flood.max_per_hour` pages in the current clock hour (in `digest.timezone`), the delivery becomes `flooded` with `next_ms` at the hour's end and is not sent. A release of source `released` and the recovery of an issue paged on its own on the channel are never flooded. The count reads the sent deliveries of the channel with `done_ms` in the hour, of the kinds a maintenance window holds, the owner's releases included, leaving out the recoveries of issues that had a page of a judged kind (`raised`, `worse`, `reminder`, `unfolded`) sent on the channel, plus the `burst_summary` notices created for the channel in the hour. Nothing is kept in memory.
 
 | Status | Meaning |
 |---|---|

@@ -45,9 +45,14 @@ type FloodGroup struct {
 // the deliveries and notices tables, so they survive a restart.
 type FloodStore interface {
 	// FloodCount counts the pages a channel sent in [from, to): deliveries of
-	// the kinds a maintenance window holds, leaving out the owner's releases,
+	// the kinds a maintenance window holds, the owner's releases included,
+	// leaving out the recoveries of issues paged on their own on the channel,
 	// plus the burst follow-ups created for the channel.
 	FloodCount(channel string, from, to time.Time) (int, error)
+	// PagedAlone says whether an issue had a page of a judged kind (raised,
+	// worse, reminder, unfolded) sent on a channel: paged on its own, not
+	// only listed in another page or a summary.
+	PagedAlone(channel string, issueID int64) (bool, error)
 	// FloodRow moves a pending or capped delivery to flooded, due at until;
 	// false when it was neither any more.
 	FloodRow(id int64, until, now time.Time) (bool, error)
@@ -88,7 +93,9 @@ func (o *Outbox) floodOver(channel string, now time.Time) (over bool, from, to t
 // was moved to flooded (or by someone else in the meantime): it is not sent,
 // and covers nothing. tripped is true when the trip notice was queued. Only
 // paging channels and the kinds a maintenance window holds are concerned; the
-// owner's releases are never held. A failing read or write sends the page.
+// owner's releases are never held (they count, decision 380), and neither is
+// the recovery of an issue paged on its own on the channel (decision 379). A
+// failing read or write sends the page.
 func (o *Outbox) floodCheck(s *Spec, p Pending, now time.Time) (hold, tripped bool) {
 	if p.GateSource == GateSourceReleased || !MaintenanceHolds(p.Kind) {
 		return false, false
@@ -96,6 +103,19 @@ func (o *Outbox) floodCheck(s *Spec, p Pending, now time.Time) (hold, tripped bo
 	over, from, to := o.floodOver(s.ID, now)
 	if !over {
 		return false, false
+	}
+	if p.Kind == engine.EvRecovered {
+		// The owner was paged about the issue: its recovery goes at once and
+		// is not counted. A recovery of an issue only flooded, capped or
+		// listed is held, so a wave of recoveries cannot flood the channel.
+		alone, err := o.store.PagedAlone(s.ID, p.IssueID)
+		if err != nil {
+			o.log.Error("flood guard: issue pages not read; the recovery goes out", "channel", s.ID, "delivery", p.ID, "err", err)
+			return false, false
+		}
+		if alone {
+			return false, false
+		}
 	}
 	moved, err := o.store.FloodRow(p.ID, to, now)
 	if err != nil {

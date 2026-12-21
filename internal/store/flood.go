@@ -16,11 +16,21 @@ import (
 // holds: what a person did, as channels.MaintenanceHolds says.
 const floodNotHeld = `'` + engine.EvDecision + `', '` + engine.EvComment + `', '` + engine.EvTriageRequested + `'`
 
+// ownPage is the condition, on a delivery d, that its issue had a page of a
+// judged kind (raised, worse, reminder, unfolded) sent on d's channel: paged
+// on its own, not only listed in a burst page or a summary (decision 379).
+const ownPage = `EXISTS (SELECT 1 FROM deliveries x WHERE x.channel = d.channel AND x.issue_id = d.issue_id AND x.status = 'sent'
+		  AND x.kind IN ('` + engine.EvRaised + `', '` + engine.EvWorse + `', '` + engine.EvReminder + `', '` + engine.EvUnfolded + `'))`
+
+// FloodCount counts the owner's releases too (decision 380), and leaves out
+// the recovery of an issue paged on its own, which the guard never holds
+// (decision 379).
 func (s *Store) FloodCount(channel string, from, to time.Time) (int, error) {
 	var pages, notices int
 	err := s.db.QueryRow(`SELECT count(*) FROM deliveries d
 		WHERE d.channel = ? AND d.status = 'sent' AND d.done_ms >= ? AND d.done_ms < ?
-		  AND d.kind NOT IN (`+floodNotHeld+`)`+notReleased, channel, ms(from), ms(to)).Scan(&pages)
+		  AND d.kind NOT IN (`+floodNotHeld+`)
+		  AND NOT (d.kind = '`+engine.EvRecovered+`' AND `+ownPage+`)`, channel, ms(from), ms(to)).Scan(&pages)
 	if err != nil {
 		return 0, err
 	}
@@ -30,6 +40,12 @@ func (s *Store) FloodCount(channel string, from, to time.Time) (int, error) {
 		return 0, err
 	}
 	return pages + notices, nil
+}
+
+func (s *Store) PagedAlone(channel string, issueID int64) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM (SELECT ? AS channel, ? AS issue_id) d WHERE `+ownPage, channel, issueID).Scan(&n)
+	return n > 0, err
 }
 
 func (s *Store) FloodRow(id int64, until, now time.Time) (bool, error) {

@@ -182,10 +182,11 @@ The flood guard is a hard ceiling on the pages a paging channel sends in one clo
 - The hour is the clock hour in `digest.timezone`. The count is read from the deliveries sent on the channel in that hour and the burst follow-ups queued for it, so a restart or a changed setting takes effect at the next send
 - When the ceiling is reached, the channel gets one notice at once: "Flood guard: more than 10 pages this hour", "The rest come as one summary at 12:00." Further pages of the hour get status `flooded`
 - At the end of the hour one notice "N alerts held by the flood guard" lists the held pages, one line per issue: severity, node, reference, title and state now, critical first, then warning, oldest first inside each. It names at most 50 issues and fits a Telegram message, then "... and N more". The listed deliveries become `covered`. The summary is sent even when the next hour is already over the ceiling
-- Recoveries are held like the other events of an issue: the summary shows the issue as "(resolved)". Only the burst cap spares recoveries. An issue listed in a flood summary counts as paged, so its recovery in a later hour pages
+- The recovery of an issue that paged on its own on the channel (its raise, a worse, a reminder or an unfold was sent there) goes out at once, even in a flood hour, and does not count toward the ceiling
+- The recovery of an issue that never paged on its own on the channel (its raise was flooded, capped or only listed in another page) is held in a flood hour like the other events: the summary shows the issue as "(resolved)". So a wave of recoveries cannot flood the channel. Outside a flood hour it follows the burst cap's rules. An issue listed in a flood summary counts as paged for the burst cap, so its recovery in a later hour pages
 - The burst cap goes first. A page it lets through then meets the flood guard; a page the flood guard holds lists no other pages, and those meet both on their own. A burst follow-up due while the channel is over the ceiling joins the hour's summary instead
 - Not counted and never held: decisions, comments and triage requests, the trip notice and the summary themselves, and the other notices (gate summary and alarm, pause, maintenance, digest, mute and hold ends), which have their own schedules
-- A release you ask for ("Page me" or a `missed` verdict) is never held and does not count
+- A release you ask for ("Page me" or a `missed` verdict) is never held, but it counts toward the ceiling, so automatic pages after it reach the ceiling sooner
 - Setting the ceiling to 0 sends the waiting summaries at the next pass
 - A database error while counting sends the page
 

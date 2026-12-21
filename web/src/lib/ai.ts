@@ -64,7 +64,7 @@ export const BURST_INTRO =
 export const FLOOD_KEYS = ["gate.flood.max_per_hour"]
 
 export const FLOOD_INTRO =
-  "At most this many pages go out on each paging channel in a clock hour, whatever produced them: the AI, a fail-open, a backstop or a burst follow-up. Over the ceiling the channel gets one notice at once, and the held pages come as one summary at the end of the hour, critical first. Works with the gate off too. Recoveries are held like the rest; the owner's Page me and Missed are never held."
+  "At most this many pages go out on each paging channel in a clock hour, whatever produced them: the AI, a fail-open, a backstop or a burst follow-up. Over the ceiling the channel gets one notice at once, and the held pages come as one summary at the end of the hour, critical first. Works with the gate off too. A recovery goes at once when its issue paged on its own, and is held when it did not. The owner's Page me and Missed are never held, but they count."
 
 export const GATE_INTRO =
   "Decides whether a page goes out now or is held for the late review. Rules can bypass it: set the Gate field of a rule to Always page or Never page. Decisions are listed on the Gate page."

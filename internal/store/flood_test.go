@@ -13,9 +13,9 @@ func TestFloodCountHourAndKinds(t *testing.T) {
 	from, to := gateT0, gateT0.Add(time.Hour)
 	in := gateT0.Add(10 * time.Minute)
 
-	// Counted: a raise and a recovery sent on tg inside the hour, a release
-	// of the gate that is not the owner's, and a burst follow-up created in
-	// the hour.
+	// Counted: a raise and a recovery of an issue never paged on its own sent
+	// on tg inside the hour, a release of the gate that is not the owner's,
+	// and a burst follow-up created in the hour.
 	a, ae := burstIssue(t, s, "a", "node-a", 7, engine.EvRaised)
 	sentAt(t, s, burstRow(t, s, a, ae, "tg", engine.EvRaised, ""), in)
 	b, be := burstIssue(t, s, "b", "node-b", 7, engine.EvRecovered)
@@ -31,8 +31,7 @@ func TestFloodCountHourAndKinds(t *testing.T) {
 	}, in); err != nil {
 		t.Fatal(err)
 	}
-	// Not counted: a decision, a comment, an owner's release, another
-	// channel, before and at the end of the hour, still pending.
+	// Not counted: a decision, a comment, another channel, before and at the end of the hour, still pending.
 	d, de := burstIssue(t, s, "d", "node-d", 7, engine.EvDecision)
 	sentAt(t, s, burstRow(t, s, d, de, "tg", engine.EvDecision, ""), in)
 	e, ee := burstIssue(t, s, "e", "node-e", 7, engine.EvComment)
@@ -48,11 +47,57 @@ func TestFloodCountHourAndKinds(t *testing.T) {
 	j, je := burstIssue(t, s, "j", "node-j", 7, engine.EvRaised)
 	burstRow(t, s, j, je, "tg", engine.EvRaised, "")
 
-	if n, err := s.FloodCount("tg", from, to); err != nil || n != 4 {
-		t.Errorf("FloodCount tg = %d %v, want 4", n, err)
+	// Not counted: the recovery of an issue whose raise was sent on tg on its
+	// own (decision 379).
+	ar := insertEvent(t, s, a, engine.EvRecovered)
+	sentAt(t, s, burstRow(t, s, a, ar, "tg", engine.EvRecovered, ""), in)
+
+	// Counted since decision 380: the owner's release f.
+	if n, err := s.FloodCount("tg", from, to); err != nil || n != 5 {
+		t.Errorf("FloodCount tg = %d %v, want 5", n, err)
 	}
 	if n, err := s.FloodCount("wh", from, to); err != nil || n != 2 {
 		t.Errorf("FloodCount wh = %d %v, want 2", n, err)
+	}
+}
+
+func TestPagedAlone(t *testing.T) {
+	s := openTemp(t)
+	in := gateT0.Add(10 * time.Minute)
+	// a: raise sent on tg. b: raise flooded, then listed in a flood summary.
+	// c: raise covered by another page. d: worse sent after a capped raise.
+	// e: recovery sent, no page of a judged kind.
+	a, ae := burstIssue(t, s, "a", "node-a", 7, engine.EvRaised)
+	sentAt(t, s, burstRow(t, s, a, ae, "tg", engine.EvRaised, ""), in)
+	b, be := burstIssue(t, s, "b", "node-b", 7, engine.EvRaised)
+	bid := burstRow(t, s, b, be, "tg", engine.EvRaised, "")
+	if _, err := s.FloodRow(bid, gateT0.Add(time.Hour), in); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FlushFlood([]int64{bid}, channels.NewNotice{Channel: "tg", Kind: channels.KindFloodSummary, Title: "t", Body: "b", Ref: "fs:1"}, in); err != nil {
+		t.Fatal(err)
+	}
+	c, ce := burstIssue(t, s, "c", "node-c", 7, engine.EvRaised)
+	if err := s.CoverDeliveries([]int64{burstRow(t, s, c, ce, "tg", engine.EvRaised, "")}, 1, in); err != nil {
+		t.Fatal(err)
+	}
+	d, de := burstIssue(t, s, "d", "node-d", 7, engine.EvRaised)
+	if _, err := s.SetDeliveryStatus(burstRow(t, s, d, de, "tg", engine.EvRaised, ""), channels.StatusPending, channels.StatusCapped, 0, in); err != nil {
+		t.Fatal(err)
+	}
+	dw := insertEvent(t, s, d, engine.EvWorse)
+	sentAt(t, s, burstRow(t, s, d, dw, "tg", engine.EvWorse, ""), in)
+	e, ee := burstIssue(t, s, "e", "node-e", 7, engine.EvRecovered)
+	sentAt(t, s, burstRow(t, s, e, ee, "tg", engine.EvRecovered, ""), in)
+
+	for _, tc := range []struct {
+		ch    string
+		issue int64
+		want  bool
+	}{{"tg", a, true}, {"wh", a, false}, {"tg", b, false}, {"tg", c, false}, {"tg", d, true}, {"tg", e, false}} {
+		if got, err := s.PagedAlone(tc.ch, tc.issue); err != nil || got != tc.want {
+			t.Errorf("PagedAlone(%s, %d) = %v %v, want %v", tc.ch, tc.issue, got, err, tc.want)
+		}
 	}
 }
 
@@ -150,4 +195,17 @@ func TestDueFloodsGroupsByChannelAndHour(t *testing.T) {
 		gs[2].Channel != "wh" || len(gs[2].Rows) != 1 {
 		t.Errorf("groups %+v", gs)
 	}
+}
+
+// insertEvent adds an event of kind to an issue and returns its id.
+func insertEvent(t *testing.T, s *Store, issueID int64, kind string) int64 {
+	t.Helper()
+	if err := s.AddEvent(issueID, engine.Event{At: gateT0, Kind: kind, Who: "core", Text: kind}); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := s.EventsOf(issueID, 1<<62)
+	if err != nil || len(evs) == 0 {
+		t.Fatalf("events %v %v", evs, err)
+	}
+	return evs[len(evs)-1].ID
 }

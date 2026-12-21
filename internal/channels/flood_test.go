@@ -343,24 +343,126 @@ func TestFloodGuardTakesBurstFollowUp(t *testing.T) {
 	}
 }
 
-func TestFloodGuardHoldsRecoveries(t *testing.T) {
+// A recovery of an issue whose raise paged on its own goes out at once in a
+// flood hour and costs nothing of the hour's ceiling (decision 379).
+func TestFloodRecoveryOfPagedIssueSkipsTheGuard(t *testing.T) {
 	p := newFlood(t, floodCfg(2, 0))
 	t0 := p.now
 	p.hot("node-a", 1)
 	p.hot("node-b", 1)
+	p.hot("node-c", 1)
 	p.step()
+	if r := p.floodRow("node-c"); r.Status != channels.StatusFlooded {
+		t.Fatalf("node-c raise %s, want flooded: the hour is tripped", r.Status)
+	}
+	before, err := p.db.FloodCount("tg", t0, t0.Add(time.Hour))
+	if err != nil || before != 2 {
+		t.Fatalf("count %d %v, want 2", before, err)
+	}
 	p.advance(time.Minute)
 	p.feed("node-a", "temp/1", "50")
 	p.step()
 	a := p.issueOf("node-a", 1)
-	if r := p.row(a.ID, "tg", engine.EvRecovered); r.Status != channels.StatusFlooded {
-		t.Fatalf("recovery of a paged raise %s, want flooded", r.Status)
+	if r := p.row(a.ID, "tg", engine.EvRecovered); r.Status != channels.StatusSent {
+		t.Fatalf("recovery of a paged raise %s, want sent at once", r.Status)
+	}
+	if n, err := p.db.FloodCount("tg", t0, t0.Add(time.Hour)); err != nil || n != before {
+		t.Errorf("count %d %v, want %d: the recovery does not count", n, err, before)
+	}
+	// The ceiling is unchanged: a further raise is still flooded, and the
+	// trip notice is not sent twice.
+	p.hot("node-d", 1)
+	p.step()
+	if r := p.floodRow("node-d"); r.Status != channels.StatusFlooded {
+		t.Errorf("node-d raise %s, want flooded", r.Status)
+	}
+	if n := len(pages(p.tg, channels.KindFloodTripped)); n != 1 {
+		t.Errorf("tg got %q, want one trip notice", p.tg.kinds())
 	}
 	p.now = t0.Add(time.Hour)
 	p.step()
 	sums := pages(p.tg, channels.KindFloodSummary)
-	if len(sums) != 1 || sums[0].Event.Text != "WARNING node-a "+a.Ref+" "+a.Title+" (resolved)" {
+	if len(sums) != 1 || strings.Contains(sums[0].Event.Text, a.Ref+" ") {
+		t.Errorf("tg got %q, summary %+v: node-a is not in it", p.tg.kinds(), sums)
+	}
+}
+
+// A recovery of an issue whose raise the guard held stays in the hour's
+// summary, so a wave of recoveries cannot flood the channel.
+func TestFloodRecoveryOfFloodedIssueGoesToSummary(t *testing.T) {
+	p := newFlood(t, floodCfg(2, 0))
+	t0 := p.now
+	p.hot("node-a", 1)
+	p.hot("node-b", 1)
+	p.hot("node-c", 1)
+	p.step()
+	p.advance(time.Minute)
+	p.feed("node-c", "temp/1", "50")
+	p.step()
+	c := p.issueOf("node-c", 1)
+	if r := p.row(c.ID, "tg", engine.EvRecovered); r.Status != channels.StatusFlooded {
+		t.Fatalf("recovery of a flooded raise %s, want flooded", r.Status)
+	}
+	if n := len(pages(p.tg, engine.EvRecovered)); n != 0 {
+		t.Errorf("tg got %q, want no recovery page", p.tg.kinds())
+	}
+	p.now = t0.Add(time.Hour)
+	p.step()
+	sums := pages(p.tg, channels.KindFloodSummary)
+	if len(sums) != 1 || sums[0].Event.Text != "WARNING node-c "+c.Ref+" "+c.Title+" (resolved)" {
 		t.Errorf("tg got %q, summary %+v", p.tg.kinds(), sums)
+	}
+}
+
+// 30 issues raise in one hour, 10 page and 20 are flooded; all 30 recover in
+// the same hour: the 10 paged ones send their recovery, the other 20 are in
+// the hour's summary.
+func TestFloodWaveOfRecoveries(t *testing.T) {
+	p := newFlood(t, floodCfg(10, 0))
+	t0 := p.now
+	p.raise(1, 30)
+	p.step()
+	if n := len(pages(p.tg, engine.EvRaised)); n != 10 {
+		t.Fatalf("tg got %d raised pages, want 10", n)
+	}
+	p.advance(10 * time.Minute)
+	for i := 1; i <= 30; i++ {
+		p.feed(fmt.Sprintf("node-%02d", i), "temp/1", "50")
+	}
+	p.step()
+	rec := pages(p.tg, engine.EvRecovered)
+	if len(rec) != 10 {
+		t.Fatalf("tg got %d recovery pages, want 10: %q", len(rec), p.tg.kinds())
+	}
+	for _, d := range rec {
+		var i int
+		if _, err := fmt.Sscanf(d.Issue.Node, "node-%02d", &i); err != nil || i > 10 {
+			t.Errorf("recovery page of %s, want only node-01 to node-10", d.Issue.Node)
+		}
+	}
+	if n, err := p.db.FloodCount("tg", t0, t0.Add(time.Hour)); err != nil || n != 10 {
+		t.Errorf("count %d %v, want 10", n, err)
+	}
+	p.now = t0.Add(time.Hour)
+	p.step()
+	sums := pages(p.tg, channels.KindFloodSummary)
+	if len(sums) != 1 {
+		t.Fatalf("tg got %q, want one summary", p.tg.kinds())
+	}
+	if sums[0].Issue.Title != "20 alerts held by the flood guard" {
+		t.Errorf("title %q", sums[0].Issue.Title)
+	}
+	lines := strings.Split(sums[0].Event.Text, "\n")
+	if len(lines) != 20 {
+		t.Fatalf("summary has %d lines, want 20", len(lines))
+	}
+	for k, l := range lines {
+		if want := fmt.Sprintf("WARNING node-%02d ", 11+k); !strings.HasPrefix(l, want) || !strings.HasSuffix(l, "(resolved)") {
+			t.Errorf("line %d %q, want %q...(resolved)", k, l, want)
+		}
+	}
+	if n := len(pages(p.tg, engine.EvRecovered)); n != 10 {
+		t.Errorf("tg got %d recovery pages after the summary, want 10", n)
 	}
 }
 
@@ -526,7 +628,8 @@ func TestFloodGuardHotReload(t *testing.T) {
 func TestFloodGuardExemptsOwnerReleases(t *testing.T) {
 	// "Page me" (api.ReleaseHolds) and a missed verdict (api gate feedback)
 	// both release with a decision of source released and these reasons:
-	// such a page is neither held nor counted.
+	// such a page is never held, and it counts toward the ceiling (decision
+	// 380).
 	for name, reason := range map[string]string{"page me": "(released by alex)", "missed verdict": "(released by you)"} {
 		t.Run(name, func(t *testing.T) {
 			c := gateOn()
@@ -553,13 +656,63 @@ func TestFloodGuardExemptsOwnerReleases(t *testing.T) {
 			if r := p.row(b.ID, "tg", engine.EvRaised); r.Status != channels.StatusSent {
 				t.Fatalf("owner release %s, want sent over the ceiling", r.Status)
 			}
-			if n, err := p.db.FloodCount("tg", t0, t0.Add(time.Hour)); err != nil || n != 1 {
-				t.Errorf("count %d %v, want 1: the owner's release does not count", n, err)
+			if n, err := p.db.FloodCount("tg", t0, t0.Add(time.Hour)); err != nil || n != 2 {
+				t.Errorf("count %d %v, want 2: the owner's release counts", n, err)
 			}
 			if n := len(pages(p.tg, channels.KindFloodTripped)); n != 0 {
-				t.Errorf("tg got %q, want no trip", p.tg.kinds())
+				t.Errorf("tg got %q, want no trip: nothing was held", p.tg.kinds())
 			}
 		})
+	}
+}
+
+// Two "Page me" presses, then 9 automatic pages in one hour at the default
+// ceiling: both presses go at once, 8 automatic pages go, the 9th is held
+// for the summary and the trip notice is sent.
+func TestFloodOwnerReleasesCountTowardCeiling(t *testing.T) {
+	c := gateOn()
+	c.FloodPerHour = 10
+	p := newFlood(t, c)
+	t0 := p.now
+	for _, n := range []string{"node-p1", "node-p2"} {
+		p.hot(n, 1)
+	}
+	p.step()
+	var holds []int64
+	for _, n := range []string{"node-p1", "node-p2"} {
+		is := p.issueOf(n, 1)
+		p.decide(is.ID, engine.EvRaised, channels.GateHold)
+		holds = append(holds, p.row(is.ID, "tg", engine.EvRaised).GateDecisionID)
+	}
+	p.step()
+	if n, err := p.db.ReleaseHeldOf(holds, channels.NewGateDecision{Decision: channels.GateNotify,
+		Source: channels.GateSourceReleased, Reason: "(released by alex)"}, p.now); err != nil || n != 2 {
+		t.Fatalf("release %d %v", n, err)
+	}
+	p.step()
+	for _, n := range []string{"node-p1", "node-p2"} {
+		if r := p.row(p.issueOf(n, 1).ID, "tg", engine.EvRaised); r.Status != channels.StatusSent {
+			t.Fatalf("%s press %s, want sent at once", n, r.Status)
+		}
+	}
+	p.advance(time.Minute)
+	p.raise(1, 9)
+	p.step()
+	for i := 1; i <= 9; i++ {
+		p.decide(p.issueOf(fmt.Sprintf("node-%02d", i), 1).ID, engine.EvRaised, channels.GateNotify)
+	}
+	p.step()
+	if n := len(pages(p.tg, engine.EvRaised)); n != 10 {
+		t.Fatalf("tg got %d raised pages, want 2 presses and 8 automatic: %q", n, p.tg.kinds())
+	}
+	if r := p.floodRow("node-09"); r.Status != channels.StatusFlooded {
+		t.Errorf("the 9th automatic page %s, want flooded", r.Status)
+	}
+	if n := len(pages(p.tg, channels.KindFloodTripped)); n != 1 {
+		t.Errorf("tg got %q, want the trip notice", p.tg.kinds())
+	}
+	if n, err := p.db.FloodCount("tg", t0, t0.Add(time.Hour)); err != nil || n != 10 {
+		t.Errorf("count %d %v, want 10", n, err)
 	}
 }
 
@@ -598,12 +751,13 @@ func TestFloodSummaryThenRecoveryPages(t *testing.T) {
 	if r := p.row(b.ID, "tg", engine.EvRecovered); r.Status != channels.StatusSent {
 		t.Errorf("recovery after the flood summary %s, want sent", r.Status)
 	}
-	// Inside a flood hour such a recovery goes to that hour's summary.
+	// node-b's recovery used the second hour's one page. node-a paged on its
+	// own, so inside this flood hour its recovery still goes out at once.
 	p.advance(time.Minute)
 	p.feed("node-a", "temp/1", "50")
 	p.step()
-	if r := p.row(p.issueOf("node-a", 1).ID, "tg", engine.EvRecovered); r.Status != channels.StatusFlooded {
-		t.Errorf("recovery inside a flood hour %s, want flooded", r.Status)
+	if r := p.row(p.issueOf("node-a", 1).ID, "tg", engine.EvRecovered); r.Status != channels.StatusSent {
+		t.Errorf("recovery of a paged issue inside a flood hour %s, want sent", r.Status)
 	}
 }
 
