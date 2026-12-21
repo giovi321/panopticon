@@ -109,6 +109,7 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 	}, log)
 	go svc.Run(ctx)
 	srv.SmartReviewer = startSmartReview(ctx, live, db, router, st, srv.Storage, eng, scores, now, log)
+	startGate(ctx, live, db, router, eng, srv.Outbox, st, mp.Links, now, log)
 	return nil
 }
 

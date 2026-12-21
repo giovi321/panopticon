@@ -569,7 +569,15 @@ func (s *Store) GateRunsToday(day string) (int, error) {
 	var n int
 	err = s.db.QueryRow(`SELECT count(DISTINCT run_id) FROM gate_decisions WHERE run_id <> '' AND created_ms >= ? AND created_ms < ?`,
 		ms(start), ms(start.Add(24*time.Hour))).Scan(&n)
-	return n, err
+	if err != nil {
+		return 0, err
+	}
+	// Requests counted by CountGateRun (no decision carries their run id).
+	var extra sql.NullInt64
+	if err := s.db.QueryRow(`SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?`, gateRunsKey+day).Scan(&extra); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	return n + int(extra.Int64), nil
 }
 
 // newActionToken is 16 random bytes, base64url without padding (22
