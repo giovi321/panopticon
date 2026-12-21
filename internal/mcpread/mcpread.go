@@ -33,6 +33,7 @@ type Views interface {
 	Disks(host string) any
 	About() any
 	Health(ctx context.Context) any
+	GateDecisions(q api.GateQuery) ([]api.GateDecisionView, error)
 }
 
 // Toolset is the read tools over Views.
@@ -131,6 +132,22 @@ func (t *Toolset) Tools() []triage.Tool {
 			Description: "The physical disks of every host, worst score first, with SMART verdict and last self-test. With node, that host only. Read only.",
 			Properties:  map[string]any{"node": str("Host node id")},
 			Run:         t.listDisks,
+		},
+		{
+			Name: "list_gate_decisions",
+			Description: "The notification gate's decisions, newest first: for each event that would page, notify or hold, the reason, the source (ai, rule, fail-open, cap, paused, follow, late_review, max_hold, released), the issue, and the owner's verdicts. " +
+				"Filter by decision, source, since (RFC 3339 or a span such as 24h or 7d), rule, issue, open (holds not replaced yet, on unresolved issues); before is the last id of the previous page. Read only.",
+			Properties: map[string]any{
+				"decision": map[string]any{"type": "string", "enum": []string{"notify", "hold", "attach"}, "description": "Only this decision"},
+				"source":   str("Only this source"),
+				"since":    str("Only decisions after this time: RFC 3339, or a span such as 24h or 7d"),
+				"rule":     map[string]any{"type": "integer", "description": "Only this rule id"},
+				"issue":    str(triage.IssueRefDoc),
+				"open":     map[string]any{"type": "boolean", "description": "Only holds not replaced yet, on unresolved issues"},
+				"before":   map[string]any{"type": "integer", "description": "Only decisions with a smaller id: the next page"},
+				"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most rows, default 25"},
+			},
+			Run: t.listGateDecisions,
 		},
 		{
 			Name:        "get_about",
@@ -280,6 +297,23 @@ func (t *Toolset) listDisks(_ context.Context, in json.RawMessage) (string, erro
 		return "", err
 	}
 	return asJSON(t.Views.Disks(a.Node))
+}
+
+func (t *Toolset) listGateDecisions(_ context.Context, in json.RawMessage) (string, error) {
+	var q api.GateQuery
+	if err := decode(in, &q); err != nil {
+		return "", err
+	}
+	if q.Limit == 0 {
+		// A page that fits the tool output limit with its verdicts, so the
+		// last id for before is never cut off.
+		q.Limit = 25
+	}
+	ds, err := t.Views.GateDecisions(q)
+	if err != nil {
+		return "", err
+	}
+	return asJSON(ds)
 }
 
 func (t *Toolset) getAbout(ctx context.Context, in json.RawMessage) (string, error) {

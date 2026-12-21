@@ -149,3 +149,28 @@ func TestListIssuesRefNumber(t *testing.T) {
 		t.Errorf("rows %v", got)
 	}
 }
+
+func TestGetIssueCarriesGate(t *testing.T) {
+	issues := &fakeIssues{ps: map[int64]engine.Issue{
+		7: {ID: 7, Ref: "L7", Title: "disk at 92 %", State: "open"},
+		8: {ID: 8, Ref: "L8", Title: "other", State: "open"},
+	}}
+	src := Sources{Issues: issues, Gate: func(id int64) any {
+		if id == 7 {
+			return map[string]any{"decision": "hold", "reason": "tooling failure", "source": "ai"}
+		}
+		return nil
+	}}
+	tool, _ := (&Toolbox{Src: src}).Find("get_issue")
+	out, err := tool.Run(context.Background(), json.RawMessage(`{"issue":"L7"}`))
+	if err != nil || !strings.Contains(out, `"gate"`) || !strings.Contains(out, `"reason": "tooling failure"`) {
+		t.Fatalf("gate missing: %v %s", err, out)
+	}
+	if out, err := tool.Run(context.Background(), json.RawMessage(`{"issue":"L8"}`)); err != nil || strings.Contains(out, `"gate"`) {
+		t.Fatalf("gate on an untouched issue: %v %s", err, out)
+	}
+	plain, _ := (&Toolbox{Src: Sources{Issues: issues}}).Find("get_issue")
+	if out, err := plain.Run(context.Background(), json.RawMessage(`{"issue":"L7"}`)); err != nil || strings.Contains(out, `"gate"`) {
+		t.Fatalf("gate without a source: %v %s", err, out)
+	}
+}

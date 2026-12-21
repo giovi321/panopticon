@@ -39,6 +39,12 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 	}
 	// The read tools of the HTTP API's read endpoints, next to the toolbox:
 	// the MCP server and the claudeapi target both offer them.
+	src.Gate = func(id int64) any {
+		if g := srv.IssueGate(id); g != nil {
+			return g
+		}
+		return nil
+	}
 	tools := &triage.Toolbox{Src: src, Vault: vault, Reads: &mcpread.Toolset{Views: srv}}
 	srv.MCPAudit = db
 	// One write toolset serves the MCP server and the claudeapi target; the
@@ -47,6 +53,11 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		Dashboards: srv.DashboardService(), Rules: srv.RuleOps(), Engine: eng, State: srv.State, Bindings: srv.Bindings,
 		Audit: db, AfterDecision: srv.AckOnDecision, Reserve: srv.Reserve, Now: now, Log: log,
 		Acknowledge: srv.AckIssue, Maint: srv.Maint, Map: mp, Integrations: srv.Integrations, Smart: srv,
+	}
+	if srv.Gate != nil {
+		write.GateFeedback = func(ctx context.Context, id int64, verdict, note, via string) (any, error) {
+			return srv.GateFeedback(ctx, id, verdict, note, via)
+		}
 	}
 	srv.Smart = db
 	srv.MCP = &mcp.Server{Tools: tools, Version: version, Write: write, Smart: db}

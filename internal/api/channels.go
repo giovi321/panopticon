@@ -209,6 +209,7 @@ func (s *Server) IssueDeliveries(ref string) ([]channels.Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.gateDeliveries(ds)
 	for i := range ds {
 		ds[i].LastError = maskText(ds[i].LastError)
 		for j := range ds[i].Attempts {

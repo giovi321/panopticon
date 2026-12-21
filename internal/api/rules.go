@@ -302,6 +302,7 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Rule = s.issueRule(p)
 	out.NodeFacts = s.nodeFacts(p)
+	out.Gate = s.IssueGate(p.ID)
 	writeJSON(w, out)
 }
 

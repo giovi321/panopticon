@@ -102,6 +102,13 @@ type Record struct {
 	NextAt    time.Time `json:"nextAt,omitzero"`
 	Done      time.Time `json:"done,omitzero"`
 	LastError string    `json:"lastError,omitempty"`
+	// GateUntil is when a gated delivery goes out without a decision.
+	GateUntil time.Time `json:"gateUntil,omitzero"`
+	// GateDecisionID is the gate decision that settled the delivery; the
+	// reason and source are filled in by the API from that decision.
+	GateDecisionID int64  `json:"gateDecisionId,omitempty"`
+	GateReason     string `json:"gateReason,omitempty"`
+	GateSource     string `json:"gateSource,omitempty"`
 }
 
 // ChannelDelivery is one message of a channel as GET

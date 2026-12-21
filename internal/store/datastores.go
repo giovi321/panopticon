@@ -474,6 +474,40 @@ var builtinStores = []StoreDef{
 		// smartctl payload of old tests is cleared.
 		Prune: func(s *Store, cutoff time.Time) (int64, error) { return s.pruneSmartPayloads(cutoff) },
 	},
+	{
+		// A decision a held delivery still points to stays, and so does one a
+		// kept decision supersedes (the hold behind a release), however old.
+		ID: "gate", Label: "Notification gate",
+		Tables:       []string{"gate_decisions", "gate_feedback"},
+		RetentionKey: "storage.retention.gate_days",
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.GateDays) },
+		Oldest: func(s *Store) (string, error) {
+			var t *int64
+			if err := s.db.QueryRow(`SELECT min(created_ms) FROM gate_decisions`).Scan(&t); err != nil || t == nil {
+				return "", err
+			}
+			return fromMS(*t).UTC().Format(time.RFC3339), nil
+		},
+		Prune: func(s *Store, cutoff time.Time) (int64, error) { return s.pruneGate(cutoff) },
+	},
+	{
+		// A button stays valid until it expires; the row is kept 30 days
+		// longer so a late press reads expired and not unknown.
+		ID: "telegram_actions", Label: "Telegram buttons",
+		Tables:    []string{"telegram_actions"},
+		Retention: func(config.Config) time.Duration { return telegramActionsKeep },
+		Oldest: func(s *Store) (string, error) {
+			var t *int64
+			if err := s.db.QueryRow(`SELECT min(created_ms) FROM telegram_actions`).Scan(&t); err != nil || t == nil {
+				return "", err
+			}
+			return fromMS(*t).UTC().Format(time.RFC3339), nil
+		},
+		Prune: func(s *Store, cutoff time.Time) (int64, error) {
+			return pruneBatched(s.deleteLimited(`DELETE FROM telegram_actions WHERE token IN
+				(SELECT token FROM telegram_actions WHERE expires_ms < ? LIMIT ?)`, ms(cutoff)))
+		},
+	},
 	// Files in the snapshot folder, not tables: the numbers come from
 	// SetSnapshotInfo and the keeper deletes them.
 	{ID: "snapshots", Label: "Snapshots", RetentionKey: "storage.snapshot.keep"},

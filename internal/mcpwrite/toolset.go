@@ -68,8 +68,11 @@ type Toolset struct {
 	// Reserve reserves a vault issue number for an actor; nil (no vault
 	// channel) leaves reserve_issue_number out.
 	Reserve func(actor string, seen int) (tracker.Reservation, error)
-	Now     func() time.Time
-	Log     *slog.Logger
+	// GateFeedback stores the owner's verdict on a notification gate
+	// decision (api.Server.GateFeedback); nil leaves gate_feedback out.
+	GateFeedback func(ctx context.Context, id int64, verdict, note, via string) (any, error)
+	Now          func() time.Time
+	Log          *slog.Logger
 }
 
 func (t *Toolset) now() time.Time {
@@ -94,6 +97,7 @@ func (t *Toolset) Tools() []triage.Tool {
 	all = append(all, t.mapEditTools()...)
 	all = append(all, t.integrationTools()...)
 	all = append(all, t.smartTools()...)
+	all = append(all, t.gateTools()...)
 	for i := range all {
 		if all[i].Write {
 			all[i] = t.audited(all[i])

@@ -21,12 +21,15 @@ const (
 	KindHoldEnded          = "hold_ended"
 	// KindWebhookForward is a post of a webhook instance in forward mode.
 	KindWebhookForward = "webhook_forward"
+	// KindGatePaused tells the paging channels that the notification gate
+	// is paused until a time: a pause is never silent.
+	KindGatePaused = "gate_paused"
 )
 
 // IsNotice reports whether a delivery kind is a notice.
 func IsNotice(kind string) bool {
 	switch kind {
-	case KindMaintenanceStarted, KindMaintenanceSummary, KindDigest, KindMuteEnded, KindHoldEnded, KindWebhookForward:
+	case KindMaintenanceStarted, KindMaintenanceSummary, KindDigest, KindMuteEnded, KindHoldEnded, KindWebhookForward, KindGatePaused:
 		return true
 	}
 	return false

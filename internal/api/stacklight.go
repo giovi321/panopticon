@@ -24,6 +24,9 @@ type issueOut struct {
 	// that name.
 	Rule      any        `json:"rule,omitempty"`
 	NodeFacts *NodeFacts `json:"nodeFacts,omitempty"`
+	// Gate is the gate's newest decision on the issue, on the single-issue
+	// read; left out before the gate decided anything.
+	Gate *IssueGateInfo `json:"gate,omitempty"`
 }
 
 // noteLinked fills the issue's noteLink from the template.

@@ -25,6 +25,12 @@ type fake struct {
 	maintA bool
 	node   string
 	err    error
+	gate   api.GateQuery
+}
+
+func (f *fake) GateDecisions(q api.GateQuery) ([]api.GateDecisionView, error) {
+	f.gate = q
+	return []api.GateDecisionView{}, f.err
 }
 
 func (f *fake) Series(_ context.Context, q api.SeriesQuery) (api.SeriesAnswer, error) {
@@ -64,7 +70,7 @@ func run(t *testing.T, ts *mcpread.Toolset, name, args string) (string, error) {
 func TestToolsAreReadOnlyAndNamed(t *testing.T) {
 	ts := &mcpread.Toolset{Views: &fake{}}
 	want := []string{"get_history", "list_issue_deliveries", "list_channels", "list_maintenance_windows", "get_integration_inbox",
-		"get_stack_light", "list_containers", "list_disks", "get_about"}
+		"get_stack_light", "list_containers", "list_disks", "list_gate_decisions", "get_about"}
 	got := ts.Tools()
 	if len(got) != len(want) {
 		t.Fatalf("%d tools", len(got))
@@ -230,5 +236,70 @@ func TestAgainstTheAPIServer(t *testing.T) {
 	out, err = run(t, ts, "list_containers", `{"node":"host1"}`)
 	if err != nil || !strings.Contains(out, `"hosts": []`) {
 		t.Errorf("containers: %q %v", out, err)
+	}
+}
+
+func TestListGateDecisionsTool(t *testing.T) {
+	f := &fake{}
+	ts := &mcpread.Toolset{Views: f}
+	if _, err := run(t, ts, "list_gate_decisions", `{}`); err != nil || f.gate != (api.GateQuery{Limit: 25}) {
+		t.Fatalf("empty: %v %+v", err, f.gate)
+	}
+	if out, err := run(t, ts, "list_gate_decisions", `{"decision":"hold","source":"ai","since":"24h","rule":4,"issue":"L7","open":true,"before":90,"limit":20}`); err != nil || out != "[]" {
+		t.Fatalf("filtered: %q %v", out, err)
+	}
+	want := api.GateQuery{Decision: "hold", Source: "ai", Since: "24h", Rule: 4, Issue: "L7", Open: true, Before: 90, Limit: 20}
+	if f.gate != want {
+		t.Fatalf("query %+v, want %+v", f.gate, want)
+	}
+	if _, err := run(t, ts, "list_gate_decisions", `{"color":1}`); err == nil {
+		t.Error("unknown argument accepted")
+	}
+	f.err = errors.New("decision must be notify, hold or attach")
+	if _, err := run(t, ts, "list_gate_decisions", `{"decision":"x"}`); err == nil || !strings.Contains(err.Error(), "decision must") {
+		t.Errorf("error lost: %v", err)
+	}
+}
+
+// TestListGateDecisionsAgainstTheAPIServer reads a stored decision through
+// the real server.
+func TestListGateDecisionsAgainstTheAPIServer(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) }
+	st := state.New(now, 5*time.Minute)
+	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	eng := engine.New(db, st, now, 5*time.Minute, nil)
+	if err := eng.Load(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := db.InsertIssue(engine.Issue{Fingerprint: "fp", Node: "node-a", Root: "node-a", Title: "disk", State: engine.StateOpen, Severity: "warning", Opened: now()},
+		engine.Event{At: now(), Kind: engine.EvRaised, Who: "core", Text: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := db.EventsOf(p.ID, 1<<62)
+	d := channels.NewDelivery{IssueID: p.ID, EventID: evs[0].ID, Channel: "page", Kind: engine.EvRaised, Status: channels.StatusGated, GateUntil: now().Add(time.Minute)}
+	if err := db.CommitDispatch(evs[0].ID, []channels.NewDelivery{d}, nil, nil, nil, now()); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := db.Deliveries(p.ID)
+	if _, err := db.DecideGated([]int64{rs[0].ID}, channels.NewGateDecision{EventID: evs[0].ID, IssueID: p.ID, Channels: []string{"page"},
+		Decision: channels.GateHold, Reason: "tooling failure", Source: channels.GateSourceAI}, channels.StatusHeld, now()); err != nil {
+		t.Fatal(err)
+	}
+	ts := &mcpread.Toolset{Views: &api.Server{State: st, Now: now, Engine: eng, Gate: db}}
+	out, err := run(t, ts, "list_gate_decisions", `{"decision":"hold","open":true}`)
+	if err != nil || !strings.Contains(out, `"reason": "tooling failure"`) || !strings.Contains(out, `"issueRef"`) {
+		t.Fatalf("out %q err %v", out, err)
+	}
+	if _, err := run(t, ts, "list_gate_decisions", `{"decision":"maybe"}`); err == nil {
+		t.Error("bad decision accepted")
+	}
+	off := &mcpread.Toolset{Views: &api.Server{State: st, Now: now, Engine: eng}}
+	if _, err := run(t, off, "list_gate_decisions", `{}`); err == nil || !strings.Contains(err.Error(), "gate is off") {
+		t.Errorf("without the gate store: %v", err)
 	}
 }

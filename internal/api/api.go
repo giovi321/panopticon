@@ -183,6 +183,10 @@ type Server struct {
 	// returns the topic; nil when MQTT is off.
 	SmartRun func(node string, payload []byte) (string, error)
 
+	// Gate reads and writes the notification gate's decisions and verdicts;
+	// nil answers 503 on /api/gate and leaves the gate out of the issue JSON.
+	Gate channels.GateStore
+
 	aiPins      aiPins
 	restartOnce sync.Once
 	keyExports  exportLimiter
@@ -213,6 +217,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/holds/{node}", s.holdPut)
 	mux.HandleFunc("DELETE /api/holds/{node}", s.holdDelete)
 	mux.HandleFunc("POST /api/issue-numbers", s.issueNumberReserve)
+	mux.HandleFunc("GET /api/gate/decisions", s.gateDecisionsList)
+	mux.HandleFunc("GET /api/gate/decisions/{id}", s.gateDecisionGet)
+	mux.HandleFunc("POST /api/gate/decisions/{id}/feedback", s.gateFeedbackPost)
 	mux.HandleFunc("GET /api/issues", s.issues)
 	mux.HandleFunc("GET /api/issues/{ref}", s.issue)
 	mux.HandleFunc("POST /api/issues/{ref}/decisions", s.decide)

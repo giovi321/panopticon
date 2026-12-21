@@ -316,7 +316,7 @@ func (s *Store) RecordAttempt(id int64, at time.Time, sendErr string, status str
 }
 
 func (s *Store) Deliveries(issueID int64) ([]channels.Record, error) {
-	rows, err := s.db.Query(`SELECT id, event_id, channel, kind, status, created_ms, next_ms, done_ms, last_error
+	rows, err := s.db.Query(`SELECT id, event_id, channel, kind, status, created_ms, next_ms, done_ms, last_error, gate_until_ms, gate_decision_id
 		FROM deliveries WHERE issue_id = ? ORDER BY id`, issueID)
 	if err != nil {
 		return nil, err
@@ -324,14 +324,17 @@ func (s *Store) Deliveries(issueID int64) ([]channels.Record, error) {
 	out := []channels.Record{}
 	for rows.Next() {
 		var r channels.Record
-		var created, next, done int64
-		if err := rows.Scan(&r.ID, &r.EventID, &r.Channel, &r.Kind, &r.Status, &created, &next, &done, &r.LastError); err != nil {
+		var created, next, done, until int64
+		if err := rows.Scan(&r.ID, &r.EventID, &r.Channel, &r.Kind, &r.Status, &created, &next, &done, &r.LastError, &until, &r.GateDecisionID); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		r.Created, r.Done = fromMS(created), fromMS(done)
 		if r.Status == channels.StatusPending {
 			r.NextAt = fromMS(next)
+		}
+		if r.Status == channels.StatusGated {
+			r.GateUntil = fromMS(until)
 		}
 		r.Attempts = []channels.Attempt{}
 		out = append(out, r)

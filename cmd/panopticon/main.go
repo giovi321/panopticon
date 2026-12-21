@@ -465,7 +465,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
 		Demo: demoMode, Auth: authn, Accounts: db, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, GateCounts: db.GateCounts, Dashboards: db, Prefs: db,
 		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl,
-		Config: live, ConfigStore: db, Getenv: os.Getenv, ImportNotice: cf.importNotice(),
+		Config: live, ConfigStore: db, Gate: db, Getenv: os.Getenv, ImportNotice: cf.importNotice(),
 		Sealer: func() (*sealing.Sealer, error) { return sealer, sealErr },
 		Stop:   rs.stopFunc(stop, stopped, 10*time.Second, log),
 		// Exit is the fallback when the stop does not finish in time; a stop

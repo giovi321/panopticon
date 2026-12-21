@@ -108,7 +108,7 @@ func (tb *Toolbox) coreTools() []Tool {
 		},
 		{
 			Name:        "get_issue",
-			Description: "One issue with its full thread of events (raised, worse, decisions, agent notes, recovered), its rule and its folded children.",
+			Description: "One issue with its full thread of events (raised, worse, decisions, agent notes, recovered), its rule, its folded children and, when the notification gate decided on it, gate: its newest decision (notify or hold), the reason and the source.",
 			Properties:  map[string]any{"issue": map[string]any{"type": "string", "description": IssueRefDoc}},
 			Required:    []string{"issue"},
 			Run:         tb.getIssue,
@@ -272,6 +272,11 @@ func (tb *Toolbox) getIssue(_ context.Context, in json.RawMessage) (string, erro
 	out := map[string]any{"issue": p}
 	if r, ok := tb.Src.rule(p.RuleID); ok {
 		out["rule"] = r
+	}
+	if tb.Src.Gate != nil {
+		if g := tb.Src.Gate(id); g != nil {
+			out["gate"] = g
+		}
 	}
 	return asJSON(out)
 }

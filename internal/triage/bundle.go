@@ -39,6 +39,10 @@ type Sources struct {
 	// Storage feeds get_storage_layout; nil leaves it answering that storage
 	// layouts are not available.
 	Storage StorageSource
+	// Gate returns the notification gate's newest decision on an issue (its
+	// reason and source), or nil before the gate decided anything; get_issue
+	// carries it as gate. nil leaves it out.
+	Gate func(issueID int64) any
 }
 
 func (s Sources) links() []topo.Link {
