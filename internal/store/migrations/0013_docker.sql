@@ -1,4 +1,4 @@
--- Docker containers and compose stacks (K0). A container or stack node that
+-- Docker containers and compose stacks. A container or stack node that
 -- left its host's complete list is gone since this time; it is forgotten
 -- after the forget time unless it has manual edits. Empty when present.
 -- The default container rules are seeded from Go (engine.DockerRules), once

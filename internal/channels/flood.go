@@ -93,8 +93,8 @@ func (o *Outbox) floodOver(channel string, now time.Time) (over bool, from, to t
 // was moved to flooded (or by someone else in the meantime): it is not sent,
 // and covers nothing. tripped is true when the trip notice was queued. Only
 // paging channels and the kinds a maintenance window holds are concerned; the
-// owner's releases are never held (they count, decision 380), and neither is
-// the recovery of an issue paged on its own on the channel (decision 379). A
+// owner's releases are never held (they count), and neither is
+// the recovery of an issue paged on its own on the channel. A
 // failing read or write sends the page.
 func (o *Outbox) floodCheck(s *Spec, p Pending, now time.Time) (hold, tripped bool) {
 	if p.GateSource == GateSourceReleased || !MaintenanceHolds(p.Kind) {

@@ -43,7 +43,7 @@ type List struct {
 // Source names.
 const (
 	// AttributesKey is the server-status item whose attributes carry the
-	// container list (K0).
+	// container list.
 	AttributesKey = "docker/docker_containers"
 	// TopicName is the agent contract topic after <base>/<node>/panopticon/.
 	TopicName = "containers"

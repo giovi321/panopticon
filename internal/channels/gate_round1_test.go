@@ -42,7 +42,7 @@ func faultyOutbox(t *testing.T, r *rig, tg *fake) (*channels.Outbox, *faultyStor
 	return o, fs
 }
 
-// I1, M2: a recovery waits while a judged row of the issue still waits for
+// A recovery waits while a judged row of the issue still waits for
 // the gate, a grace past that row's deadline, even when the issue already has
 // a decision; at the end it goes out like the row before it.
 func TestRecoveryWaitsForGatedJudgedRow(t *testing.T) {
@@ -117,7 +117,7 @@ func TestPausedKeepsRecoveryOfHeldIssueSilent(t *testing.T) {
 	}
 }
 
-// M3: a dispatch that cannot read its events still releases gated rows past
+// A dispatch that cannot read its events still releases gated rows past
 // their deadline.
 func TestReleaseRunsWhenPlanFails(t *testing.T) {
 	r := newRig(t)
@@ -138,7 +138,7 @@ func TestReleaseRunsWhenPlanFails(t *testing.T) {
 	}
 }
 
-// M4: an unreadable gate state pages at once with a fail-open decision.
+// An unreadable gate state pages at once with a fail-open decision.
 func TestGateStateReadErrorFailsOpen(t *testing.T) {
 	r := newRig(t)
 	tg := &fake{}

@@ -11,9 +11,8 @@ import (
 	"github.com/giovi321/panopticon/internal/store"
 )
 
-// The server-status agent contract (docs/PLAN.md A3, "server-status
-// agent contract"; the agent's half is the "Panopticon integration" page of
-// the server-status docs). Opt-in on the agent: an agent without it sends
+// The server-status agent contract (the agent's half is the "Panopticon
+// integration" page of the server-status docs). Opt-in on the agent: an agent without it sends
 // none of these topics and is read as before.
 //
 //	<base>/<node>/panopticon/manifest     retained  what the agent says about itself

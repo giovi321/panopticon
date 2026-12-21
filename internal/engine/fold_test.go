@@ -83,7 +83,7 @@ func (e *foldEnv) openFold() {
 	e.m = m
 	e.eng = engine.New(db, e.st, e.clock, stale, nil)
 	e.eng.SetDeps(m, settle)
-	// The M3 scenarios run without the boot grace; grace_test.go switches
+	// The map scenarios run without the boot grace; grace_test.go switches
 	// it on.
 	e.eng.SetBootGrace(e.grace)
 	if err := e.eng.Load(); err != nil {

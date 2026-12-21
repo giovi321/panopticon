@@ -7,7 +7,7 @@ import { cardType, titleOf, type DashboardData } from "@/dashboard/registry"
 // PhoneList is edit mode below 1024 px: the cards as an ordered list with
 // move up, move down, settings and remove. A phone shows the cards in this
 // order; moving one here also places the wide grid again in this order
-// (decision 41.4: no separate phone order).
+// (there is no separate phone order).
 export function PhoneList({
   cards,
   data,

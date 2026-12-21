@@ -344,7 +344,7 @@ func TestFloodGuardTakesBurstFollowUp(t *testing.T) {
 }
 
 // A recovery of an issue whose raise paged on its own goes out at once in a
-// flood hour and costs nothing of the hour's ceiling (decision 379).
+// flood hour and costs nothing of the hour's ceiling.
 func TestFloodRecoveryOfPagedIssueSkipsTheGuard(t *testing.T) {
 	p := newFlood(t, floodCfg(2, 0))
 	t0 := p.now
@@ -628,8 +628,7 @@ func TestFloodGuardHotReload(t *testing.T) {
 func TestFloodGuardExemptsOwnerReleases(t *testing.T) {
 	// "Page me" (api.ReleaseHolds) and a missed verdict (api gate feedback)
 	// both release with a decision of source released and these reasons:
-	// such a page is never held, and it counts toward the ceiling (decision
-	// 380).
+	// such a page is never held, and it counts toward the ceiling.
 	for name, reason := range map[string]string{"page me": "(released by alex)", "missed verdict": "(released by you)"} {
 		t.Run(name, func(t *testing.T) {
 			c := gateOn()

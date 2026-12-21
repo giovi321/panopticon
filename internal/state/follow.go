@@ -6,7 +6,7 @@ import (
 )
 
 // Follow is what a map node bound to a source entity reads its state from
-// (map node bindings, docs/DECISIONS.md 2026-12-08). The bound node keeps
+// (map node bindings). The bound node keeps
 // its own items; the entity's items stay on the entity's node, so a rule
 // never sees a value twice.
 type Follow struct {

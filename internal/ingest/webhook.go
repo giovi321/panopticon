@@ -23,7 +23,7 @@ import (
 //	{"node": "egret", "key": "openobserve/ingest_lag", "value": 42,
 //	 "unit": "s", "name": "Ingest lag", "at": "2026-12-07T10:00:00Z"}
 //
-// Two optional markers feed the outage logic (PLAN A5):
+// Two optional markers feed the outage logic:
 //
 //	"kind": "delivery_failure", "status": 503
 //	    the value reports a failed delivery. With status 0 (HTTP 000), 502,

@@ -1,4 +1,4 @@
--- M5: agent triage.
+-- Agent triage.
 
 -- When a rule's problems go to the triage targets: on_open, on_request or off.
 ALTER TABLE rules ADD COLUMN triage TEXT NOT NULL DEFAULT 'on_request';

@@ -10,8 +10,7 @@ import (
 )
 
 // DepFile is the part of an outage-dependencies.json file the import
-// reads. Everything else in the file is ignored; docs/PLAN.md A5
-// lists what is not carried over and why.
+// reads. Everything else in the file is ignored.
 type DepFile struct {
 	Version   int                    `json:"version"`
 	Hosts     map[string]DepHost     `json:"hosts"`

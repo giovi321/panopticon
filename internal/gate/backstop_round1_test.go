@@ -244,7 +244,7 @@ func TestLatePageAfterResolveDuringRequest(t *testing.T) {
 	}
 }
 
-// M3: recoveries of held issues (follow holds) do not count toward the
+// Recoveries of held issues (follow holds) do not count toward the
 // alarm.
 func TestAlarmCountsOnlyAIHolds(t *testing.T) {
 	b := newBackstops(t)
@@ -278,7 +278,7 @@ func TestSummaryListsLatePagesNotSent(t *testing.T) {
 	}
 }
 
-// M5: a summary channel that does not exist is skipped with a warning; the
+// A summary channel that does not exist is skipped with a warning; the
 // summary counts as sent to the others and is not tried again.
 func TestSummarySkippedChannelIsNotAFailure(t *testing.T) {
 	b := summaryRig(t)

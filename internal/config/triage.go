@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Triage configures the agent triage (PLAN A8): the context bundle, the
+// Triage configures the agent triage: the context bundle, the
 // targets and their order. Without a triage section nothing is triaged.
 type Triage struct {
 	// VaultDir is the root of the vault copy; doc paths of map nodes

@@ -1,4 +1,4 @@
--- M3: the map. Nodes gain map fields; links carry the dependencies; folds
+-- The map. Nodes gain map fields; links carry the dependencies; folds
 -- record which child fingerprints are folded into which root-cause problem.
 ALTER TABLE nodes ADD COLUMN origin TEXT NOT NULL DEFAULT 'reported';
 ALTER TABLE nodes ADD COLUMN doc TEXT NOT NULL DEFAULT '';

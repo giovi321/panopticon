@@ -138,7 +138,7 @@ func postFormWith(h http.Handler, path, addr string, c *http.Cookie, v url.Value
 
 // A provider session in use lives like a local one: session_ttl is an idle
 // limit only and session_max ends it, so a person is not sent back to the
-// provider every session_ttl (decision 289, reversed 2026-12-21).
+// provider every session_ttl.
 func TestProviderSessionOutlivesTTLWhileUsed(t *testing.T) {
 	st := testStore(t)
 	o := idpAuth("ops")

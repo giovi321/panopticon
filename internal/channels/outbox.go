@@ -535,7 +535,7 @@ func (o *Outbox) plan(now time.Time) (*pass, error) {
 		return nil, err
 	}
 	// A resolved issue is decided only in the pass that holds its resolve
-	// event; later events of it never start a note (decision 108).
+	// event; later events of it never start a note.
 	resolves := map[int64]bool{}
 	for _, ev := range p.evs {
 		if ev.Kind == engine.EvRecovered || ev.Kind == engine.EvClosed {

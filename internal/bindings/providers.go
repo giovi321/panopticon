@@ -304,8 +304,8 @@ func (Probes) Follow(id string) *state.Follow {
 
 // ---------------------------------------------------------------- docker
 
-// DockerSource is the source of the container and stack nodes (docs/PLAN.md
-// K0): they come from the agent's container list, so they rank
+// DockerSource is the source of the container and stack nodes:
+// they come from the agent's container list, so they rank
 // as the agent.
 const DockerSource = "docker"
 

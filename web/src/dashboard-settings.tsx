@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 const HM = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })
 
 // DashboardSection is Settings, Dashboard (#/settings/dashboard): advanced
-// mode (decision 50), the dashboard-wide CSS and the reset to the default
+// mode, the dashboard-wide CSS and the reset to the default
 // layout.
 export function DashboardSection({ tick }: { tick: number }) {
   // A viewer reads the settings: switches disabled, no save, reset or roll back.

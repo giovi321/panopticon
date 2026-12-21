@@ -1,4 +1,4 @@
--- M4: channels, the delivery outbox and the vault issue notes.
+-- Channels, the delivery outbox and the vault issue notes.
 
 -- Per-rule routing (JSON object: event kind to channel ids, '' for the
 -- defaults) and which problems get a vault issue note.

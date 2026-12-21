@@ -7,7 +7,7 @@ import (
 	"github.com/giovi321/panopticon/internal/engine"
 )
 
-// The flood guard (decisions 371 to 378) reads its count from the deliveries
+// The flood guard reads its count from the deliveries
 // and notices tables, so a restart loses nothing. Flooded rows wait with
 // next_ms at the end of their clock hour (index deliveries_waiting of
 // migration 0038).
@@ -18,13 +18,12 @@ const floodNotHeld = `'` + engine.EvDecision + `', '` + engine.EvComment + `', '
 
 // ownPage is the condition, on a delivery d, that its issue had a page of a
 // judged kind (raised, worse, reminder, unfolded) sent on d's channel: paged
-// on its own, not only listed in a burst page or a summary (decision 379).
+// on its own, not only listed in a burst page or a summary.
 const ownPage = `EXISTS (SELECT 1 FROM deliveries x WHERE x.channel = d.channel AND x.issue_id = d.issue_id AND x.status = 'sent'
 		  AND x.kind IN ('` + engine.EvRaised + `', '` + engine.EvWorse + `', '` + engine.EvReminder + `', '` + engine.EvUnfolded + `'))`
 
-// FloodCount counts the owner's releases too (decision 380), and leaves out
-// the recovery of an issue paged on its own, which the guard never holds
-// (decision 379).
+// FloodCount counts the owner's releases too, and leaves out
+// the recovery of an issue paged on its own, which the guard never holds.
 func (s *Store) FloodCount(channel string, from, to time.Time) (int, error) {
 	var pages, notices int
 	err := s.db.QueryRow(`SELECT count(*) FROM deliveries d

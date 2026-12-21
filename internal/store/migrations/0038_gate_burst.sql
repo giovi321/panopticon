@@ -1,4 +1,4 @@
--- Burst cap and flood guard (decisions 359 to 378). deliveries.status gains
+-- Burst cap and flood guard. deliveries.status gains
 -- 'capped' (over the burst cap, waiting for the window's follow-up),
 -- 'flooded' (over the flood ceiling, waiting for the hour's summary) and
 -- 'covered' (final: listed in another page or in a summary notice, or a

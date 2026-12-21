@@ -556,7 +556,7 @@ func TestReadBackDecisions(t *testing.T) {
 		t.Fatalf("snooze 18:30: %+v", p.SnoozedUntil)
 	}
 
-	// @agent: recorded for triage (M5), answered in the thread.
+	// @agent: recorded for triage, answered in the thread.
 	r.advance(time.Minute)
 	r.answer(name, "- why is md0 degraded? @agent")
 	r.poll()

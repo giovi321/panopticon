@@ -287,7 +287,7 @@ func TestGroupsFromPayload(t *testing.T) {
 	}
 }
 
-// A passed test with a healthy or watch verdict raises nothing (decision 163):
+// A passed test with a healthy or watch verdict raises nothing:
 // no issue from any seeded rule, the verdict is only recorded.
 func TestPassedHealthyNoIssue(t *testing.T) {
 	for _, v := range []string{"healthy", "watch"} {

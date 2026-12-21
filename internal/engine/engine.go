@@ -46,7 +46,7 @@ type Engine struct {
 	deps   Deps
 	settle time.Duration
 
-	// Boot grace (PLAN A5): after a node comes back, raises of its
+	// Boot grace: after a node comes back, raises of its
 	// delivery-failure items and of the availability rules of the nodes that
 	// depend on it wait bootGrace. In memory: a restart forgets boots.
 	bootGrace time.Duration
@@ -650,7 +650,7 @@ func (e *Engine) eventLocked(p *Issue, ev Event) {
 }
 
 // closeLocked resolves an issue because a saved rule change ended its reason
-// to exist. It is reported as a recovery (decision 248), so channels route it
+// to exist. It is reported as a recovery, so channels route it
 // exactly as a normal recovery.
 func (e *Engine) closeLocked(p *Issue, now time.Time, who, why string) {
 	p.State = StateResolved

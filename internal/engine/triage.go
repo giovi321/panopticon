@@ -2,7 +2,7 @@ package engine
 
 import "fmt"
 
-// Triage event kinds (M5). A request is EvTriageRequested (routing.go); a run
+// Triage event kinds. A request is EvTriageRequested (routing.go); a run
 // records EvTriageStarted, then either EvAgentNote, whose actor is the target
 // that answered, or EvTriageFailed.
 const (

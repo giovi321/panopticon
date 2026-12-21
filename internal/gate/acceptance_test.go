@@ -782,7 +782,7 @@ func TestAcceptanceSmartReviewFailures(t *testing.T) {
 	}
 
 	// 2. tg pages raised s1, its three reminders and its recovery; nothing of
-	// the other eight, recoveries included (decision 337). Reminders of the
+	// the other eight, recoveries included. Reminders of the
 	// notified issue follow the page with no AI request (gap G2 as built).
 	want := []string{"raised s1", "reminder s1", "reminder s1", "reminder s1", "recovered s1"}
 	if got := sent(r.tg, name); strings.Join(got, ",") != strings.Join(want, ",") {
@@ -833,7 +833,7 @@ func TestAcceptanceSmartReviewFailures(t *testing.T) {
 		t.Errorf("mq reminder %d", got)
 	}
 	// Each held issue writes two hold thread events: its raise and its
-	// recovery, held as the recovery of a held issue (decision 337).
+	// recovery, held as the recovery of a held issue.
 	if got := r.mq.holds(); got["Held: "+fx.HoldReason] != 8 || got["Held: recovery of a held issue"] != 8 || len(got) != 2 {
 		t.Errorf("mq hold events %v, want 8 of each", got)
 	}
@@ -1273,7 +1273,7 @@ func (b *backstopReplay) heldAt(is engine.Issue) time.Time {
 	return first
 }
 
-// Scenario 2: the backstops (decision 333). The gate's AI holds everything.
+// Scenario 2: the backstops. The gate's AI holds everything.
 // A replace verdict at 3 (raised, then worse one evaluation (5 s) later in
 // the same batch window, so the issue is critical), a
 // critical host-down and a replace verdict at 2 (warning).

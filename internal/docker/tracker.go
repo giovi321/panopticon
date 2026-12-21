@@ -112,8 +112,8 @@ func (t *Tracker) topicFresh() time.Duration {
 	return t.TopicFresh
 }
 
-// Attributes takes the attributes of a host's docker/docker_containers item
-// (K0). It is ignored while the host sends the panopticon/containers topic.
+// Attributes takes the attributes of a host's docker/docker_containers item.
+// It is ignored while the host sends the panopticon/containers topic.
 func (t *Tracker) Attributes(host string, payload []byte, retained bool) {
 	l, err := ParseAttributes(payload)
 	if err != nil {
@@ -128,7 +128,7 @@ func (t *Tracker) Attributes(host string, payload []byte, retained bool) {
 	t.apply(host, l, retained)
 }
 
-// Topic takes a host's panopticon/containers payload (K1). An empty payload
+// Topic takes a host's panopticon/containers payload. An empty payload
 // (the retained topic cleared) is ignored; one Panopticon cannot read is
 // ignored with a warning, at most one per host every TopicWarnEvery.
 func (t *Tracker) Topic(host string, payload []byte, retained bool) {

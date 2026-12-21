@@ -1,4 +1,4 @@
-// Package tracker keeps the vault issue notes (PLAN A7): one note per
+// Package tracker keeps the vault issue notes: one note per
 // tracked issue in ops-notes/Issues, appended to on every
 // event, and read back for decisions the operator writes under "## Thread".
 package tracker

@@ -127,7 +127,7 @@ func gateScope(cfg GateConfig, now time.Time, ev Event, rule engine.Rule, hasRul
 		return g
 	}
 	// Follow kinds follow during a pause too: the recovery of a held issue
-	// stays silent (decision 337); a pause pages judged kinds only.
+	// stays silent; a pause pages judged kinds only.
 	if follow {
 		switch {
 		case st.gatedUntil.After(now):

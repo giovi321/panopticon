@@ -514,7 +514,7 @@ export function writePhysicalOnly(on: boolean): void {
   }
 }
 
-// ---- Columns of the physical drives table (decisions 130 to 132) ----
+// ---- Columns of the physical drives table ----
 
 export type ColumnId = "drive" | "driveplain" | "model" | "serial" | "size" | "used" | "free" | "health" | "temp" | "array" | "mount" | "layer" | "holds" | "parts"
 export type PhysicalColumn = {

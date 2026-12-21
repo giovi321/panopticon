@@ -1,6 +1,6 @@
 // Package homeassistant is the home_assistant integration type: Home
 // Assistant as the hub for every source Panopticon has no direct
-// connection to (decision 44.1). It keeps one websocket open, reads the
+// connection to. It keeps one websocket open, reads the
 // area, device and entity registries, follows the selected entities' states
 // and serves the recorder's history to rule tests.
 //
@@ -8,7 +8,7 @@
 // or on a device whose identifiers do) are never ingested: Panopticon reads
 // the agent directly. A device becomes a node only through the framework's
 // bindings, so a device that matches a node another source reports waits
-// in the inbox instead of making a second node (decision 43.5).
+// in the inbox instead of making a second node.
 package homeassistant
 
 import (

@@ -7,8 +7,8 @@ import (
 )
 
 // Agent is what a server-status agent says about itself through the
-// opt-in Panopticon contract (docs/PLAN.md A3, "server-status agent
-// contract"): its retained manifest, its lifecycle events, its maintenance
+// opt-in Panopticon contract (the server-status agent
+// contract): its retained manifest, its lifecycle events, its maintenance
 // request and the result of the last command sent to it. Held in memory
 // only: the manifest and the maintenance request are retained on the broker
 // and come back on every subscribe.
@@ -224,7 +224,7 @@ func (s *State) Agent(node string) (Agent, bool) {
 }
 
 // LastBoot returns when the node last booted, as its agent reported. It is
-// the "node came back" signal for the boot grace (PLAN A5): the engine
+// the "node came back" signal for the boot grace: the engine
 // counts the grace from here. False when no agent reported a boot time.
 func (s *State) LastBoot(node string) (time.Time, bool) {
 	s.mu.RLock()

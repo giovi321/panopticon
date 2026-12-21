@@ -48,11 +48,11 @@ func TestFloodCountHourAndKinds(t *testing.T) {
 	burstRow(t, s, j, je, "tg", engine.EvRaised, "")
 
 	// Not counted: the recovery of an issue whose raise was sent on tg on its
-	// own (decision 379).
+	// own.
 	ar := insertEvent(t, s, a, engine.EvRecovered)
 	sentAt(t, s, burstRow(t, s, a, ar, "tg", engine.EvRecovered, ""), in)
 
-	// Counted since decision 380: the owner's release f.
+	// Counted: the owner's release f.
 	if n, err := s.FloodCount("tg", from, to); err != nil || n != 5 {
 		t.Errorf("FloodCount tg = %d %v, want 5", n, err)
 	}

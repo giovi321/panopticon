@@ -12,7 +12,7 @@ const SourceServerStatus = "server-status"
 // "integration:<instance id>".
 const SourceIntegrationPrefix = "integration:"
 
-// Availability ranks, highest first (decision 2026-12-08): the agent, then
+// Availability ranks, highest first: the agent, then
 // Panopticon's probes, then an integration. Other sources have no rank.
 const (
 	RankAgent       = 0

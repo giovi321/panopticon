@@ -13,7 +13,7 @@ import (
 
 // AgentPrefix starts the unique_id of every entity the server-status agent
 // publishes through MQTT discovery. Those entities are never ingested from
-// Home Assistant: Panopticon reads the agent directly (decision 44.1).
+// Home Assistant: Panopticon reads the agent directly.
 const AgentPrefix = "server-status-"
 
 // Rule matches entities. Every key present must match (and); within a key

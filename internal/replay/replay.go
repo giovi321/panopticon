@@ -1,6 +1,6 @@
 // Package replay records the MQTT messages Panopticon reads and replays
 // them through the rule engine on a fake clock, for the cutover comparison
-// with the n8n alerts (PLAN A16, B9).
+// with the n8n alerts.
 package replay
 
 import (

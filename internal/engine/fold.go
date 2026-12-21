@@ -87,7 +87,7 @@ func (e *Engine) openPendingLocked(now time.Time, pd pending, t *tracker, note s
 }
 
 // resolveMixedLocked settles a raise of an alert that names several nodes
-// (PLAN A5, mixed alerts). The named nodes replace the item's own node:
+// (mixed alerts). The named nodes replace the item's own node:
 //   - every named node is down: fold into the first one's root issue
 //   - some are down: do not fold; open at once with a note naming them, so
 //     an independent fault in the same alert is never held

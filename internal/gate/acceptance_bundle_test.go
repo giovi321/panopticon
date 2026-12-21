@@ -23,7 +23,7 @@ func TestAcceptanceBundleCap(t *testing.T) {
 	r.svc.Links = func() []topo.Link {
 		return []topo.Link{{ID: 1, From: "node-a", To: "node-p", Type: topo.RunsOn}}
 	}
-	// The default of the whole-bundle limit is 40000 (decision 370); the
+	// The default of the whole-bundle limit is 40000; the
 	// related section gets a smaller cap of its own so that it bites.
 	if got := r.cfg.AI.Tasks.NotifyGate.MaxBundleBytes; got != 40000 {
 		t.Fatalf("max_bundle_bytes default %d, want 40000", got)

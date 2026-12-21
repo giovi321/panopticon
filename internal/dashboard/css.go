@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Card and dashboard CSS (decision 50). The browser scopes a card's CSS to
+// Card and dashboard CSS. The browser scopes a card's CSS to
 // the card with @scope, so a rule cannot reach the shell or another card;
 // the Content-Security-Policy stops any external load. CheckCSS refuses,
 // rather than strips, what could break out of the scope or load from

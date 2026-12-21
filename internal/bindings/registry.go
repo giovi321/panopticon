@@ -2,8 +2,7 @@
 // an agent host, an item of a host, a systemd unit, a probe, a Docker
 // container or stack, or any integration object (a Home Assistant device, a
 // Proxmox VM). A bound node's state follows its entities, with the
-// availability precedence agent, then probe, then integration
-// (docs/DECISIONS.md 2026-12-08).
+// availability precedence agent, then probe, then integration.
 //
 // Each source registers a Provider in a Registry. A provider lists its
 // entities for the picker and resolves a reference to the entity's live

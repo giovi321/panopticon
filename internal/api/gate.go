@@ -245,7 +245,7 @@ func (s *Server) feedbackFor(ds []channels.GateDecision) (map[int64][]channels.G
 
 // GateDecisions lists gate decisions, newest first, as
 // GET /api/gate/decisions does; the MCP tool list_gate_decisions and the
-// Telegram buttons call it too (decision 255).
+// Telegram buttons call it too.
 func (s *Server) GateDecisions(q GateQuery) ([]GateDecisionView, error) {
 	if err := s.gateReady(); err != nil {
 		return nil, err
@@ -289,7 +289,7 @@ func (s *Server) GateDecision(id int64) (GateDecisionView, error) {
 // "(released by you)", per hold, superseding it), so the issue pages once
 // per channel, and wakes the channel workers. via says where the verdict came from: ui, telegram, mcp,
 // vault or api. The actor is read from ctx. The Telegram buttons and the MCP
-// tool call it too (decision 255).
+// tool call it too.
 func (s *Server) GateFeedback(ctx context.Context, id int64, verdict, note, via string) (GateFeedbackResult, error) {
 	if err := s.gateReady(); err != nil {
 		return GateFeedbackResult{}, err

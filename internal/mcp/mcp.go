@@ -1,4 +1,4 @@
-// Package mcp serves Panopticon's tools to MCP clients (PLAN A9) over the
+// Package mcp serves Panopticon's tools to MCP clients over the
 // streamable HTTP transport, stateless: each POST carries one JSON-RPC
 // message or a batch and gets a JSON answer. It sits under /mcp behind the
 // same sign-in as the API. The read-only tools always; the write tools only

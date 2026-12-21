@@ -10,7 +10,7 @@ import (
 
 // ContentSecurityPolicy is sent with every answer. The front end is served
 // from this origin and loads nothing from elsewhere, so every source is
-// 'self'. It is what makes card CSS safe to apply (decision 50): img-src and
+// 'self'. It is what makes card CSS safe to apply: img-src and
 // font-src keep url() in CSS on this server (or inline data: images and
 // fonts), and connect-src keeps fetches and the event stream here.
 // style-src allows inline styles: the card and dashboard CSS is applied in

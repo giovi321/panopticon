@@ -299,7 +299,7 @@ func (e *Engine) Issue(id int64) (Issue, error) {
 }
 
 // Decide applies a decision by the owner: snooze (needs until), unsnooze or
-// ignore. Muting has no effect yet; channels arrive in M4.
+// ignore.
 func (e *Engine) Decide(id int64, kind string, until time.Time, who string) (Issue, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

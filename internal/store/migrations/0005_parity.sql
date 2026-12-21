@@ -1,4 +1,4 @@
--- M6: parity with the n8n alerting. Maintenance windows, notices (the
+-- Parity with the n8n alerting. Maintenance windows, notices (the
 -- maintenance and digest messages that belong to no single problem), the
 -- digest queue, the rule's digest option and the ingest markers of items.
 

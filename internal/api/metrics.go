@@ -11,7 +11,7 @@ import (
 )
 
 // metrics serves the health values in the Prometheus text format. It sits
-// behind the sign-in; see DECISIONS.md, 2026-12-07 (M7).
+// behind the sign-in.
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	gauge := func(name, help string) {

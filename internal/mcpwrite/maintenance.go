@@ -13,7 +13,7 @@ import (
 
 // refuseTriage fails a tool the triage agent may not call: it reads alert
 // text from outside, so it must not mute a rule, ignore an issue or delete
-// map entries. Maintenance windows stay open to it (decision 257).
+// map entries. Maintenance windows stay open to it.
 func refuseTriage(ctx context.Context, what string) error {
 	if actor.IsTriage(actor.From(ctx)) {
 		return fmt.Errorf("triage does not %s", what)

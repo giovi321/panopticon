@@ -1,4 +1,4 @@
-// Package maint keeps the maintenance windows (PLAN A5). Inside a window
+// Package maint keeps the maintenance windows. Inside a window
 // issues are recorded as always, but the paging channels do not get the
 // events of issues on nodes in the window's scope. A notice goes out when
 // a window starts, and a summary when it ends: what opened, what is still

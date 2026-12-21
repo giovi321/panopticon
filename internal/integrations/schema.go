@@ -86,7 +86,7 @@ const (
 )
 
 // DefaultForgetAfter is how long a gone object's node is kept before it is
-// forgotten (decision 2026-12-08).
+// forgotten.
 const DefaultForgetAfter = 7 * 24 * time.Hour
 
 // IntRef returns a pointer, for Field.Min and Field.Max.

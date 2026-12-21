@@ -45,7 +45,7 @@ func (c Channel) Public() map[string]any {
 	return out
 }
 
-// Vault configures the issue notes in the vault copy (PLAN A7).
+// Vault configures the issue notes in the vault copy.
 type Vault struct {
 	// IssuesDir is ops-notes/Issues in the two-way vault copy.
 	IssuesDir string `yaml:"issues_dir"`

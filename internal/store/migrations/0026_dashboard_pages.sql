@@ -1,4 +1,4 @@
--- Dashboard pages (decision 71). Pages are ordered by position, lowest
+-- Dashboard pages. Pages are ordered by position, lowest
 -- first; the first page opens at #/status. An empty layout means the page
 -- shows its default: the built-in default for home, no cards for any other
 -- page. Reset sets it back to empty; the row stays. home always has a row.

@@ -1,5 +1,5 @@
 // Status dashboard model: the layout on a 12-column grid, the moves that keep
-// it tidy, and the CSS checks of decision 50. The server
+// it tidy, and the CSS checks. The server
 // (internal/dashboard) validates the same rules and is the authority; this
 // file gives the editor the answer before Done.
 
@@ -52,7 +52,7 @@ export function byReading(a: Card, b: Card): number {
 // settle drops every card as high as it goes without overlapping, taking
 // them in reading order; on a tie, the card being moved goes first so it
 // takes the place it was dropped on. The result is in reading order, which
-// is also the phone order (decision 41.4).
+// is also the phone order.
 export function settle(cards: Card[], movedId?: string): Card[] {
   const order = [...cards].sort((a, b) => byReading(a, b) || (a.id === movedId ? -1 : b.id === movedId ? 1 : 0))
   const placed: Card[] = []
