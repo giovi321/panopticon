@@ -1,0 +1,7 @@
+{
+  "about": "Backstop scenario (decision 333) with invented nodes and disks. The replace verdict at 3 is the production event of 2026-12-20 11:47:04 UTC, the verdict at 2 the one of 12:46:23 UTC; the host-down raise at 12:00:00 UTC is the plan's added critical event.",
+  "start": "2026-12-20T11:30:00Z",
+  "replace_now": {"name": "r3", "node": "node-a", "disk": "0001", "value": "3", "at": "2026-12-20T11:47:04Z"},
+  "replace_warning": {"name": "r2", "node": "node-a", "disk": "0010", "value": "2", "at": "2026-12-20T12:46:23Z"},
+  "host_down": {"name": "down", "node": "node-d", "at": "2026-12-20T12:00:00Z"}
+}

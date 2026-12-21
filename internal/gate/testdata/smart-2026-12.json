@@ -1,0 +1,21 @@
+{
+  "about": "SMART review failures of 2026-12-16 to 20 with invented nodes and disks. Times are the production thread times (UTC); the sibling structure (one disk on 12-16, eight on 12-20, all recovered around 11:47) is kept.",
+  "rule": "SMART review failed",
+  "error": "review failed: runner refused the command (no session id)",
+  "failed_attrs": {"verdict": "failed", "summary": "review failed: runner refused the command (no session id)"},
+  "issues": [
+    {"name": "s1", "node": "node-a", "disk": "0001", "raised": "2026-12-16T14:59:53Z", "recovered": "2026-12-20T11:47:04Z", "recovered_value": "3"},
+    {"name": "s2", "node": "node-b", "disk": "0002", "raised": "2026-12-20T02:21:49Z", "recovered": "2026-12-20T11:47:14Z", "recovered_value": "0"},
+    {"name": "s3", "node": "node-b", "disk": "0003", "raised": "2026-12-20T02:42:19Z", "recovered": "2026-12-20T11:47:34Z", "recovered_value": "0"},
+    {"name": "s4", "node": "node-a", "disk": "0004", "raised": "2026-12-20T03:37:49Z", "recovered": "2026-12-20T11:31:23Z", "recovered_value": "1"},
+    {"name": "s5", "node": "node-a", "disk": "0005", "raised": "2026-12-20T05:19:18Z", "recovered": "2026-12-20T11:46:53Z", "recovered_value": "1"},
+    {"name": "s6", "node": "node-a", "disk": "0006", "raised": "2026-12-20T06:43:49Z", "recovered": "2026-12-20T11:46:39Z", "recovered_value": "1"},
+    {"name": "s7", "node": "node-c", "disk": "0007", "raised": "2026-12-20T09:59:20Z", "recovered": "2026-12-20T11:48:06Z", "recovered_value": "0"},
+    {"name": "s8", "node": "node-a", "disk": "0008", "raised": "2026-12-20T11:08:19Z", "recovered": "2026-12-20T11:48:23Z", "recovered_value": "1"},
+    {"name": "s9", "node": "node-a", "disk": "0009", "raised": "2026-12-20T11:18:18Z", "recovered": "2026-12-20T11:48:36Z", "recovered_value": "1"}
+  ],
+  "reminders": {"issue": "s1", "at": ["2026-12-17T14:59:53Z", "2026-12-18T14:59:53Z", "2026-12-19T14:59:53Z"]},
+  "hold_reason": "review tooling failure, not disk health",
+  "late_review": "2026-12-20T06:30:00Z",
+  "late_reviewed": ["s2", "s3", "s4", "s5"]
+}

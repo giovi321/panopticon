@@ -1,0 +1,15 @@
+{
+  "about": "Host temperature burst of 2026-12-21 10:24 local (09:24 UTC) during a daily backup, with an invented node and sensor keys. Five raises of one rule on one node in the same evaluation, as in production; cool-down and recovery times as in production (UTC).",
+  "rule": {"name": "Host temperature high", "key": "temperature/*", "raise": "[VALUE] > 85", "raise_for": "10m", "clear": "[VALUE] < 80", "clear_for": "10m", "severity": "warning", "track": "lasting"},
+  "node": "node-c",
+  "hot_from": "2026-12-21T09:14:20.221746305Z",
+  "raised": "2026-12-21T09:24:20.221746305Z",
+  "sensors": [
+    {"key": "temperature/temp1", "name": "Package id 0 temperature", "hot": "100", "cool": "55", "cool_from": "2026-12-21T09:47:18.358378089Z", "recovered": "2026-12-21T09:57:18.358378089Z"},
+    {"key": "temperature/temp2", "name": "Core 0 temperature", "hot": "99", "cool": "52", "cool_from": "2026-12-21T09:47:18.358378089Z", "recovered": "2026-12-21T09:57:18.358378089Z"},
+    {"key": "temperature/temp3", "name": "Core 1 temperature", "hot": "99", "cool": "58", "cool_from": "2026-12-21T09:42:19.314442695Z", "recovered": "2026-12-21T09:52:19.314442695Z"},
+    {"key": "temperature/temp4", "name": "Core 2 temperature", "hot": "100", "cool": "51", "cool_from": "2026-12-21T09:47:18.358378089Z", "recovered": "2026-12-21T09:57:18.358378089Z"},
+    {"key": "temperature/temp5", "name": "Core 3 temperature", "hot": "97", "cool": "56", "cool_from": "2026-12-21T09:42:19.314442695Z", "recovered": "2026-12-21T09:52:19.314442695Z"}
+  ],
+  "hold_reason": "same cause as event %d: CPU temperature burst on one node"
+}
