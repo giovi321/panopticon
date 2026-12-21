@@ -11,6 +11,9 @@ import {
   health,
   lastSent,
   routeChanges,
+  TELEGRAM_INTRO,
+  outboxSummary,
+  TELEGRAM_KEYS,
   selectedFromHash,
   settingRows,
   takes,
@@ -27,6 +30,7 @@ import { cn } from "@/lib/utils"
 import { choiceText, type BrokersAnswer } from "@/lib/brokers"
 import type { ConfigDoc } from "@/lib/config"
 import { ChannelEditor } from "@/channel-editor"
+import { ConfigSection } from "@/settings-config"
 import { CHANNEL_LIST, TYPE_WORD, editable, originLine, originOf, othersOf, type EventName, type Origin } from "@/lib/channel-editor"
 
 const LIST_LIMIT = 20
@@ -290,13 +294,7 @@ export function ChannelsSection({ tick }: { tick: number }) {
                         ) : (
                           <Health c={c} ob={ob} />
                         )}
-                        {ob && ob.counts.pending + ob.counts.failed > 0 && (
-                          <span className="tabular block font-mono text-xs text-ink-3">
-                            {[ob.counts.pending > 0 && `${ob.counts.pending} pending`, ob.counts.failed > 0 && `${ob.counts.failed} failed`]
-                              .filter(Boolean)
-                              .join(", ")}
-                          </span>
-                        )}
+                        {ob && outboxSummary(ob.counts) && <span className="tabular block font-mono text-xs text-ink-3">{outboxSummary(ob.counts)}</span>}
                       </TableCell>
                     </TableRow>
                   )
@@ -361,7 +359,20 @@ export function ChannelsSection({ tick }: { tick: number }) {
         )}
       </div>
 
+      <TelegramButtonsCard tick={tick} />
+
       <Triage t={triage} />
+    </div>
+  )
+}
+
+// TelegramButtonsCard is the settings of the buttons. Settings are read by
+// administrators only, so a viewer gets no card.
+export function TelegramButtonsCard({ tick }: { tick: number }) {
+  if (!useCanWrite()) return null
+  return (
+    <div className="min-w-0 xl:col-span-2">
+      <ConfigSection section="channels" title="Telegram buttons" intro={TELEGRAM_INTRO} tick={tick} embedded only={TELEGRAM_KEYS} />
     </div>
   )
 }
@@ -427,6 +438,8 @@ const STATUS_CLASS: Record<ChannelDelivery["status"], string> = {
   sent: "text-ink-2",
   pending: "font-semibold text-ochre",
   failed: "font-bold text-blaze",
+  gated: "font-semibold text-ochre",
+  held: "font-semibold text-ochre",
 }
 
 function TestFeedback({ c, r }: { c: Channel; r?: TestResult }) {
@@ -633,6 +646,12 @@ export function Detail({
               <span className={cn("tabular font-mono font-bold", o.counts.failed > 0 ? "text-blaze" : "text-ink-3")}>{o.counts.failed}</span>{" "}
               <span className="text-ink-2">failed</span>
             </span>
+            {((o.counts.gated ?? 0) > 0 || (o.counts.held ?? 0) > 0) && (
+              <span>
+                <span className="tabular font-mono font-bold text-ochre">{o.counts.gated ?? 0}</span> <span className="text-ink-2">waiting for the gate</span>,{" "}
+                <span className="tabular font-mono font-bold text-ochre">{o.counts.held ?? 0}</span> <span className="text-ink-2">held</span>
+              </span>
+            )}
           </p>
         )}
       </div>

@@ -2,6 +2,7 @@ import { useCallback, useState } from "react"
 import type { TriageState } from "@/components/thinking-orb"
 import type { Tower } from "@/lib/stacklight"
 import { activeUntil } from "@/lib/mute"
+import type { IssueGate } from "@/lib/gate"
 
 export type IssueEvent = { at: string; who: string; text: string; kind?: string }
 
@@ -44,6 +45,8 @@ export type Issue = {
   // rule is {id, deleted: true} when the rule is gone.
   rule?: IssueRule
   nodeFacts?: IssueNode
+  // gate is the gate's last decision on the issue, once it decided one.
+  gate?: IssueGate
 }
 
 // Limits: the limits of a rule as the Actions section shows them.
@@ -116,12 +119,17 @@ export type Delivery = {
   eventId: number
   channel: string
   kind: string
-  status: "pending" | "sent" | "failed"
+  status: "pending" | "sent" | "failed" | "gated" | "held"
   attempts: { at: string; ok: boolean; error?: string }[] | null
   created: string
   nextAt?: string
   done?: string
   lastError?: string
+  // Set on a gated or held row: the decision, its reason and who made it.
+  gateDecisionId?: number
+  gateReason?: string
+  gateSource?: string
+  gateUntil?: string
 }
 
 // Durations in trail-sign style: "now", "12 min", "2 h 15 min", "3 d".

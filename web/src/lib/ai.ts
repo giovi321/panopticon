@@ -23,12 +23,44 @@ export const TYPE_LABEL: Record<TargetType, string> = {
 // next to the triage limits, so the Triage panel hides them.
 export const SMART_REVIEW_KEYS = ["ai.tasks.smart-review.cap_share", "ai.tasks.smart-review.model"]
 
+// The settings of the notification gate. They sit in the ai-tasks section
+// too, so the Triage panel hides them.
+export const GATE_KEYS = [
+  "gate.enabled",
+  "gate.paused_until",
+  "gate.kinds",
+  "gate.timeout",
+  "gate.runner_deadline",
+  "gate.batch_window",
+  "gate.availability.batch_window",
+  "gate.availability.timeout",
+  "gate.max_runs_per_day",
+  "gate.max_hold",
+  "gate.max_hold_critical",
+  "gate.hold_alarm_per_hour",
+  "gate.instructions",
+  "gate.feedback_examples",
+  "gate.late_review.at",
+  "gate.late_review.critical_every",
+  "gate.summary.day",
+  "gate.summary.at",
+  "gate.summary.channels",
+  "gate.summary.send_empty",
+  "ai.tasks.notify-gate.cap_share",
+  "ai.tasks.notify-gate.model",
+  "ai.tasks.notify-gate.max_bundle_bytes",
+]
+
+export const GATE_INTRO =
+  "Decides whether a page goes out now or is held for the late review. Rules can bypass it: set the Gate field of a rule to Always page or Never page. Decisions are listed on the Gate page."
+
 export const SMART_LIMITS_INTRO =
   "How much of a target's daily cap reviews may use, and the model a coding agent is asked for. The share applies only to targets with a daily cap: on an unmetered target, such as the seeded claudecode, Panopticon counts runs only and cannot enforce it. API targets use their own model."
 
 export const TASKS = [
   { id: "triage", label: "Triage", intro: "Runs on an issue when the agent is asked. The first target that answers wins; the next one is tried when a target fails, is busy, refuses or has reached its cap." },
   { id: "smart-review", label: "SMART review", intro: "Reviews the result of a disk's SMART self-test and needs the answer in the same call, so it takes targets that answer directly." },
+  { id: "notify-gate", label: "Notification gate", intro: "Judges each page before it goes out and needs the answer in the same call, so it takes targets that answer directly." },
 ] as const
 
 export type TargetView = {

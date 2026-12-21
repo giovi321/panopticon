@@ -55,6 +55,10 @@ export function targets(stores: Store[]): Store[] {
   return stores.filter((s) => s.retentionKey && !keepsAll(s))
 }
 
+// The Telegram buttons store has no retention key: its rows go 30 days after they expire.
+export const TELEGRAM_BUTTONS_STORE = "telegram_actions"
+export const TELEGRAM_BUTTONS_RETENTION = "30 days after expiry"
+
 export const COMPACT_NOTE = "Locks the database while it runs: pages and writes wait until it ends. Needs free disk space about the size of the database."
 
 // deleteQuestion is the confirmation of one store's retention: what goes, and
@@ -85,7 +89,7 @@ async function act(url: string): Promise<{ ok: boolean; data: Record<string, unk
   }
 }
 
-function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }: { s: Store; busy: boolean; confirming: boolean; onApply: () => void; onConfirm: () => void; onCancel: () => void; result?: Outcome }) {
+export function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }: { s: Store; busy: boolean; confirming: boolean; onApply: () => void; onConfirm: () => void; onCancel: () => void; result?: Outcome }) {
   const k = s.retentionKey
   const r = s.retention
   const apply = Boolean(k)
@@ -137,7 +141,7 @@ function StoreRow({ s, busy, confirming, onApply, onConfirm, onCancel, result }:
               <span className="block break-all text-[0.75rem] text-ink-3">{sourceText({ path: k } as SchemaKey, r)}</span>
             </dd>
           ) : (
-            <dd className="font-sans text-ink-2">No retention setting</dd>
+            <dd className="font-sans text-ink-2">{s.id === TELEGRAM_BUTTONS_STORE ? TELEGRAM_BUTTONS_RETENTION : "No retention setting"}</dd>
           )}
         </div>
       </dl>

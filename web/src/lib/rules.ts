@@ -2,6 +2,16 @@
 // Mirrors internal/engine (rule.go, cond.go): the server stays the judge of
 // what is valid, this only reads values for the list and the preview.
 
+export type GateMode = "ai" | "always" | "never"
+
+export const GATE_MODES: { value: GateMode; label: string; hint: string }[] = [
+  { value: "ai", label: "AI decides", hint: "The gate judges each page of this rule" },
+  { value: "always", label: "Always page", hint: "Pages without asking the gate" },
+  { value: "never", label: "Never page", hint: "Holds every page of this rule" },
+]
+
+export const gateModeOf = (r: Pick<Rule, "gate">): GateMode => r.gate ?? "ai"
+
 export type RuleType = "threshold" | "availability"
 export type Severity = "warning" | "critical"
 
@@ -45,6 +55,8 @@ export type Rule = {
   staleAfter?: string
   severity: Severity
   enabled: boolean
+  // gate is the notification gate mode while the gate is on; missing is ai.
+  gate?: GateMode
   // mutedUntil holds the rule's paging until that time (RFC 3339); null or a
   // past time means not muted. mutedBy is who set it.
   mutedUntil?: string | null

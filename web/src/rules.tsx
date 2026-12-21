@@ -17,8 +17,10 @@ import { useCanWrite } from "@/lib/role"
 import { ReadOnlyNote, ReadOnlyProvider, ReadValue, useReadOnly } from "@/components/read-only"
 import { cn } from "@/lib/utils"
 import {
+  GATE_MODES,
   dur,
   fieldOfError,
+  gateModeOf,
   level,
   matchItems,
   kindChoices,
@@ -28,6 +30,7 @@ import {
   tagChoices,
   toggle,
   selectorWords,
+  type GateMode,
   type Override,
   type Rule,
   type RuleItem,
@@ -52,6 +55,7 @@ type Draft = {
   staleAfter: string
   severity: Severity
   enabled: boolean
+  gate: GateMode
 }
 
 const BLANK: Draft = {
@@ -70,9 +74,10 @@ const BLANK: Draft = {
   staleAfter: "",
   severity: "warning",
   enabled: true,
+  gate: "ai",
 }
 
-function toDraft(r: Rule): Draft {
+export function toDraft(r: Rule): Draft {
   return {
     name: r.name,
     type: r.type,
@@ -89,15 +94,17 @@ function toDraft(r: Rule): Draft {
     staleAfter: r.staleAfter ?? "",
     severity: r.severity,
     enabled: r.enabled,
+    gate: gateModeOf(r),
   }
 }
 
-function toBody(d: Draft) {
+export function toBody(d: Draft) {
   const base = {
     name: d.name,
     type: d.type,
     severity: d.severity,
     enabled: d.enabled,
+    gate: d.gate,
     raiseFor: d.raiseFor,
     clearFor: d.clearFor,
     staleAfter: d.staleAfter,
@@ -153,6 +160,7 @@ const FIELD_ID: Record<string, string> = {
   name: "f-name",
   type: "f-type",
   severity: "f-sev",
+  gate: "f-gate",
   "selector.node": "f-node",
   "selector.key": "f-key",
   "selector.kinds": "f-kind",
@@ -995,6 +1003,19 @@ export function RuleEditor({
               </Field>
               <Field id="f-stale" label="Stale after (optional)" hint="Ignore values older than this" error={e.staleAfter}>
                 {(a) => <Input {...a} value={d.staleAfter} onChange={(ev) => set("staleAfter", ev.target.value)} placeholder="global" autoComplete="off" spellCheck={false} />}
+              </Field>
+            </div>
+            <div className="mt-3">
+              <Field id="f-gate" label="Gate" hint={GATE_MODES.find((m) => m.value === d.gate)?.hint ?? ""} error={e.gate}>
+                {(a) => (
+                  <Select {...a} value={d.gate} onChange={(ev) => set("gate", ev.target.value as GateMode)}>
+                    {GATE_MODES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
               </Field>
             </div>
             <div className="mt-3 flex items-center gap-2">

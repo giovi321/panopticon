@@ -7,7 +7,7 @@ import { LoadFailure } from "@/components/load-failure"
 import { ConfigSection } from "@/settings-config"
 import { useJSON } from "@/lib/data"
 import type { ConfigDoc } from "@/lib/config"
-import { LIMIT_ALIASES, SMART_LIMITS_INTRO, SMART_REVIEW_KEYS, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetType, type TargetView, type TaskView } from "@/lib/ai"
+import { GATE_INTRO, GATE_KEYS, LIMIT_ALIASES, SMART_LIMITS_INTRO, SMART_REVIEW_KEYS, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetType, type TargetView, type TaskView } from "@/lib/ai"
 
 // Settings > AI tasks: for each task, the ordered list of targets it tries.
 
@@ -16,6 +16,7 @@ const TASKS_INTRO = "Each task tries its targets in order. Targets are set up un
 const NO_LIST = {
   triage: "No list is saved. Panopticon tries the targets of the old triage block, then the other enabled targets in the order of ai.targets.",
   "smart-review": "No list is saved. This task has no target until you add one.",
+  "notify-gate": "No list is saved. This task has no target until you add one.",
 } as Record<string, string>
 
 type PanelProps = {
@@ -129,7 +130,7 @@ export function TaskPanel({ task, view, targets, onSaved }: PanelProps) {
       <p role="status" aria-live="polite" className="sr-only">
         {moved}
       </p>
-      {task.id === "smart-review" && <p className="mt-1.5 text-[0.75rem] text-ink-3">A webhook or an MQTT topic cannot be added: they do not answer in the call.</p>}
+      {(task.id === "smart-review" || task.id === "notify-gate") && <p className="mt-1.5 text-[0.75rem] text-ink-3">A webhook or an MQTT topic cannot be added: they do not answer in the call.</p>}
       {error && (
         <div role="alert" className="mt-3 border border-blaze bg-blaze-wash p-3 text-sm">
           <p className="font-semibold text-blaze">Not saved</p>
@@ -188,13 +189,23 @@ export function TasksPage({ targets, tasks, tick, onSaved }: { targets: TargetVi
             <TaskPanel task={t} view={v} targets={targets} onSaved={onSaved} />
             {t.id === "triage" && (
               <div className="pt-4">
-                <ConfigSection section="ai-tasks" title="Triage limits" intro="How often a run may start for one issue, and how much context it gets." tick={tick} embedded hide={[...LIMIT_ALIASES.map((a) => a.old), ...SMART_REVIEW_KEYS]} />
+                <ConfigSection section="ai-tasks" title="Triage limits" intro="How often a run may start for one issue, and how much context it gets." tick={tick} embedded hide={[...LIMIT_ALIASES.map((a) => a.old), ...SMART_REVIEW_KEYS, ...GATE_KEYS]} />
                 <AliasNotes tick={tick} />
               </div>
             )}
             {t.id === "smart-review" && (
               <div className="pt-4">
                 <ConfigSection section="ai-tasks" title="SMART review limits" intro={SMART_LIMITS_INTRO} tick={tick} embedded only={SMART_REVIEW_KEYS} />
+              </div>
+            )}
+            {t.id === "notify-gate" && (
+              <div className="pt-4">
+                <ConfigSection section="ai-tasks" title="Notification gate" intro={GATE_INTRO} tick={tick} embedded only={GATE_KEYS} />
+                <p className="mt-2 text-[0.8125rem]">
+                  <a href="#/gate" className="underline decoration-rule-strong underline-offset-[0.2em] hover:decoration-ink">
+                    Gate decisions
+                  </a>
+                </p>
               </div>
             )}
           </div>
@@ -210,9 +221,10 @@ export function AiTasksSection({ tick }: { tick: number }) {
   const targets = useJSON<{ targets: TargetView[] }>("/api/ai/targets", n)
   const triage = useJSON<TaskView>("/api/ai/tasks/triage", n)
   const review = useJSON<TaskView>("/api/ai/tasks/smart-review", n)
-  if (targets.signedOut || triage.signedOut || review.signedOut) return <SignInAgain />
-  const failure = targets.error ?? triage.error ?? review.error
+  const gate = useJSON<TaskView>("/api/ai/tasks/notify-gate", n)
+  if (targets.signedOut || triage.signedOut || review.signedOut || gate.signedOut) return <SignInAgain />
+  const failure = targets.error ?? triage.error ?? review.error ?? gate.error
   if (failure) return <LoadFailure id="ai-tasks-h" title="AI tasks" intro={TASKS_INTRO} what="the AI tasks" message={failure} />
-  if (!targets.data || !triage.data || !review.data) return <span aria-hidden className="skeleton h-40!" />
-  return <TasksPage targets={targets.data.targets} tasks={[triage.data, review.data]} tick={tick} onSaved={() => setVersion((v) => v + 1)} />
+  if (!targets.data || !triage.data || !review.data || !gate.data) return <span aria-hidden className="skeleton h-40!" />
+  return <TasksPage targets={targets.data.targets} tasks={[triage.data, review.data, gate.data]} tick={tick} onSaved={() => setVersion((v) => v + 1)} />
 }

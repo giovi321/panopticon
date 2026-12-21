@@ -7,6 +7,8 @@ import { MuteUntil } from "@/components/mute-until"
 import { IssueActions } from "@/issue-actions"
 import { StackLight } from "@/components/stack-light"
 import { acknowledge } from "@/lib/stacklight"
+import { GateLine } from "@/gate"
+import type { IssueGate } from "@/lib/gate"
 import { useCanWrite } from "@/lib/role"
 import { useJSON } from "@/lib/data"
 import {
@@ -342,12 +344,13 @@ export function IssueMute({ p, refresh, iconOnly }: { p: Issue; refresh: () => v
   )
 }
 
-const DELIVERY_WORD: Record<Delivery["status"], string> = { sent: "sent", pending: "pending", failed: "failed" }
+const DELIVERY_WORD: Record<Delivery["status"], string> = { sent: "sent", pending: "pending", failed: "failed", gated: "waiting for the gate", held: "held by gate" }
+const DELIVERY_ORDER = ["sent", "pending", "gated", "held", "failed"] as const
 
 // One row per channel: the newest delivery's state, and how many of the
 // issue's deliveries are in each state. The last error is shown for a
 // pending or failed delivery.
-function Deliveries({ ds }: { ds: ReturnType<typeof useJSON<Delivery[]>> }) {
+export function Deliveries({ ds, gate, onGateChanged }: { ds: ReturnType<typeof useJSON<Delivery[]>>; gate?: IssueGate; onGateChanged: () => void }) {
   const list = ds.data ?? []
   const byChannel = new Map<string, Delivery[]>()
   for (const d of list) byChannel.set(d.channel, [...(byChannel.get(d.channel) ?? []), d])
@@ -357,6 +360,7 @@ function Deliveries({ ds }: { ds: ReturnType<typeof useJSON<Delivery[]>> }) {
       <h2 id="deliveries-h" className="border-b border-rule px-4 py-2.5 text-[0.9375rem] font-bold">
         Deliveries
       </h2>
+      {gate && <GateLine gate={gate} onChanged={onGateChanged} />}
       {ds.signedOut ? (
         <p className="px-4 py-3 text-sm text-ink-2">Your session has ended.</p>
       ) : ds.error ? (
@@ -374,8 +378,9 @@ function Deliveries({ ds }: { ds: ReturnType<typeof useJSON<Delivery[]>> }) {
           {[...byChannel].map(([channel, items]) => {
             const count = (s: Delivery["status"]) => items.filter((d) => d.status === s).length
             const bad = items.filter((d) => d.status !== "sent" && d.lastError)
-            const worst = items.some((d) => d.status === "failed") ? "failed" : items.some((d) => d.status === "pending") ? "pending" : "sent"
+            const worst = (["failed", "gated", "held", "pending"] as const).find((s) => items.some((d) => d.status === s)) ?? "sent"
             const err = bad[bad.length - 1]
+            const held = [...items].reverse().find((d) => d.status === "held" || d.status === "gated")
             return (
               <li key={channel} className="border-b border-rule px-4 py-2.5 last:border-b-0">
                 <p className="flex flex-wrap items-baseline gap-x-2">
@@ -384,19 +389,31 @@ function Deliveries({ ds }: { ds: ReturnType<typeof useJSON<Delivery[]>> }) {
                     className={cn(
                       "text-xs font-semibold",
                       worst === "failed" && "text-blaze",
-                      worst === "pending" && "text-ochre",
+                      (worst === "pending" || worst === "gated" || worst === "held") && "text-ochre",
                       worst === "sent" && "text-ink-2",
                     )}
                   >
                     {worst === "sent" ? "all sent" : DELIVERY_WORD[worst]}
                   </span>
                   <span className="tabular font-mono text-xs text-ink-3">
-                    {(["sent", "pending", "failed"] as const)
+                    {DELIVERY_ORDER
                       .filter((s) => count(s) > 0)
                       .map((s) => `${count(s)} ${s}`)
                       .join(", ")}
                   </span>
                 </p>
+                {held && (
+                  <p className="mt-1 break-words text-xs text-ink-2">
+                    {held.status === "held" ? "Held" : "Waiting for the gate"}
+                    {held.gateReason ? `: ${held.gateReason}` : ""}
+                    {held.status === "gated" && held.gateUntil && (
+                      <>
+                        {" "}
+                        · sent anyway at <span className="tabular font-mono">{clock(held.gateUntil)}</span>
+                      </>
+                    )}
+                  </p>
+                )}
                 {err && (
                   <p className="mt-1 break-words text-xs text-ink-2">
                     Last error: <span className="font-mono">{err.lastError}</span>
@@ -727,7 +744,7 @@ export function IssuePage({ issueRef: ref, tick }: { issueRef: string; tick: num
 
           {p.node && p.itemKey && !diskOfItem(p.itemKey) && <StoragePanel node={p.node} itemKey={p.itemKey} tick={tick} />}
 
-          <Deliveries ds={deliveries} />
+          <Deliveries ds={deliveries} gate={p.gate} onGateChanged={refresh} />
 
           <VaultPanel p={p} requested={ref} tick={tick + local} vaultDeliveries={deliveries.data ? vault : null} />
           </div>

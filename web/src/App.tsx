@@ -25,12 +25,13 @@ import { StatusScreen } from "@/dashboard/status"
 import { pageFromHash } from "@/lib/dashboard-pages"
 import { SettingsScreen } from "@/settings"
 import { StorageScreen } from "@/storage"
+import { GateScreen } from "@/gate"
 
 // The map pulls in xyflow and elkjs; load them only when the Map tab opens.
 const MapScreen = lazy(() => import("@/map"))
 
 const TABS = ["Status", "Map", "Storage", "Rules", "Issues", "Maintenance", "Settings"] as const
-type Route = "status" | "map" | "storage" | "rules" | "issues" | "maintenance" | "settings"
+type Route = "status" | "map" | "storage" | "rules" | "issues" | "gate" | "maintenance" | "settings"
 // Built screens and the hash that opens them; the other tabs stay "soon".
 const ROUTE_OF: Partial<Record<(typeof TABS)[number], { route: Route; href: string }>> = {
   Status: { route: "status", href: "#/" },
@@ -46,6 +47,7 @@ function currentRoute(): Route {
   const h = location.hash.replace(/^#\/?/, "")
   if (h.startsWith("maintenance")) return "maintenance"
   if (h.startsWith("settings")) return "settings"
+  if (h === "gate" || h.startsWith("gate/") || h.startsWith("gate?")) return "gate"
   if (h === "storage" || h.startsWith("storage/")) return "storage"
   return h.startsWith("rules") ? "rules" : h.startsWith("map") ? "map" : h.startsWith("issues") ? "issues" : "status"
 }
@@ -358,6 +360,8 @@ export default function App() {
         ) : (
           <IssuePage key={issueRef} issueRef={issueRef} tick={live.tick} />
         )
+      ) : route === "gate" ? (
+        <GateScreen tick={live.tick} />
       ) : route === "settings" ? (
         <SettingsScreen tick={live.tick} />
       ) : route === "rules" ? (

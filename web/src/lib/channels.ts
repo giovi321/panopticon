@@ -24,7 +24,7 @@ export type ChannelDelivery = {
   issueId?: number
   title: string
   kind: string
-  status: "pending" | "sent" | "failed"
+  status: "pending" | "sent" | "failed" | "gated" | "held"
   attempts: number
   created: string
   nextAt?: string
@@ -34,7 +34,7 @@ export type ChannelDelivery = {
 
 export type ChannelOutbox = {
   channel: string
-  counts: { pending: number; sent: number; failed: number }
+  counts: { pending: number; sent: number; failed: number; gated?: number; held?: number }
   oldestPending?: string
   deliveries: ChannelDelivery[]
 }
@@ -155,3 +155,16 @@ export function selectedFromHash(hash: string): string | null {
 }
 
 export const channelHref = (id: string) => `#/settings/channels/${encodeURIComponent(id)}`
+
+// The settings of the Telegram buttons, in the channels section next to the
+// channel list.
+export const TELEGRAM_KEYS = ["telegram.buttons", "telegram.inbound", "telegram.allowed_user_ids", "telegram.button_ttl", "telegram.snooze_for"]
+
+export const TELEGRAM_INTRO =
+  "Buttons under a page to page you again, snooze or judge it. Nobody can press one until their numeric Telegram user id is listed."
+
+// outboxSummary words the counts of an outbox that need a look: pending,
+// waiting for the gate, held by it, and failed.
+export function outboxSummary(c: ChannelOutbox["counts"]): string {
+  return [c.pending > 0 && `${c.pending} pending`, (c.gated ?? 0) > 0 && `${c.gated} waiting for the gate`, (c.held ?? 0) > 0 && `${c.held} held`, c.failed > 0 && `${c.failed} failed`].filter(Boolean).join(", ")
+}
