@@ -55,6 +55,9 @@ type Delivery struct {
 	// Gate is the notification gate's decision that let the delivery out;
 	// nil when the gate took none.
 	Gate *GateNote
+	// Burst lists the pages of the same rule on the same node this page
+	// stands for under the burst cap; nil when it stands for none.
+	Burst *BurstNote
 }
 
 // GateNote is the gate decision a page carries: one line on Telegram, a

@@ -6,7 +6,7 @@ import { FeedbackButtons, GateLine, GateTable } from "@/gate"
 import { Deliveries } from "@/issues"
 import { RuleEditor, toBody, toDraft } from "@/rules"
 import { ConfigForm } from "@/settings-config"
-import { GATE_KEYS, LIMIT_ALIASES, SMART_REVIEW_KEYS, TASKS } from "@/lib/ai"
+import { BURST_KEYS, GATE_KEYS, LIMIT_ALIASES, SMART_REVIEW_KEYS, TASKS } from "@/lib/ai"
 import { TELEGRAM_KEYS } from "@/lib/channels"
 import { mergeOpen, orderDecisions, sendVerdict, verdictsFor, type GateDecision, type IssueGate } from "@/lib/gate"
 import { StoreRow, TELEGRAM_BUTTONS_RETENTION, TELEGRAM_BUTTONS_STORE, type Store } from "@/data-retention"
@@ -252,7 +252,8 @@ describe("round 1", () => {
   it("covers every gate key of the registry", () => {
     const src = readFileSync(new URL("../../internal/settings/registry.go", import.meta.url), "utf8")
     const paths = [...src.matchAll(/k\("([^"]+)"/g)].map((m) => m[1])
-    expect([...GATE_KEYS].sort()).toEqual(paths.filter((p) => p.startsWith("gate.") || p.startsWith("ai.tasks.notify-gate.")).sort())
+    // Every gate key is on the Notification gate card or the Burst cap card.
+    expect([...GATE_KEYS, ...BURST_KEYS].sort()).toEqual(paths.filter((p) => p.startsWith("gate.") || p.startsWith("ai.tasks.notify-gate.")).sort())
     expect([...TELEGRAM_KEYS].sort()).toEqual(paths.filter((p) => p.startsWith("telegram.")).sort())
   })
   it("counts gated and held pages in the outbox summary", () => {

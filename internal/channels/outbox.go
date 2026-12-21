@@ -81,6 +81,11 @@ type Pending struct {
 	Kind           string
 	Attempts       int
 	GateDecisionID int64
+	// GateSource is the source of that decision, empty without one. RuleID
+	// and Node are the issue's: the pair the burst cap counts.
+	GateSource string
+	RuleID     int64
+	Node       string
 }
 
 // Attempt is one try of a delivery.
@@ -130,7 +135,9 @@ type ChannelDelivery struct {
 
 // OutboxCounts counts a channel's messages per status. Gated deliveries wait
 // for the notification gate; held ones were held by it; superseded ones were
-// released with a newer delivery of their issue that carried the page.
+// released with a newer delivery of their issue that carried the page. Capped
+// ones were over the burst cap and wait for the window's follow-up; covered
+// ones were listed in another page or a summary.
 type OutboxCounts struct {
 	Pending    int `json:"pending"`
 	Sent       int `json:"sent"`
@@ -138,6 +145,8 @@ type OutboxCounts struct {
 	Gated      int `json:"gated"`
 	Held       int `json:"held"`
 	Superseded int `json:"superseded"`
+	Capped     int `json:"capped"`
+	Covered    int `json:"covered"`
 }
 
 // ChannelOutbox is a channel's outbox state and its newest messages.
@@ -199,6 +208,7 @@ type Store interface {
 	ChannelOutbox(channel string, limit int) (ChannelOutbox, error)
 
 	NoticeStore
+	BurstStore
 }
 
 // Outbox owns the channels: it routes events into deliveries and sends them.
@@ -666,6 +676,11 @@ func (o *Outbox) Dispatch() error {
 	if err != nil {
 		return err
 	}
+	bursts, err := o.flushBursts(now)
+	if err != nil {
+		return err
+	}
+	flushed += bursts
 	told, err := o.tellMuteEnds(ruleList, now)
 	if err != nil {
 		return err
@@ -760,9 +775,15 @@ func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
 			return sent, err
 		}
 		progressed := false
+		// covered are the rows a page of this batch listed: they are not
+		// sent, whatever the batch read before.
+		covered := map[int64]bool{}
 		for _, p := range due {
 			if ctx.Err() != nil {
 				return sent, ctx.Err()
+			}
+			if covered[p.ID] {
+				continue
 			}
 			// Each attempt goes through the channel as configured now: a
 			// reload that changed it is used for the rest of the batch, and
@@ -774,10 +795,11 @@ func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
 			if !cur.Enabled {
 				return sent, nil
 			}
-			if o.attempt(ctx, cur, p) {
+			ok, moved := o.attempt(ctx, cur, p, covered)
+			if ok {
 				sent++
-				progressed = true
 			}
+			progressed = progressed || ok || moved
 		}
 		if !progressed {
 			return sent, nil
@@ -785,13 +807,21 @@ func (o *Outbox) DeliverDue(ctx context.Context, channel string) (int, error) {
 	}
 }
 
-// attempt sends one delivery and records the attempt. It reports success.
-func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending) bool {
+// attempt sends one delivery and records the attempt. It reports success,
+// and moved when the burst cap took the row instead of sending it. The rows
+// a sent page listed are added to covered.
+func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending, covered map[int64]bool) (sent, moved bool) {
 	now := o.now()
 	n := p.Attempts + 1
+	// The burst cap goes first: a row it takes is not built or sent.
+	hold, note := o.burstCheck(s, p, now)
+	if hold {
+		return false, true
+	}
 	d, err := o.build(p, now)
 	if err == nil {
 		d.Attempt = n
+		d.Burst = note
 		actx, cancel := context.WithTimeout(ctx, attemptTimeout)
 		err = s.Channel.Send(actx, d)
 		cancel()
@@ -800,7 +830,13 @@ func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending) bool {
 		if rerr := o.store.RecordAttempt(p.ID, now, "", StatusSent, time.Time{}); rerr != nil {
 			o.log.Error("record delivery", "id", p.ID, "err", rerr)
 		}
-		return true
+		if note != nil {
+			o.cover(p, note, now)
+			for _, l := range note.Lines {
+				covered[l.DeliveryID] = true
+			}
+		}
+		return true, false
 	}
 	msg := err.Error()
 	if len(msg) > maxErrorLen {
@@ -816,7 +852,7 @@ func (o *Outbox) attempt(ctx context.Context, s *Spec, p Pending) bool {
 	if rerr := o.store.RecordAttempt(p.ID, now, msg, status, next); rerr != nil {
 		o.log.Error("record delivery", "id", p.ID, "err", rerr)
 	}
-	return false
+	return false, false
 }
 
 func (o *Outbox) build(p Pending, now time.Time) (Delivery, error) {

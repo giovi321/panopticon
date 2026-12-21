@@ -23,7 +23,7 @@ When an issue becomes tracked (open 1 h, critical, or recurring), the vault gets
 
 Each channel has one worker. It takes that channel's pending deliveries that are due and sends them through the channel's `Send`. A delivery carries the issue as it is now, the event, the rule name and a link built from `public_url`.
 
-- **Order.** A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order on every channel. Older deliveries that are `pending` or `gated` block; `held` ones do not
+- **Order.** A delivery waits for the older deliveries of the same issue on the same channel, so a thread keeps its order on every channel. Older deliveries that are `pending` or `gated` block; `held`, `capped` and `covered` ones do not
 - **Isolation.** A failing channel only delays its own deliveries
 
 ## Gated and held deliveries
@@ -45,7 +45,18 @@ A better, recovered or closed event of an issue with a gated raise waits as `gat
 
 A release pages an issue once per channel: of the deliveries it releases, the newest of each issue on each channel whose kind is judged (raised, worse, reminder, unfolded), or the newest when there is none, goes `pending` and the others go `superseded`. Every hold still gets its own release decision that supersedes it.
 
-`GET /api/channels/{id}/deliveries` counts `gated`, `held` and `superseded`, and `panopticon_gate_gated` and `panopticon_gate_held_open` are in the metrics.
+## Burst cap
+
+Just before a worker sends a delivery to a paging channel, the [burst cap](../../admin-guide/notification-gate/#burst-cap) checks it. Every path that ends in a `pending` row (dispatch with the gate off, an AI notify, the fail-open release, the late review, the maximum hold) meets it there; a release by the owner (a decision of source `released`) does not.
+
+| Status | Meaning |
+|---|---|
+| `capped` | Over the burst cap of its rule and node on the channel. Workers skip it; it waits for the follow-up notice at the end of the window and then becomes `covered` |
+| `covered` | Final: listed in another page (`covered_by` names that delivery) or in a follow-up notice (`covered_notice`), or the recovery of an issue that was only listed. Never sent on its own |
+
+The count reads the sent deliveries of the channel (`done_ms` inside the window), so it needs no state in memory and survives a restart. The page that takes the last place of the window lists the pending deliveries of the same rule and node and, once it is sent, marks them `covered`; a send that fails covers nothing. The follow-up notices (kind `burst_summary`) are queued in the dispatch pass, next to the digests. A `capped` or `covered` row is never sent by an older version of Panopticon: after a downgrade such rows stay in the issue's delivery history unsent.
+
+`GET /api/channels/{id}/deliveries` counts `gated`, `held`, `superseded`, `capped` and `covered`, and `panopticon_gate_gated` and `panopticon_gate_held_open` are in the metrics.
 
 ## Retries
 

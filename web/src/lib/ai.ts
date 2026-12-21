@@ -53,6 +53,13 @@ export const GATE_KEYS = [
   "ai.tasks.notify-gate.max_bundle_bytes",
 ]
 
+// The settings of the burst cap. They sit in the ai-tasks section under
+// gate.*, so the Triage panel hides them too.
+export const BURST_KEYS = ["gate.burst.max_pages", "gate.burst.window"]
+
+export const BURST_INTRO =
+  "At most this many pages of one rule on one node go out on a paging channel within the window, whatever the AI answers. The page that goes out lists the others; those that come later are listed in one follow-up at the end of the window. Works with the gate off too. The recovery of a paged issue always pages; the owner's Page me and Missed are never capped."
+
 export const GATE_INTRO =
   "Decides whether a page goes out now or is held for the late review. Rules can bypass it: set the Gate field of a rule to Always page or Never page. Decisions are listed on the Gate page."
 

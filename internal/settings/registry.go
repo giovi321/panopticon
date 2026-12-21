@@ -310,6 +310,9 @@ var keys = []Key{
 	k("gate.summary.at", "ai-tasks", "Summary time", "string", Hot, def("09:00"), pat(hhmm)),
 	k("gate.summary.channels", "ai-tasks", "Summary channels (empty: paging channels)", "strings", Hot, def([]string{})),
 	k("gate.summary.send_empty", "ai-tasks", "Send the summary when nothing was held", "bool", Hot, def(true)),
+	// The burst cap applies with the gate off too.
+	k("gate.burst.max_pages", "ai-tasks", "Pages per rule and node in the window (0: off)", "int", Hot, def(1), rng(0, 50)),
+	k("gate.burst.window", "ai-tasks", "Burst window", "duration", Hot, def("15m"), rng(60, 86400)),
 	k("gate.bundle.related_max", "ai-tasks", "Related issues shown to the gate", "int", Hot, def(20), rng(0, 100)),
 	k("gate.bundle.related_max_bytes", "ai-tasks", "Related issues, byte limit", "int", Hot, def(16384), rng(1024, 65536)),
 	k("triage.vault_dir", "ai-tasks", "Vault folder", "string", Restart),

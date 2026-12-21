@@ -137,6 +137,8 @@ Sends a test message at once, whether the channel is enabled or not, and stores 
 
 `GET /api/issues/{ref}/deliveries` lists every delivery of an issue with its attempts and errors. See [Delivery outbox](../../architecture/outbox/) for retries and ordering.
 
+A delivery to a paging channel can also read `capped` (over the [burst cap](../notification-gate/#burst-cap), waiting for the follow-up at the end of the window) or `covered` (listed in another page or in a follow-up, never sent on its own). The channel's outbox card counts both.
+
 ## Not built yet
 
 Email (SMTP) is not built. Channels are saved through Settings > Channels or `PUT /api/config/channels`, see [Configuration](../configuration/#settings-in-the-ui). Triage targets are set in Settings > AI targets, see [Configuration](../configuration/#ai).

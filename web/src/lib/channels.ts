@@ -24,7 +24,7 @@ export type ChannelDelivery = {
   issueId?: number
   title: string
   kind: string
-  status: "pending" | "sent" | "failed" | "gated" | "held" | "superseded"
+  status: "pending" | "sent" | "failed" | "gated" | "held" | "superseded" | "capped" | "covered"
   attempts: number
   created: string
   nextAt?: string
@@ -34,7 +34,7 @@ export type ChannelDelivery = {
 
 export type ChannelOutbox = {
   channel: string
-  counts: { pending: number; sent: number; failed: number; gated?: number; held?: number; superseded?: number }
+  counts: { pending: number; sent: number; failed: number; gated?: number; held?: number; superseded?: number; capped?: number; covered?: number }
   oldestPending?: string
   deliveries: ChannelDelivery[]
 }
@@ -164,7 +164,15 @@ export const TELEGRAM_INTRO =
   "Buttons under a page to page you again, snooze or judge it. Nobody can press one until their numeric Telegram user id is listed."
 
 // outboxSummary words the counts of an outbox that need a look: pending,
-// waiting for the gate, held by it, and failed.
+// waiting for the gate, held by it, over the burst cap, and failed.
 export function outboxSummary(c: ChannelOutbox["counts"]): string {
-  return [c.pending > 0 && `${c.pending} pending`, (c.gated ?? 0) > 0 && `${c.gated} waiting for the gate`, (c.held ?? 0) > 0 && `${c.held} held`, c.failed > 0 && `${c.failed} failed`].filter(Boolean).join(", ")
+  return [
+    c.pending > 0 && `${c.pending} pending`,
+    (c.gated ?? 0) > 0 && `${c.gated} waiting for the gate`,
+    (c.held ?? 0) > 0 && `${c.held} held`,
+    (c.capped ?? 0) > 0 && `${c.capped} over the burst cap`,
+    c.failed > 0 && `${c.failed} failed`,
+  ]
+    .filter(Boolean)
+    .join(", ")
 }

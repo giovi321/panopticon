@@ -345,7 +345,9 @@ export function IssueMute({ p, refresh, iconOnly }: { p: Issue; refresh: () => v
 }
 
 // A superseded delivery was released with another one of the issue on the
-// same channel, which carried the page; it is never sent.
+// same channel, which carried the page; it is never sent. A capped one was
+// over the burst cap and waits for the window's follow-up; a covered one was
+// listed in another page or a summary.
 const DELIVERY_WORD: Record<Delivery["status"], string> = {
   sent: "sent",
   pending: "pending",
@@ -353,8 +355,10 @@ const DELIVERY_WORD: Record<Delivery["status"], string> = {
   gated: "waiting for the gate",
   held: "held by gate",
   superseded: "not sent, covered by another page",
+  capped: "over the burst cap, listed at the window's end",
+  covered: "listed in another page or a summary",
 }
-const DELIVERY_ORDER = ["sent", "pending", "gated", "held", "superseded", "failed"] as const
+const DELIVERY_ORDER = ["sent", "pending", "gated", "held", "capped", "superseded", "covered", "failed"] as const
 
 // One row per channel: the newest delivery's state, and how many of the
 // issue's deliveries are in each state. The last error is shown for a
@@ -387,7 +391,7 @@ export function Deliveries({ ds, gate, onGateChanged }: { ds: ReturnType<typeof 
           {[...byChannel].map(([channel, items]) => {
             const count = (s: Delivery["status"]) => items.filter((d) => d.status === s).length
             const bad = items.filter((d) => d.status !== "sent" && d.lastError)
-            const worst = (["failed", "gated", "held", "pending"] as const).find((s) => items.some((d) => d.status === s)) ?? "sent"
+            const worst = (["failed", "gated", "held", "capped", "pending"] as const).find((s) => items.some((d) => d.status === s)) ?? "sent"
             const err = bad[bad.length - 1]
             const held = [...items].reverse().find((d) => d.status === "held" || d.status === "gated")
             return (
@@ -398,11 +402,11 @@ export function Deliveries({ ds, gate, onGateChanged }: { ds: ReturnType<typeof 
                     className={cn(
                       "text-xs font-semibold",
                       worst === "failed" && "text-blaze",
-                      (worst === "pending" || worst === "gated" || worst === "held") && "text-ochre",
+                      (worst === "pending" || worst === "gated" || worst === "held" || worst === "capped") && "text-ochre",
                       worst === "sent" && "text-ink-2",
                     )}
                   >
-                    {worst === "sent" ? (count("superseded") > 0 ? "sent" : "all sent") : DELIVERY_WORD[worst]}
+                    {worst === "sent" ? (count("superseded") > 0 || count("covered") > 0 ? "sent" : "all sent") : DELIVERY_WORD[worst]}
                   </span>
                   <span className="tabular font-mono text-xs text-ink-3">
                     {DELIVERY_ORDER

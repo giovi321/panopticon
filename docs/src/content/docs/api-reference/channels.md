@@ -52,6 +52,8 @@ A channel's outbox: counts per status over everything on record, when the oldest
 
 `attempts` is a count here; `GET /api/issues/{ref}/deliveries` lists each attempt. `title` is the issue's title or the notice's.
 
+`counts` also has `gated`, `held` and `superseded` (notification gate) and `capped` and `covered` (burst cap). A follow-up of the burst cap is a notice of kind `burst_summary`.
+
 With `-demo` and no channel in the config, `GET /api/channels`, this endpoint and the test send answer from sample channels (the `n8n` webhook fails its test, the others pass), and `GET /api/triage` shows sample targets.
 
 ## GET /api/issues/{ref}/deliveries
@@ -76,7 +78,7 @@ Every delivery of an issue, with its attempts.
 
 | Field | Meaning |
 |---|---|
-| `status` | `pending`, `sent` or `failed` |
+| `status` | `pending`, `sent` or `failed`; on a paging channel also `gated`, `held`, `superseded` (notification gate), `capped` (over the burst cap, waiting for the follow-up at the end of the window) or `covered` (listed in another page or a follow-up, never sent on its own) |
 | `kind` | The event kind, or `tracked` for the delivery that starts a vault note |
 | `nextAt` | Next attempt, while pending |
 | `done` | When it was sent or gave up |
@@ -102,6 +104,8 @@ The MQTT and webhook channels send the same JSON for an event:
 ```
 
 The `issue` part alone is the retained MQTT message on `<prefix>/issues/<id>`. Optional issue fields: `itemKey`, `resolved`, `snoozedUntil`.
+
+A webhook page that stands for other pages of the same rule on the same node under the [burst cap](../../admin-guide/notification-gate/#burst-cap) carries `"burst": {"more": 4, "issues": [{"ref": "L43", "title": "host1 core 1 temperature"}]}`: `more` counts them, `issues` names up to ten. The field is left out otherwise.
 
 Webhook headers: `X-Panopticon-Signature: sha256=<hex HMAC-SHA256 of the body>`, `X-Panopticon-Event: <kind>`, `X-Panopticon-Delivery: <id>`.
 

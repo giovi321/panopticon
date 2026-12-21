@@ -73,6 +73,8 @@ func kindLabel(kind string) string {
 		return "Gate summary"
 	case KindGateAlarm:
 		return "Gate alarm"
+	case KindBurstSummary:
+		return "Burst summary"
 	}
 	return kind
 }
@@ -177,6 +179,9 @@ func TelegramText(d Delivery) string {
 	if g := GateLine(d.Gate, d.Now); g != "" {
 		b.WriteString("\n" + html.EscapeString(g))
 	}
+	if l := BurstText(d.Burst); l != "" {
+		b.WriteString("\n" + html.EscapeString(l))
+	}
 	if d.Link != "" {
 		label := "Panopticon"
 		if p.ID != 0 {
@@ -274,6 +279,22 @@ type Payload struct {
 	Issue    PayloadIssue `json:"issue"`
 	// Gate is the notification gate's decision that let the page out.
 	Gate *PayloadGate `json:"gate,omitempty"`
+	// Burst lists the pages of the same rule on the same node this page
+	// stands for under the burst cap.
+	Burst *PayloadBurst `json:"burst,omitempty"`
+}
+
+// PayloadBurst is a page's burst note in a payload: how many more pages it
+// stands for and the first of their issues.
+type PayloadBurst struct {
+	More   int                 `json:"more"`
+	Issues []PayloadBurstIssue `json:"issues"`
+}
+
+// PayloadBurstIssue is one issue a burst note names.
+type PayloadBurstIssue struct {
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
 }
 
 // PayloadGate is a gate decision in a payload.
@@ -328,6 +349,12 @@ func payloadOf(d Delivery) Payload {
 		Event: PayloadEvent{ID: d.Event.ID, At: d.Event.At, Kind: d.Event.Kind, Who: d.Event.Who, Text: d.Event.Text}}
 	if g := d.Gate; g != nil {
 		p.Gate = &PayloadGate{Decision: g.Decision, Source: g.Source, Reason: g.Reason}
+	}
+	if b := d.Burst; b != nil && b.More > 0 {
+		p.Burst = &PayloadBurst{More: b.More, Issues: []PayloadBurstIssue{}}
+		for _, l := range b.named() {
+			p.Burst.Issues = append(p.Burst.Issues, PayloadBurstIssue{Ref: l.Ref, Title: l.Title})
+		}
 	}
 	return p
 }

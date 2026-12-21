@@ -929,9 +929,10 @@ type burstFixture struct {
 
 // Scenario 3: five raises of "Host temperature high" (package and four
 // cores, one rule, one node) in the same second during a daily backup. The
-// product guarantee is one request that judges all five together; whether
-// one page or five go out is the AI's answer. The burst fixture answers one
-// page; a fixture that notifies everything gets five.
+// product guarantee is one request that judges all five together. The burst
+// fixture answers one page. A fixture that notifies everything still gets one
+// page: the burst cap (one page per rule and node in 15 minutes by default)
+// lets the first out and lists the other four in it.
 func TestAcceptanceTemperatureBurst(t *testing.T) {
 	t.Run("AI holds the burst", func(t *testing.T) { burst(t, false) })
 	t.Run("AI notifies all", func(t *testing.T) { burst(t, true) })
@@ -945,9 +946,6 @@ func burst(t *testing.T, notifyAll bool) {
 	r.fix.burstWhy = fx.HoldReason
 	r.fix.notifyAll = notifyAll
 	pages := 1
-	if notifyAll {
-		pages = len(fx.Sensors)
-	}
 	rule, err := r.eng.CreateRule(engine.Rule{Name: fx.Rule.Name, Type: engine.TypeThreshold,
 		Selector: engine.Selector{Node: "*", Key: fx.Rule.Key, Kinds: []string{"host"}},
 		Raise:    fx.Rule.Raise, RaiseFor: fx.Rule.RaiseFor, Clear: fx.Rule.Clear, ClearFor: fx.Rule.ClearFor,
@@ -1016,11 +1014,50 @@ func burst(t *testing.T, notifyAll bool) {
 		if n := len(r.decisions(channels.GateFilter{Source: channels.GateSourceAI, Decision: channels.GateNotify, RuleID: rule.ID})); n != 5 {
 			t.Errorf("%d AI notify decisions, want 5", n)
 		}
-		if r.tg.count(engine.EvRaised) != 5 || r.tg.count(engine.EvRecovered) != 5 || len(r.tg.all()) != 10 {
-			t.Errorf("tg got %v, want five raises and five recoveries", sent(r.tg, name))
+		// One raised page names the other four; its recovery pages, the
+		// four listed issues recover silently, and no follow-up is due.
+		got := sent(r.tg, name)
+		if r.tg.count(engine.EvRaised) != 1 || r.tg.count(engine.EvRecovered) != 1 || len(got) != 2 || got[0] != strings.Replace(got[1], "recovered", "raised", 1) {
+			t.Errorf("tg got %v, want one raise listing four and its recovery", got)
+		}
+		var page channels.Delivery
+		for _, d := range r.tg.all() {
+			if d.Kind == engine.EvRaised {
+				page = d
+			}
+		}
+		if b := page.Burst; b == nil || b.More != 4 || len(b.Lines) != 4 {
+			t.Fatalf("burst note %+v, want the other four", page.Burst)
+		}
+		listed := map[string]bool{}
+		for _, l := range page.Burst.Lines {
+			listed[name[l.IssueID]] = true
+			if ds, err := r.db.Deliveries(l.IssueID); err != nil {
+				t.Fatal(err)
+			} else {
+				for _, d := range ds {
+					if d.Channel == "tg" && d.Status != channels.StatusCovered {
+						t.Errorf("%s: tg %s %s, want covered", name[l.IssueID], d.Kind, d.Status)
+					}
+				}
+			}
+		}
+		for _, s := range fx.Sensors {
+			if s.Name != name[page.Issue.ID] && !listed[s.Name] {
+				t.Errorf("the page does not name %s", s.Name)
+			}
+		}
+		if txt := channels.TelegramText(page); !strings.Contains(txt, "and 4 more from the same rule on this node: ") {
+			t.Errorf("telegram text %q", txt)
+		}
+		if n := r.tg.count(channels.KindBurstSummary); n != 0 {
+			t.Errorf("%d follow-ups, want none: every capped page was listed", n)
 		}
 		if got := r.mq.holds(); len(got) != 0 {
 			t.Errorf("hold events %v with every event notified", got)
+		}
+		if r.mq.count(engine.EvRaised) != 5 || r.mq.count(engine.EvRecovered) != 5 {
+			t.Errorf("mq got %v, want every raise and recovery", sent(r.mq, name))
 		}
 		return
 	}

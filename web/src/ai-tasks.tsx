@@ -7,7 +7,7 @@ import { LoadFailure } from "@/components/load-failure"
 import { ConfigSection } from "@/settings-config"
 import { useJSON } from "@/lib/data"
 import type { ConfigDoc } from "@/lib/config"
-import { GATE_INTRO, GATE_KEYS, LIMIT_ALIASES, SMART_LIMITS_INTRO, SMART_REVIEW_KEYS, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetType, type TargetView, type TaskView } from "@/lib/ai"
+import { BURST_INTRO, BURST_KEYS, GATE_INTRO, GATE_KEYS, LIMIT_ALIASES, SMART_LIMITS_INTRO, SMART_REVIEW_KEYS, TASKS, TYPE_LABEL, aliasNotes, call, candidates, isType, move, movedText, reorderFocus, typeOf, type TargetType, type TargetView, type TaskView } from "@/lib/ai"
 
 // Settings > AI tasks: for each task, the ordered list of targets it tries.
 
@@ -189,7 +189,7 @@ export function TasksPage({ targets, tasks, tick, onSaved }: { targets: TargetVi
             <TaskPanel task={t} view={v} targets={targets} onSaved={onSaved} />
             {t.id === "triage" && (
               <div className="pt-4">
-                <ConfigSection section="ai-tasks" title="Triage limits" intro="How often a run may start for one issue, and how much context it gets." tick={tick} embedded hide={[...LIMIT_ALIASES.map((a) => a.old), ...SMART_REVIEW_KEYS, ...GATE_KEYS]} />
+                <ConfigSection section="ai-tasks" title="Triage limits" intro="How often a run may start for one issue, and how much context it gets." tick={tick} embedded hide={[...LIMIT_ALIASES.map((a) => a.old), ...SMART_REVIEW_KEYS, ...GATE_KEYS, ...BURST_KEYS]} />
                 <AliasNotes tick={tick} />
               </div>
             )}
@@ -201,6 +201,9 @@ export function TasksPage({ targets, tasks, tick, onSaved }: { targets: TargetVi
             {t.id === "notify-gate" && (
               <div className="pt-4">
                 <ConfigSection section="ai-tasks" title="Notification gate" intro={GATE_INTRO} tick={tick} embedded only={GATE_KEYS} />
+                <div className="pt-4">
+                  <ConfigSection section="ai-tasks" title="Burst cap" intro={BURST_INTRO} tick={tick} embedded only={BURST_KEYS} />
+                </div>
                 <p className="mt-2 text-[0.8125rem]">
                   <a href="#/gate" className="underline decoration-rule-strong underline-offset-[0.2em] hover:decoration-ink">
                     Gate decisions

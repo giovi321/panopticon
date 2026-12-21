@@ -291,9 +291,14 @@ func dispatchStatus(d channels.NewDelivery, decision int64) string {
 
 // Due keeps an issue's order on a channel: a delivery waits for older ones
 // that are pending or gated (waiting for the notification gate). A held
-// delivery does not block: it may never be sent.
+// delivery does not block: it may never be sent. Nor do capped, flooded and
+// covered ones: they wait for a summary or are listed already. Each row
+// carries its issue's rule and node and its gate decision's source, for the
+// burst cap.
 func (s *Store) Due(channel string, now time.Time, limit int) ([]channels.Pending, error) {
-	rows, err := s.db.Query(`SELECT d.id, d.issue_id, d.event_id, d.channel, d.kind, d.attempts, d.gate_decision_id FROM deliveries d
+	rows, err := s.db.Query(`SELECT d.id, d.issue_id, d.event_id, d.channel, d.kind, d.attempts, d.gate_decision_id,
+		  coalesce((SELECT g.source FROM gate_decisions g WHERE g.id = d.gate_decision_id), ''), coalesce(p.rule_id, 0), coalesce(p.node, '')
+		FROM deliveries d LEFT JOIN issues p ON p.id = d.issue_id
 		WHERE d.channel = ? AND d.status = 'pending' AND d.next_ms <= ?
 		  AND NOT EXISTS (SELECT 1 FROM deliveries e WHERE e.channel = d.channel AND e.issue_id = d.issue_id
 		                  AND e.status IN ('pending', 'gated') AND e.id < d.id)
@@ -305,7 +310,7 @@ func (s *Store) Due(channel string, now time.Time, limit int) ([]channels.Pendin
 	var out []channels.Pending
 	for rows.Next() {
 		var p channels.Pending
-		if err := rows.Scan(&p.ID, &p.IssueID, &p.EventID, &p.Channel, &p.Kind, &p.Attempts, &p.GateDecisionID); err != nil {
+		if err := rows.Scan(&p.ID, &p.IssueID, &p.EventID, &p.Channel, &p.Kind, &p.Attempts, &p.GateDecisionID, &p.GateSource, &p.RuleID, &p.Node); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -436,6 +441,10 @@ func (s *Store) ChannelOutbox(channel string, limit int) (channels.ChannelOutbox
 			out.Counts.Held = n
 		case channels.StatusSuperseded:
 			out.Counts.Superseded = n
+		case channels.StatusCapped:
+			out.Counts.Capped = n
+		case channels.StatusCovered:
+			out.Counts.Covered = n
 		}
 	}
 	rows.Close()

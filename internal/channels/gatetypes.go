@@ -14,6 +14,18 @@ const (
 	StatusSuperseded = "superseded"
 )
 
+// Delivery statuses of the burst cap and the flood guard (migration 0038). A
+// capped delivery was over the burst cap of its rule and node and waits for
+// the window's follow-up notice. A flooded delivery was over the flood
+// ceiling of its channel and waits for the hour's summary. A covered delivery
+// is final and never sent on its own: another page or a summary notice listed
+// it, or it is the recovery of an issue that was only ever listed.
+const (
+	StatusCapped  = "capped"
+	StatusFlooded = "flooded"
+	StatusCovered = "covered"
+)
+
 // Gate decisions.
 const (
 	GateNotify = "notify"

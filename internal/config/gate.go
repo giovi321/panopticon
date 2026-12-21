@@ -48,6 +48,9 @@ type Gate struct {
 	LateReview       GateLateReview `yaml:"late_review"`
 	Summary          GateSummary    `yaml:"summary"`
 	Bundle           GateBundle     `yaml:"bundle"`
+	// Burst caps the pages of one rule on one node per paging channel. It
+	// applies with the gate off too.
+	Burst GateBurst `yaml:"burst"`
 }
 
 // GateBundle limits the related issues in the gate's decision bundle.
@@ -58,6 +61,16 @@ type GateBundle struct {
 	// RelatedMaxBytes is the byte limit of the related section. Default
 	// 16384, 1024 to 65536.
 	RelatedMaxBytes int `yaml:"related_max_bytes"`
+}
+
+// GateBurst is the burst cap: at most MaxPages pages of one rule on one node
+// go out on a paging channel within Window; the rest are listed in the page
+// that went out or in one follow-up at the window's end.
+type GateBurst struct {
+	// MaxPages defaults to 1; 0 turns the cap off. At most 50.
+	MaxPages *int `yaml:"max_pages"`
+	// Window is the sliding window. Default 15m; 1m to 24h.
+	Window Duration `yaml:"window"`
 }
 
 // GateAvailability are the gate's times for events of availability rules.
@@ -163,6 +176,11 @@ func (g *Gate) applyDefaults() {
 		v := true
 		g.Summary.SendEmpty = &v
 	}
+	if g.Burst.MaxPages == nil {
+		v := 1
+		g.Burst.MaxPages = &v
+	}
+	setDur(&g.Burst.Window, 15*time.Minute)
 }
 
 func setDur(d *Duration, def time.Duration) {
@@ -234,6 +252,12 @@ func (g *Gate) validate() error {
 	}
 	if !validHHMM(g.Summary.At) {
 		return fmt.Errorf("gate.summary.at %q: want HH:MM, for example 09:00", g.Summary.At)
+	}
+	if *g.Burst.MaxPages < 0 || *g.Burst.MaxPages > 50 {
+		return fmt.Errorf("gate.burst.max_pages: 0 to 50; 0 turns the burst cap off")
+	}
+	if g.Burst.Window.Duration < time.Minute || g.Burst.Window.Duration > 24*time.Hour {
+		return fmt.Errorf("gate.burst.window: 1m to 24h")
 	}
 	return nil
 }

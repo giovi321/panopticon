@@ -441,6 +441,8 @@ const STATUS_CLASS: Record<ChannelDelivery["status"], string> = {
   gated: "font-semibold text-ochre",
   held: "font-semibold text-ochre",
   superseded: "text-ink-3",
+  capped: "font-semibold text-ochre",
+  covered: "text-ink-3",
 }
 
 function TestFeedback({ c, r }: { c: Channel; r?: TestResult }) {
@@ -657,6 +659,14 @@ export function Detail({
               <span>
                 <span className="tabular font-mono font-bold text-ink-3">{o.counts.superseded}</span>{" "}
                 <span className="text-ink-2">superseded (released with another page, not sent)</span>
+              </span>
+            )}
+            {((o.counts.capped ?? 0) > 0 || (o.counts.covered ?? 0) > 0) && (
+              <span>
+                <span className="tabular font-mono font-bold text-ochre">{o.counts.capped ?? 0}</span>{" "}
+                <span className="text-ink-2">over the burst cap, listed at the window's end</span>,{" "}
+                <span className="tabular font-mono font-bold text-ink-3">{o.counts.covered ?? 0}</span>{" "}
+                <span className="text-ink-2">listed in another page or a summary</span>
               </span>
             )}
           </p>

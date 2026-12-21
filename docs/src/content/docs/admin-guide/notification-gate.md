@@ -53,6 +53,8 @@ All settings are in Settings > AI tasks (section "Notification gate") and are ho
 | `gate.summary.at` | `09:00` | Time of the summary, in `digest.timezone` |
 | `gate.summary.channels` | empty | Channels for the summary. Empty means the paging channels. A listed channel that does not exist, is a vault channel or is disabled is skipped with a warning, and with none left the paging channels get it |
 | `gate.summary.send_empty` | `true` | Send a one-line summary when nothing was held |
+| `gate.burst.max_pages` | `1` | Pages of one rule on one node per paging channel within the burst window, see "Burst cap". 0 to 50; 0 turns the cap off. Applies with the gate off too |
+| `gate.burst.window` | `15m` | The sliding window of the burst cap. 1 min to 24 h |
 | `ai.tasks.notify-gate.cap_share` | `0.2` | The share of a target's daily cost cap this task may spend |
 | `ai.tasks.notify-gate.model` | `sonnet` | The model hint sent to a runner. An API target uses its own model |
 | `gate.bundle.related_max` | `20` | How many related issues the gate sees. 0 to 100; 0 shows none |
@@ -153,6 +155,23 @@ On `gate.summary.day` (the 15th) at `gate.summary.at` (09:00) the gate sends one
 - a link to the Gate list, `<public_url>/#/gate?since=<start day>`, when `public_url` is set
 
 Each section is cut to fit a Telegram message (3500 characters), with "... and N more", and the still-open holds keep their lines first. On Telegram the summary has "Page me: <ref>" for the first 8 still-open holds, "All fine" and "Open list". With nothing held and nothing still open, and `gate.summary.send_empty` on, the message is one title, "Gate: nothing held since 15 Nov", with the late review and health lines, so a silent summary shows a gate that works and not one that is broken. With the gate off and no decision in the period nothing is sent. The weekly summary is not built.
+
+## Burst cap
+
+The burst cap limits how many issues of one rule on one node page within a window, whatever the AI answers and whether the gate is on or off. With the defaults (`gate.burst.max_pages` 1, `gate.burst.window` 15 min) five sensors of one host crossing the same threshold together give one page, not five. It is set in Settings > AI tasks, card "Burst cap", and is hot.
+
+- It acts on the paging channels only (Telegram and webhook, or `maintenance.paging_channels`) and counts per channel. The vault and MQTT get every event
+- It counts issues, not messages: a page goes out when fewer than `max_pages` issues of the rule and node had a page sent on the channel in the last `window`. The count is read from the sent deliveries, so a restart or a changed setting takes effect at the next send
+- Judged kinds (`gate.kinds`: raised, worse, reminder, unfolded) are capped. A worse or a reminder of an issue that was already paged on the channel goes out as before: the cap is about further issues of a burst, not about the thread of one
+- The page that uses the last place in the window lists the other pending pages of the rule and node, of issues not yet paged on the channel: "and 4 more from the same rule on this node: <title>; <title>; ...", up to ten titles. Those deliveries get status `covered` and are not sent on their own. A webhook page carries the same list as `burst`
+- A page that becomes due later in the window (a gated sibling decided after, a release) gets status `capped`. When no page of the rule and node is left in the window on that channel, one notice "<rule>: <N> more on <node>" lists them, one line per issue with its state now ("(open)", "(resolved)"), and they become `covered`. Setting `max_pages` to 0 sends the waiting notices at the next pass
+- `better`, `recovered` and `closed` are never capped. The recovery of an issue that was paged pages; the recovery of an issue that was only listed (`covered` or `capped`) stays silent, as the recovery of a held issue does
+- Every automatic path is capped: a page with the gate off, an AI notify, a fail-open at the deadline, the late review and the maximum hold. A release you ask for ("Page me" or a `missed` verdict) is never capped and does not count, since you asked for it
+- Decisions, comments, triage requests and notices are never capped
+- A rule's issues are counted together on the node of each issue. An issue without a rule is never capped
+- A database error while counting sends the page
+
+The monthly gate summary counts a notify as a page even when the burst cap listed it in another page.
 
 ## Feedback
 

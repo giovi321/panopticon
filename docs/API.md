@@ -301,7 +301,7 @@ The Status screen's host list (`GET /api/hosts`) holds the nodes of kind `host` 
 
 ## Channels and deliveries
 
-Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`, `reported`, `gate_hold`) becomes one delivery per channel it is routed to. `gate_hold` (the notification gate's "Held: <reason>" line) is never sent to a paging channel. A channel's `events` may also name `rule_changed` (a change of a node's rule limits; never paged). Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older `pending` and `gated` deliveries of the same issue on the same channel, so a thread keeps its order. A delivery to a paging channel can also be `gated` (waiting for the notification gate) or `held` (the gate decided not to page); see [Notification gate](#notification-gate). Events from before the outbox first ran are not sent.
+Every issue event (`raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`, `noted`, `reported`, `gate_hold`) becomes one delivery per channel it is routed to. `gate_hold` (the notification gate's "Held: <reason>" line) is never sent to a paging channel. A channel's `events` may also name `rule_changed` (a change of a node's rule limits; never paged). Deliveries are stored (migration 0004); a worker per channel sends them, retries a failure after 30 s, 1 min, 2 min and so on up to 30 min, and gives up after 20 attempts (config `outbox`). Every attempt is recorded. A delivery waits for the older `pending` and `gated` deliveries of the same issue on the same channel, so a thread keeps its order; `held`, `capped` and `covered` ones do not block. A delivery to a paging channel can also be `gated` (waiting for the notification gate) or `held` (the gate decided not to page); see [Notification gate](#notification-gate). Events from before the outbox first ran are not sent.
 
 ### Routing
 
@@ -449,7 +449,7 @@ The number is one more than the highest of the leading numbers of the files in t
 ]
 ```
 
-`status` is `pending`, `sent`, `failed`, `gated`, `held` or `superseded` (released with another held delivery of the issue on the channel, which carried the page; never sent). `nextAt` is set while pending, `done` once sent, failed or superseded. A `gated` row has `gateUntil`, the time the outbox pages it if the gate has not decided. A row the gate decided on has `gateDecisionId`, `gateReason` and `gateSource` (masked like every text the API shows). `kind` is the event kind, or `tracked` for the delivery that starts a vault note. `404` when the issue does not exist.
+`status` is `pending`, `sent`, `failed`, `gated`, `held`, `superseded` (released with another held delivery of the issue on the channel, which carried the page; never sent), `capped` (over the burst cap, waiting for the follow-up at the end of the window) or `covered` (listed in another page or a follow-up; never sent on its own). `nextAt` is set while pending, `done` once sent, failed, superseded or covered. A `gated` row has `gateUntil`, the time the outbox pages it if the gate has not decided. A row the gate decided on has `gateDecisionId`, `gateReason` and `gateSource` (masked like every text the API shows). `kind` is the event kind, or `tracked` for the delivery that starts a vault note. `404` when the issue does not exist.
 
 ### Channel types
 
@@ -1709,6 +1709,10 @@ The notification gate decides whether an event that would page the owner pages n
 - The event kind `gate_hold` is added to the thread with the text "Held: <reason>" (who `gate`). It is never sent to a paging channel and can be listed in the `events` of a vault or MQTT channel
 - The webhook payload of a page the gate decided carries `"gate": {"decision": "notify", "source": "ai", "reason": "..."}`; the field is left out when no decision exists. The Telegram text adds one line (`Gate: <reason>`, `Gate: not decided (<reason>), sent anyway`, `Late page: ...`, `(released by you)`); rule, pause and follow decisions add none
 
+### Burst cap
+
+`gate.burst.max_pages` (default 1, `0` off) and `gate.burst.window` (default 15m) cap the pages of one rule on one node per paging channel, with the gate on or off. The cap counts issues with a delivery of a judged kind sent on the channel inside the window, read from the sent rows, leaving out releases of source `released` ("Page me", `missed`), which are never capped. A worse or reminder of an issue already paged on the channel is not capped. The page that takes the last place of the window lists the pending deliveries of the pair, which become `covered` (`deliveries.covered_by`); the webhook payload carries `"burst": {"more": N, "issues": [{"ref", "title"}]}` (at most ten named) and the Telegram text the line "and N more from the same rule on this node: <title>; ...". Deliveries that come due later in the window become `capped`; once no page of the pair is left in the window, one notice of kind `burst_summary` ("<rule>: <N> more on <node>", one line per issue "<ref> <title> (<state>)", at most 50 lines and 3500 characters, then "... and N more") lists them and they become `covered` (`deliveries.covered_by` 0, `covered_notice` the notice). `better`, `recovered` and `closed` are never capped; that of an issue whose judged deliveries on the channel were only covered or capped becomes `covered` without a send. A read error sends the page. Migration 0038.
+
 ### Notices
 
 The kinds `gate_summary` (the monthly summary), `gate_alarm` (the hold-rate alarm) and `gate_paused` ("Gate paused until <time>") are notices: they go to the paging channels (the summary to `gate.summary.channels` when set) and are never gated. On the webhook channel they arrive as the other notices do. A notice's `notices.data` holds, for the summary, the listed still-open decisions, which the Telegram adapter turns into buttons.
@@ -1757,7 +1761,7 @@ A verdict that does not fit the decision, a note over 1000 characters, or a deci
 
 ### The issue and its deliveries
 
-`GET /api/issues/{ref}` carries, once the gate decided on the issue, `"gate": {"decisionId": 12, "decision": "hold", "reason": "...", "source": "ai", "confidence": "high", "at": "...", "feedback": ["ok_hold"]}` (`feedback` lists the verdict names and is left out when there are none). The issue list does not. `GET /api/issues/{ref}/deliveries` shows `gated` and `held` rows with `gateDecisionId`, `gateReason`, `gateSource` and, for a waiting row, `gateUntil`. `GET /api/channels/{id}/deliveries` counts `gated`, `held` and `superseded`.
+`GET /api/issues/{ref}` carries, once the gate decided on the issue, `"gate": {"decisionId": 12, "decision": "hold", "reason": "...", "source": "ai", "confidence": "high", "at": "...", "feedback": ["ok_hold"]}` (`feedback` lists the verdict names and is left out when there are none). The issue list does not. `GET /api/issues/{ref}/deliveries` shows `gated` and `held` rows with `gateDecisionId`, `gateReason`, `gateSource` and, for a waiting row, `gateUntil`. `GET /api/channels/{id}/deliveries` counts `gated`, `held`, `superseded`, `capped` and `covered`.
 
 ### Pausing
 

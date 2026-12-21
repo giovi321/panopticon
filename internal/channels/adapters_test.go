@@ -3,6 +3,7 @@ package channels_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -411,5 +412,63 @@ func TestMQTTStateCarriesNumber(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("state %s lacks %s", body, want)
 		}
+	}
+}
+
+func burstNote(n int) *channels.BurstNote {
+	b := &channels.BurstNote{More: n}
+	for i := 1; i <= n && i <= 10; i++ {
+		b.Lines = append(b.Lines, channels.BurstLine{DeliveryID: int64(i), IssueID: int64(i), Ref: fmt.Sprintf("L%d", i), Title: fmt.Sprintf("NODE-A core %d temperature", i)})
+	}
+	return b
+}
+
+func TestTelegramTextBurstLine(t *testing.T) {
+	now := time.Now()
+	d := channels.Delivery{Kind: "raised", Issue: engine.Issue{ID: 27, Ref: "L27", Title: "NODE-A package temperature", Severity: "warning", Opened: now},
+		Gate: &channels.GateNote{Decision: channels.GateNotify, Source: channels.GateSourceAI, Reason: "hot"},
+		Link: channels.IssueLink("https://panopticon.example", "L27"), Now: now, Burst: burstNote(4)}
+	s := channels.TelegramText(d)
+	want := "Gate: hot\nand 4 more from the same rule on this node: NODE-A core 1 temperature; NODE-A core 2 temperature; NODE-A core 3 temperature; NODE-A core 4 temperature\n<a href="
+	if !strings.Contains(s, want) {
+		t.Fatalf("text %q lacks the burst line after the gate line", s)
+	}
+	// Many siblings: ten named, then "...", the line cut at 600 characters.
+	d.Burst = burstNote(30)
+	for i := range d.Burst.Lines {
+		d.Burst.Lines[i].Title = strings.Repeat("t", 80)
+	}
+	line := channels.BurstText(d.Burst)
+	if n := len([]rune(line)); n > 600 || !strings.HasPrefix(line, "and 30 more from the same rule on this node: ") || !strings.HasSuffix(line, "...") {
+		t.Errorf("line of %d characters: %q", n, line)
+	}
+	d.Burst = nil
+	if s := channels.TelegramText(d); strings.Contains(s, "more from the same rule") {
+		t.Errorf("text without a burst note: %q", s)
+	}
+}
+
+func TestWebhookPayloadBurst(t *testing.T) {
+	rc := &recorder{}
+	srv := httptest.NewServer(rc)
+	defer srv.Close()
+	wh := &channels.Webhook{URL: srv.URL, Secret: "s"}
+	d := channels.Delivery{ID: 1, Kind: "raised", Issue: engine.Issue{ID: 27, Ref: "L27", Title: "x", Severity: "warning"}, Burst: burstNote(4)}
+	if err := wh.Send(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	d.Burst = nil
+	if err := wh.Send(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	var p channels.Payload
+	if err := json.Unmarshal(rc.bodies[0], &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Burst == nil || p.Burst.More != 4 || len(p.Burst.Issues) != 4 || p.Burst.Issues[0].Ref != "L1" || p.Burst.Issues[3].Title != "NODE-A core 4 temperature" {
+		t.Fatalf("burst %+v", p.Burst)
+	}
+	if strings.Contains(string(rc.bodies[1]), `"burst"`) {
+		t.Errorf("a page without a burst note carries one: %s", rc.bodies[1])
 	}
 }

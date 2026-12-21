@@ -20,6 +20,11 @@ type GateConfig struct {
 	// Timeout is how long a gated delivery waits before it is sent anyway;
 	// AvailTimeout the same for events of availability rules.
 	Timeout, BatchWindow, AvailTimeout time.Duration
+	// BurstMax is how many pages of one rule on one node a paging channel
+	// sends within BurstWindow; 0 is off. The burst cap applies whether the
+	// gate is on or off.
+	BurstMax    int
+	BurstWindow time.Duration
 }
 
 // GateConfigFrom is the dispatch part of the gate settings. An empty kind
@@ -27,7 +32,10 @@ type GateConfig struct {
 // pause.
 func GateConfigFrom(g config.Gate) GateConfig {
 	c := GateConfig{Enabled: g.Enabled, Kinds: append([]string(nil), g.Kinds...), Timeout: g.Timeout.Duration,
-		BatchWindow: g.BatchWindow.Duration, AvailTimeout: g.Availability.Timeout.Duration}
+		BatchWindow: g.BatchWindow.Duration, AvailTimeout: g.Availability.Timeout.Duration, BurstWindow: g.Burst.Window.Duration}
+	if g.Burst.MaxPages != nil {
+		c.BurstMax = *g.Burst.MaxPages
+	}
 	if len(c.Kinds) == 0 {
 		c.Kinds = append([]string(nil), config.GateKinds...)
 	}
