@@ -17,7 +17,7 @@ The MCP server at `/mcp` can change Panopticon as well as read it. Claude Code s
 - Maintenance windows: `create_maintenance_window`, `update_maintenance_window` and `end_maintenance_window`, the same as the Maintenance screen. The API has no delete beyond ending a window, so there is no delete tool
 - The map: `create_map_node`, `update_map_node`, `delete_map_node`, `create_map_link`, `update_map_link` and `delete_map_link`, the same as the map editor. The two deletes are marked destructive; deleting a node also drops its bindings
 - The integration inbox and operations: `decide_integration_objects` (accept, map, ignore or reset objects, 1 to 1000 at a time), `reload_integration` and `test_integration`, which keeps the limit of one test every 5 seconds
-- SMART: `run_smart_test` sends a self-test command to a host's agent, and `queue_smart_review` queues a manual review of a disk. Both are listed only when SMART diagnostics are on
+- SMART: `run_smart_test` sends a self-test command to a host's agent, and `queue_smart_review` queues a manual review of a disk, or queues the failed review of the disk's newest passed or failed long test again. Both are listed only when SMART diagnostics are on
 - Vault numbers: `reserve_issue_number` hands out the next issue number so a hand-written note does not clash. It needs the vault channel and is refused for the actor `triage`
 
 What it cannot change: users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets (the advanced-mode switch too, so card CSS only applies when you have turned it on), channel edits, creating, editing or deleting integrations and their secrets, data compaction, snapshots and retention, restart, and the secrets key export.

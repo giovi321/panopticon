@@ -7,7 +7,7 @@ Panopticon ships as a container image. An upgrade is a new image plus a restart;
 
 ## Steps
 
-1. Read what changed: the pull requests merged since your version, and the [Status](https://github.com/giovi321/panopticon/blob/main/docs/STATUS.md) document
+1. Read what changed: the pull requests merged since your version, and the commit messages of the releases
 2. Copy the database, see [Backups](../backups/#before-an-upgrade)
 3. Get the new image, either built yourself:
 
@@ -104,6 +104,8 @@ An older image fails on a database that a newer migration changed, so copy the d
 | 0028 | Issues rename, see above | Restore the copy |
 | 0029 | Issue numbers: a reservation table, an index on vault note numbers and the status the notes were last written with | Restore the copy |
 | 0034 | AI targets, the task lists, the daily spend per target and task (replacing `triage_spend`) and the agent configs | Restore the copy taken before the upgrade; an older binary needs `triage_spend` |
+| 0037 | Notification gate: decisions, feedback, Telegram actions, the statuses `gated` and `held`, `rules.gate` | Restore the copy, or set `gated` deliveries to `pending` first, see [Notification gate](../notification-gate/#switching-off-and-rollback) |
+| 0038 | Burst cap and flood guard: the statuses `capped`, `flooded` and `covered`, two columns and two indexes | Restore the copy; rows still waiting are never sent by an older binary |
 
 ## Vault numbers on the first start
 

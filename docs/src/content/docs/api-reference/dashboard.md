@@ -3,7 +3,7 @@ title: Status dashboard
 description: The dashboard layout, card CSS, the Content-Security-Policy and the dashboard endpoints.
 ---
 
-The Status screen is a dashboard of cards on a 12-column grid (DECISIONS 2026-12-08), and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) and the issues on the right (5), as the Status screen first shipped. Any other page that was never saved or was reset answers with no cards.
+The Status screen is a dashboard of cards on a 12-column grid, and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) and the issues on the right (5), as the Status screen first shipped. Any other page that was never saved or was reset answers with no cards.
 
 ## Layout
 
@@ -23,12 +23,12 @@ The Status screen is a dashboard of cards on a 12-column grid (DECISIONS 2026-12
 | `cards[].id` | 1 to 40 lowercase letters, digits or dashes, unique in the layout |
 | `cards[].type` | A known card type (below) |
 | `cards[].x`, `w` | Column (0 to 11) and width in columns; `x + w` at most 12 |
-| `cards[].y`, `h` | Row from the top and height in rows; `y + h` at most 400. A row is 56 px in edit mode. In view mode `h` is a cap (decision 70): a card that sizes to its content (`hosts`, `issues`, `containers`, `disks`, `storage`, `stat`, `figures`) is as high as its content up to `h` rows and folds behind "Show all N <things>" past that; the other cards are exactly `h` rows high. Cards are placed under the lowest card above them in their columns, so one card's height does not move its neighbours |
+| `cards[].y`, `h` | Row from the top and height in rows; `y + h` at most 400. A row is 56 px in edit mode. In view mode `h` is a cap: a card that sizes to its content (`hosts`, `issues`, `containers`, `disks`, `storage`, `stat`, `figures`) is as high as its content up to `h` rows and folds behind "Show all N <things>" past that; the other cards are exactly `h` rows high. Cards are placed under the lowest card above them in their columns, so one card's height does not move its neighbours |
 | `cards[].settings` | A JSON object owned by the card type, at most 4 KiB. Every type reads an optional `title` |
 | `cards[].css` | CSS for this card, at most 4 KiB, checked as below |
 | `css` | CSS for the whole dashboard, at most 16 KiB |
 
-The order of `cards` is the phone order: below 1024 px the cards stack in that order (decision 41.4: no separate phone order). The editor keeps it in reading order (top to bottom, then left to right) after a move on a wide screen; the default layout lists `issues` first so a phone shows Issues first, as before. Cards may not overlap; at most 48 cards.
+The order of `cards` is the phone order: below 1024 px the cards stack in that order (no separate phone order). The editor keeps it in reading order (top to bottom, then left to right) after a move on a wide screen; the default layout lists `issues` first so a phone shows Issues first, as before. Cards may not overlap; at most 48 cards.
 
 | Type | Card | Width | Height |
 |---|---|---|---|

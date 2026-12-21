@@ -60,7 +60,7 @@ The issue title reads `Integration <name> failing` on the instance's own node, `
 
 ## GET /api/integrations
 
-The instances, by name. `config` holds secret references as saved. `reselect` lists secret fields bound to another host than the URL's. `keyPrefix` is the prefix of every item key the instance writes: the type's prefix (`demo/`) for the first instance of a type, the type's prefix and the instance id (`demo/<id>/`) for every later one. It is fixed when the instance is created and does not change on an edit, a rename or the deletion of another instance; empty when the type is not built in.
+The instances, by name. `config` holds secret references as saved for an administrator; for a viewer the secret fields are left out of `config` and the references in `health` error texts are replaced. `reselect` lists secret fields bound to another host than the URL's. `keyPrefix` is the prefix of every item key the instance writes: the type's prefix (`demo/`) for the first instance of a type, the type's prefix and the instance id (`demo/<id>/`) for every later one. It is fixed when the instance is created and does not change on an edit, a rename or the deletion of another instance; empty when the type is not built in.
 
 ```json
 [{"id": "demo-lab", "type": "demo", "typeName": "Demo source", "name": "Lab sensors", "enabled": true, "managedBy": "ui",
@@ -85,7 +85,7 @@ Failed polls are retried after 30 s, doubling to 10 min. `lastOkAt`, `lastError`
 
 ## GET /api/integrations/{id}
 
-One instance; `health.errors` holds its newest 50 errors, newest first.
+One instance; `health.errors` holds its newest 50 errors, newest first. A viewer gets the same redaction as in the list.
 
 ## POST /api/integrations
 
@@ -173,7 +173,7 @@ What a source offers, for a type with a picker (capability `catalog`; today `hom
 
 ## Home Assistant (`home_assistant`)
 
-A push type: one websocket to Home Assistant, kept open. Decisions 43 and 44 (2026-12-08): Home Assistant is the source for everything without a direct source; server-status stays direct.
+A push type: one websocket to Home Assistant, kept open. Home Assistant is the source for everything without a direct source; server-status stays direct.
 
 Config keys:
 
@@ -197,7 +197,7 @@ Selection order per entity: an entity of the server-status agent never (its `uni
 
 Mapping:
 
-- Each device with a selected entity is an object `device:<device id>`, named `name_by_user` or `name`, kind `service` for a service entry, `host` or `vm` (`container` for LXC) for Proxmox VE devices, `device` otherwise, tagged `area:<area slug>`. It becomes a node through the bindings: a new node only when no node matches it by id, name or address, otherwise a proposal in the inbox (decision 43.5)
+- Each device with a selected entity is an object `device:<device id>`, named `name_by_user` or `name`, kind `service` for a service entry, `host` or `vm` (`container` for LXC) for Proxmox VE devices, `device` otherwise, tagged `area:<area slug>`. It becomes a node through the bindings: a new node only when no node matches it by id, name or address, otherwise a proposal in the inbox
 - Each selected entity is the item `ha/<entity_id>` (or `ha/<map key>`), and `ha/<instance id>/<entity_id>` for a second or later Home Assistant instance: name from `friendly_name`, unit from `unit_of_measurement`, kind `bool` for `binary_sensor`, `switch`, `input_boolean`, `update`, `light`, `fan` and similar, `number` for numeric sensors and `number`/`input_number`/`counter`, else `text`. `update` entities carry `installed_version`, `latest_version`, `title` and `release_url` as attributes. `unavailable` and `unknown` are not written: the item keeps its last value and goes stale
 - A value's time is Home Assistant's `last_updated` (or `last_reported`), so a snapshot after a reconnect does not make a stale entity look fresh
 - An entity mapped with `availability` reports its node up for `on`, `home`, `online`, `connected`, `true`, `ok`, `running`, `up`, down for anything else, below the agent and the probes
@@ -214,7 +214,7 @@ Setting up the Home Assistant user and token: [Home Assistant](../../integration
 
 ## POST /api/integrations/{id}/push
 
-The push contract for out-of-process integrations (decision 43.3). An instance of type `push` names an ingest sender in its `sender` key; only that sender's bearer token (the one `POST /api/ingest` uses) may post to it. A signed-in person, a missing or unknown token answers `401`, a token of another sender `403`, an unknown or non-push instance `404` or `400`, a disabled instance `409`. The sender token reaches this endpoint and nothing else besides the maintenance switch.
+The push contract for out-of-process integrations. An instance of type `push` names an ingest sender in its `sender` key; only that sender's bearer token (the one `POST /api/ingest` uses) may post to it. A signed-in person, a missing or unknown token answers `401`, a token of another sender `403`, an unknown or non-push instance `404` or `400`, a disabled instance `409`. The sender token reaches this endpoint and nothing else besides the maintenance switch.
 
 ```json
 {"v": 1, "complete": false,

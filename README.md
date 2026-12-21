@@ -6,8 +6,6 @@
 
 <p align="center">
   <a href="https://giovi321.github.io/panopticon/">Documentation</a> ·
-  <a href="docs/STATUS.md">Status</a> ·
-  <a href="docs/DECISIONS.md">Decisions</a> ·
   <a href="LICENSE.md">Licence</a>
 </p>
 
@@ -24,8 +22,6 @@
 </p>
 
 Panopticon is one Go service with an embedded web UI and a SQLite database. It reads host status that [server-status](https://github.com/giovi321/server-status) agents publish over MQTT, takes other values through a webhook, and runs its own probes. Rules with separate raise and clear levels decide what is an issue. A map of the estate decides which issues are causes: when a hypervisor goes down, its VMs fold into one root issue instead of paging separately. Each issue is a thread with a decision (snooze, ignore), an optional note in your Obsidian-style vault, and an optional triage run by an agent that reads the issue and the map. Panopticon also draws the disk layout of each host, builds dashboards, pauses paging for a node on hold or in a maintenance window, reads Home Assistant, Proxmox and UniFi, and serves an MCP server for agents.
-
-Status: in development and in daily use on the author's lab. Hardening is not finished. See [docs/STATUS.md](docs/STATUS.md) for what is built.
 
 ## Features
 
@@ -71,6 +67,9 @@ The console works at 390 px wide.
 
 - Channels: Telegram, MQTT, a signed webhook, and Markdown issue notes in a vault, through an outbox that retries and keeps each thread in order
 - Integrations: Home Assistant, Proxmox VE, UniFi Network, Syncthing and NUT UPS (read-only), OpenObserve, REST JSON and MQTT JSON sources, a webhook that takes the JSON of your own scripts, MQTT brokers, a push contract
+- AI notification gate (off until switched on): an AI step decides whether a page goes out or is held, fail-open, with Telegram buttons for your own account only; a burst cap per rule and node and an hourly flood guard per channel apply with the gate off too
+- SMART review retry: Review now retries a failed review of the newest long test
+- Viewers see no integration secret references
 - Own probes: TCP, HTTP and TLS certificate checks
 - MCP server with named bearer tokens, read and write tools, and an activity log
 - Maintenance windows, boot grace, daily digests, nightly database snapshots, `/metrics`, rule replay and compare against another alerting system
@@ -159,7 +158,7 @@ Panopticon is built for one operator on a trusted network.
 
 ## Documentation
 
-The site at <https://giovi321.github.io/panopticon/> covers the user guide, the admin guide, the integrations, the API reference and the architecture. Design documents live in `docs/`: [Plan](docs/PLAN.md), [Decisions](docs/DECISIONS.md), [Status](docs/STATUS.md), [API](docs/API.md), [UI](docs/UI.md), plus [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md).
+The site at <https://giovi321.github.io/panopticon/> covers the user guide, the admin guide, the integrations, the API reference and the architecture. Design documents live in `docs/`: [API](docs/API.md), [UI](docs/UI.md), plus [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md).
 
 ## Development
 

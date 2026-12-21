@@ -1,6 +1,6 @@
 # API
 
-The full endpoint list is in [PLAN.md](PLAN.md) A11. This file holds the contracts a screen is built against.
+This file holds the contracts a screen is built against.
 
 Every endpoint under `/api/` except `/api/health`, `/api/ingest` and the two sender endpoints (`/api/integrations/{id}/push` and `/webhook`, which carry their own secret) sits behind the sign-in: a session cookie (local account or OIDC) or HTTP basic credentials of a break-glass user (`PANOPTICON_BASIC_USER_<NAME>`). Without credentials the answer is `401`. Roles, the cross-site check and the content-type rule are described under [Session and sign-in](#session-and-sign-in). `GET /metrics` sits behind the sign-in too, and also accepts an ingest sender's bearer token, see [Metrics](#metrics).
 
@@ -191,7 +191,7 @@ The body is the whole `outage-dependencies.json` file, up to 1 MiB. `200` with w
 }
 ```
 
-Safe to repeat: entries a previous import created or claimed count in `alreadyImported` and are left as they are now. `skipped` names entries that could not be applied, with the reason (for example a link to a node deleted since). A file that is not version 1 or lists no hosts is a `400`. What the file maps to is in [PLAN.md](PLAN.md) A5.
+Safe to repeat: entries a previous import created or claimed count in `alreadyImported` and are left as they are now. `skipped` names entries that could not be applied, with the reason (for example a link to a node deleted since). A file that is not version 1 or lists no hosts is a `400`.
 
 ### Map node bindings
 
@@ -210,7 +210,7 @@ An entity is named by a reference, `<provider>:<id>`:
 
 The agent reports only failed units, so a unit is listed in the picker while it is failed, or when the search is a full unit name (`nextcloud.service`) on a host that reports its failed-unit list.
 
-With several bindings, the node reads the highest availability rank that reads up or down: the agent (`agent`, `unit`, `docker`, and `item` from server-status), then the probes, then the integrations (DECISIONS 2026-12-08). Within one rank a down wins over an up. When no binding reads up or down the node is stale if one is stale, else unknown. The node's own source, when it has one, takes part with its own rank. The bound entity's items stay on the entity's node; the node panel shows them, and a rule never sees a value twice.
+With several bindings, the node reads the highest availability rank that reads up or down: the agent (`agent`, `unit`, `docker`, and `item` from server-status), then the probes, then the integrations. Within one rank a down wins over an up. When no binding reads up or down the node is stale if one is stale, else unknown. The node's own source, when it has one, takes part with its own rank. The bound entity's items stay on the entity's node; the node panel shows them, and a rule never sees a value twice.
 
 `GET /api/map` gives every node three fields for this: `bindings` (how many entities it is bound to), `bindingsMissing` (how many of those no longer exist) and `unbound` (no binding and no source of its own: it can only read `unknown`).
 
@@ -458,11 +458,11 @@ The number is one more than the highest of the leading numbers of the files in t
 | `telegram` | `chat_id`, `message_thread_id` (optional forum topic), `token_env`, `api_url` (tests only) | Bot API `sendMessage`, HTML: severity, title, event kind, age, link to `<public_url>/#/issues/<ref>` labelled with the issue reference (`#256` or `L27`). A `400` from Telegram fails at once; other errors are retried |
 | `mqtt` | `prefix` (default `homelab`), `broker` (id of an [MQTT broker integration](#mqtt-broker-mqtt); empty is the default broker; an id that is not an MQTT broker instance is refused when the channel is saved in Settings) | Retained issue state on `<prefix>/issues/<id>` (fields include `id`, `ref`, `local`, `number`, `note`, `noteLink`), cleared (empty retained message) when the issue resolves; every event, not retained, on `<prefix>/issues/events`. QoS 1, over the channel's broker connection. The topic is keyed by the local id. At the first start with the channel's broker connected, the old retained `<prefix>/problems/<id>` message of every unresolved issue is cleared once on that broker (meta key `mqtt_problem_topics_cleared` for the default broker, `mqtt_problem_topics_cleared:<broker id>` for a named one; a failure leaves it unset, so the next start retries) |
 | `webhook` | `url`, `secret_env` | `POST` JSON `{delivery, kind, event, issue}` (`issue` carries `ref`, `local`, `number`, `note` and `noteLink` as the MQTT state does); headers `X-Panopticon-Signature: sha256=<hex HMAC-SHA256 of the body>`, `X-Panopticon-Event`, `X-Panopticon-Delivery`. Any non-2xx answer is retried |
-| `vault` | none; `vault.issues_dir`, `vault.poll_every`, `vault.timezone`, `vault.grace`, `vault.note_link` at the top level | Issue notes, see [PLAN.md](PLAN.md) A7 |
+| `vault` | none; `vault.issues_dir`, `vault.poll_every`, `vault.timezone`, `vault.grace`, `vault.note_link` at the top level | Issue notes |
 
 ## Agents
 
-What a `server-status` agent reports through the opt-in contract (PLAN A3, "server-status agent contract"; the agent side is the [Panopticon integration](https://giovi321.github.io/server-status/integrations/panopticon/) page of the server-status docs). Both endpoints sit behind auth.
+What a `server-status` agent reports through the opt-in contract (the agent side is the [Panopticon integration](https://giovi321.github.io/server-status/integrations/panopticon/) page of the server-status docs). Both endpoints sit behind auth.
 
 ### GET /api/nodes/{id}/agent
 
@@ -537,7 +537,7 @@ From server-status v1.3.0. Panopticon reads it; what it does with it is in [Cont
 
 From server-status v1.5.0. Panopticon reads it; what it does with it is in [Storage layout](#storage-layout).
 
-`<base>/<node>/panopticon/storage`, retained JSON with `"v": 1`, published by an agent with the `panopticon:` section enabled (decision 81: no separate switch). It publishes when the layout changed and at least every 10 collection cycles otherwise; the republish of an unchanged layout moves only "as of".
+`<base>/<node>/panopticon/storage`, retained JSON with `"v": 1`, published by an agent with the `panopticon:` section enabled (no separate switch). It publishes when the layout changed and at least every 10 collection cycles otherwise; the republish of an unchanged layout moves only "as of".
 
 ```json
 {"v": 1, "at": "2026-12-10T10:00:00Z", "complete": true,
@@ -553,7 +553,7 @@ From server-status v1.5.0. Panopticon reads it; what it does with it is in [Stor
 ```
 
 - Fields: `v`, `at`, `complete`, `error`, `missing`, `omitted`, `devices`, `zfs_devices`, `mounts`. A list that is absent means "not read", never "none"; an empty list means "read, nothing there"
-- `devices[]`: `id`, `type`, `parents`, `size`, `fstype`, `uuid`, `label`, `partlabel`, `model`, `serial`, `wwn`, `rota`, `tran`, `ro`, `component`, `kname`, `vdev`, `mountpoint`, plus `md` (`level`, `state`, `degraded`, `members[]` with `id`, `slot`, `role`) on an array and `zfs` (`state`) on a pool. Ids are kernel names (not stable across reboots) or `zfs:<name>`; `serial`, `wwn`, `uuid` and the disk `component` are the stable keys. Nested vdev ids are `zfs:<pool>/mirror-0/replacing-1`; a pool's root dataset is the `zpool` device; a zvol carries its kernel name in `kname` so the guest disk it backs can be told from the `zd*` device. Zvols are always listed; ZFS datasets only while mounted, never snapshots (decision 82). When the agent could not read mountinfo (`missing` holds `mounts`), it lists every dataset.
+- `devices[]`: `id`, `type`, `parents`, `size`, `fstype`, `uuid`, `label`, `partlabel`, `model`, `serial`, `wwn`, `rota`, `tran`, `ro`, `component`, `kname`, `vdev`, `mountpoint`, plus `md` (`level`, `state`, `degraded`, `members[]` with `id`, `slot`, `role`) on an array and `zfs` (`state`) on a pool. Ids are kernel names (not stable across reboots) or `zfs:<name>`; `serial`, `wwn`, `uuid` and the disk `component` are the stable keys. Nested vdev ids are `zfs:<pool>/mirror-0/replacing-1`; a pool's root dataset is the `zpool` device; a zvol carries its kernel name in `kname` so the guest disk it backs can be told from the `zd*` device. Zvols are always listed; ZFS datasets only while mounted, never snapshots. When the agent could not read mountinfo (`missing` holds `mounts`), it lists every dataset.
 - `zfs_devices[]`: `vdev`, `id`, `path`, `state`, `role`, `read`, `write`, `cksum`, one per leaf of the pool, with `role` `spare`, `cache`, `log`, `special` or `dedup` where it applies
 - `mounts[]`: `target`, `device`, `source`, `fstype`, `root`, `ro`
 - `complete` is `false` when a source failed or the list was cut (`omitted` counts what was dropped); an incomplete payload carries a short `error`: `lsblk failed`, `zpool status failed`, `zpool list failed`, `zfs list failed`, `mdstat failed` or `mountinfo failed`. `missing` names the sections not read: `"zfs"` when `zpool` or `zfs` failed, and it may also hold `"md"` and `"mounts"`. A consumer never concludes anything is gone from an incomplete payload
@@ -579,9 +579,9 @@ From server-status v1.5.0. Panopticon reads it; what it does with it is in [Stor
 
 `status` is `connected`, `disconnected` or `disabled`. A disabled instance does not count against `mqtt`.
 
-### Health: self-metrics (M7)
+### Health: self-metrics
 
-`GET /api/health` stays open and keeps every field above with the same meaning. M7 adds:
+`GET /api/health` stays open and keeps every field above with the same meaning. It also carries:
 
 - `ingestAgeSeconds`: object, age in seconds of the last value per ingest path. Keys are `mqtt`, `webhook`, `probe` (and `other` for a source outside those). Never per host or per sender. `mqtt` and `webhook` are listed with `null` while configured and silent; `probe` appears once it has reported
 - `outboxPending`: pending deliveries plus pending notices, retries included. Left out if the count cannot be read
@@ -594,7 +594,7 @@ None of the new fields changes `status`. It stays `degraded` (503) only when the
 
 ### About (GET /api/about)
 
-`GET /api/about` sits behind the sign-in. It carries the build and storage details that the open `GET /api/health` leaves out because they describe the host (see the M7 decision on health fields): the full commit, the build date and the database size. The Settings screen shows it under About.
+`GET /api/about` sits behind the sign-in. It carries the build and storage details that the open `GET /api/health` leaves out because they describe the host: the full commit, the build date and the database size. The Settings screen shows it under About.
 
 ```json
 {
@@ -622,7 +622,7 @@ None of the new fields changes `status`. It stays `degraded` (503) only when the
 
 ## Containers
 
-Docker containers and compose stacks (milestone K0, DECISIONS 2026-12-08). They come from each host's container list: the `panopticon/containers` topic above when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
+Docker containers and compose stacks. They come from each host's container list: the `panopticon/containers` topic above when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
 
 ### Nodes and links
 
@@ -898,7 +898,7 @@ One summary per host that has a layout or an agent, in a stable order (guests af
 - A row carries what it has and leaves out the rest: `type` (the payload type: `disk`, `part`, `md`, `zpool`, `vdev`, `dataset`, `zvol`, `lvm-pv`, `lv`, `crypt` and so on), `disk` and `component` on a disk or member partition row, `size`, `parts` (the partition strip of a disk row: `id`, `size`), `usedPct` and `usedLevel`, `errors` (ZFS counters as text), `score` and `scoreLevel` (the disk's health score), `state` and `stateLevel` (`ok`, `warning`, `critical`), `role` (`spare`, `faulty`, `cache`, `log`, `special`), `mount`, `readOnly`, `links` and `ref`. A disk whose partitions are all claimed has no row of its own: its partition rows carry the `disk` tag and `component`
 - `state` of an md row reads `<active>/<total> <word>`, for example `2/2 active` or `1/2 degraded`; `word` is the array state, or `degraded` when the agent says so. A disk with no SMART row (a virtual disk, a USB bridge) has no `score`, and its stack still builds
 - Pool and vdev rows take their health and capacity from the `pool-*` items, md rows from the `raid-*` items, and mount rows their usage from `fs_usage/<slug>`. When two mounts slug to the same value, `/` owns the figure and the other mount shows no usage; when neither is `/`, none does
-- `links` on a row: `{"node": "<node id>", "text": "..."}`, `node` left out when the target is not a monitored node. A zvol, dataset or LV named `vm-<vmid>-disk-<n>`, `base-<vmid>-disk-<n>` or `subvol-<vmid>-disk-<n>` links to the guest with that vmid on the hypervisor, from the Proxmox integration's guest config (decision 78). A disk passed through to a VM shows in full under the guest and as a one-line reference (`ref: true`, text `passed through to <guest> (<vmid>)`) under the hypervisor (decision 79). A network mount (`nfs`, `cifs` and the like) links to the host and dataset it comes from, when that host is monitored
+- `links` on a row: `{"node": "<node id>", "text": "..."}`, `node` left out when the target is not a monitored node. A zvol, dataset or LV named `vm-<vmid>-disk-<n>`, `base-<vmid>-disk-<n>` or `subvol-<vmid>-disk-<n>` links to the guest with that vmid on the hypervisor, from the Proxmox integration's guest config. A disk passed through to a VM shows in full under the guest and as a one-line reference (`ref: true`, text `passed through to <guest> (<vmid>)`) under the hypervisor. A network mount (`nfs`, `cifs` and the like) links to the host and dataset it comes from, when that host is monitored
 - `guests`: the guests of a hypervisor that have a layout or an agent (`vmid`, `reported`). `servedTo`: the mounts of other nodes that this node's storage serves (`target` on the client, `path` on the server). Both are empty lists when there are none
 - `lastCompleteAt` and `error` appear when the newest payload is incomplete. Every section the incomplete payload lacks is then taken from the last complete one: devices, ZFS devices and mounts when `devices` is absent, the ZFS objects and `zfs_devices` when `missing` holds `zfs`. The `md` objects of the arrays are taken from the last complete report when `missing` holds `md`, and the mounts when `mounts` is absent. A ZFS mount of the incomplete payload (`fstype` `zfs`, no `device`) points at its restored dataset and is never listed as a network mount. `lastCompleteAt` is set in each of these cases. `note` carries a sentence when the node has no layout yet ("No storage layout has been reported by this node.")
 - Times are UTC RFC 3339
@@ -926,11 +926,11 @@ Rules seeded once per database, also into one seeded before they existed (meta k
 | md member faulty | `disk-*/md_member_faulty` | `[VALUE] == 1`, `[VALUE] == 0` |
 | Array member left | `*/array_member_left` | `[VALUE] == 1`, `[VALUE] == 0` |
 
-A ZFS device error issue is open while READ + WRITE + CKSUM is above 0 and closes after `zpool clear` (decision 84).
+A ZFS device error issue is open while READ + WRITE + CKSUM is above 0 and closes after `zpool clear`.
 
 #### Kernel log rules
 
-The server-status agent's kernel collector counts ATA link errors per disk from the journal and publishes boot totals plus `_recent` counts over a time window (decision 274). Rules seeded once per database, also into one seeded before they existed (meta key `rules_seeded_kernel`; a deleted one is not recreated). All are enabled, with no kind filter and no routes: channel ids belong to an install, so set the routes on each rule (decision 277). They carry no gate field, since the per-rule gate is not built; the gate migration defaults every rule to `ai` (decision 276). The selectors start with `*/` so the item of a port with no disk mapped (`ata-<port>/...`) raises too (decision 275):
+The server-status agent's kernel collector counts ATA link errors per disk from the journal and publishes boot totals plus `_recent` counts over a time window. Rules seeded once per database, also into one seeded before they existed (meta key `rules_seeded_kernel`; a deleted one is not recreated). All are enabled, with no kind filter and no routes: channel ids belong to an install, so set the routes on each rule. They carry no gate field, since the per-rule gate is not built; the gate migration defaults every rule to `ai`. The selectors start with `*/` so the item of a port with no disk mapped (`ata-<port>/...`) raises too:
 
 | Rule | Selector | Raise | Clear | Severity |
 |---|---|---|---|---|
@@ -938,7 +938,7 @@ The server-status agent's kernel collector counts ATA link errors per disk from 
 | Disk dropped by kernel | `*/ata_disabled_recent` | `[VALUE] > 0` at once | `[VALUE] == 0` for 5 min | critical |
 | Kernel log unreadable | `kernel_log/readable` | `[VALUE] == false` for 15 min | `[VALUE] == true` | warning |
 
-The two `_recent` leaves carry the attribute `{"title": "<text without the host>"}` and join the storage title path (decision 278): an issue title is the host's name plus that text, for example "host1 Disk sde: +1 exception, +1 link reset in 1h (ata5, this boot: exc 1, rst 1, dead 0)"; an item without a title keeps the generic threshold title. The `ata_*` items never move the disk health score (decision 279).
+The two `_recent` leaves carry the attribute `{"title": "<text without the host>"}` and join the storage title path: an issue title is the host's name plus that text, for example "host1 Disk sde: +1 exception, +1 link reset in 1h (ata5, this boot: exc 1, rst 1, dead 0)"; an item without a title keeps the generic threshold title. The `ata_*` items never move the disk health score.
 
 ### Holds on GET /api/disks
 
@@ -1139,7 +1139,7 @@ An issue still open at the end pages again only with its 24 h reminder; the summ
 | `scope` | `all`, `node:<glob>` (`*` and `?` on the node id), `kind:<kind>` or `tag:<tag>` (a map tag such as `path:wg`) |
 | `from`, `until` | The window; `until` is the planned end |
 | `endedAt` | Set when ended early; left out otherwise |
-| `source` | `api`; `switch` for a window the switch opened; `agent` for a window opened by a `server-status` maintenance request (scope `node:<node>`, ended when the host turns it off, see PLAN A3) |
+| `source` | `api`; `switch` for a window the switch opened; `agent` for a window opened by a `server-status` maintenance request (scope `node:<node>`, ended when the host turns it off) |
 | `createdBy` | The signed-in user; `sender:<name>` for the switch with an ingest token; `agent:<node>` |
 | `state` | `scheduled`, `active` or `ended`, now |
 
@@ -1213,7 +1213,7 @@ automation:
 
 `PATCH /api/rules/{id}` with `{"mutedUntil": "2026-12-08T21:00:00Z"}` mutes the rule until that RFC 3339 time; `{"mutedUntil": null}` unmutes it. The time must be in the future and at most 366 days ahead, else `400`. `GET /api/rules` and every rule answer carry `mutedUntil` (`null` when not muted; a time in the past means the mute has ended) and `mutedBy`, the signed-in user who set it (a value sent by the client is ignored). Other patches leave the mute as it is. `POST /api/rules` ignores both fields.
 
-A muted rule keeps evaluating and opens, updates and closes issues. The paging channels (Telegram and webhook) get none of their events until the mute ends, except what a person did (decisions, comments, triage requests). Vault and MQTT get every event. Events of a digest rule are held, not digested. When the mute ends, or is lifted early, each paging channel gets one notice per issue of the rule that is still open, kind `mute_ended` (DECISIONS 2026-12-08, second bullet). An issue that closed during the mute gets nothing, and nothing is sent when none is open. A notice for issue 12 reads:
+A muted rule keeps evaluating and opens, updates and closes issues. The paging channels (Telegram and webhook) get none of their events until the mute ends, except what a person did (decisions, comments, triage requests). Vault and MQTT get every event. Events of a digest rule are held, not digested. When the mute ends, or is lifted early, each paging channel gets one notice per issue of the rule that is still open, kind `mute_ended`. An issue that closed during the mute gets nothing, and nothing is sent when none is open. A notice for issue 12 reads:
 
 ```
 Rule muted until now: Disk usage, L12 ORION / at 91 % (ORION)
@@ -1409,7 +1409,7 @@ The verdict reads the draft limits against the value now. It ignores the engine'
 
 ## Rule test
 
-Decided 2026-12-07, see [DECISIONS](DECISIONS.md): history comes from Home Assistant's recorder, OpenObserve or Panopticon's own rolling history, in an order the operator sets.
+History comes from Home Assistant's recorder, OpenObserve or Panopticon's own rolling history, in an order the operator sets.
 
 ### POST /api/rules/{id}/test and POST /api/rules/test
 
@@ -1947,7 +1947,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `reload_integration` | yes | `id` | As `POST /api/integrations/{id}/reload`; answers the status, not the configuration |
 | `test_integration` | yes | `id` | As `POST /api/integrations/{id}/test`, with its limit of one test every 5 seconds per caller |
 | `run_smart_test` | yes | `node`, `disks` (components or device names), `type` (`short` or `long`) | As `POST /api/smart/hosts/{node}/run`: the command goes to the host's agent over MQTT |
-| `queue_smart_review` | yes | `component` | As `POST /api/smart/reviews`: queues a manual review of a disk |
+| `queue_smart_review` | yes | `component` | As `POST /api/smart/reviews`: queues a manual review of a disk; when the newest passed or failed long test of the disk has a failed review, that review is queued again, still linked to the test |
 | `snooze_issue`, `unsnooze_issue` | yes | `issue` (string, such as `L27` or `256`), `until` or `for` | The `snooze` and `unsnooze` decisions, by the actor; the stack light acknowledgement follows as for a web decision. A snooze by the actor `triage` lasts at most 30 days |
 | `list_node_bindings` | no | `node` | The node's bindings and suggestions |
 | `list_binding_entities` | no | `q`, `limit` | The picker: entities by provider |
@@ -2088,7 +2088,7 @@ The issue title reads `Integration <name> failing` on the instance's own node, `
 
 ### GET /api/integrations
 
-The instances, by name. `config` holds secret references as saved. `reselect` lists secret fields bound to another host than the URL's. `keyPrefix` is the prefix of every item key the instance writes: the type's prefix (`demo/`) for the first instance of a type, the type's prefix and the instance id (`demo/<id>/`) for every later one. It is fixed when the instance is created and does not change on an edit, a rename or the deletion of another instance; empty when the type is not built in.
+The instances, by name. `config` holds secret references as saved for an administrator; for a viewer the secret fields are left out of `config` and the references in `health` error texts are replaced. `reselect` lists secret fields bound to another host than the URL's. `keyPrefix` is the prefix of every item key the instance writes: the type's prefix (`demo/`) for the first instance of a type, the type's prefix and the instance id (`demo/<id>/`) for every later one. It is fixed when the instance is created and does not change on an edit, a rename or the deletion of another instance; empty when the type is not built in.
 
 ```json
 [{"id": "demo-lab", "type": "demo", "typeName": "Demo source", "name": "Lab sensors", "enabled": true, "managedBy": "ui",
@@ -2113,7 +2113,7 @@ Failed polls are retried after 30 s, doubling to 10 min. `lastOkAt`, `lastError`
 
 ### GET /api/integrations/{id}
 
-One instance; `health.errors` holds its newest 50 errors, newest first.
+One instance; `health.errors` holds its newest 50 errors, newest first. A viewer gets the same redaction as in the list.
 
 ### POST /api/integrations
 
@@ -2201,7 +2201,7 @@ What a source offers, for a type with a picker (capability `catalog`; today `hom
 
 ### Home Assistant (`home_assistant`)
 
-A push type: one websocket to Home Assistant, kept open. Decisions 43 and 44 (2026-12-08): Home Assistant is the source for everything without a direct source; server-status stays direct.
+A push type: one websocket to Home Assistant, kept open. Home Assistant is the source for everything without a direct source; server-status stays direct.
 
 Config keys:
 
@@ -2225,7 +2225,7 @@ Selection order per entity: an entity of the server-status agent never (its `uni
 
 Mapping:
 
-- Each device with a selected entity is an object `device:<device id>`, named `name_by_user` or `name`, kind `service` for a service entry, `host` or `vm` (`container` for LXC) for Proxmox VE devices, `device` otherwise, tagged `area:<area slug>`. It becomes a node through the bindings: a new node only when no node matches it by id, name or address, otherwise a proposal in the inbox (decision 43.5)
+- Each device with a selected entity is an object `device:<device id>`, named `name_by_user` or `name`, kind `service` for a service entry, `host` or `vm` (`container` for LXC) for Proxmox VE devices, `device` otherwise, tagged `area:<area slug>`. It becomes a node through the bindings: a new node only when no node matches it by id, name or address, otherwise a proposal in the inbox
 - Each selected entity is the item `ha/<entity_id>` (or `ha/<map key>`), and `ha/<instance id>/<entity_id>` for a second or later Home Assistant instance: name from `friendly_name`, unit from `unit_of_measurement`, kind `bool` for `binary_sensor`, `switch`, `input_boolean`, `update`, `light`, `fan` and similar, `number` for numeric sensors and `number`/`input_number`/`counter`, else `text`. `update` entities carry `installed_version`, `latest_version`, `title` and `release_url` as attributes. `unavailable` and `unknown` are not written: the item keeps its last value and goes stale
 - A value's time is Home Assistant's `last_updated` (or `last_reported`), so a snapshot after a reconnect does not make a stale entity look fresh
 - An entity mapped with `availability` reports its node up for `on`, `home`, `online`, `connected`, `true`, `ok`, `running`, `up`, down for anything else, below the agent and the probes
@@ -2240,7 +2240,7 @@ History: a running instance serves the rule test's `home_assistant` source. See 
 
 ### POST /api/integrations/{id}/push
 
-The push contract for out-of-process integrations (decision 43.3). An instance of type `push` names an ingest sender in its `sender` key; only that sender's bearer token (the one `POST /api/ingest` uses) may post to it. A signed-in person, a missing or unknown token answers `401`, a token of another sender `403`, an unknown or non-push instance `404` or `400`, a disabled instance `409`. The sender token reaches this endpoint and nothing else besides the maintenance switch.
+The push contract for out-of-process integrations. An instance of type `push` names an ingest sender in its `sender` key; only that sender's bearer token (the one `POST /api/ingest` uses) may post to it. A signed-in person, a missing or unknown token answers `401`, a token of another sender `403`, an unknown or non-push instance `404` or `400`, a disabled instance `409`. The sender token reaches this endpoint and nothing else besides the maintenance switch.
 
 ```json
 {"v": 1, "complete": false,
@@ -2561,7 +2561,7 @@ Every connection an instance makes goes through one guarded dialer:
 
 ## Status dashboard
 
-The Status screen is a dashboard of cards on a 12-column grid (DECISIONS 2026-12-08), and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) and the issues on the right (5), as the Status screen first shipped. Any other page that was never saved or was reset answers with no cards.
+The Status screen is a dashboard of cards on a 12-column grid, and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) and the issues on the right (5), as the Status screen first shipped. Any other page that was never saved or was reset answers with no cards.
 
 ### Layout
 
@@ -2581,12 +2581,12 @@ The Status screen is a dashboard of cards on a 12-column grid (DECISIONS 2026-12
 | `cards[].id` | 1 to 40 lowercase letters, digits or dashes, unique in the layout |
 | `cards[].type` | A known card type (below) |
 | `cards[].x`, `w` | Column (0 to 11) and width in columns; `x + w` at most 12 |
-| `cards[].y`, `h` | Row from the top and height in rows; `y + h` at most 400. A row is 56 px in edit mode. In view mode `h` is a cap (decision 70): a card that sizes to its content (`hosts`, `issues`, `containers`, `disks`, `storage`, `stat`, `figures`) is as high as its content up to `h` rows and folds behind "Show all N <things>" past that; the other cards are exactly `h` rows high. Cards are placed under the lowest card above them in their columns, so one card's height does not move its neighbours |
+| `cards[].y`, `h` | Row from the top and height in rows; `y + h` at most 400. A row is 56 px in edit mode. In view mode `h` is a cap: a card that sizes to its content (`hosts`, `issues`, `containers`, `disks`, `storage`, `stat`, `figures`) is as high as its content up to `h` rows and folds behind "Show all N <things>" past that; the other cards are exactly `h` rows high. Cards are placed under the lowest card above them in their columns, so one card's height does not move its neighbours |
 | `cards[].settings` | A JSON object owned by the card type, at most 4 KiB. Every type reads an optional `title` |
 | `cards[].css` | CSS for this card, at most 4 KiB, checked as below |
 | `css` | CSS for the whole dashboard, at most 16 KiB |
 
-The order of `cards` is the phone order: below 1024 px the cards stack in that order (decision 41.4: no separate phone order). The editor keeps it in reading order (top to bottom, then left to right) after a move on a wide screen; the default layout lists `issues` first so a phone shows Issues first, as before. Cards may not overlap; at most 48 cards.
+The order of `cards` is the phone order: below 1024 px the cards stack in that order (no separate phone order). The editor keeps it in reading order (top to bottom, then left to right) after a move on a wide screen; the default layout lists `issues` first so a phone shows Issues first, as before. Cards may not overlap; at most 48 cards.
 
 | Type | Card | Width | Height |
 |---|---|---|---|

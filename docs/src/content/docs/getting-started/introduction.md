@@ -73,6 +73,6 @@ The map shows why a node is marked, and lets you put it on hold.
 
 ![The map with a node on hold and its open issue in the side panel](/panopticon/screenshots/map-hold.png)
 
-## Status of the project
+## What is built
 
-Built and in use: ingest, state, rules, the map with root-cause folding and node holds, own probes, channels, vault issue notes with numbers, the Issues screen, agent triage with the homelab docs as context, maintenance windows, a nightly database snapshot, metrics about Panopticon itself, integrations, Docker containers, the Status dashboard with several pages, disk health scores, the Storage screen and an MCP server. Hardening is not finished.
+Built and in use: ingest, state, rules, the map with root-cause folding and node holds, own probes, channels, vault issue notes with numbers, the Issues screen, agent triage with the homelab docs as context, maintenance windows, a nightly database snapshot, metrics about Panopticon itself, integrations, Docker containers, the Status dashboard with several pages, disk health scores, the Storage screen and an MCP server.

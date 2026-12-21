@@ -7,10 +7,6 @@ Panopticon is a monitoring core for a homelab. One Go service with an embedded w
 
 It is written for one estate and one operator. An issue is a thread you can snooze, ignore or reply to, and a parent failure opens one issue with its children folded in, so the screen shows causes instead of a wall of alerts.
 
-:::caution[Early software]
-Panopticon is in active development. Milestones M0 to M7 are built: ingest, state, rules, the map with root-cause folding, own probes, channels, vault issue notes, the Issues screen, agent triage, maintenance windows and parity work, storage and self-metrics. Hardening is not finished.
-:::
-
 ![The Status screen: fleet table, gauges and open issues on one dashboard](/panopticon/screenshots/status.png)
 
 ## What it does
