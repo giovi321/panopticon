@@ -9,17 +9,17 @@ import (
 func TestIsWebhookPath(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/api/integrations/recorder/webhook":       true,
-		"/api/integrations/a-b_c.1/webhook":     true,
-		"/api/integrations//webhook":            false,
-		"/api/integrations/a/b/webhook":         false,
+		"/api/integrations/a-b_c.1/webhook":        true,
+		"/api/integrations//webhook":               false,
+		"/api/integrations/a/b/webhook":            false,
 		"/api/integrations/recorder/webhook/":      false,
 		"/api/integrations/recorder/webhook/extra": false,
 		"/api/integrations/recorder":               false,
-		"/api/integrations/webhook":             false,
+		"/api/integrations/webhook":                false,
 		"/api/integrations/recorder/test":          false,
 		"/api/integration/recorder/webhook":        false,
 		"/x/api/integrations/recorder/webhook":     false,
-		"":                                      false,
+		"":                                         false,
 	} {
 		if got := isWebhookPath(path); got != want {
 			t.Errorf("isWebhookPath(%q) = %v, want %v", path, got, want)

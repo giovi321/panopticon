@@ -19,7 +19,7 @@ import (
 const (
 	recorderFail = `{"source":"sync-job","host":"App1","status":"failure","mode":"","uploaded":0,"reuploaded":0,"failed":1,"detail":"auth: HTTP 401"}`
 	recorderOK   = `{"source":"sync-job","host":"App1","status":"ok","mode":"","uploaded":3,"reuploaded":0,"failed":0,"detail":"synced"}`
-	fakeToken = "fake-hook-token-0001"
+	fakeToken    = "fake-hook-token-0001"
 )
 
 func recorderNodes() []any {
