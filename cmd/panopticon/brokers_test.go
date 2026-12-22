@@ -110,9 +110,8 @@ func (r *migRig) mustNotLeak(t *testing.T) {
 	views, _ := json.Marshal(r.im.List())
 	ov, _ := json.Marshal(r.mgr.Overview())
 	refs, _ := json.Marshal(r.im.SecretRefs())
-	exp, _ := r.im.ExportYAML("")
 	for what, s := range map[string]string{"logs": r.logs.String(), "integrations": string(views), "brokers": string(ov),
-		"secret refs": string(refs), "export": string(exp)} {
+		"secret refs": string(refs)} {
 		if strings.Contains(s, migPassword) {
 			t.Errorf("the broker password appears in the %s", what)
 		}

@@ -393,8 +393,6 @@ Connections to other sources ([Integrations API](../../api-reference/integration
 | `integrations.secrets_dir` | none | Folder of one-file-per-secret mounts. `file:<name>` reads `<secrets_dir>/integrations/<name>`. Empty switches `file:` references off. It must be writable for the "Paste key" button, which writes the key files there (folder mode `0700`, files `0600`). Keep it outside the database folder so backups never contain keys |
 | instances | none | `id`, `type`, `name`, `enabled` (default `true`) and `config`, the same fields as the form. Secret fields hold `env:PANOPTICON_INT_<NAME>`, `file:<name>` or `secret:<name>` (a key stored sealed in the database; needs `PANOPTICON_SECRETS_KEY`) |
 
-Settings > Integrations > Export YAML writes the instances made in the UI as a block you can keep.
-
 ## Example `.env`
 
 `.env` next to `compose.yaml`, mode 600. Compose passes it to the container (`env_file`) and also reads `PANOPTICON_BIND` and `PANOPTICON_TAG` from it for the port and image tag. `deploy/.env.example` in the repository has the same variables with comments.

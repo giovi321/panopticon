@@ -248,7 +248,7 @@ func TestSecretAbsenceAPI(t *testing.T) {
 	// Every GET route, with an id of an issue and with a name that exists
 	// nowhere, and the exports with every section.
 	paths := []string{
-		"/api/integrations/export", "/api/config/audit", "/api/auth/events", "/api/users", "/api/me", "/api/me/sessions",
+		"/api/config/audit", "/api/auth/events", "/api/users", "/api/me", "/api/me/sessions",
 	}
 	for _, r := range routes {
 		paths = append(paths,

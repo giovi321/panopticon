@@ -281,8 +281,6 @@ map:
             - unit:nimbus/openobserve.service
 ```
 
-`GET /api/integrations/export` without `id` appends the same block after `integrations.instances`.
-
 #### Providers
 
 Each source registers a provider in `internal/bindings` (`Registry.Register`); `cmd/panopticon/bindings.go` lists them. A provider lists its entities and resolves a reference to its live state and items. An integration type needs no provider of its own: the `integration` provider reads every instance's objects. The `docker` provider reads the container and stack nodes from the state, so it works with or without the Docker package's own listing.
@@ -985,9 +983,9 @@ The signed-in user's saved preference under `key`, as JSON. `GET` answers the st
 
 ### Roles, cross-site check and content type
 
-A signed-in request runs as an `admin` or a `viewer`. Break-glass users (`PANOPTICON_BASIC_USER_<NAME>`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens`, `GET /api/integrations/export` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
+A signed-in request runs as an `admin` or a `viewer`. Break-glass users (`PANOPTICON_BASIC_USER_<NAME>`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
 
-Every mutating request is checked against cross-site use: one that a browser marks as cross-site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not the request's host or the origin of `public_url`) answers `403`. A request with neither header passes. A `POST`, `PUT` or `PATCH` under `/api/` that has a body must send `Content-Type: application/json`, else `415`. No content type is needed without a body. Exempt: requests with an `Authorization: Bearer` header, `POST /api/ingest`, `POST /api/integrations/{id}/push`, `POST /api/integrations/{id}/webhook` and `POST /api/config/import` (YAML). HTTP basic is not exempt.
+Every mutating request is checked against cross-site use: one that a browser marks as cross-site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not the request's host or the origin of `public_url`) answers `403`. A request with neither header passes. A `POST`, `PUT` or `PATCH` under `/api/` that has a body must send `Content-Type: application/json`, else `415`. No content type is needed without a body. Exempt: requests with an `Authorization: Bearer` header, `POST /api/ingest`, `POST /api/integrations/{id}/push` and `POST /api/integrations/{id}/webhook`. HTTP basic is not exempt.
 
 Sign-in answers are the same for an unknown name, a disabled or locked account and a wrong password. A blocked address answers `429` before any password check.
 
@@ -2193,10 +2191,6 @@ Stores a pasted key, as the file `<secrets_dir>/integrations/<name>` (store `fil
 ### GET /api/integration-secrets/{name}
 
 Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`; a name that does not start with `int.` is a `400`. Never the key. Admin only: a viewer gets `403`.
-
-### GET /api/integrations/export[?id=]
-
-All instances, or one, as an `integrations.instances` block (`application/yaml`), a record of the instances. Secrets stay references.
 
 ### GET /api/integrations/secret-refs
 

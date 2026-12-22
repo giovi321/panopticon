@@ -693,24 +693,6 @@ func TestDeleteKeepsOrForgetsNodes(t *testing.T) {
 	}
 }
 
-func TestExportYAML(t *testing.T) {
-	r := newRig(t)
-	r.create("exp", integrations.Config{"url": "http://hub.lan", "token": "file:hub_token"})
-	b, err := r.m.ExportYAML("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := string(b)
-	for _, want := range []string{"integrations:", "instances:", "id: exp", "type: fake", "token: file:hub_token", "forget_after: 7d"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("export lacks %q:\n%s", want, out)
-		}
-	}
-	if _, err := r.m.ExportYAML("nosuch"); !errors.Is(err, integrations.ErrNotFound) {
-		t.Fatal(err)
-	}
-}
-
 func TestCreateRefusesBadConfig(t *testing.T) {
 	r := newRig(t)
 	cases := []integrations.Config{

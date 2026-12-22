@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/topo"
 )
@@ -1056,38 +1054,6 @@ func (m *Manager) dropAbandonedSealed() {
 
 // SecretsDirSet reports whether file: references can be used.
 func (m *Manager) SecretsDirSet() bool { return m.secrets.Dir != "" }
-
-type yamlInstance struct {
-	ID      string         `yaml:"id"`
-	Type    string         `yaml:"type"`
-	Name    string         `yaml:"name"`
-	Enabled bool           `yaml:"enabled"`
-	Config  map[string]any `yaml:"config"`
-}
-
-// ExportYAML writes instances as an integrations.instances block for the
-// config file: all of them, or the one with id. Secrets stay references.
-func (m *Manager) ExportYAML(id string) ([]byte, error) {
-	var list []yamlInstance
-	for _, v := range m.List() {
-		if id != "" && v.ID != id {
-			continue
-		}
-		cfg := map[string]any{}
-		for k, val := range v.Config {
-			if f, ok := val.(float64); ok && f == float64(int64(f)) {
-				val = int64(f)
-			}
-			cfg[k] = val
-		}
-		list = append(list, yamlInstance{ID: v.ID, Type: v.Type, Name: v.Name, Enabled: v.Enabled, Config: cfg})
-	}
-	if id != "" && len(list) == 0 {
-		return nil, fmt.Errorf("%w: no integration %q", ErrNotFound, id)
-	}
-	doc := map[string]any{"integrations": map[string]any{"instances": list}}
-	return yaml.Marshal(doc)
-}
 
 // Bindings lists an instance's objects: the inbox (proposed), the bound,
 // the ignored and the gone ones.

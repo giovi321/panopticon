@@ -24,7 +24,6 @@ func (s *Server) integrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/integrations/secret-refs", s.intSecretRefs)
 	mux.HandleFunc("PUT /api/integration-secrets/{name}", s.intSecretPut)
 	mux.HandleFunc("GET /api/integration-secrets/{name}", s.intSecretExists)
-	mux.HandleFunc("GET /api/integrations/export", s.intExport)
 	mux.HandleFunc("POST /api/integrations/test", s.intTestUnsaved)
 	mux.HandleFunc("POST /api/integrations/catalog", s.intCatalog)
 	mux.HandleFunc("GET /api/integrations", s.intList)
@@ -200,28 +199,6 @@ func (s *Server) intSecretExists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, secretExistsAnswer{Ref: "file:" + name, Stored: s.Integrations.SecretFileExists(name)})
-}
-
-func (s *Server) intExport(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	b, err := s.Integrations.ExportYAML(id)
-	if err != nil {
-		intErr(w, err)
-		return
-	}
-	// The full export carries the map node bindings too, as a map.bindings
-	// block next to integrations.instances.
-	if id == "" && s.Bindings != nil {
-		mb, err := s.Bindings.ExportYAML()
-		if err != nil {
-			bindErr(w, err)
-			return
-		}
-		b = append(b, mb...)
-	}
-	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="integrations.yaml"`)
-	w.Write(b)
 }
 
 // seesSecretRefs reports whether the caller may see the secret references

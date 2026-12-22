@@ -98,7 +98,6 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/brokers":                                read,
 	"PUT /api/brokers/default":                        write,
 	"GET /api/integrations":                           read,
-	"GET /api/integrations/export":                    admin, // configuration export
 	"GET /api/integrations/secret-refs":               admin, // secret references
 	"GET /api/integrations/types":                     read,
 	"GET /api/integrations/{id}":                      read,
@@ -480,7 +479,7 @@ func TestViewerSavesOwnPrefsOnly(t *testing.T) {
 	if user != "sam" {
 		t.Errorf("preference saved for %q, want the signed-in name", user)
 	}
-	for _, p := range []string{"/api/integrations/export", "/api/integrations/secret-refs"} {
+	for _, p := range []string{"/api/integrations/secret-refs"} {
 		if w := rig.do("sam", "GET", p); w.Code != http.StatusForbidden {
 			t.Errorf("viewer GET %s: status %d, want 403", p, w.Code)
 		}

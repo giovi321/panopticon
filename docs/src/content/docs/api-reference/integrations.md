@@ -1,6 +1,6 @@
 ---
 title: Integrations
-description: Integration types, instances, connection tests, secret references, the YAML export and the discovery inbox.
+description: Integration types, instances, connection tests, secret references and the discovery inbox.
 ---
 
 An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Instances made in Settings > Integrations are stored in the database; every instance is stored in the database (see [Configuration](../../admin-guide/configuration/#integrations)). Every endpoint sits behind the sign-in.
@@ -131,10 +131,6 @@ Stores a pasted key, as the file `<secrets_dir>/integrations/<name>` (store `fil
 ## GET /api/integration-secrets/{name}
 
 Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`; a name that does not start with `int.` is a `400`. Never the key. Like the file check, it is open to a viewer.
-
-## GET /api/integrations/export[?id=]
-
-All instances, or one, as an `integrations.instances` block (`application/yaml`), a record of the instances. Secrets stay references.
 
 ## GET /api/integrations/secret-refs
 
