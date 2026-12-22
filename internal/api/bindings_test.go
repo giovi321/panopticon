@@ -140,15 +140,6 @@ func TestNodeBindingsAPI(t *testing.T) {
 	}
 	r.want(r.do("GET", "/api/bindings/entities?limit=0", ""), http.StatusBadRequest)
 
-	// The export carries the bindings.
-	for _, path := range []string{"/api/map/bindings/export"} {
-		w := r.do("GET", path, "")
-		r.want(w, 200)
-		if !strings.Contains(w.Body.String(), "bindings:\n") || !strings.Contains(w.Body.String(), "- agent:marlin") {
-			t.Fatalf("%s:\n%s", path, w.Body.String())
-		}
-	}
-
 	// Deleting the node drops its bindings.
 	r.want(r.do("DELETE", "/api/map/nodes/nextcloud", ""), http.StatusNoContent)
 	rows, err := r.db.NodeBindings()
@@ -172,7 +163,6 @@ func TestNodeBindingsBehindAuth(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/map/nodes/x/bindings"}, {"PUT", "/api/map/nodes/x/bindings"}, {"POST", "/api/map/nodes/x/bindings/accept"},
 		{"POST", "/api/map/nodes/x/bindings/dismiss"}, {"GET", "/api/bindings/entities"}, {"GET", "/api/bindings/suggestions"},
-		{"GET", "/api/map/bindings/export"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")

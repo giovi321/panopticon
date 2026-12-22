@@ -110,7 +110,6 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/maintenance":                            read,
 	"GET /api/maintenance/{id}":                       read,
 	"GET /api/map":                                    read,
-	"GET /api/map/bindings/export":                    read,
 	"GET /api/map/nodes/{id}/bindings":                read,
 	"GET /api/mcp/audit":                              read,
 	"GET /api/mcp/tokens":                             admin,

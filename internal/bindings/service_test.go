@@ -426,21 +426,13 @@ func TestFollowGoesStaleWithFakeClock(t *testing.T) {
 	}
 }
 
-func TestExportAndForget(t *testing.T) {
+func TestForget(t *testing.T) {
 	r := newRig(t)
 	if _, err := r.svc.Set("nextcloud", []string{"agent:marlin"}, "tester"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.svc.Accept("ups", "integration:ha/dev-ups", "tester"); err != nil {
 		t.Fatal(err)
-	}
-	b, err := r.svc.ExportYAML()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "map:\n    bindings:\n        - node: nextcloud\n          refs:\n            - agent:marlin\n        - node: ups\n          refs:\n            - integration:ha/dev-ups\n"
-	if string(b) != want {
-		t.Fatalf("export:\n%s\nwant:\n%s", b, want)
 	}
 	r.st.Forget("nextcloud")
 	r.svc.Forget("nextcloud")
