@@ -53,6 +53,7 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		Dashboards: srv.DashboardService(), Rules: srv.RuleOps(), Engine: eng, State: srv.State, Bindings: srv.Bindings,
 		Audit: db, AfterDecision: srv.AckOnDecision, Reserve: srv.Reserve, Now: now, Log: log,
 		Acknowledge: srv.AckIssue, Maint: srv.Maint, Map: mp, Integrations: srv.Integrations, Smart: srv,
+		Disks: srv,
 	}
 	if srv.Gate != nil {
 		write.GateFeedback = func(ctx context.Context, id int64, verdict, note, via string) (any, error) {

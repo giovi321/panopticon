@@ -30,6 +30,12 @@ The score starts at 100. Pending and offline uncorrectable sectors cost the most
 
 "Disk health low" is seeded on. It raises a warning when a disk's score is below 60 for 5 minutes, turns critical below 30, and closes at 60 or more. It is seeded once; you can edit, mute or delete it on the Rules screen, and a deleted rule is not created again.
 
+Issue titles name a disk by its serial first, "host1 Disk ZR5XYZ90 (sdf) health score at 42", so a title still points at the right disk after a swap gives its device name to another one. Issues opened before keep their title until they get worse, when the title is built again in the new form.
+
+## A removed disk
+
+The items of a disk that was taken out are retired once it has been silent for 48 hours while its host reports other disks; that closes its issues. To do it at once, use Disk removed on the [Storage screen](../storage/#disk-removed), which also records the disk that replaced it. A retired disk that reports again comes back as a normal disk.
+
 ## Kernel log rules
 
 Three more rules are seeded on the items the server-status agent builds from the kernel log (agent version 1.8.0 or later). All are enabled, with no routes: set the channels on each rule.

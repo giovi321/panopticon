@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { useCanWrite } from "@/lib/role"
 import { smartHash } from "@/lib/storage"
 import type { Disk } from "@/lib/disks"
+import { DiskLifecycle } from "@/disk-retire"
 
 // SMART on a drive: the verdict chip of the Storage rows and the Disks card,
 // and the issue page's panel with the latest review and the test it judged.
@@ -290,6 +291,9 @@ export function SmartDriveBlock({ node, component, tick }: { node: string; compo
     <section aria-label="SMART tests" className="border-t border-rule bg-sunk/40">
       <h3 className="px-4 pt-3 text-[0.8125rem] font-bold">SMART tests</h3>
       <SmartDetail node={node} component={component} tick={tick} full />
+      <div className="px-4 pb-3">
+        <DiskLifecycle node={node} component={component} tick={tick} />
+      </div>
     </section>
   )
 }

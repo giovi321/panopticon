@@ -335,7 +335,7 @@ func (e *Engine) evaluateLocked() {
 				}
 				s.title = func() string {
 					if t, ok := storageTitle(n, it); ok {
-						return t
+						return diskTitle(e.st, n, it, t)
 					}
 					if t, ok := webhookTitle(n, it); ok {
 						return t
@@ -343,7 +343,7 @@ func (e *Engine) evaluateLocked() {
 					if t, ok := containerTitle(e.st, n, it); ok {
 						return t
 					}
-					return thresholdTitle(n, it, v)
+					return diskTitle(e.st, n, it, thresholdTitle(n, it, v))
 				}
 				s.value = formatValue(it, v)
 				if fresh {

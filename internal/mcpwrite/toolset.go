@@ -65,6 +65,8 @@ type Toolset struct {
 	// Smart starts self-tests and reviews; nil leaves run_smart_test and
 	// queue_smart_review out.
 	Smart SmartOps
+	// Disks marks disks removed; nil leaves retire_disk out.
+	Disks DiskOps
 	// Reserve reserves a vault issue number for an actor; nil (no vault
 	// channel) leaves reserve_issue_number out.
 	Reserve func(actor string, seen int) (tracker.Reservation, error)
@@ -97,6 +99,7 @@ func (t *Toolset) Tools() []triage.Tool {
 	all = append(all, t.mapEditTools()...)
 	all = append(all, t.integrationTools()...)
 	all = append(all, t.smartTools()...)
+	all = append(all, t.diskTools()...)
 	all = append(all, t.gateTools()...)
 	for i := range all {
 		if all[i].Write {

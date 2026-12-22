@@ -15,6 +15,7 @@ import (
 	"github.com/giovi321/panopticon/internal/brokers"
 	"github.com/giovi321/panopticon/internal/channels"
 	"github.com/giovi321/panopticon/internal/disklayout"
+	"github.com/giovi321/panopticon/internal/diskretire"
 	"github.com/giovi321/panopticon/internal/docker"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/history"
@@ -183,6 +184,10 @@ type Server struct {
 	// returns the topic; nil when MQTT is off.
 	SmartRun func(node string, payload []byte) (string, error)
 
+	// Retire marks disks removed and lists the retirements; nil answers 503
+	// on the retire route and an empty list of retired disks.
+	Retire *diskretire.Service
+
 	// Gate reads and writes the notification gate's decisions and verdicts;
 	// nil answers 503 on /api/gate and leaves the gate out of the issue JSON.
 	Gate channels.GateStore
@@ -200,6 +205,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hosts", s.hosts)
 	mux.HandleFunc("GET /api/containers", s.containers)
 	mux.HandleFunc("GET /api/disks", s.disks)
+	mux.HandleFunc("GET /api/disks/retired", s.disksRetired)
+	mux.HandleFunc("POST /api/disks/{component}/retire", s.diskRetire)
 	mux.HandleFunc("GET /api/smart/hosts", s.smartHosts)
 	mux.HandleFunc("GET /api/smart/tests", s.smartTests)
 	mux.HandleFunc("GET /api/smart/reviews", s.smartReviews)

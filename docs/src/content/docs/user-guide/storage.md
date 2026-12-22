@@ -37,6 +37,20 @@ Colours follow levels the server sets: a score is ochre below 60 and red below 3
 
 The switch next to the filter lists only real hardware, one flat list per machine with the columns Drive, Model, Serial, Size, Health, Temp and Holds. A VM's virtual disks are left out, and a passed-through disk shows once, under its VM. A machine with no physical drives is one line, such as "name: no physical drives, 3 virtual disks". The switch is remembered per browser.
 
+A drive is named by its serial first, with the device in brackets: `ZR5XYZ90 (sdf)`. Device names move between disks when one is swapped, the serial does not. A drive that has gone silent while its machine still reports reads `ZR5ABC12 (was sdf)`. The filter still finds a drive by its device name.
+
+### Disk removed
+
+When you take a disk out, its items would otherwise stay until it has been silent for 48 hours, with its old device name and health. To retire it at once, open the drive's block (the arrow in front of its name) and choose Disk removed. This is for administrators; a viewer does not see the button.
+
+- Replaced by: pick the disk that took its place from the machine's other disks, listed by serial, model and size, or leave No replacement
+- Note: optional, at most 500 characters
+- Continue shows what will happen; Mark ... removed does it. For a disk that still reports, the confirmation warns that its next report brings it back
+
+The disk's items leave Panopticon, and each of its open or snoozed issues gets the note "Disk removed by you; replaced by ZR5XYZ90" and recovers. The replacement's block then says "Replaces ZR5ABC12 (retired 2026-12-20)", and the machine's sheet lists the retired drive under "1 retired drive" with the date, who retired it and "Replaced by ZR5XYZ90 (sdf)".
+
+If a retired disk reports again, for example because it went back in, it comes back as a normal disk: its new values start fresh and it leaves the retired list. Values the MQTT broker replays from before the removal do not bring it back.
+
 ## The Storage card
 
 The `storage` dashboard card shows one host's layout as compact stacks, or, with no host set, one summary row per machine, troubled machines first. Settings: `title` and `host`. See [Status dashboard](../../api-reference/dashboard/).

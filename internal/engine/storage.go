@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/state"
 )
 
@@ -77,4 +78,20 @@ func (e *Engine) AcknowledgedAt(node, key string) time.Time {
 		}
 	}
 	return at
+}
+
+// diskTitle names the disk of a disk item (component disk-*) serial first in
+// an issue title: "host1 Disk SER0001 (sda) SMART verdict at 3". The device
+// name alone can pass to the replacement after a swap; the serial cannot. A
+// disk the state does not list, or one without a serial, keeps the title.
+func diskTitle(st *state.State, n state.Node, it state.Item, title string) string {
+	comp, _, ok := strings.Cut(it.Key, "/")
+	if !ok || !strings.HasPrefix(comp, disks.ComponentPrefix) {
+		return title
+	}
+	row, ok := disks.Find(st, n.ID, comp)
+	if !ok {
+		return title
+	}
+	return disks.SerialFirst(title, row)
 }

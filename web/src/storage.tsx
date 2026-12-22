@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import type { Disk } from "@/lib/disks"
+import type { RetiredDisk } from "@/lib/disk-retire"
 import { SignInAgain } from "@/components/sign-in-again"
 import { useJSON } from "@/lib/data"
 import { VerdictsContext } from "@/smart-drive"
@@ -26,6 +27,7 @@ function useHash() {
 export function StorageScreen({ tick }: { tick: number }) {
   const storage = useJSON<StorageHost[]>("/api/storage?detail=1", tick)
   const disksData = useJSON<Disk[]>("/api/disks", tick)
+  const retiredData = useJSON<RetiredDisk[]>("/api/disks/retired", tick)
   const { hash, node, component } = useHash()
   const [physical, setPhysical] = useState(readPhysicalOnly)
   const [query, setQuery] = useState("")
@@ -178,6 +180,7 @@ export function StorageScreen({ tick }: { tick: number }) {
                   now={now}
                   parentName={h.parent ? parentName(h) : undefined}
                   openComponent={node === h.node ? component : null}
+                  retired={(retiredData.data ?? []).filter((r) => r.node === h.node)}
                   tick={tick}
                 />
               ))

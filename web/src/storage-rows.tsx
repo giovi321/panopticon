@@ -1,7 +1,9 @@
 import { Fragment, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { STORAGE_SCORE_TEXT, levelOf, tempLevel } from "@/lib/disks"
+import { STORAGE_SCORE_TEXT, deviceOf, diskLabel, levelOf, tempLevel, type Disk } from "@/lib/disks"
+import type { RetiredDisk } from "@/lib/disk-retire"
+import { RetiredDrives } from "@/disk-retire"
 import { SmartDriveBlock, VerdictChip, VerdictsContext, verdictText } from "@/smart-drive"
 import { DriveChips } from "@/storage-columns"
 import {
@@ -417,6 +419,9 @@ function useOpenDrives(openComponent: string | null | undefined): [Set<string>, 
   return [open, toggle]
 }
 
+// flatLabel names a disk of the flat list serial first, "SER0001 (sda)".
+const flatLabel = (d: Disk) => d.label || diskLabel(d.serial, deviceOf(d.name), d.silent === true) || d.name
+
 export function FlatDisks({ host, query, openComponent, tick = 0 }: { host: StorageHost; query?: string; openComponent?: string | null; tick?: number }) {
   const [openDrives, toggleDrive] = useOpenDrives(openComponent)
   const disks = host.disks ?? []
@@ -440,8 +445,8 @@ export function FlatDisks({ host, query, openComponent, tick = 0 }: { host: Stor
             <Fragment key={d.id}>
             <tr data-marked={hit ? "true" : undefined} className={cn("border-t border-rule", hit && "bg-sunk")}>
               <td className={cn("py-1.5 pr-2 align-top", hit && "border-l-[3px] border-ink")}>
-                <SmartToggle name={d.name} open={isOpen} onClick={() => toggleDrive(d.id)} />
-                <span className="break-all font-mono text-[0.8125rem]">{d.name}</span>
+                <SmartToggle name={flatLabel(d)} open={isOpen} onClick={() => toggleDrive(d.id)} />
+                <span className="break-all font-mono text-[0.8125rem]">{flatLabel(d)}</span>
                 <span className="block break-all text-xs text-ink-2 sm:hidden">{[d.model, d.serial].filter(Boolean).join(" · ")}</span>
               </td>
               <td className="hidden pr-2 align-top text-[0.8125rem] text-ink-2 sm:table-cell">{d.model}</td>
@@ -636,6 +641,7 @@ export function PhysicalSheet({
   now,
   parentName,
   openComponent,
+  retired = [],
   tick = 0,
 }: {
   host: StorageHost
@@ -649,6 +655,7 @@ export function PhysicalSheet({
   now: Date
   parentName?: string
   openComponent?: string | null
+  retired?: RetiredDisk[]
   tick?: number
 }) {
   const quiet = host.state === "stale" || host.state === "down"
@@ -662,7 +669,7 @@ export function PhysicalSheet({
       case "driveplain":
         return (
           <>
-            <span className="break-all font-mono text-[0.8125rem] font-bold">{d.kname}</span>
+            <span className="break-all font-mono text-[0.8125rem] font-bold">{d.label || d.kname}</span>
             {d.passedFrom && <span className="block text-xs text-ink-2">passed through from {d.passedFrom}</span>}
             {c.id === "drive" && <DriveChips chains={d.chains} onOpenStack={(comp) => onOpenStack(host.node, comp)} />}
           </>
@@ -775,7 +782,7 @@ export function PhysicalSheet({
                           cellClass(c),
                         )}
                       >
-                        {i === 0 && d.component && <SmartToggle name={d.kname} open={isOpen} onClick={() => toggleDrive(d.component!)} />}
+                        {i === 0 && d.component && <SmartToggle name={d.label || d.kname} open={isOpen} onClick={() => toggleDrive(d.component!)} />}
                         {cell(c, d)}
                       </td>
                     ))}
@@ -792,6 +799,7 @@ export function PhysicalSheet({
               })}
             </tbody>
           </table>
+          <RetiredDrives list={retired} />
         </div>
       </details>
     </section>

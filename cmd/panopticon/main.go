@@ -42,6 +42,7 @@ import (
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/demo"
 	"github.com/giovi321/panopticon/internal/disklayout"
+	"github.com/giovi321/panopticon/internal/diskretire"
 	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/docker"
 	"github.com/giovi321/panopticon/internal/engine"
@@ -423,6 +424,12 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	// The derived disk health score item of every disk the agents report.
 	diskScores := &disks.Service{State: st}
 	go diskScores.Run(ctx)
+	// Disks an admin marked removed: kept out of the state until they report again.
+	diskRetire := &diskretire.Service{State: st, Store: db, Issues: eng, Now: now, Log: log}
+	if err := diskRetire.Load(); err != nil {
+		return fmt.Errorf("disk retirements: %w", err)
+	}
+	go diskRetire.Run(ctx)
 
 	// The disk and pool layout of every host, restored before ingest starts.
 	dl := &disklayout.Tracker{Repo: db, State: st, Now: now, Log: log, Acked: eng.AcknowledgedAt}
@@ -464,7 +471,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	ver, rev, built := buildInfo()
 	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
 		Demo: demoMode, Auth: authn, Accounts: db, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, GateCounts: db.GateCounts, Dashboards: db, Prefs: db,
-		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl,
+		DatabaseSize: func() (int64, int64, error) { return databaseSize(cfg.Database) }, Containers: dk, Storage: dl, Retire: diskRetire,
 		Config: live, ConfigStore: db, Gate: db, Getenv: os.Getenv, ImportNotice: cf.importNotice(),
 		Sealer: func() (*sealing.Sealer, error) { return sealer, sealErr },
 		Stop:   rs.stopFunc(stop, stopped, 10*time.Second, log),

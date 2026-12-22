@@ -366,7 +366,7 @@ func (it *Items) WriteVerdict(r store.SmartReview) {
 	}
 	for _, row := range disks.Collect(it.State, r.Node) {
 		if row.ID == r.Component {
-			name = row.Name + " SMART verdict"
+			name = disks.RowLabel(row) + " SMART verdict"
 		}
 	}
 	delete(it.retired, nk(r.Node, k))
@@ -485,7 +485,7 @@ func (it *Items) Update() {
 			it.warn("smart items: latest review", "component", row.ID, "err", err)
 			keep(row.Host, vk)
 		} else if v, attrs, ok := verdictOf(rev, cur, have1); found && ok {
-			it.put(row.Host, vk, row.Name+" SMART verdict", state.KindNumber, strconv.Itoa(v), rowSeen, attrs, cur, have1)
+			it.put(row.Host, vk, disks.RowLabel(row)+" SMART verdict", state.KindNumber, strconv.Itoa(v), rowSeen, attrs, cur, have1)
 			keep(row.Host, vk)
 		} else if have1 {
 			it.put(row.Host, vk, cur.Name, state.KindNumber, cur.Value, rowSeen, nil, cur, true)
@@ -503,7 +503,7 @@ func (it *Items) Update() {
 				}
 			} else if in {
 				if over, known := it.overdue(row.Host, row.ID, agent, sc, now); known {
-					it.put(row.Host, ok, row.Name+" SMART test overdue", state.KindBool, strconv.FormatBool(over), rowSeen, nil, cur, have2)
+					it.put(row.Host, ok, disks.RowLabel(row)+" SMART test overdue", state.KindBool, strconv.FormatBool(over), rowSeen, nil, cur, have2)
 					keep(row.Host, ok)
 				} else if have2 {
 					keep(row.Host, ok)

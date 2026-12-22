@@ -73,7 +73,7 @@ func (s *Service) Update() {
 		}
 		key := ScoreKey(r.ID)
 		cur, have := existing[r.Host+"\x00"+r.ID]
-		name := r.Name + " health score"
+		name := RowLabel(r) + " health score"
 		want := strconv.Itoa(r.Score)
 		wantAttrs, _ := json.Marshal(attrs{Reasons: r.Reasons})
 		if !have || cur.Name != name || cur.Kind != state.KindNumber {

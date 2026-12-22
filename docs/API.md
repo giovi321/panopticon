@@ -735,7 +735,9 @@ The SMART review rules act on items derived on the host node (source `smartrevie
 | SMART test runner failed | `smart-tests/runner_failed` | true for 5 min, clear false, warning | on |
 | SMART redundancy at risk | `*/smart_group_at_risk` | true, clear false, critical, on the array component | on |
 
-Notes on the derived items: a failed review writes `-1`, except over an earlier verdict of replace soon or worse, which keeps its value with the attribute `reviewFailed` so the open issue keeps paging. `smart_test_overdue` counts only passed or failed tests of the scheduled type and only for disks the schedule tests (`disks`, `arrays`, `exclude` of the published config). The redundancy item is written for md levels raid1, raid5 and raid6 and ZFS mirror, raidz1, raidz2 and raidz3 vdevs only (not raid10 or stripes), and only from a complete storage layout. The items of a removed disk are retired (set to their clear value, then removed) once its host is up, still reports other disks and the disk has been silent for 48 h.
+Notes on the derived items: a failed review writes `-1`, except over an earlier verdict of replace soon or worse, which keeps its value with the attribute `reviewFailed` so the open issue keeps paging. `smart_test_overdue` counts only passed or failed tests of the scheduled type and only for disks the schedule tests (`disks`, `arrays`, `exclude` of the published config). The redundancy item is written for md levels raid1, raid5 and raid6 and ZFS mirror, raidz1, raidz2 and raidz3 vdevs only (not raid10 or stripes), and only from a complete storage layout. The items of a removed disk are retired (set to their clear value, then removed) once its host is up, still reports other disks and the disk has been silent for 48 h. An admin can retire them at once with [POST /api/disks/{component}/retire](#post-apidiskscomponentretire).
+
+Disk issue titles name the disk serial first, with the device in brackets: "host1 Disk ZR5XYZ90 (sdf) SMART verdict at 3", so a title stays right when a replacement takes the device name. The derived items are named the same way ("Disk ZR5XYZ90 (sdf) health score"). A disk without a serial keeps its device name. Open issues keep the title they were raised with until they get worse; the worse step builds the title again, in the new form.
 
 ### GET /api/disks
 
@@ -756,7 +758,38 @@ The physical disks of every host, worst score first, then by host and name; `?ho
 
 A row also carries `smartTests` (boolean, camelCase): true when the host's agent reports the `smart-tests` feature, so a client knows whether it can ask for a test without reading `GET /api/smart/hosts`. With SMART diagnostics on, a row also carries `verdict` (the verdict of the newest finished review: `healthy`, `watch`, `replace_soon` or `replace_now`), `verdict_at` (when that review finished) and `last_test` (`{"type", "result", "at"}`, the newest self-test whatever its result). Each is left out when there is none, for example `"verdict": "watch", "verdict_at": "2026-12-12T03:10:00Z", "last_test": {"type": "long", "result": "passed", "at": "2026-12-12T02:58:00Z"}`.
 
+`label` names the disk serial first, `"ZR5DEF34 (sdc)"`, or the device alone without a serial. `silent` is true when the host is up but the disk has sent nothing for longer than the host's stale time; `label` then reads `"ZR5DEF34 (was sdc)"`, since the device name may already belong to another disk. `replaces` lists the retired disks this one was named as the replacement of, newest first: `[{"component": "disk-zr5abc12", "serial": "ZR5ABC12", "device": "sdf", "retiredAt": "2026-12-20T09:00:00Z"}]`; it is left out when there are none.
+
 `name` is the agent's name for the disk. `failed`, the temperature, wear, spare and capacity fields are null when the agent does not report them, and `selfTest` is null for an agent without the self-test items. `hostState` is the node state of the host (`up`, `down`, `stale`, `unknown`). `seen` is the newest time an item of the disk arrived.
+
+### POST /api/disks/{component}/retire
+
+Marks a disk removed. Admin only. The body is optional: `{"replacedBy": "disk-zr5xyz90", "note": "swapped in bay 3"}`; `replacedBy` is the component of another disk of the same host, and `note` is at most 500 characters. A component that is on more than one host also needs `"host": "<node id>"`.
+
+What it does:
+
+- the disk's items, the agent's and the derived ones (score, SMART verdict, test overdue, storage layout items), leave the state and the database at once, as the 48 h silence rule would retire them
+- each of its issues that is open, snoozed or ignored gets the comment "Disk removed by alex; replaced by ZR5XYZ90" (plus the note) by the caller and then recovers ("Recovered: disk removed"), so the channels route it as any other recovery
+- the retirement is stored: component, serial, device and model, host, when, who, the replacement (component, serial and device as they were) and the note
+
+The answer is `{"retirement": {...}, "resolvedIssues": [12], "removedItems": 18}`. `404` for a component no host reports; `409` when the disk already has a retirement in force; `400` for a bad body, a `replacedBy` that is the disk itself or not a disk of the host, or a component on several hosts without `host`; `503` when the service is off.
+
+The broker may replay retained values of the removed disk after a reconnect or a restart. Those values (they carry no time) are dropped again, every minute, and so are derived items written again for the disk; an issue raised on them in between resolves with the same note, by `core`. A disk that really reports again, with an agent value newer than its last report before the retirement (`lastSeen` in the record), ends the retirement: the record gets `returnedAt` and the disk comes back as a normal disk, its items starting from the new values (its SMART verdict comes back from its latest stored review).
+
+### GET /api/disks/retired
+
+The retirements, newest first; `?host=<node id>` lists one host's. Each row is the stored record plus `label`, the retired disk serial first with its old device: `"ZR5ABC12 (was sdf)"`.
+
+```json
+[{
+  "id": 3, "node": "nimbus", "component": "disk-zr5abc12", "serial": "ZR5ABC12", "device": "sdf", "model": "ST8000VN004-2M2101",
+  "retiredAt": "2026-12-20T09:00:00Z", "retiredBy": "alex",
+  "replacedBy": "disk-zr5xyz90", "replacedBySerial": "ZR5XYZ90", "replacedByDevice": "sdf",
+  "note": "swapped in bay 3", "label": "ZR5ABC12 (was sdf)"
+}]
+```
+
+`lastSeen` is the time of the disk's newest report before it was retired. `device` is empty when the agent named the disk in its config rather than "Disk sdX". A retirement that ended is left out of the `replaces` of `GET /api/disks`. `returnedAt` is set, and `label` reads `"ZR5ABC12 (sdf)"`, for a disk that reported again after it was retired. Without the service the list is empty.
 
 ## SMART diagnostics
 
@@ -1947,6 +1980,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `reload_integration` | yes | `id` | As `POST /api/integrations/{id}/reload`; answers the status, not the configuration |
 | `test_integration` | yes | `id` | As `POST /api/integrations/{id}/test`, with its limit of one test every 5 seconds per caller |
 | `run_smart_test` | yes | `node`, `disks` (components or device names), `type` (`short` or `long`) | As `POST /api/smart/hosts/{node}/run`: the command goes to the host's agent over MQTT |
+| `retire_disk` | yes, destructive | `component`, `replacedBy`, `note`, `host` | As `POST /api/disks/{component}/retire`: the disk's items leave at once, its issues resolve with a note, the retirement is kept. Refused for the actor `triage` |
 | `queue_smart_review` | yes | `component` | As `POST /api/smart/reviews`: queues a manual review of a disk; when the newest passed or failed long test of the disk has a failed review, that review is queued again, still linked to the test |
 | `snooze_issue`, `unsnooze_issue` | yes | `issue` (string, such as `L27` or `256`), `until` or `for` | The `snooze` and `unsnooze` decisions, by the actor; the stack light acknowledgement follows as for a web decision. A snooze by the actor `triage` lasts at most 30 days |
 | `list_node_bindings` | no | `node` | The node's bindings and suggestions |
@@ -1956,7 +1990,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 
 `update_rule` adds a note to its answer when a per-node limit stays in force over a changed field: `Per-node limits still in force: orion (raise [VALUE] > 95); ...`, several overrides joined with `;` and the fields of one with `, `.
 
-Tools whose dependency is not wired are left out: the maintenance tools without maintenance windows, the map tools without the map, the integration tools without integrations, the SMART tools without the SMART operations. Users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets, channel edits, integration create, edit and delete, data compaction, snapshots and retention, restart and the secrets key export have no MCP tool, by design.
+Tools whose dependency is not wired are left out: the maintenance tools without maintenance windows, the map tools without the map, the integration tools without integrations, the SMART tools without the SMART operations, `retire_disk` without the disk retirement service. Users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets, channel edits, integration create, edit and delete, data compaction, snapshots and retention, restart and the secrets key export have no MCP tool, by design.
 
 `mute_rule`, `ignore_issue`, `delete_rule`, `delete_map_node` and `delete_map_link` are refused for the actor `triage` (`triage does not mute rules`, and so on): triage runs on alert text from outside, so it must not silence or remove a rule, silence an issue without an end, or remove map entries. A rule patch that sets `mutedUntil` or `enabled` to false is refused for it too, through `update_rule` and `set_rule_enabled` alike, and so is a patch that changes `routes` or `digest` (`triage does not change rule routing`); it may still change a rule's other fields, switch a rule on and lift a mute. It may snooze an issue for at most 30 days and open, change and end maintenance windows. The refusal is audited as an error row.
 

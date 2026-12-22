@@ -85,6 +85,8 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/dashboards/{id}/versions/{n}":           read,
 	"GET /api/data/stores":                            admin,
 	"GET /api/disks":                                  read,
+	"GET /api/disks/retired":                          read,
+	"POST /api/disks/{component}/retire":              write,
 	"GET /api/events":                                 read,
 	"GET /api/gate/decisions":                         read,
 	"GET /api/gate/decisions/{id}":                    read,

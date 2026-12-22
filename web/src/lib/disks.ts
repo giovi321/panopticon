@@ -63,6 +63,12 @@ export type Disk = {
   last_test?: { type?: string; result?: string; at?: string }
   // The host's agent can run self-tests (agent 1.7.0 with smart_tests on).
   smartTests?: boolean
+  // The disk named serial first, "SER0001 (sda)", or "SER0001 (was sda)"
+  // while it is silent (the host reports, this disk does not).
+  label?: string
+  silent?: boolean
+  // The retired disks this one replaced, newest first.
+  replaces?: { component: string; serial: string; device: string; retiredAt: string }[]
 }
 
 // The levels of the "Disk health low" rule: warning below 60, critical
@@ -132,4 +138,21 @@ export function sortDisks(list: Disk[]): Disk[] {
     .map((d, i) => ({ d, i }))
     .sort((a, b) => now(a.d) - now(b.d) || (now(a.d) === 0 ? a.d.score - b.d.score : 0) || a.i - b.i)
     .map((x) => x.d)
+}
+
+// diskLabel names a disk serial first, the device in brackets:
+// "SER0001 (sda)"; gone gives "SER0001 (was sda)" for a disk removed or
+// silent, whose device name may already belong to another disk. Without a
+// serial it is the device alone.
+export function diskLabel(serial: string | undefined, device: string | undefined, gone = false): string {
+  const s = (serial ?? "").trim()
+  const d = (device ?? "").trim()
+  if (!s) return d
+  if (!d || d.toLowerCase() === s.toLowerCase()) return s
+  return gone ? `${s} (was ${d})` : `${s} (${d})`
+}
+
+// deviceOf is the device in an agent's disk name: "sda" of "Disk sda".
+export function deviceOf(name: string | undefined): string {
+  return (name ?? "").trim().replace(/^Disk\s+/, "")
 }

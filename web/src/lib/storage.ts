@@ -2,7 +2,7 @@
 // decisions behind it. The server sets every level; nothing here recomputes
 // one.
 
-import { levelOf, type Disk, type DiskChain, type ScoreLevel } from "@/lib/disks"
+import { diskLabel, levelOf, type Disk, type DiskChain, type ScoreLevel } from "@/lib/disks"
 
 export type Level = "ok" | "warning" | "critical"
 export type StoragePart = { id: string; size: number }
@@ -365,6 +365,11 @@ export function isVirtualModel(model: string | undefined | null): boolean {
 export type PhysicalDrive = {
   key: string
   kname: string
+  // label names the drive serial first: "SER0001 (sda)", or
+  // "SER0001 (was sda)" for a silent drive; the device alone without a
+  // serial. gone marks the silent drive.
+  label: string
+  gone: boolean
   model: string
   serial: string
   size?: number
@@ -430,9 +435,12 @@ export function physicalView(host: StorageHost, disks: Disk[]): PhysicalView {
     }
     const rowScore = c.rows.find((r) => r.score !== undefined)?.score
     const score = d ? d.score : rowScore
+    const gone = d?.silent === true
     drives.push({
       key,
       kname,
+      label: d?.label || diskLabel(serial, kname, gone),
+      gone,
       model,
       serial,
       size: diskRow?.size ?? d?.capacityBytes ?? undefined,
@@ -542,8 +550,8 @@ export const freeText = (c: DiskChain) => (c.usage?.freeBytes !== undefined ? by
 const chainFigures = (d: PhysicalDrive, f: (c: DiskChain) => string) => d.chains.map(f).filter(Boolean).join(", ")
 
 export const PHYSICAL_COLUMNS: PhysicalColumn[] = [
-  { id: "drive", label: "Drive", align: "left", width: "", text: (d) => `${d.kname} ${driveChipsText(d)}`.trim() },
-  { id: "driveplain", label: "Drive (name only)", align: "left", width: "", text: (d) => d.kname },
+  { id: "drive", label: "Drive", align: "left", width: "", text: (d) => `${d.label} ${driveChipsText(d)}`.trim() },
+  { id: "driveplain", label: "Drive (name only)", align: "left", width: "", text: (d) => d.label },
   { id: "model", label: "Model", align: "left", width: "16%", text: (d) => d.model },
   { id: "serial", label: "Serial", align: "left", width: "14%", text: (d) => d.serial },
   { id: "size", label: "Size", align: "right", width: "5.5rem", text: (d) => (d.size !== undefined ? bytes(d.size) : "") },
