@@ -108,7 +108,7 @@ function TimeZonePicker({ k, id, raw, onChange, error, describedBy }: { k: Schem
       options={options}
       value={current ? [current] : []}
       onChange={(v) => onChange(v[0] ?? "")}
-      emptyLabel={k.path === "digest.timezone" ? "Same as the vault time zone" : "Europe/Berlin"}
+      emptyLabel={k.path === "digest.timezone" ? "Same as the vault time zone" : "UTC"}
       invalid={!!error}
       describedBy={describedBy}
       className="max-w-[20rem]"

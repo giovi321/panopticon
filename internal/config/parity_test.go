@@ -19,7 +19,7 @@ channels:
 		t.Fatal(err)
 	}
 	if c.BootGrace.Duration != 300*time.Second || c.Maintenance.SwitchFor.Duration != 2*time.Hour ||
-		c.Digest.Timezone != "Europe/Berlin" || len(c.Maintenance.PagingChannels) != 0 {
+		c.Digest.Timezone != "UTC" || len(c.Maintenance.PagingChannels) != 0 {
 		t.Fatalf("defaults %+v %+v %+v", c.BootGrace, c.Maintenance, c.Digest)
 	}
 	c, err = load(t, base+`

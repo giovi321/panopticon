@@ -34,7 +34,7 @@ vault:
 	if c.Channels[2].Secrets["secret"] != "s3cret" || c.Channels[2].Public()["secret_env"] != nil || c.Channels[2].Public()["url"] != "https://x/in" {
 		t.Errorf("webhook secrets %+v", c.Channels[2])
 	}
-	if c.Vault.PollEvery.Duration != time.Minute || c.Vault.Timezone != "Europe/Berlin" || c.Outbox.MaxAttempts != 20 ||
+	if c.Vault.PollEvery.Duration != time.Minute || c.Vault.Timezone != "UTC" || c.Outbox.MaxAttempts != 20 ||
 		c.Outbox.BackoffBase.Duration != 30*time.Second || c.Outbox.BackoffMax.Duration != 30*time.Minute {
 		t.Errorf("defaults %+v %+v", c.Vault, c.Outbox)
 	}

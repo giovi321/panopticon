@@ -52,7 +52,7 @@ type Vault struct {
 	// PollEvery is how often the notes are read back. Default 60s.
 	PollEvery Duration `yaml:"poll_every"`
 	// Timezone for dates and times written in the notes and for "snooze
-	// HH:MM". Default Europe/Berlin.
+	// HH:MM". Default UTC.
 	Timezone string `yaml:"timezone"`
 	// Grace is how long an issue must have been active before it gets a
 	// note. Default 10m, from 1m to 24h.
@@ -95,7 +95,7 @@ func (n *Notify) resolve(getenv func(string) string) error {
 		n.Vault.Grace.Duration = 10 * time.Minute
 	}
 	if n.Vault.Timezone == "" {
-		n.Vault.Timezone = "Europe/Berlin"
+		n.Vault.Timezone = "UTC"
 	}
 	if n.Outbox.BackoffBase.Duration == 0 {
 		n.Outbox.BackoffBase.Duration = 30 * time.Second

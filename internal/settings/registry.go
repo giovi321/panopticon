@@ -201,7 +201,7 @@ var keys = []Key{
 	// vault and outbox
 	k("vault.issues_dir", "vault", "Issue notes folder", "string", Restart),
 	k("vault.poll_every", "vault", "Read notes back every", "duration", Hot, def("1m"), atLeast(1)),
-	k("vault.timezone", "vault", "Vault time zone", "string", Restart, def("Europe/Berlin")),
+	k("vault.timezone", "vault", "Vault time zone", "string", Restart, def("UTC")),
 	k("vault.grace", "vault", "Note grace", "duration", Hot, def("10m"), rng(60, 86400)),
 	k("vault.note_link", "vault", "Note link template", "string", Restart),
 	k("outbox.backoff_base", "vault", "Retry backoff, first", "duration", Hot, def("30s"), atLeast(1)),

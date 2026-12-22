@@ -220,7 +220,7 @@ See [Probes](../probes/).
 |---|---|---|
 | `vault.issues_dir` | none | Issues folder inside the vault copy, as mounted in the container. Required when a vault channel is enabled |
 | `vault.poll_every` | `60s` | How often notes are read back; at least `1s` |
-| `vault.timezone` | `Europe/Berlin` | IANA time zone for dates in notes and for `snooze 18:30` |
+| `vault.timezone` | `UTC` | IANA time zone for dates in notes and for `snooze 18:30` |
 | `vault.grace` | `10m` | How long an issue must have been active before it gets a note. From `1m` to `24h`. See [Issue notes](../../user-guide/issue-notes/#which-issues-get-a-note) |
 | `vault.note_link` | none | URL template for the link to an issue's note, such as an `obsidian://open?vault=...&file=...` address. It must contain `{file}`, replaced by the note's file name without `.md`, percent-encoded with spaces as `%20`. Empty hides the link |
 
