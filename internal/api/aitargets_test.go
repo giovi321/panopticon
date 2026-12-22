@@ -411,16 +411,13 @@ func TestTargetsResponseHasNoSecret(t *testing.T) {
 	if strings.Contains(put, apiSecret) {
 		t.Error("PUT answers the key")
 	}
-	for _, path := range []string{"/api/ai/targets", "/api/config", "/api/config/audit", "/api/config/export"} {
+	for _, path := range []string{"/api/ai/targets", "/api/config", "/api/config/audit"} {
 		if strings.Contains(r.ok("GET", path, ""), apiSecret) {
 			t.Errorf("GET %s holds the key", path)
 		}
 	}
 	if !r.targets()["cloud1"].APIKeySet {
 		t.Error("apiKeySet is false")
-	}
-	if exp := r.ok("GET", "/api/config/export?section=ai-targets", ""); !strings.Contains(exp, "# ai.targets[cloud1].api_key: set PANOPTICON_AI_CLOUD1_KEY") {
-		t.Errorf("export lacks the key comment:\n%s", exp)
 	}
 	if strings.Contains(r.auditText(), apiSecret) {
 		t.Error("audit holds the key")

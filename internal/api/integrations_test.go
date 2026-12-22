@@ -94,7 +94,7 @@ func TestIntegrationsAPI(t *testing.T) {
 		t.Fatalf("list %+v", list)
 	}
 	// Never a secret value in an answer.
-	for _, path := range []string{"/api/integrations", "/api/integrations/lab", "/api/integrations/secret-refs", "/api/integrations/export"} {
+	for _, path := range []string{"/api/integrations", "/api/integrations/lab", "/api/integrations/secret-refs"} {
 		w := r.do("GET", path, "")
 		r.want(w, http.StatusOK)
 		if strings.Contains(w.Body.String(), "very-secret-token") {
@@ -131,12 +131,6 @@ func TestIntegrationsAPI(t *testing.T) {
 	r.want(r.do("GET", "/api/integrations/lab/discovered", ""), http.StatusOK)
 	r.want(r.do("POST", "/api/integrations/lab/bindings", `{"decisions":[{"ext":"nosuch","action":"ignore"}]}`), http.StatusNotFound)
 
-	w = r.do("GET", "/api/integrations/export?id=lab", "")
-	r.want(w, http.StatusOK)
-	if !strings.Contains(w.Body.String(), "token: env:PANOPTICON_INT_DEMO") || !strings.Contains(w.Header().Get("Content-Type"), "yaml") {
-		t.Fatalf("export %s", w.Body.String())
-	}
-
 	r.want(r.do("DELETE", "/api/integrations/lab?nodes=maybe", ""), http.StatusBadRequest)
 	r.want(r.do("DELETE", "/api/integrations/filed", ""), http.StatusNoContent)
 	r.want(r.do("DELETE", "/api/integrations/lab?nodes=forget", ""), http.StatusNoContent)
@@ -152,7 +146,7 @@ func TestIntegrationsBehindAuth(t *testing.T) {
 	r, _, _ := intRig(t, authn)
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/integrations"}, {"GET", "/api/integrations/types"}, {"POST", "/api/integrations"},
-		{"POST", "/api/integrations/test"}, {"GET", "/api/integrations/export"}, {"DELETE", "/api/integrations/filed"},
+		{"POST", "/api/integrations/test"}, {"DELETE", "/api/integrations/filed"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")

@@ -81,13 +81,12 @@ func (r *migRig) mustNotLeakHistory(t *testing.T, mig historyMigration, secrets 
 	t.Helper()
 	views, _ := json.Marshal(r.im.List())
 	refs, _ := json.Marshal(r.im.SecretRefs())
-	exp, _ := r.im.ExportYAML("")
 	fetch := &history.Fetcher{}
 	hb := historyBuilder{db: r.db, now: time.Now, disc: &history.Discovery{}, im: r.im, mig: mig, log: r.log}
 	fetch.SetSources(hb.build(r.eff.Config.History))
 	ov, _ := json.Marshal(historyOverview(&r.eff, r.im, fetch, mig))
 	for what, s := range map[string]string{"logs": r.logs.String(), "integrations": string(views), "secret refs": string(refs),
-		"export": string(exp), "history overview": string(ov), "notice": mig.Notice} {
+		"history overview": string(ov), "notice": mig.Notice} {
 		for _, sec := range secrets {
 			if strings.Contains(s, sec) {
 				t.Errorf("a secret appears in the %s", what)

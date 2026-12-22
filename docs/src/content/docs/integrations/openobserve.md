@@ -37,7 +37,7 @@ A list of rows, each with a key and a query. The editor shows them as two column
 
 The first matching row wins. An item no row matches is not covered by this instance, and the next source in the order is asked. At least one row is required; each row needs both parts. A save error names the row, for example `config.map[2].query: is required`.
 
-The instance as Settings > Integrations > Export YAML writes it (a record: Panopticon does not read it at start):
+The instance in this shape (a record: Panopticon does not read it at start):
 
 ```yaml
 integrations:

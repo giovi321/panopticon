@@ -124,9 +124,10 @@ describe("ConfigForm", () => {
     expect(html).toContain("Restart now")
   })
 
-  it("offers Copy as YAML and Clear stored values on the page", () => {
+  it("offers Clear stored values on the page and no YAML buttons", () => {
     const html = renderToStaticMarkup(<ConfigForm {...base} />)
-    expect(html).toContain("Copy as YAML")
+    expect(html).not.toContain("Copy as YAML")
+    expect(html).not.toContain("Import YAML")
     expect(html).toContain("Clear stored values")
   })
 
@@ -255,8 +256,7 @@ describe("form structure", () => {
     expect(out).not.toContain(">General</h3>")
     expect(out).toContain(">Other</h3>")
   })
-  it("puts Clear stored values after Copy as YAML, behind a divider", () => {
-    expect(html.indexOf("Copy as YAML")).toBeLessThan(html.indexOf("Clear stored values"))
+  it("puts Clear stored values behind a divider", () => {
     expect(html).toContain("sm:border-l sm:border-rule")
   })
 })

@@ -119,12 +119,6 @@ Channels, ingest senders, probe checks and groups, and integration instances are
 
 A `secret:` reference to any other stored secret is refused. Break-glass users are not a setting: they come from `PANOPTICON_BASIC_USER_<NAME>` variables. Channels have an editor on Settings > Channels (see [Channels](../channels/#the-channel-editor)); a saved channel is a row of the list `channels`, and a failed save names the row (`item`) and the field. A channel secret is stored as `secret:list:channels/<id>/settings.token_env` (Telegram) or `settings.secret_env` (webhook).
 
-### Export and import
-
-`GET /api/config/export` returns the values stored in the database as one YAML document (`?section=` limits it to one page). Secret values are never exported; stored secrets appear only as a trailing block of comments. "Copy as YAML" in the header of each Settings page copies that export for the page. "Import YAML", next to it on the configuration pages (`POST /api/config/import`), takes such a document and shows a plan first (`?dry_run=1`): added, changed, unchanged and skipped keys. A document holding a secret value (`api_key: sk-...`) is refused as a whole. A key is skipped, with its reason, when the environment sets it, when it is a bootstrap key, or when it is a `*_env` variable name, which Settings does not take from a document. An import never deletes rows it does not name.
-
-This is a copy and restore format for Settings. It is not a config file: Panopticon never reads it at start.
-
 ### Data and retention
 
 Settings > Data and retention lists nine stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity, sign-in events, sessions and snapshots. Each has a retention key in days (snapshots: a count to keep). The keys added with the notices store default to `0`, which keeps everything, so an upgrade deletes nothing from those; sign-in events are kept 365 days and ended sessions 7 days. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
@@ -398,8 +392,6 @@ Connections to other sources ([Integrations API](../../api-reference/integration
 |---|---|---|
 | `integrations.secrets_dir` | none | Folder of one-file-per-secret mounts. `file:<name>` reads `<secrets_dir>/integrations/<name>`. Empty switches `file:` references off. It must be writable for the "Paste key" button, which writes the key files there (folder mode `0700`, files `0600`). Keep it outside the database folder so backups never contain keys |
 | instances | none | `id`, `type`, `name`, `enabled` (default `true`) and `config`, the same fields as the form. Secret fields hold `env:PANOPTICON_INT_<NAME>`, `file:<name>` or `secret:<name>` (a key stored sealed in the database; needs `PANOPTICON_SECRETS_KEY`) |
-
-Settings > Integrations > Export YAML writes the instances made in the UI as a block you can keep.
 
 ## Example `.env`
 

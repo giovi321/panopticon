@@ -1,5 +1,4 @@
 import { useState } from "react"
-import { ImportButton } from "@/settings-import"
 import { Button } from "@/components/ui/button"
 import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import { SignInAgain } from "@/components/sign-in-again"
@@ -221,7 +220,6 @@ export function DataRetentionSection({ tick }: { tick: number }) {
             </h2>
             <p className="mt-0.5 text-sm text-ink-2">What Panopticon keeps, how much space it takes, and for how long. A retention of 0 keeps everything.</p>
           </div>
-          <ImportButton />
         </div>
         {stores.signedOut ? (
           <SignInAgain />

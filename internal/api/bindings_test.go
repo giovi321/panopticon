@@ -140,8 +140,8 @@ func TestNodeBindingsAPI(t *testing.T) {
 	}
 	r.want(r.do("GET", "/api/bindings/entities?limit=0", ""), http.StatusBadRequest)
 
-	// Both exports carry the bindings.
-	for _, path := range []string{"/api/map/bindings/export", "/api/integrations/export"} {
+	// The export carries the bindings.
+	for _, path := range []string{"/api/map/bindings/export"} {
 		w := r.do("GET", path, "")
 		r.want(w, 200)
 		if !strings.Contains(w.Body.String(), "bindings:\n") || !strings.Contains(w.Body.String(), "- agent:marlin") {

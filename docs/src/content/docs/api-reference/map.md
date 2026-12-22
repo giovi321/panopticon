@@ -272,8 +272,6 @@ map:
             - unit:nimbus/openobserve.service
 ```
 
-`GET /api/integrations/export` without `id` appends the same block after `integrations.instances`.
-
 ### Providers
 
 Each source registers a provider in `internal/bindings` (`Registry.Register`); `cmd/panopticon/bindings.go` lists them. A provider lists its entities and resolves a reference to its live state and items. An integration type needs no provider of its own: the `integration` provider reads every instance's objects. The `docker` provider reads the container and stack nodes from the state, so it works with or without the Docker package's own listing.

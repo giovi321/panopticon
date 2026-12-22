@@ -1,8 +1,6 @@
 import { useCallback, useState } from "react"
-import { ImportButton } from "@/settings-import"
 import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import { SettingRow, SecretRow } from "@/components/setting-row"
-import { CopyButton } from "@/components/copy-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SignInAgain } from "@/components/sign-in-again"
@@ -82,31 +80,6 @@ function RestartNow() {
         Restart now
       </Button>
       {step === "failed" && <p role="alert" className="mt-1 text-[0.8125rem] font-semibold text-blaze">Restart is not available</p>}
-    </>
-  )
-}
-
-// YamlButton copies the page's stored values as YAML.
-function YamlButton({ section }: { section: string }) {
-  const [text, setText] = useState<string | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const load = async () => {
-    try {
-      const r = await fetch(`/api/config/export?section=${encodeURIComponent(section)}`)
-      if (!r.ok) throw new Error(`the export answered ${r.status}`)
-      setText(await r.text())
-      setErr(null)
-    } catch (e) {
-      setErr((e as Error).message)
-    }
-  }
-  if (text !== null) return <CopyButton text={text} label="Copy as YAML" />
-  return (
-    <>
-      <Button size="sm" variant="outline" onClick={load}>
-        Copy as YAML
-      </Button>
-      {err && <p role="alert" className="text-[0.8125rem] font-semibold text-blaze">{err}</p>}
     </>
   )
 }
@@ -272,8 +245,6 @@ export function ConfigForm(p: FormProps) {
           )}
         </div>
         <div className="flex flex-wrap items-start gap-2">
-          <YamlButton section={p.section} />
-          {!p.embedded && <ImportButton />}
           {pending > 0 && <RestartNow />}
           <div className="sm:ml-2 sm:border-l sm:border-rule sm:pl-2">
             <ClearStored keys={stored} onDone={p.onReload ?? (() => {})} />

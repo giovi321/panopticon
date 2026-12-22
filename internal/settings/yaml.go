@@ -42,23 +42,6 @@ type ImportPlan struct {
 	next *Effective // the settings after saving Rows; nil with no rows
 }
 
-// After returns the settings as they are once Rows are saved by actor, and
-// false when the plan has no rows to save.
-func (p ImportPlan) After(actor string) (Effective, bool) {
-	if p.next == nil {
-		return Effective{}, false
-	}
-	keys := make([]string, 0, len(p.Rows))
-	for _, r := range p.Rows {
-		keys = append(keys, r.Key)
-	}
-	next := p.next.WithActor(actor, keys...)
-	for _, l := range p.Lists {
-		next = next.WithListActor(l.List, actor)
-	}
-	return next, true
-}
-
 // secretLike matches the name of a field that holds a secret itself. A name
 // ending in _env holds the name of a variable and is not matched.
 var secretLike = regexp.MustCompile(`(?i)(^|_)(password|passwd|secret|token|api_?key|private_?key|passphrase|key)$`)
@@ -69,109 +52,6 @@ func looksSecret(name string) bool {
 
 // envName is a valid environment variable name.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// Export writes the values stored in the database as YAML in the shape of
-// the old config file, for one section or, with an empty section, for all of
-// them. Values the environment sets are left out. List items carry
-// their ids. A secret is never written: each stored secret is a comment that
-// names the variable to set.
-func Export(e Effective, section string) ([]byte, error) {
-	if section != "" {
-		known := false
-		for _, s := range Sections {
-			known = known || s == section
-		}
-		if !known {
-			return nil, fmt.Errorf("unknown section %q", section)
-		}
-	}
-	root := &yaml.Node{Kind: yaml.MappingNode}
-	var comments []string
-	rows := map[string]store.StoredSetting{}
-	for _, r := range e.rows {
-		rows[r.Key] = r
-	}
-	for _, k := range keys {
-		if section != "" && k.Section != section {
-			continue
-		}
-		v := e.Values[k.Path]
-		switch {
-		case k.Secret:
-			if v.Source == "db" {
-				comments = append(comments, fmt.Sprintf("# %s: set %s", k.Path, EnvName(k)))
-			}
-		case k.Type == "list":
-			lk, ok := listKindOf(k.Path)
-			if !ok {
-				continue
-			}
-			seq, notes := exportList(e, lk)
-			if seq != nil {
-				setNode(root, k.Path, seq)
-			}
-			comments = append(comments, notes...)
-		case k.Type == "map":
-		case v.Source == "db" && v.Error == "":
-			row, ok := rows[k.Path]
-			if !ok {
-				continue
-			}
-			typed, err := parseJSON(k, row.Value)
-			if err != nil {
-				continue
-			}
-			n := &yaml.Node{}
-			if err := n.Encode(display(typed)); err != nil {
-				return nil, err
-			}
-			setNode(root, k.Path, n)
-		}
-	}
-	var buf bytes.Buffer
-	if len(root.Content) > 0 {
-		enc := yaml.NewEncoder(&buf)
-		enc.SetIndent(2)
-		if err := enc.Encode(root); err != nil {
-			return nil, err
-		}
-		if err := enc.Close(); err != nil {
-			return nil, err
-		}
-	} else if len(comments) == 0 {
-		buf.WriteString("# nothing is stored in the database\n")
-	}
-	for _, c := range comments {
-		buf.WriteString(c + "\n")
-	}
-	return buf.Bytes(), nil
-}
-
-// setNode puts n at the dotted path under root, creating the mappings on the
-// way.
-func setNode(root *yaml.Node, path string, n *yaml.Node) {
-	parts := strings.Split(path, ".")
-	cur := root
-	for i, p := range parts {
-		last := i == len(parts)-1
-		var child *yaml.Node
-		for j := 0; j+1 < len(cur.Content); j += 2 {
-			if cur.Content[j].Value == p {
-				child = cur.Content[j+1]
-				break
-			}
-		}
-		if child == nil {
-			if last {
-				child = n
-			} else {
-				child = &yaml.Node{Kind: yaml.MappingNode}
-			}
-			cur.Content = append(cur.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: p}, child)
-		}
-		cur = child
-	}
-}
 
 // jsonValue turns the numbers of a decoded JSON value into int64 or float64,
 // so they are written as numbers.
@@ -197,20 +77,6 @@ func jsonValue(v any) any {
 		return out
 	}
 	return v
-}
-
-// PlanImport reads a YAML document in the shape Export writes and says what
-// importing it would do on top of e. It changes nothing. The whole document is
-// refused, with an error that names the key, when it holds a secret value (a
-// registry secret key, or a field that holds a secret itself), a list, a key
-// the registry does not know, or a value that fails its checks or the
-// loader's checks together with the rest. Only one YAML document is read; a
-// second one is refused, empty or not, so nothing in it is dropped unseen. An
-// error about a secret names the key and never repeats the value, and secret
-// values are refused before any other check; errors about other settings can
-// quote the offending value.
-func PlanImport(e Effective, data []byte) (ImportPlan, error) {
-	return planImport(e, data, false)
 }
 
 // pruneEmpty drops the null and empty-collection fields that marshalling a

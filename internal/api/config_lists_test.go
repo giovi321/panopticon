@@ -267,68 +267,6 @@ func TestUnreadableRowSecretDoesNotBreakThePage(t *testing.T) {
 	}
 }
 
-func TestImportListRows(t *testing.T) {
-	r := listRig(t)
-	r.setUser("sam")
-	in := "channels:\n  - id: tg2\n    type: mqtt\n  - id: mq\n    type: mqtt\n  - id: off\n    type: telegram\n    enabled: false\n    settings:\n      chat_id: '2'\n      token_env: secret:list:channels/off/settings.token_env\n"
-	w := r.do("POST", "/api/config/import?dry_run=1", in)
-	if w.Code != 200 {
-		t.Fatalf("dry = %d %s", w.Code, w.Body)
-	}
-	var plan struct {
-		Added, Skipped []string
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil || strings.Join(plan.Added, " ") != "channels[tg2] channels[mq] channels[off]" || len(plan.Skipped) != 0 {
-		t.Errorf("plan = %s", w.Body)
-	}
-	if rows, _ := r.db.ListRows("channels"); len(rows) != 0 {
-		t.Fatalf("a dry run stored %+v", rows)
-	}
-	w = r.do("POST", "/api/config/import", in)
-	if w.Code != 200 {
-		t.Fatalf("import = %d %s", w.Code, w.Body)
-	}
-	rows, _ := r.db.ListRows("channels")
-	if len(rows) != 3 || rows[0].UpdatedBy != "sam" {
-		t.Fatalf("rows = %+v", rows)
-	}
-	audit, _ := r.db.SettingsAudit(10, 0)
-	if len(audit) != 3 {
-		t.Fatalf("audit = %+v", audit)
-	}
-	for _, a := range audit {
-		if a.Via != "import" || a.Actor != "sam" {
-			t.Errorf("audit row %+v", a)
-		}
-	}
-	// The file's tg and the three imported ones.
-	if got := r.live.Get().Config.Channels; len(got) != 4 {
-		t.Errorf("channels = %+v", got)
-	}
-	// Export shows the rows, with the reference as a comment only.
-	w = r.do("GET", "/api/config/export?section=channels", "")
-	body := w.Body.String()
-	if w.Code != 200 || !strings.Contains(body, "- id: mq") || !strings.Contains(body, "# channels[off].settings.token_env: set PANOPTICON_CHANNELS_OFF_TOKEN") || strings.Contains(body, "secret:list:channels/off/settings.token_env") {
-		t.Errorf("export = %d\n%s", w.Code, body)
-	}
-	// The same import again changes nothing.
-	if w := r.do("POST", "/api/config/import", in); w.Code != 200 {
-		t.Fatal(w.Body)
-	}
-	if again, _ := r.db.SettingsAudit(10, 0); len(again) != 3 {
-		t.Errorf("audit after repeat: %d", len(again))
-	}
-	// A literal secret in a row is refused, stores nothing, and is never echoed.
-	const lit = "sk-live-zzzzzz"
-	w = r.do("POST", "/api/config/import", "channels:\n  - id: bad\n    type: telegram\n    settings:\n      chat_id: '1'\n      token: "+lit+"\n")
-	if w.Code != 400 || strings.Contains(w.Body.String(), lit) {
-		t.Errorf("literal = %d %s", w.Code, w.Body)
-	}
-	if rows, _ := r.db.ListRows("channels"); len(rows) != 3 {
-		t.Errorf("rows = %+v", rows)
-	}
-}
-
 func TestPutRefusesChannelThatCannotBeBuilt(t *testing.T) {
 	r := newCfgRig(t, listFileChannel, map[string]string{"TGTOK": "tok", "PANOPTICON_INT_TG": "tok2"})
 	w := r.do("PUT", "/api/config/channels", `{"rows":[{"id":"tg2","type":"telegram","settings":{"token_env":"env:PANOPTICON_INT_TG"}}]}`)

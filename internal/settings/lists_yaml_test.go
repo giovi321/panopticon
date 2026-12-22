@@ -7,6 +7,36 @@ import (
 	"github.com/giovi321/panopticon/internal/store"
 )
 
+// listDoc holds the saved list items of listFixture as an import document,
+// without the references to secrets.
+const listDoc = `channels:
+  - id: tg2
+    type: telegram
+    enabled: false
+    settings:
+      chat_id: "2"
+  - id: wh
+    type: webhook
+    enabled: false
+    settings:
+      url: https://example.net/h
+  - id: fl
+    type: webhook
+    enabled: false
+    settings:
+      url: https://example.net/f
+probes:
+  checks:
+    - id: web
+      node: host1
+      type: tcp
+      target: 192.0.2.10:22
+      interval: 30s
+ingest:
+  senders:
+    - name: a
+`
+
 func listFixture(t *testing.T) Effective {
 	t.Helper()
 	return mustStart(t, fileChannel, mergeEnv(tgEnv, map[string]string{"PANOPTICON_INT_SEND": "0123456789abcdef0123"}), map[string][]store.ListRow{
@@ -21,65 +51,9 @@ func listFixture(t *testing.T) Effective {
 	}, nil)
 }
 
-func TestExportListRows(t *testing.T) {
+func TestImportListsRoundTrip(t *testing.T) {
 	e := listFixture(t)
-	out, err := Export(e, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := string(out)
-	for _, want := range []string{
-		"channels:", "- id: tg2", "type: telegram", "chat_id: \"2\"", "- id: wh",
-		"probes:", "checks:", "- id: web", "node: host1", "interval: 30s", "target: 192.0.2.10:22",
-		"ingest:", "senders:", "- name: a",
-		"# channels[tg2].settings.token_env: set PANOPTICON_CHANNELS_TG2_TOKEN",
-		"# channels[wh].settings.secret_env: set PANOPTICON_INT_WH",
-		"# channels[fl].settings.secret_env: file:wh-secret",
-		"# ingest.senders[a].token_env: set PANOPTICON_INT_SEND",
-		"# channels[tg]: hidden by an item of the config file that is not imported yet, not exported",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("export lacks %q:\n%s", want, got)
-		}
-	}
-	for _, not := range []string{"token_env:", "secret_env: ", "secret:list:channels/tg2/settings.token_env", "type: mqtt"} {
-		for _, line := range strings.Split(got, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "#") {
-				continue
-			}
-			if strings.Contains(line, not) {
-				t.Errorf("export holds %q outside a comment: %s", not, line)
-			}
-		}
-	}
-	// A section limits the lists.
-	ch, err := Export(e, "channels")
-	if err != nil || strings.Contains(string(ch), "probes") || !strings.Contains(string(ch), "- id: tg2") {
-		t.Errorf("channels export: %v\n%s", err, ch)
-	}
-}
-
-func TestExportListRowWithLiteralSecretIsCommentedOut(t *testing.T) {
-	e := mustStart(t, "", nil, map[string][]store.ListRow{"channels": {
-		lrowOf("a", `{"id":"a","type":"telegram","enabled":false,"settings":{"chat_id":"1","token":"sk-live-123"}}`)}}, nil)
-	out, err := Export(e, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(out), "sk-live-123") {
-		t.Fatalf("export holds the value:\n%s", out)
-	}
-	if !strings.Contains(string(out), "# channels[a]: not exported, the row is not in use") {
-		t.Errorf("no note for the unused row:\n%s", out)
-	}
-}
-
-func TestExportImportRoundTripLists(t *testing.T) {
-	e := listFixture(t)
-	out, err := Export(e, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	out := []byte(listDoc)
 	plan, err := PlanImport(e, out)
 	if err != nil {
 		t.Fatalf("round trip: %v\n%s", err, out)

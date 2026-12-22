@@ -390,24 +390,6 @@ func TestClearingAStoredSignInSettingRunsTheCheck(t *testing.T) {
 	}
 }
 
-func TestImportThatSwitchesToOIDCRunsTheCheck(t *testing.T) {
-	r := newCfgRig(t, signedIn, signedInEnv(map[string]string{"PANOPTICON_OIDC_CLIENT_SECRET": swSecret}))
-	doc := "auth:\n  mode: oidc\n  oidc:\n    issuer: http://127.0.0.1:1\n    client_id: panopticon\n    redirect_url: https://panopticon.example.net/auth/callback\n"
-	for _, p := range []string{"/api/config/import", "/api/config/import?dry_run=1"} {
-		w := r.do("POST", p, doc)
-		if w.Code != 409 || !strings.Contains(errorOf(w), "Test sign-in") {
-			t.Fatalf("%s = %d %s", p, w.Code, w.Body)
-		}
-	}
-	if v := r.get().Values["auth.mode"]; v.Source == "db" {
-		t.Fatalf("a refused import was written: %+v", v)
-	}
-	// An import that leaves sign-in alone is not held up.
-	if w := r.do("POST", "/api/config/import", "digest:\n  timezone: Europe/Berlin\n"); w.Code != 200 {
-		t.Fatalf("plain import = %d %s", w.Code, w.Body)
-	}
-}
-
 // ---- key export re-authentication ----
 
 func exportAs(e *swEnv, body string) *httptest.ResponseRecorder {

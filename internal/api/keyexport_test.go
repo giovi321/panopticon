@@ -195,7 +195,7 @@ func TestKeyNeverInOtherConfigAnswersOrLogs(t *testing.T) {
 		t.Fatalf("export = %d", w.Code)
 	}
 	r.do("PUT", "/api/config/secrets/triage.claudeapi.api_key_env", `{"value":"`+secretVal+`"}`)
-	for _, p := range []string{"/api/config", "/api/config/schema", "/api/config/audit", "/api/config/export", "/api/config/export?section=general", "/api/data/stores"} {
+	for _, p := range []string{"/api/config", "/api/config/schema", "/api/config/audit", "/api/data/stores"} {
 		w := r.do("GET", p, "")
 		if w.Code != 200 {
 			t.Errorf("%s = %d", p, w.Code)

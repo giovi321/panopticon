@@ -25,7 +25,7 @@ func adminOnly(path string) bool {
 			return true
 		}
 	}
-	return path == "/api/integrations/export" || path == "/api/integrations/secret-refs"
+	return path == "/api/integrations/secret-refs"
 }
 
 // viewerWrite lists the writes a viewer keeps: changing the own password,

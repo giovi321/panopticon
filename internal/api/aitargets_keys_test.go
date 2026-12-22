@@ -85,22 +85,6 @@ func TestGenericListSaveKeepsKeyOnSameHost(t *testing.T) {
 	}
 }
 
-func TestImportCannotMoveStoredKey(t *testing.T) {
-	r := newAIRig(t, "")
-	r.cloudWithKey()
-	in := "ai:\n  targets:\n    - id: cloud1\n      type: anthropic\n      api:\n        endpoint: https://evil.example.net/v1\n        model: model-a\n        key_env: secret:ai.cloud1.api_key\n"
-	w := r.do("POST", "/api/config/import", in)
-	if w.Code == 200 && !strings.Contains(w.Body.String(), "skipped") {
-		t.Logf("import answered %d %s", w.Code, w.Body)
-	}
-	if cfg := string(r.targets()["cloud1"].Config); strings.Contains(cfg, "evil.example.net") {
-		t.Errorf("the import moved the key to another host: %s", cfg)
-	}
-	if _, ok := r.secret("ai.cloud1.api_key"); !ok {
-		t.Error("key removed")
-	}
-}
-
 func TestEndpointChangeClearsPlanOneKeyName(t *testing.T) {
 	// a row saved by an earlier version, with the key under the old name
 	r := newAIRigRows(t, "", map[string][]store.ListRow{"ai.targets": {{ID: "cloud1", ManagedBy: "ui", Config: json.RawMessage(cloudRow("https://api.example.net/v1", "secret:"+rowKeyName, ""))}}})

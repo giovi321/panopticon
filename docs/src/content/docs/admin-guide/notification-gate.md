@@ -25,7 +25,7 @@ It is off until `gate.enabled` is switched on.
 3. Set `telegram.allowed_user_ids` if you want the buttons (below)
 4. Switch on: set `gate.enabled` to true in Settings > AI tasks. The change is hot, no restart
 
-The AI task lists are stored in the database like the other tasks and are not part of the YAML settings export. Export and import do not carry the task's targets, so set them again after an import into another install.
+The AI task lists are stored in the database like the other tasks.
 
 ## Settings
 
