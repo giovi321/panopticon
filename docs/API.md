@@ -268,19 +268,6 @@ The picker: every entity Panopticon knows whose label, group, kind or id contain
 
 The suggestions of every node, as a list of suggestions with `node` and `nodeName`.
 
-#### GET /api/map/bindings/export
-
-Every node's bindings as YAML, the source-kept ones included:
-
-```yaml
-map:
-    bindings:
-        - node: openobserve
-          refs:
-            - agent:nimbus
-            - unit:nimbus/openobserve.service
-```
-
 #### Providers
 
 Each source registers a provider in `internal/bindings` (`Registry.Register`); `cmd/panopticon/bindings.go` lists them. A provider lists its entities and resolves a reference to its live state and items. An integration type needs no provider of its own: the `integration` provider reads every instance's objects. The `docker` provider reads the container and stack nodes from the state, so it works with or without the Docker package's own listing.

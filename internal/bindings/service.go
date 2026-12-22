@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/giovi321/panopticon/internal/integrations"
 	"github.com/giovi321/panopticon/internal/state"
 )
@@ -550,31 +548,6 @@ func (s *Service) Accept(node, ref, who string) ([]Binding, error) {
 		}
 	}
 	return s.Set(node, append(refs, ref), who)
-}
-
-// ExportYAML writes every node's bindings as a map.bindings block, sources'
-// own references included, for backups and review.
-func (s *Service) ExportYAML() ([]byte, error) {
-	type entry struct {
-		Node string   `yaml:"node"`
-		Refs []string `yaml:"refs"`
-	}
-	sm := s.Summary()
-	ids := make([]string, 0, len(sm))
-	for id := range sm {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	list := []entry{}
-	for _, id := range ids {
-		s.mu.Lock()
-		refs := s.refsLocked(id)
-		s.mu.Unlock()
-		if len(refs) > 0 {
-			list = append(list, entry{Node: id, Refs: refs})
-		}
-	}
-	return yaml.Marshal(map[string]any{"map": map[string]any{"bindings": list}})
 }
 
 // Forget drops what is held in memory for a deleted node; the store

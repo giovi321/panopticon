@@ -21,7 +21,6 @@ func (s *Server) bindingRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/map/nodes/{id}/bindings", s.putNodeBindings)
 	mux.HandleFunc("POST /api/map/nodes/{id}/bindings/accept", s.acceptBinding)
 	mux.HandleFunc("POST /api/map/nodes/{id}/bindings/dismiss", s.dismissBinding)
-	mux.HandleFunc("GET /api/map/bindings/export", s.exportBindings)
 	mux.HandleFunc("GET /api/bindings/entities", s.bindingEntities)
 	mux.HandleFunc("GET /api/bindings/suggestions", s.bindingSuggestions)
 }
@@ -135,17 +134,6 @@ func (s *Server) bindingEntities(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bindingSuggestions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.Bindings.Suggestions(""))
-}
-
-func (s *Server) exportBindings(w http.ResponseWriter, r *http.Request) {
-	b, err := s.Bindings.ExportYAML()
-	if err != nil {
-		bindErr(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="map-bindings.yaml"`)
-	w.Write(b)
 }
 
 // bindingSummary counts the bindings of every node; empty without a
