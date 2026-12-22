@@ -29,11 +29,6 @@ func TestPinnedHostSavesAndShowsUnredacted(t *testing.T) {
 	if len(next.Config.AI.Targets) != 1 || next.Config.AI.Targets[0].SSH.PinnedHost == "" {
 		t.Errorf("targets = %+v", next.Config.AI.Targets)
 	}
-	e = mustStart(t, "", aiEnv, map[string][]store.ListRow{"ai.targets": {lrowOf("a1", pinnedRow)}}, nil)
-	out, err := Export(e, "")
-	if err != nil || !strings.Contains(string(out), "pinned_host: host1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5") {
-		t.Fatalf("export: %v\n%s", err, out)
-	}
 	in := "ai:\n  targets:\n    - id: a2\n      type: ssh-agent\n      enabled: true\n      ssh:\n        host: host2\n        key_env: env:PANOPTICON_INT_K\n        pinned_host: host2 ssh-ed25519 BBBB\n"
 	if _, err := PlanImport(mustStart(t, "", aiEnv, nil, nil), []byte(in)); err != nil {
 		t.Errorf("import: %v", err)

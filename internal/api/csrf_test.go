@@ -72,9 +72,9 @@ func TestTextPlain415(t *testing.T) {
 		t.Fatal("json with charset refused")
 	}
 	// Routes that take another body type are exempt.
-	w = r.send("POST", "/api/config/import", "a: b", map[string]string{"Content-Type": "text/yaml"})
+	w = r.send("POST", "/api/ingest", "{}", map[string]string{"Content-Type": "text/plain"})
 	if w.Code == http.StatusUnsupportedMediaType {
-		t.Fatal("yaml import refused")
+		t.Fatal("ingest refused")
 	}
 	// Reads are never checked.
 	r.want(r.send("GET", "/api/health", "", map[string]string{"Content-Type": "text/plain"}), http.StatusOK)

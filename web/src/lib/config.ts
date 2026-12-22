@@ -258,33 +258,6 @@ export async function saveSection(f: typeof fetch, section: string, keys: Schema
   return { kind: "failed", message }
 }
 
-// ---- import ----
-
-export type ImportPlan = {
-  dryRun: boolean
-  added: string[]
-  changed: string[]
-  unchanged: string[]
-  skipped: string[]
-  skippedWhy?: Record<string, string>
-  restartPending: string[]
-}
-
-// skipReason words why an import left a key out.
-export function skipReason(why: string | undefined): string {
-  switch (why) {
-    case undefined:
-    case "":
-      return "Not imported"
-    case "env":
-      return "Set in the environment"
-    case "bootstrap":
-      return "Bootstrap setting: set in the environment"
-    default:
-      return why
-  }
-}
-
 // ---- settings activity ----
 
 export type AuditRow = { id: number; at: string; actor: string; via: string; key: string; old?: string; new?: string; note?: string }
@@ -344,31 +317,6 @@ export function durationText(s: string): string {
   if (!m || !s.trim()) return s
   const out = `${Number(m[1] ?? 0) ? `${m[1]}h` : ""}${Number(m[2] ?? 0) ? `${m[2]}m` : ""}${Number(m[3] ?? 0) ? `${m[3]}s` : ""}`
   return out || "0s"
-}
-
-const SECTION_TITLE: Record<string, string> = {
-  general: "General",
-  maintenance: "Maintenance and digest",
-  data: "Data and retention",
-  channels: "Channels",
-  vault: "Vault and outbox",
-  probes: "Probes",
-  history: "History sources",
-  integrations: "Integrations",
-  "ai-targets": "AI targets",
-  "ai-tasks": "AI tasks",
-  network: "Integrations",
-}
-
-// sectionTitles maps each key path of the registry to the title of its page;
-// an item such as channels[tg] belongs to the page of its list.
-export function sectionTitles(keys: SchemaKey[]): Record<string, string> {
-  return Object.fromEntries(keys.map((k) => [k.path, SECTION_TITLE[k.section] ?? k.section]))
-}
-
-// titleOf is the page of a key or list item path in map.
-export function titleOf(map: Record<string, string> | undefined, path: string): string | undefined {
-  return map?.[path.replace(/\[.*$/, "")]
 }
 
 // restartCount words how many keys wait for a restart.

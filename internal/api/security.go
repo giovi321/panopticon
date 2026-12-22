@@ -67,13 +67,13 @@ func (s *Server) crossOrigin(h http.Handler) http.Handler {
 }
 
 // jsonExempt lists the /api/ routes whose POST body need not be declared as
-// JSON: the ingest webhook, the YAML config import, and the per-instance push
+// JSON: the ingest webhook and the per-instance push
 // and webhook routes (the sender chooses the content type).
 func jsonExempt(method, path string) bool {
 	if method != http.MethodPost {
 		return false
 	}
-	if path == "/api/ingest" || path == "/api/config/import" {
+	if path == "/api/ingest" {
 		return true
 	}
 	// /api/integrations/{id}/push and /webhook, with exactly one segment for the id.

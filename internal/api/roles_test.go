@@ -76,7 +76,6 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/channels/{id}/deliveries":               read,
 	"GET /api/config":                                 admin,
 	"GET /api/config/audit":                           admin,
-	"GET /api/config/export":                          admin,
 	"GET /api/config/schema":                          admin,
 	"GET /api/containers":                             read,
 	"GET /api/dashboards":                             read,
@@ -157,7 +156,6 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/ai/targets/{id}/pin":                   admin,
 	"POST /api/ai/targets/{id}/test":                  admin,
 	"POST /api/channels/{id}/test":                    write, // sends an outbound request; viewers are read only
-	"POST /api/config/import":                         admin,
 	"POST /api/config/restart":                        admin,
 	"POST /api/dashboards":                            write,
 	"POST /api/dashboards/{id}/reset":                 write,
@@ -451,7 +449,7 @@ func TestViewerIsRefusedOnEveryWriteRoute(t *testing.T) {
 
 func TestViewerAdminOnlyGetsAre403(t *testing.T) {
 	rig := newChainRig(t, nil)
-	for _, p := range []string{"/api/config", "/api/config/schema", "/api/config/audit", "/api/config/export", "/api/ai/targets", "/api/ai/tasks/triage", "/api/data/stores", "/api/mcp/tokens", "/api/users"} {
+	for _, p := range []string{"/api/config", "/api/config/schema", "/api/config/audit", "/api/ai/targets", "/api/ai/tasks/triage", "/api/data/stores", "/api/mcp/tokens", "/api/users"} {
 		if w := rig.do("sam", "GET", p); w.Code != http.StatusForbidden {
 			t.Errorf("viewer GET %s: status %d, want 403", p, w.Code)
 		}

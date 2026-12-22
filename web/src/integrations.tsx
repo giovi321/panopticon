@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { ImportButton } from "@/settings-import"
 import { ArrowLeft, ArrowRight, BatteryCharging, Braces, Check, CircleCheck, CircleX, Download, FlaskConical, House, ListChecks, Network, Plug, Plus, Radio, RefreshCw, RotateCw, Search, ServerCog, TriangleAlert, Upload, X, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field as FormField, Input, Select } from "@/components/ui/input"
@@ -150,7 +149,6 @@ export function IntegrationsSection({ tick }: { tick: number }) {
           </p>
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
-          <ImportButton />
           {instances.length > 0 && (
             <Button asChild variant="ghost" size="sm">
               <a href="/api/integrations/export" download="integrations.yaml">

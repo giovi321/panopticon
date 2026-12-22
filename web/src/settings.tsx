@@ -15,7 +15,6 @@ import { SettingsActivitySection } from "@/settings-activity"
 import { AiTargetsSection } from "@/ai-targets"
 import { AiTasksSection } from "@/ai-tasks"
 import { SmartSection } from "@/smart-settings"
-import { ImportContext, SettingsImport } from "@/settings-import"
 import { ImportNotice } from "@/settings-notice"
 import { settingAnchor } from "@/components/setting-row"
 import { useJSON } from "@/lib/data"
@@ -24,7 +23,7 @@ import { searchSettings } from "@/lib/settings-search"
 import { SignInSection, ProxyWarning } from "@/signin-settings"
 import { AccountsSection } from "@/accounts"
 import { YourAccountSection } from "@/your-account"
-import { useMe, useMeLoaded, canWrite } from "@/lib/role"
+import { useMe, useMeLoaded } from "@/lib/role"
 import { cn } from "@/lib/utils"
 
 // Settings sections, in menu order. A new section is one entry here: its
@@ -35,13 +34,6 @@ import { cn } from "@/lib/utils"
 // keywords are extra words the settings search finds the section by, for
 // sections whose settings are not rows of the configuration schema.
 type Section = { slug: string; label: string; keywords?: string; render: (tick: number) => ReactNode; admin?: boolean; viewer?: boolean }
-
-// Sections that hold configuration, the only ones Import YAML applies to.
-const CONFIG_SLUGS = ["general", "maintenance", "data", "vault", "probes", "history", "integrations"]
-
-export function holdsConfig(slug: string): boolean {
-  return CONFIG_SLUGS.includes(slug)
-}
 
 const SECTIONS: Section[] = [
   {
@@ -175,9 +167,6 @@ export function SettingsScreen({ tick }: { tick: number }) {
   const sections = visibleSections(role)
   const current = sectionFromHash(location.hash, role)
   const find = findFromHash(location.hash)
-  // An import changes any page, so the open one loads again afterwards.
-  const [version, setVersion] = useState(0)
-  const [importing, setImporting] = useState(false)
   const [query, setQuery] = useState("")
   const schema = useJSON<Schema>("/api/config/schema", 0)
   const hits = useMemo(() => searchSettings(query, sections, schema.data?.keys ?? []), [query, sections, schema.data])
@@ -190,8 +179,6 @@ export function SettingsScreen({ tick }: { tick: number }) {
     // The labels widen when the fonts arrive: centre again.
     void document.fonts?.ready.then(show)
   }, [current.slug])
-  // The import panel belongs to the page it was opened on.
-  useEffect(() => setImporting(false), [current.slug])
   useFoundSetting(find, current.slug)
   // The menu depends on the role, which /api/me tells.
   if (!loaded)
@@ -201,7 +188,6 @@ export function SettingsScreen({ tick }: { tick: number }) {
         <span aria-hidden className="skeleton w-24" />
       </main>
     )
-  const importable = holdsConfig(current.slug) && canWrite(me)
   const go = (href: string) => {
     location.hash = href
     setQuery("")
@@ -283,14 +269,11 @@ export function SettingsScreen({ tick }: { tick: number }) {
             })}
           </ul>
         </nav>
-        <ImportContext.Provider value={importable ? { open: () => setImporting(true), isOpen: importing } : null}>
-          <div className="min-w-0">
-            <ImportNotice tick={tick + version} />
-            {(current.slug === "sign-in" || current.slug === "accounts") && <ProxyWarning />}
-            {importable && importing && <SettingsImport onApplied={() => setVersion((v) => v + 1)} onClose={() => setImporting(false)} />}
-            <div key={version}>{current.render(tick)}</div>
-          </div>
-        </ImportContext.Provider>
+        <div className="min-w-0">
+          <ImportNotice tick={tick} />
+          {(current.slug === "sign-in" || current.slug === "accounts") && <ProxyWarning />}
+          {current.render(tick)}
+        </div>
       </div>
     </main>
   )
