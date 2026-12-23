@@ -324,9 +324,13 @@ func (s *Service) input(r store.SmartReview) (BundleInput, *store.SmartTest, err
 	bi.Tests = tests
 	switch {
 	case test != nil:
-		fillFromPayload(&bi, test.Payload)
+		// The arrays in a test's report are taken only from the drive's
+		// newest test, the one just finished; an older report would bring
+		// back members and states that changed since (a swapped disk, a
+		// past rebuild). The storage layout stands for the current state.
+		fillFromPayload(&bi, test.Payload, len(tests) == 0 || tests[0].ID == test.ID)
 	case len(tests) > 0:
-		fillFromPayload(&bi, tests[0].Payload)
+		fillFromPayload(&bi, tests[0].Payload, false)
 	}
 	revs, err := s.Store.SmartReviews(r.Component, MaxReviews+1)
 	if err != nil {
@@ -539,10 +543,10 @@ type payloadInfo struct {
 	} `json:"arrays"`
 }
 
-// fillFromPayload sets the firmware and the arrays' level, state, sync action
-// and members from the agent's payload; the layout's values stay where the
-// payload says nothing.
-func fillFromPayload(bi *BundleInput, payload []byte) {
+// fillFromPayload sets the firmware from the agent's payload and, when
+// arrays is true, the arrays' level, state, sync action and members; the
+// layout's values stay where the payload says nothing.
+func fillFromPayload(bi *BundleInput, payload []byte, arrays bool) {
 	if len(payload) == 0 {
 		return
 	}
@@ -552,6 +556,9 @@ func fillFromPayload(bi *BundleInput, payload []byte) {
 	}
 	if bi.Drive.Firmware == "" {
 		bi.Drive.Firmware = p.Smartctl.Firmware
+	}
+	if !arrays {
+		return
 	}
 	for _, a := range p.Arrays {
 		if a.Name == "" {

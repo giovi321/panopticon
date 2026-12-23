@@ -388,7 +388,7 @@ func counter(name string, v *float64) string {
 }
 
 // partnerSigns lists the partner's own signs of degradation: a failed newest
-// test, pending, reallocated or offline uncorrectable sectors above 0, or a
+// test, pending or offline uncorrectable sectors above 0, or a
 // base verdict of replace_soon or worse. known is false when none of these
 // values is known.
 func partnerSigns(m Member) (signs []string, known bool) {
@@ -399,7 +399,7 @@ func partnerSigns(m Member) (signs []string, known bool) {
 	for _, c := range []struct {
 		name string
 		v    *float64
-	}{{"pending sectors", m.Pending}, {"reallocated sectors", m.Reallocated}, {"offline uncorrectable sectors", m.OfflineUncor}} {
+	}{{"pending sectors", m.Pending}, {"offline uncorrectable sectors", m.OfflineUncor}} {
 		if c.v != nil && *c.v > 0 {
 			signs = append(signs, c.name+" "+num(*c.v))
 		}

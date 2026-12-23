@@ -9,7 +9,7 @@ The rules, so you can explain them:
 - replace_soon: a failure counter that rose since the previous report, NVMe spare below its threshold, or NVMe wear at 100% or more.
 - watch: a failure counter above 0 but stable, an attribute at or below its threshold now, or a past threshold crossing on a failure-predicting attribute (5, 187, 197, 198). Also a drive with no readable report.
 - healthy: everything else. Age, load cycles, temperature history, vendor-encoded raw error rates, CRC errors and timed-out or aborted tests do not move the verdict. Mention them as minor reasons when they matter, without suggesting the drive is worse than its verdict.
-- The array raises the verdict one step when it is degraded or rebuilding, or when a partner shows a degradation sign of its own (a failed self-test, Current_Pending_Sector, reallocated or offline uncorrectable sectors above 0, or a base verdict of replace_soon or replace_now). A partner's final verdict and a partner's timed-out test are not signs.
+- The array raises the verdict one step when it is degraded or rebuilding, or when a partner shows a degradation sign of its own (a failed self-test, Current_Pending_Sector or offline uncorrectable sectors above 0, or a base verdict of replace_soon or replace_now). A partner's final verdict, a partner's timed-out test and a partner's stable reallocated sectors are not signs; stable reallocated sectors or a base verdict of watch on a partner make array_risk reduced.
 
 Other rules:
 - CRC errors (UDMA_CRC_Error_Count, interface CRC) usually point to a cable or connector, not the drive. Say so, and do not raise the verdict for them alone.
