@@ -65,6 +65,8 @@ For `panopticon.smart-review` the `result` is the agent's answer, one JSON objec
 | `array_risk` | `none`, `reduced` or `at_risk` |
 | `actions` | a list of short imperative steps |
 
+`base_verdict`, `verdict` and `array_risk` are computed by Panopticon before the run and given in the bundle's Verdict section; the agent copies them, and a reply with other values is stored with the computed ones.
+
 The runner does not parse, fix or wrap this object: it returns the agent's text unchanged as `result`. It must not cut it, so a reply over the runner's size limit is an `error`, not a truncation. A reply Panopticon cannot parse is asked for once more; a second failure fails the review. A review is read-only: the agent has no tools, so a runner whose agent cannot be run without tools answers `refused` and does not list the kind in its probe.
 
 ### Notify-gate reply

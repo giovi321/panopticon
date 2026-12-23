@@ -118,6 +118,9 @@ type BundleInput struct {
 
 	Score        *int
 	ScoreReasons []disks.Reason
+
+	// Decision is the verdict computed by Decide; nil leaves the section out.
+	Decision *Decision
 }
 
 type section struct {
@@ -508,6 +511,10 @@ func BuildBundle(in BundleInput) (string, error) {
 		{title: "Health score", body: scoreSection(in)},
 	}
 	const reportIdx, historyIdx = 2, 3
+	if in.Decision != nil {
+		// Last, so the cuts above keep their indexes.
+		secs = append(secs, section{title: "Verdict", lead: decisionLead, body: decisionSection(*in.Decision)})
+	}
 	out := render(secs)
 	if len(out) <= max {
 		return out, nil

@@ -412,6 +412,8 @@ func (s *Service) process(ctx context.Context, r store.SmartReview) bool {
 		log.Error("smart review inputs unreadable", "err", err)
 		return false
 	}
+	decision := Decide(bi)
+	bi.Decision = &decision
 	bundle, err := BuildBundle(bi)
 	if err != nil {
 		return s.finish(r, store.ReviewOutcome{State: "failed", Summary: "The review bundle could not be built: " + err.Error(), Attempts: r.Attempts + 1})
@@ -453,6 +455,13 @@ func (s *Service) process(ctx context.Context, r store.SmartReview) bool {
 		out.Summary = "The reply could not be read: " + parseErr.Error()
 		return s.finish(r, out)
 	}
+	if verdict.BaseVerdict != decision.Base || verdict.Verdict != decision.Verdict || verdict.ArrayRisk != decision.ArrayRisk {
+		log.Warn("smart review reply changed the computed verdict; the computed one is kept",
+			"reply_base", verdict.BaseVerdict, "reply_verdict", verdict.Verdict, "reply_array_risk", verdict.ArrayRisk,
+			"base", decision.Base, "verdict", decision.Verdict, "array_risk", decision.ArrayRisk)
+	}
+	// The verdict is the rules' and never the model's.
+	verdict.BaseVerdict, verdict.Verdict, verdict.ArrayRisk = decision.Base, decision.Verdict, decision.ArrayRisk
 	reasons, _ := json.Marshal(append([]Reason{}, verdict.Reasons...))
 	actions, _ := json.Marshal(append([]string{}, verdict.Actions...))
 	out.State, out.Verdict, out.Confidence, out.Summary = "done", verdict.Verdict, verdict.Confidence, verdict.Summary
