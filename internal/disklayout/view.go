@@ -37,6 +37,10 @@ type Row struct {
 	ReadOnly   bool     `json:"readOnly,omitempty"`
 	Links      []Link   `json:"links,omitempty"`
 	Ref        bool     `json:"ref,omitempty"` // one-line reference: shown in full under another node
+	// Virtual marks a disk row whose disk is virtual (QEMU, virtio, cloud
+	// disk): nothing about it is monitored. A passed-through disk keeps its
+	// own model and serial and stays physical.
+	Virtual bool `json:"virtual,omitempty"`
 }
 
 // Stack is one group of devices built on each other, headed by an array,
@@ -45,7 +49,8 @@ type Stack struct {
 	ID         string   `json:"id"`   // id of the header device
 	Kind       string   `json:"kind"` // "md", "zpool", "lvm", "crypt", "disk", "other"
 	Attention  bool     `json:"attention"`
-	Components []string `json:"components"` // disk-*, raid-*, pool-* item components it covers
-	Mounts     []string `json:"mounts"`     // fs item slugs it covers
-	Rows       []Row    `json:"rows"`       // depth first; Rows[0] is the header
+	Components []string `json:"components"`        // disk-*, raid-*, pool-* item components it covers
+	Mounts     []string `json:"mounts"`            // fs item slugs it covers
+	Rows       []Row    `json:"rows"`              // depth first; Rows[0] is the header
+	Virtual    bool     `json:"virtual,omitempty"` // a bare disk stack whose disk is virtual
 }

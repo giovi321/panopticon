@@ -4,6 +4,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/giovi321/panopticon/internal/disks"
 )
 
 // Stack kinds, in display order.
@@ -357,6 +359,9 @@ func (b *stackBuilder) row(d Device, depth int, role string) Row {
 		s := d.Size
 		r.Size = &s
 	}
+	if d.Type == "disk" && disks.IsVirtualDisk(d.Model, diskName(d), d.Serial) {
+		r.Virtual = true
+	}
 	if disk, ok := b.diskOf(d); ok {
 		r.Disk = "Disk " + diskName(disk)
 		r.Component = disk.Component
@@ -547,7 +552,9 @@ func (b *stackBuilder) diskStack(d Device, free []Device) Stack {
 		b.descend(&rows, part.ID, 2)
 	}
 	b.descend(&rows, d.ID, 1)
-	return b.finish(d, "disk", rows)
+	s := b.finish(d, "disk", rows)
+	s.Virtual = rows[0].Virtual
+	return s
 }
 
 func (b *stackBuilder) orphanStack(d Device) Stack {

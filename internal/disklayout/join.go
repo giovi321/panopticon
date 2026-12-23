@@ -20,20 +20,22 @@ const (
 
 // Summary is one line of the host list.
 type Summary struct {
-	Node       string    `json:"node"`
-	Name       string    `json:"name"`
-	Kind       string    `json:"kind"`
-	State      string    `json:"state"`            // the node state, as GET /api/hosts gives it
-	Parent     string    `json:"parent,omitempty"` // the hypervisor, for a guest
-	Reported   bool      `json:"reported"`
-	AsOf       time.Time `json:"asOf,omitzero"`
-	Complete   bool      `json:"complete"`
-	Error      string    `json:"error,omitempty"`
-	Disks      int       `json:"diskCount"`
-	Stacks     int       `json:"stackCount"`
-	Mounts     int       `json:"mountCount"`
-	WorstScore *int      `json:"worstScore,omitempty"`
-	Attention  int       `json:"attention"` // stacks that need attention
+	Node     string    `json:"node"`
+	Name     string    `json:"name"`
+	Kind     string    `json:"kind"`
+	State    string    `json:"state"`            // the node state, as GET /api/hosts gives it
+	Parent   string    `json:"parent,omitempty"` // the hypervisor, for a guest
+	Reported bool      `json:"reported"`
+	AsOf     time.Time `json:"asOf,omitzero"`
+	Complete bool      `json:"complete"`
+	Error    string    `json:"error,omitempty"`
+	Disks    int       `json:"diskCount"` // physical disks only
+	// VirtualDisks counts the virtual disks the stacks show.
+	VirtualDisks int  `json:"virtualDiskCount,omitempty"`
+	Stacks       int  `json:"stackCount"`
+	Mounts       int  `json:"mountCount"`
+	WorstScore   *int `json:"worstScore,omitempty"`
+	Attention    int  `json:"attention"` // stacks that need attention
 }
 
 // Host is the layout of one node.
@@ -178,47 +180,69 @@ func (t *Tracker) buildHost(id string, n state.Node, hasNode bool, l Layout, has
 			h.Attention++
 		}
 	}
-	h.Summary.Disks, h.WorstScore = countDisks(h.Stacks)
+	h.Summary.Disks, h.Summary.VirtualDisks, h.WorstScore = countDisks(h.Stacks)
 	return h
 }
 
-// countDisks counts the distinct disks the stacks show, as disk rows or as
-// the disk of a partition row, and finds the lowest score among them.
-func countDisks(stacks []Stack) (int, *int) {
-	scores := map[string]*int{}
+// countDisks counts the distinct physical and virtual disks the stacks show,
+// as disk rows or as the disk of a partition row, and finds the lowest score
+// among the physical ones.
+func countDisks(stacks []Stack) (int, int, *int) {
+	type seen struct {
+		score   *int
+		virtual bool
+	}
+	diskSeen := map[string]*seen{}
+	virtual := map[string]bool{}
+	key := func(r Row) string {
+		switch {
+		case r.Component != "":
+			return r.Component
+		case r.Disk != "":
+			return r.Disk
+		}
+		return "Disk " + r.Label
+	}
 	for _, s := range stacks {
 		for _, r := range s.Rows {
-			key := ""
+			if r.Type == "disk" && r.Virtual {
+				virtual[key(r)] = true
+			}
+		}
+	}
+	for _, s := range stacks {
+		for _, r := range s.Rows {
+			var k string
 			switch {
 			case r.Type == "disk":
-				key = r.Component
-				if key == "" {
-					key = r.Disk
-				}
-				if key == "" {
-					key = "Disk " + r.Label
-				}
+				k = key(r)
 			case r.Type == "part" && r.Disk != "":
-				key = r.Component
-				if key == "" {
-					key = r.Disk
+				k = r.Component
+				if k == "" {
+					k = r.Disk
 				}
 			default:
 				continue
 			}
-			if scores[key] == nil {
-				scores[key] = r.Score
+			if diskSeen[k] == nil {
+				diskSeen[k] = &seen{score: r.Score, virtual: virtual[k]}
 			}
 		}
 	}
 	var worst *int
-	for _, sc := range scores {
-		if sc != nil && (worst == nil || *sc < *worst) {
-			v := *sc
+	phys, virt := 0, 0
+	for _, d := range diskSeen {
+		if d.virtual {
+			virt++
+			continue
+		}
+		phys++
+		if d.score != nil && (worst == nil || *d.score < *worst) {
+			v := *d.score
 			worst = &v
 		}
 	}
-	return len(scores), worst
+	return phys, virt, worst
 }
 
 // joiner adds figures to the rows of one host.

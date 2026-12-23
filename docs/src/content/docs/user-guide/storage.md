@@ -9,7 +9,7 @@ The Storage screen (`#/storage`, the tab between Map and Rules) shows the block 
 
 ## The screen
 
-Each machine is a sheet with its name, a summary ("5 disks · 4 stacks · 6 mounts"), its state and the time of its last report. A stack is one group of devices built on each other, headed by an md array, a ZFS pool, an LVM volume group, an encrypted device or a bare disk, drawn as an indented tree.
+Each machine is a sheet with its name, a summary ("5 disks · 4 stacks · 6 mounts"; a machine with virtual disks adds them as a separate count, such as "1 virtual disk · 1 stack · 2 mounts"), its state and the time of its last report. A stack is one group of devices built on each other, headed by an md array, a ZFS pool, an LVM volume group, an encrypted device or a bare disk, drawn as an indented tree.
 
 | Column | Meaning |
 |---|---|
@@ -35,7 +35,7 @@ Colours follow levels the server sets: a score is ochre below 60 and red below 3
 
 ### Virtual disks
 
-A VM's disks as the guest sees them (QEMU, virtio, VMware, VirtualBox, Hyper-V, Xen and cloud disks) are not hardware. Under the machine's stacks they are listed in a "Virtual disks" group with name, model and size, and with no health score, temperature, verdict or SMART tests. The arrays, volumes and mounts on top of them show as usual. A disk passed through to the VM keeps its own model and serial and stays a physical drive.
+A VM's disks as the guest sees them (QEMU, virtio, VMware, VirtualBox, Hyper-V, Xen and cloud disks) are not hardware. In the stacks they are disk rows with a "virtual" tag, with no health score, temperature, verdict or SMART tests, and they do not count in the machine's disk count. A virtual disk the stacks do not show is listed in a "Virtual disks" group under them, with name, model and size. The arrays, volumes and mounts on top of them show as usual. A disk passed through to the VM keeps its own model and serial and stays a physical drive.
 
 ### Physical drives only
 
