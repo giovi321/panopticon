@@ -74,7 +74,7 @@ func TestBundlePartnerBaseNotRaisedVerdict(t *testing.T) {
 	}
 }
 
-// A partner with a failed test, pending, reallocated or offline uncorrectable
+// A partner with a failed test, pending or offline uncorrectable
 // sectors, or a base verdict of replace_soon or worse, is degrading.
 func TestBundlePartnerDegradationSigns(t *testing.T) {
 	cases := []struct {
@@ -86,7 +86,10 @@ func TestBundlePartnerDegradationSigns(t *testing.T) {
 		{Member{LatestTest: "passed", LatestTestType: "long", Pending: f(8), Reallocated: f(0), OfflineUncor: f(0)},
 			"degradation signs: pending sectors 8"},
 		{Member{LatestTest: "passed", Pending: f(0), Reallocated: f(3), OfflineUncor: f(1)},
-			"degradation signs: reallocated sectors 3; offline uncorrectable sectors 1"},
+			"degradation signs: offline uncorrectable sectors 1"},
+		// Stable reallocated sectors alone are not a degradation sign.
+		{Member{LatestTest: "passed", Pending: f(0), Reallocated: f(3), OfflineUncor: f(0)},
+			"degradation signs: none"},
 		{Member{LatestTest: "passed", Pending: f(0), Reallocated: f(0), OfflineUncor: f(0), BaseVerdict: "replace_soon"},
 			"degradation signs: base verdict replace_soon"},
 	}
@@ -127,10 +130,11 @@ func TestPromptPartnerRule(t *testing.T) {
 	for _, want := range []string{
 		"base_verdict",
 		"a failed self-test",
-		"Current_Pending_Sector, reallocated or offline uncorrectable sectors above 0",
+		"Current_Pending_Sector or offline uncorrectable sectors above 0",
+		"a partner's stable reallocated sectors are not signs",
 		"a base verdict of replace_soon or replace_now",
 		"when it is degraded or rebuilding",
-		"A partner's final verdict and a partner's timed-out test are not signs",
+		"A partner's final verdict, a partner's timed-out test and a partner's stable reallocated sectors are not signs",
 		"Copy those three values into your reply unchanged",
 		"A past verdict that was raised because of a partner is not evidence about this drive. Compare base verdicts.",
 		"judge from the counters and tests instead of its verdict",

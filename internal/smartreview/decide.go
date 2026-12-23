@@ -217,6 +217,9 @@ func latestResult(in BundleInput) string {
 //
 // The array raises the verdict one step when it is degraded or rebuilding,
 // or when a partner shows a degradation sign of its own (see partnerSigns).
+// A partner with stable reallocated sectors or a base verdict of watch only
+// reduces the array: its own verdict carries it, the drive next to it is not
+// raised.
 func Decide(in BundleInput) Decision {
 	d := &decider{}
 	reps := reports(in)
@@ -298,7 +301,7 @@ func Decide(in BundleInput) Decision {
 			if signs, _ := partnerSigns(m); len(signs) > 0 {
 				risk = "at_risk"
 				riskWhy = append(riskWhy, fmt.Sprintf("partner %s in %s: %s", orNone(m.Serial), g.Name, strings.Join(signs, "; ")))
-			} else if m.BaseVerdict == "watch" && risk == "none" {
+			} else if (m.BaseVerdict == "watch" || (m.Reallocated != nil && *m.Reallocated > 0)) && risk == "none" {
 				risk = "reduced"
 			}
 		}

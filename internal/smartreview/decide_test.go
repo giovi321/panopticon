@@ -176,6 +176,7 @@ func TestDecideArray(t *testing.T) {
 		{"healthy partner", "clean", "idle", Member{Serial: "SER0002", LatestTest: "passed", Pending: f(0), Reallocated: f(0), OfflineUncor: f(0)}, "healthy", "none"},
 		{"partner timed out", "clean", "idle", Member{Serial: "SER0002", LatestTest: "timeout", Pending: f(0), Reallocated: f(0), OfflineUncor: f(0)}, "healthy", "none"},
 		{"partner base watch", "clean", "idle", Member{Serial: "SER0002", LatestTest: "passed", BaseVerdict: "watch"}, "healthy", "reduced"},
+		{"partner stable reallocated", "clean", "idle", Member{Serial: "SER0002", LatestTest: "passed", Pending: f(0), Reallocated: f(1), OfflineUncor: f(0)}, "healthy", "reduced"},
 		{"partner pending", "clean", "idle", Member{Serial: "SER0002", LatestTest: "passed", Pending: f(3)}, "watch", "at_risk"},
 		{"partner base replace_soon", "clean", "idle", Member{Serial: "SER0002", BaseVerdict: "replace_soon"}, "watch", "at_risk"},
 		{"degraded", "clean, degraded", "idle", Member{Serial: "SER0002"}, "watch", "at_risk"},
@@ -232,5 +233,43 @@ func TestServiceKeepsComputedVerdict(t *testing.T) {
 	b := tgt.lastReq.Fields["bundle"].(string)
 	if !strings.Contains(b, "## Verdict\n") || !strings.Contains(b, "- base_verdict: healthy\n- verdict: healthy\n- array_risk: none\n") {
 		t.Errorf("bundle does not state the computed verdict:\n%s", b)
+	}
+}
+
+// A manual review reads the newest test's report for the firmware only: its
+// arrays may be out of date (here a member swapped out since), so the
+// members come from the storage layout.
+func TestManualReviewIgnoresOldReportArrays(t *testing.T) {
+	tgt := &script{id: "a", steps: []step{{text: goodReply}}}
+	e := newEnv(t, 0, 0, tgt)
+	e.svc.Gather = func(node, component string) Inputs {
+		return Inputs{Drive: Drive{Host: node, Component: component, Serial: "ABC123", Name: "sda"},
+			Groups: []Group{{Name: "md0", Level: "raid1", Members: []Member{
+				{Component: component, Device: "sda", Serial: "ABC123"},
+				{Component: "disk-new0002", Device: "sdb", Serial: "NEW0002"},
+			}}}}
+	}
+	payload := `{"smartctl":{"firmware_version":"FW12"},"arrays":[{"name":"md0","level":"raid1","state":"clean, degraded","sync_action":"recover","members":[{"device":"sda","serial":"ABC123"},{"device":"sdb","serial":"OLD0002"}]}]}`
+	if _, _, err := e.db.InsertSmartTest(store.SmartTest{Node: "host1", Component: "disk-abc123", Serial: "ABC123", Type: "long",
+		StartedAt: t0, EndedAt: t0.Add(8 * time.Hour), Result: "passed", Payload: []byte(payload)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.EnqueueReview(store.SmartReview{Node: "host1", Component: "disk-abc123", Trigger: "manual", CreatedAt: e.clk.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if !e.svc.Step(context.Background()) {
+		t.Fatal("no review ran")
+	}
+	b := tgt.lastReq.Fields["bundle"].(string)
+	if !strings.Contains(b, "FW12") || !strings.Contains(b, "NEW0002") {
+		t.Errorf("bundle lacks the firmware or the current partner:\n%s", b)
+	}
+	for _, stale := range []string{"OLD0002", "degraded", "recover"} {
+		if strings.Contains(b, stale) {
+			t.Errorf("bundle carries %q from the old report:\n%s", stale, b)
+		}
+	}
+	if r := e.reviews(t, "disk-abc123")[0]; r.ArrayRisk == "at_risk" {
+		t.Errorf("array risk %q from an old report", r.ArrayRisk)
 	}
 }
