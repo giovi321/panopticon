@@ -220,7 +220,8 @@ func TestRetryOnceOnBadReply(t *testing.T) {
 	e2 := newEnv(t, 0, 0, tgt2)
 	e2.addTest(t, "disk-abc123", time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC))
 	e2.svc.Step(context.Background())
-	if r := e2.reviews(t, "disk-abc123")[0]; r.State != "done" || r.Verdict != "replace_soon" {
+	// The verdict is computed: the test's report holds no counters, so watch.
+	if r := e2.reviews(t, "disk-abc123")[0]; r.State != "done" || r.Verdict != "watch" {
 		t.Fatalf("review after a good retry = %q %q", r.State, r.Verdict)
 	}
 }
@@ -426,7 +427,7 @@ func TestSpendTaskSmartReview(t *testing.T) {
 		t.Fatalf("spend = %v %v %v, want USD 0.02 under smart-review", total, byTask, err)
 	}
 	r := e.reviews(t, "disk-abc123")[0]
-	if r.CostUSD != 0.02 || r.Tokens != 1200 || r.Target != "a" || r.Verdict != "replace_soon" {
+	if r.CostUSD != 0.02 || r.Tokens != 1200 || r.Target != "a" || r.Verdict != "watch" {
 		t.Fatalf("review = cost %v tokens %d target %q verdict %q", r.CostUSD, r.Tokens, r.Target, r.Verdict)
 	}
 }

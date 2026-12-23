@@ -129,10 +129,9 @@ func TestPromptPartnerRule(t *testing.T) {
 		"a failed self-test",
 		"Current_Pending_Sector, reallocated or offline uncorrectable sectors above 0",
 		"a base verdict of replace_soon or replace_now",
-		"the array is degraded",
-		"Never raise because of a partner's final verdict",
-		"degradation signs: none",
-		"degradation signs: unknown",
+		"when it is degraded or rebuilding",
+		"A partner's final verdict and a partner's timed-out test are not signs",
+		"Copy those three values into your reply unchanged",
 		"A past verdict that was raised because of a partner is not evidence about this drive. Compare base verdicts.",
 		"judge from the counters and tests instead of its verdict",
 	} {
@@ -188,8 +187,10 @@ func TestServicePartnerGetsBaseVerdict(t *testing.T) {
 	if strings.Contains(sec, "replace_soon") {
 		t.Errorf("the partner's raised verdict reached the bundle:\n%s", sec)
 	}
+	// The stored verdict is the computed one: SER0001 has no report (watch)
+	// and its partner's base watch reduces the array, so there is no raise.
 	r, _, _ := e.db.LatestReview("disk-ser0001")
-	if r.State != "done" || r.Verdict != "replace_soon" || r.BaseVerdict != "watch" {
+	if r.State != "done" || r.Verdict != "watch" || r.BaseVerdict != "watch" || r.ArrayRisk != "reduced" {
 		t.Fatalf("stored review %+v", r)
 	}
 }
