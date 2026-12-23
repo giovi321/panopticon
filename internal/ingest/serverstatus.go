@@ -65,9 +65,19 @@ type DockerLists interface {
 	Topic(host string, payload []byte, retained bool)
 }
 
-// Topics lists the subscriptions this mapping needs.
+// Topics lists the subscriptions this mapping needs, in the order they are
+// to be made. The agents' manifests and maintenance requests come first, on
+// their own: they are retained and published again only when they change,
+// so a copy the broker drops from the large retained replay of the base
+// topic and the discovery configs would be missing until the agent
+// restarts. The base topic covers them, so each copy is handled once.
 func (s *ServerStatus) Topics() []string {
-	return []string{s.Base + "/#", s.Discovery + "/+/+/+/config"}
+	return []string{
+		s.Base + "/+/panopticon/manifest",
+		s.Base + "/+/panopticon/maintenance",
+		s.Base + "/#",
+		s.Discovery + "/+/+/+/config",
+	}
 }
 
 // Handle processes one message. retained marks a message replayed by the

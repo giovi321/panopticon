@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +19,13 @@ type MQTTOptions struct {
 	Username string
 	Password string
 	ClientID string
-	Topics   []string
+	// Topics are subscribed after each connect, in this order, one
+	// SUBSCRIBE each, before the watches. Each waits for its
+	// acknowledgement, so the retained replay of a topic is under way before
+	// the next topic adds its own: put the small topics whose retained
+	// copies must not be lost first. A message that matches several of them
+	// is handed to the handler once per copy the broker sends.
+	Topics []string
 	// RetryInterval is the pause between connect attempts while the broker
 	// is unreachable. Zero means 10 seconds; tests set it short.
 	RetryInterval time.Duration
@@ -157,6 +164,12 @@ func StartMQTT(ctx context.Context, o MQTTOptions, handle func(topic string, pay
 	q.now = m.clock
 	m.q = q
 	go q.run(ctx)
+	topics := uniqueTopics(o.Topics)
+	routed := routedTopics(topics)
+	handler := func(_ mqtt.Client, msg mqtt.Message) {
+		m.seen()
+		q.push(msg.Topic(), msg.Payload(), msg.Retained())
+	}
 	opts.SetOnConnectHandler(func(c mqtt.Client) {
 		if o.OnConnected != nil {
 			defer o.OnConnected()
@@ -164,25 +177,11 @@ func StartMQTT(ctx context.Context, o MQTTOptions, handle func(topic string, pay
 		m.mu.Lock()
 		m.connectedAt = m.clock()
 		m.mu.Unlock()
+		ok := m.subscribeTopics(c, topics, routed, handler, o.OnError, log)
 		m.resubscribe(c, log)
-		filters := map[string]byte{}
-		for _, t := range o.Topics {
-			filters[t] = 0
+		if ok {
+			log.Info("mqtt connected", "broker", o.Broker, "topics", o.Topics)
 		}
-		if len(filters) > 0 {
-			tok := c.SubscribeMultiple(filters, func(_ mqtt.Client, msg mqtt.Message) {
-				m.seen()
-				q.push(msg.Topic(), msg.Payload(), msg.Retained())
-			})
-			if tok.WaitTimeout(10*time.Second) && tok.Error() != nil {
-				log.Error("mqtt subscribe", "err", tok.Error())
-				if o.OnError != nil {
-					o.OnError(fmt.Errorf("subscribe: %w", tok.Error()))
-				}
-				return
-			}
-		}
-		log.Info("mqtt connected", "broker", o.Broker, "topics", o.Topics)
 	})
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 		log.Warn("mqtt connection lost", "err", err)
@@ -451,6 +450,84 @@ func (m *MQTT) subscribeTimeout() time.Duration {
 		return m.SubscribeTimeout
 	}
 	return 10 * time.Second
+}
+
+// subscribeTopics subscribes topics in order, one SUBSCRIBE each, and
+// reports whether every one was granted. A broker sends the retained
+// messages of a subscription in one burst and may drop what does not fit in
+// the queue it keeps for the client. One SUBSCRIBE with every filter would
+// make that burst as large as all of them together, in an order the client
+// does not choose (paho builds the packet from a map). The routes are in place before the first SUBSCRIBE, so a
+// retained copy that arrives before its own filter's acknowledgement is
+// handled.
+func (m *MQTT) subscribeTopics(c mqtt.Client, topics, routed []string, h mqtt.MessageHandler, onError func(error), log *slog.Logger) bool {
+	for _, t := range routed {
+		c.AddRoute(t, h)
+	}
+	ok := true
+	for _, t := range topics {
+		// No callback: the route of the topic, or of the topic that covers
+		// it, is already registered.
+		if err := subscribeResult(c.Subscribe(t, 0, nil), t, m.subscribeTimeout()); err != nil {
+			ok = false
+			log.Error("mqtt subscribe", "filter", t, "err", err)
+			if onError != nil {
+				onError(fmt.Errorf("subscribe %s: %w", t, err))
+			}
+		}
+	}
+	return ok
+}
+
+// uniqueTopics drops repeated topics, keeping the first of each.
+func uniqueTopics(topics []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(topics))
+	for _, t := range topics {
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// routedTopics lists the topics that get a route: those no other topic
+// covers. The client hands a message to every route that matches it, so a
+// covered topic with a route of its own would handle each copy twice.
+func routedTopics(topics []string) []string {
+	var out []string
+	for i, t := range topics {
+		covered := false
+		for j, o := range topics {
+			if i != j && filterCovers(o, t) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// filterCovers reports whether every topic that filter b matches also
+// matches filter a.
+func filterCovers(a, b string) bool {
+	al, bl := strings.Split(a, "/"), strings.Split(b, "/")
+	for i, x := range al {
+		if x == "#" {
+			return true
+		}
+		if i >= len(bl) || bl[i] == "#" {
+			return false
+		}
+		if x != "+" && x != bl[i] {
+			return false
+		}
+	}
+	return len(al) == len(bl)
 }
 
 func (m *MQTT) resubscribe(c mqtt.Client, log *slog.Logger) {
