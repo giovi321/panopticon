@@ -373,3 +373,29 @@ func TestHostJSONKeepsCountsAndStacks(t *testing.T) {
 		t.Error("diskCount missing")
 	}
 }
+
+func TestHostVirtualDiskKeepsItsStackWithoutScore(t *testing.T) {
+	tr := joinTracker(t)
+	obs(tr, "vm1", "fs_usage/root", "10")
+	obs(tr, "vm1", "disk-sda/disk_model", "QEMU HARDDISK")
+	obs(tr, "vm1", "disk-sda/disk_serial", "SER0001")
+	obs(tr, "vm1", "disk-sda/disk_temperature", "30")
+	feed(t, tr, "vm1", "vm1.json")
+	h, ok := tr.Host("vm1")
+	if !ok {
+		t.Fatal("no host")
+	}
+	if len(h.VirtualDisks) != 1 || h.VirtualDisks[0].ID != "disk-sda" || !h.VirtualDisks[0].Virtual {
+		t.Fatalf("virtual disks = %+v", h.VirtualDisks)
+	}
+	if h.WorstScore != nil || len(h.Stacks) == 0 {
+		t.Errorf("summary = %+v, stacks %d", h.Summary, len(h.Stacks))
+	}
+	for _, s := range h.Stacks {
+		for _, r := range s.Rows {
+			if r.Score != nil {
+				t.Errorf("row %s has a score", r.ID)
+			}
+		}
+	}
+}

@@ -528,3 +528,21 @@ func TestDisksCarrySmartTests(t *testing.T) {
 		}
 	}
 }
+
+func TestVirtualDiskGetsNoReviewOrTest(t *testing.T) {
+	r := newSmartRig(t)
+	r.manifest("host1", "1.7.0", "smart-tests")
+	for k, v := range map[string]string{"disk-virt1/disk_model": "QEMU HARDDISK", "disk-virt1/disk_serial": "SER0009", "disk-virt1/disk_temperature": "30"} {
+		r.st.Observe(state.Observation{Node: "host1", Key: k, Source: "server-status", Raw: v, At: r.now})
+	}
+	r.want(r.do("POST", "/api/smart/reviews", `{"component":"disk-virt1"}`), 404)
+	if r.reviewer.calls != 0 {
+		t.Error("reviewer called for a virtual disk")
+	}
+	if w := r.do("POST", "/api/smart/hosts/host1/run", `{"disks":["disk-virt1"],"type":"short"}`); w.Code == 202 {
+		t.Errorf("a self-test was started on a virtual disk: %d %s", w.Code, w.Body.String())
+	}
+	if len(r.sent) != 0 {
+		t.Errorf("sent %q", r.sent)
+	}
+}

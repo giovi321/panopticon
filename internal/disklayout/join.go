@@ -46,6 +46,9 @@ type Host struct {
 	Guests         []NodeRef   `json:"guests"`
 	ServedTo       []Served    `json:"servedTo"`
 	Disks          []disks.Row `json:"disks,omitempty"` // only when Reported is false
+	// VirtualDisks are the host's virtual disks (QEMU, virtio, cloud disks
+	// seen from inside a guest), which carry no score or SMART fields.
+	VirtualDisks []disks.VirtualRow `json:"virtualDisks,omitempty"`
 }
 
 // NodeRef names a guest of a hypervisor.
@@ -136,6 +139,7 @@ func (t *Tracker) buildHost(id string, n state.Node, hasNode bool, l Layout, has
 	if hasNode {
 		h.State = t.State.NodeState(n)
 	}
+	h.VirtualDisks = disks.CollectVirtual(t.State, id)
 	if !hasLayout {
 		h.Note = "No storage layout has been reported by this node."
 		h.Disks = disks.Collect(t.State, id)

@@ -53,7 +53,16 @@ type retiredView struct {
 	Label string `json:"label"`
 }
 
-// GET /api/disks lists the physical disks of every host, worst score first;
+// virtualDiskView is a virtual disk: identity, size and what sits on it,
+// and "virtual": true. It has no score, temperature, verdict or test field.
+type virtualDiskView struct {
+	disks.VirtualRow
+	Label  string `json:"label"`
+	Silent bool   `json:"silent,omitempty"`
+}
+
+// GET /api/disks lists the physical disks of every host, worst score first,
+// then the virtual ones (virtual: true) by host and name;
 // ?host=<node id> lists one host's. The rows are read from the host's disk
 // items (component disk-<serial slug>) and scored on the spot with the same
 // function that writes the derived item <component>/disk_health_score, so
@@ -66,7 +75,7 @@ func (s *Server) disks(w http.ResponseWriter, r *http.Request) {
 // set; the MCP tool list_disks calls it.
 func (s *Server) Disks(host string) any { return s.diskViews(host) }
 
-func (s *Server) diskViews(host string) []diskView {
+func (s *Server) diskViews(host string) []any {
 	rows := disks.Collect(s.State, host)
 	var replaces map[diskretire.NodeDisk][]store.DiskRetirement
 	if s.Retire != nil {
@@ -83,7 +92,8 @@ func (s *Server) diskViews(host string) []diskView {
 			rows[i].Holds = disklayout.HoldsText(rows[i].Chains)
 		}
 	}
-	out := make([]diskView, len(rows))
+	views := make([]diskView, len(rows))
+	out := views
 	for i, d := range rows {
 		out[i] = diskView{Row: d}
 		out[i].Silent = d.HostState == "up" && !d.Seen.IsZero() && now.Sub(d.Seen) > s.State.StaleAfterFor(d.Host)
@@ -98,7 +108,21 @@ func (s *Server) diskViews(host string) []diskView {
 			s.addVerdict(&out[i])
 		}
 	}
-	return out
+	all := make([]any, 0, len(views))
+	for _, v := range views {
+		all = append(all, v)
+	}
+	for _, v := range disks.CollectVirtual(s.State, host) {
+		vv := virtualDiskView{VirtualRow: v}
+		if s.Storage != nil {
+			vv.Chains = s.Storage.ChainsAll()(v.Host, v.ID)
+			vv.Holds = disklayout.HoldsText(vv.Chains)
+		}
+		vv.Silent = v.HostState == "up" && !v.Seen.IsZero() && now.Sub(v.Seen) > s.State.StaleAfterFor(v.Host)
+		vv.Label = disks.Label(v.Serial, disks.Device(v.Name), vv.Silent)
+		all = append(all, vv)
+	}
+	return all
 }
 
 // addVerdict fills the SMART fields of a disk; a store error leaves them

@@ -130,8 +130,10 @@ func split(key string) (component, leaf string, ok bool) {
 	return component, leaf, true
 }
 
-// Collect lists the disks of every host (or of the host id given), worst
-// score first, then by host and name. Items the agent has not sent a value
+// Collect lists the physical disks of every host (or of the host id given),
+// worst score first, then by host and name. Virtual disks (see
+// IsVirtualDisk) are left out: they are not scored, tested or reviewed;
+// CollectVirtual lists them. Items the agent has not sent a value
 // for are left out of the score; the score item this package writes is not
 // read.
 func Collect(st *state.State, host string) []Row {
@@ -142,7 +144,7 @@ func Collect(st *state.State, host string) []Row {
 			continue
 		}
 		n, ok := st.Node(node)
-		if !ok {
+		if !ok || virtualLeaves(n, comp, leaves) {
 			continue
 		}
 		out = append(out, build(st, n, comp, leaves))

@@ -33,7 +33,37 @@ export type DiskChain = {
   passed?: string
 }
 
+// A virtual disk (QEMU, virtio, VMware, cloud disks seen from inside a
+// guest) as GET /api/disks lists it: identity and size only, with no score,
+// temperature, verdict or test. The classifier is IsVirtualDisk in
+// internal/disks/virtual.go; isVirtualModel in lib/storage.ts is its twin.
+export type VirtualDisk = {
+  id: string
+  host: string
+  hostName: string
+  hostState: string
+  name: string
+  model: string
+  serial: string
+  ssd: boolean
+  capacityBytes: number | null
+  holds?: string
+  chains?: DiskChain[]
+  seen?: string
+  label?: string
+  silent?: boolean
+  virtual: true
+}
+
+// A row of GET /api/disks: a physical disk or a virtual one.
+export type AnyDisk = Disk | VirtualDisk
+
+export const physicalDisks = (list: AnyDisk[]): Disk[] => list.filter((d): d is Disk => !d.virtual)
+export const virtualDisks = (list: AnyDisk[]): VirtualDisk[] => list.filter((d): d is VirtualDisk => d.virtual === true)
+
 export type Disk = {
+  // Absent on a physical disk.
+  virtual?: false
   id: string
   host: string
   hostName: string

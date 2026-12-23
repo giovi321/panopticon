@@ -424,6 +424,13 @@ describe("physicalView", () => {
     expect(v.virtual).toBe(1)
   })
 
+  it("drops a disk the server marks virtual, whatever its model", () => {
+    const h = host({ node: "vm", name: "vm", kind: "vm", stacks: [stack("sda", "disk", false, [diskRow("sda", { component: "disk-v1", size: 32e9 })])] })
+    const v = physicalView(h, [{ id: "disk-v1", host: "vm", hostName: "vm", hostState: "ok", name: "Disk sda", model: "Cloud disk", serial: "SER0001", ssd: true, capacityBytes: 32e9, virtual: true }])
+    expect(v.drives).toEqual([])
+    expect(v.virtual).toBe(1)
+  })
+
   it("drops a VM's virtio disk that has no serial, with or without SMART items", () => {
     const h = host({ node: "vm", name: "vm", kind: "vm", stacks: [stack("vda", "disk", false, [diskRow("vda"), memberRow("vda1", "")])] })
     const v = physicalView(h, [])

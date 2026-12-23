@@ -15,6 +15,8 @@ import {
   tempLevel,
   testAge,
   testWord,
+  physicalDisks,
+  type AnyDisk,
   type Disk,
   type ScoreLevel,
 } from "@/lib/disks"
@@ -214,8 +216,8 @@ export const disksCard: CardType<DisksSettings> = {
 }
 
 function DisksView({ settings, tick, headingId }: { settings: DisksSettings; tick: number; headingId: string }) {
-  const data = useJSON<Disk[]>("/api/disks", tick)
-  const list = data.data ? sortDisks(ofHost(data.data, settings.host)) : []
+  const data = useJSON<AnyDisk[]>("/api/disks", tick)
+  const list = data.data ? sortDisks(ofHost(physicalDisks(data.data), settings.host)) : []
   useFoldCount(data.data ? list.length : undefined, { one: "disk", many: "disks" })
   if (data.signedOut) return <SignInAgain />
   const trouble = list.filter((d) => levelOf(d.score) !== "ok").length
