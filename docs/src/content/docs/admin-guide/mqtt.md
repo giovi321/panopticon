@@ -41,6 +41,8 @@ Panopticon subscribes to these patterns:
 | `<base>/<node>/panopticon/storage` | Retained block device layout, from server-status v1.5.0 (v1.5.1 drops pseudo mounts). See [Storage](../../user-guide/storage/) |
 | `<discovery>/<sensor or binary_sensor>/<node>/<object>/config` | Item name, unit and kind |
 
+The subscriptions are made one at a time, in this order: `<base>/+/panopticon/manifest`, `<base>/+/panopticon/maintenance`, `<base>/#`, then `<discovery>/+/+/+/config`. A broker sends the retained messages of each subscription in one burst and can drop the part of a large burst that does not fit in the queue it keeps for one client. The agents' manifests and maintenance requests are published again only when they change, so they come first, on their own: a full queue then drops other retained messages instead of them.
+
 So `server-status/host1/fs_usage/root` becomes the item `fs_usage/root` on node `host1`, and `server-status/host1/md0/raid_failed_devices` becomes `md0/raid_failed_devices`. The key is the topic path, so it is unique and stable, and rules select it with globs such as `fs_usage/*`.
 
 Node ids are the host names as the agent reports them. The display name comes from the agent's discovery config. A node created this way has origin `reported` and source `server-status`.
