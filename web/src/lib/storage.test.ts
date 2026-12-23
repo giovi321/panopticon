@@ -294,6 +294,7 @@ describe("storage links", () => {
   it("storageLineText counts with singular words, drops a missing score and is null without a layout or disks", () => {
     expect(storageLineText({ ...host1, reported: true, diskCount: 6, stackCount: 4, worstScore: 23 })).toBe("Storage: 6 disks, 4 stacks, worst disk 23")
     expect(storageLineText({ ...host1, diskCount: 1, stackCount: 1, worstScore: undefined })).toBe("Storage: 1 disk, 1 stack")
+    expect(storageLineText({ ...host1, diskCount: 0, virtualDiskCount: 1, stackCount: 1, worstScore: undefined })).toBe("Storage: 1 virtual disk, 1 stack")
     expect(storageLineText({ ...host1, reported: false })).toBeNull()
     expect(storageLineText({ ...host1, reported: true, diskCount: 0, stackCount: 0 })).toBeNull()
   })

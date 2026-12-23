@@ -76,6 +76,11 @@ function Links({ links, plain }: { links: StorageLink[]; plain?: boolean }) {
   )
 }
 
+// The tag on a disk row whose disk is virtual.
+function VirtualTag() {
+  return <span className="ml-2 rounded-sm border border-rule px-1 font-sans text-[0.6875rem] font-normal text-ink-2">virtual</span>
+}
+
 function Used({ row }: { row: StorageRow }) {
   if (row.errors) return <span className="tabular font-mono text-[0.8125rem] text-ochre">{row.errors}</span>
   if (row.usedPct === undefined) return <Dash />
@@ -91,7 +96,7 @@ function Used({ row }: { row: StorageRow }) {
 }
 
 export function Health({ row }: { row: StorageRow }) {
-  const verdict = useContext(VerdictsContext).get(row.type === "disk" ? (row.component ?? "") : "")
+  const verdict = useContext(VerdictsContext).get(row.type === "disk" && !row.virtual ? (row.component ?? "") : "")
   const sl = row.scoreLevel ?? "ok"
   const tl = row.stateLevel ?? "ok"
   if (row.score === undefined && !row.state) return <Dash />
@@ -194,6 +199,7 @@ function CompactLine({
               {row.label}
               {current && <span className="sr-only">{markedNote}</span>}
               {showDisk && <span className="ml-2 font-sans font-normal text-ink-2">{row.disk}</span>}
+              {row.virtual && <VirtualTag />}
               {row.ref && <span className="font-sans font-normal text-ink-2"> → </span>}
               {row.ref && link && <Links links={row.links ?? []} plain />}
               {row.ref && !link && row.disk && <span className="font-normal text-ink-2">{row.disk}</span>}
@@ -293,6 +299,7 @@ export function RowLine({
               {row.label}
               {current && <span className="sr-only">{markedNote}</span>}
               {showDisk && <span className="ml-2 font-sans font-normal text-ink-2">{row.disk}</span>}
+              {row.virtual && <VirtualTag />}
             </span>
           </div>
           <span className="block font-mono text-xs font-normal text-ink-2 sm:hidden">{phoneFacts(row)}</span>
@@ -480,6 +487,13 @@ export function FlatDisks({ host, query, openComponent, tick = 0 }: { host: Stor
 // apart under their guest, with no score, temperature, verdict or SMART
 // tests, because nothing about them is physical. What sits on them is in the
 // stacks above.
+// The virtual disks no stack row shows. A reported layout lists a virtual
+// disk as a tagged disk row, so the group only holds the ones it lacks.
+export function unlistedVirtual(host: StorageHost): VirtualDisk[] {
+  const shown = new Set(host.stacks.flatMap((s) => s.rows).filter((r) => r.type === "disk" && r.component).map((r) => r.component))
+  return (host.virtualDisks ?? []).filter((d) => !shown.has(d.id))
+}
+
 export function VirtualDisks({ disks }: { disks: VirtualDisk[] }) {
   if (disks.length === 0) return null
   return (
@@ -605,7 +619,7 @@ export function HostSheet({
               ))}
             </table>
           )}
-          <VirtualDisks disks={host.virtualDisks ?? []} />
+          <VirtualDisks disks={unlistedVirtual(host)} />
         </div>
       </details>
     </section>

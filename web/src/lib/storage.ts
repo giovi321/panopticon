@@ -28,6 +28,8 @@ export type StorageRow = {
   readOnly?: boolean
   links?: StorageLink[]
   ref?: boolean
+  // A disk row whose disk is virtual (QEMU, virtio, cloud disk): not monitored.
+  virtual?: boolean
 }
 export type StorageStack = {
   id: string
@@ -36,6 +38,8 @@ export type StorageStack = {
   components: string[]
   mounts: string[]
   rows: StorageRow[]
+  // A bare disk stack whose disk is virtual.
+  virtual?: boolean
 }
 export type StorageSummary = {
   node: string
@@ -47,7 +51,9 @@ export type StorageSummary = {
   asOf?: string
   complete: boolean
   error?: string
+  // Physical disks only; the virtual ones are in virtualDiskCount.
   diskCount: number
+  virtualDiskCount?: number
   stackCount: number
   mountCount: number
   worstScore?: number
@@ -187,9 +193,18 @@ function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+// "2 disks", "1 virtual disk" or both; "0 disks" when the host has none.
+function diskParts(h: StorageSummary): string[] {
+  const virt = h.virtualDiskCount ?? 0
+  const out: string[] = []
+  if (h.diskCount > 0 || virt === 0) out.push(count(h.diskCount, "disk", "disks"))
+  if (virt > 0) out.push(count(virt, "virtual disk", "virtual disks"))
+  return out
+}
+
 export function hostSentence(h: StorageSummary): string {
   return [
-    count(h.diskCount, "disk", "disks"),
+    ...diskParts(h),
     count(h.stackCount, "stack", "stacks"),
     count(h.mountCount, "mount", "mounts"),
   ].join(" · ")
@@ -292,8 +307,8 @@ export function mountSlug(target: string): string {
 
 // The map panel's one line; null when the node does not report a layout.
 export function storageLineText(s: StorageSummary): string | null {
-  if (!s.reported || s.diskCount === 0) return null
-  let t = `Storage: ${count(s.diskCount, "disk", "disks")}, ${count(s.stackCount, "stack", "stacks")}`
+  if (!s.reported || (s.diskCount === 0 && !s.virtualDiskCount)) return null
+  let t = `Storage: ${[...diskParts(s), count(s.stackCount, "stack", "stacks")].join(", ")}`
   if (s.worstScore !== undefined && s.worstScore !== null) t += `, worst disk ${s.worstScore}`
   return t
 }
@@ -433,7 +448,7 @@ export function physicalView(host: StorageHost, disks: AnyDisk[]): PhysicalView 
     const serial = d?.serial ?? ""
     const passedFrom = diskRow?.links?.map((l) => PASSED_FROM.exec(l.text)?.[1]).find(Boolean)
     const isVirtual =
-      !passedFrom && (d?.virtual === true || isVirtualModel(model) || (/^x?vd[a-z]+$/.test(kname) && serial === "") || (guest && !c.comp))
+      !passedFrom && (d?.virtual === true || diskRow?.virtual === true || isVirtualModel(model) || (/^x?vd[a-z]+$/.test(kname) && serial === "") || (guest && !c.comp))
     if (isVirtual) {
       virtual++
       continue

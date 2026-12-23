@@ -88,7 +88,7 @@ func TestHostNoSmartRow(t *testing.T) {
 	if !ok {
 		t.Fatal("no host")
 	}
-	if h.Summary.Disks != 1 || h.WorstScore != nil {
+	if h.Summary.Disks != 0 || h.Summary.VirtualDisks != 1 || h.WorstScore != nil {
 		t.Errorf("summary = %+v", h.Summary)
 	}
 	for _, s := range h.Stacks {
@@ -395,6 +395,56 @@ func TestHostVirtualDiskKeepsItsStackWithoutScore(t *testing.T) {
 		for _, r := range s.Rows {
 			if r.Score != nil {
 				t.Errorf("row %s has a score", r.ID)
+			}
+		}
+	}
+}
+
+func TestHostVirtualDiskRowAndCounts(t *testing.T) {
+	tr := joinTracker(t)
+	feed(t, tr, "vm1", "vm1.json")
+	h, _ := tr.Host("vm1")
+	if h.Summary.Disks != 0 || h.Summary.VirtualDisks != 1 {
+		t.Fatalf("counts = %+v", h.Summary)
+	}
+	n := 0
+	for _, s := range h.Stacks {
+		for _, r := range s.Rows {
+			if r.Type == "disk" {
+				n++
+				if !r.Virtual || !s.Virtual {
+					t.Errorf("disk row %s virtual=%v stack virtual=%v", r.ID, r.Virtual, s.Virtual)
+				}
+			} else if r.Virtual {
+				t.Errorf("row %s is marked virtual", r.ID)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("disk rows = %d", n)
+	}
+	b, _ := json.Marshal(h)
+	if !strings.Contains(string(b), `"virtualDiskCount":1`) || !strings.Contains(string(b), `"virtual":true`) {
+		t.Errorf("json = %s", b)
+	}
+}
+
+func TestHostPassedThroughDiskStaysPhysical(t *testing.T) {
+	tr := joinTracker(t)
+	body := `{"v":1,"at":"2026-12-10T08:00:00Z","complete":true,"devices":[
+	{"id":"sda","type":"disk","size":100,"model":"EXAMPLE SSD 1TB","serial":"SER0002","component":"disk-sda"},
+	{"id":"sda1","type":"part","parents":["sda"],"size":50,"fstype":"ext4"},
+	{"id":"vdb","type":"disk","size":100,"model":"QEMU HARDDISK","component":"disk-vdb"}],
+	"zfs_devices":[],"mounts":[{"target":"/","device":"sda1","fstype":"ext4","ro":false}]}`
+	feedJSON(t, tr, "vm1", body)
+	h, _ := tr.Host("vm1")
+	if h.Summary.Disks != 1 || h.Summary.VirtualDisks != 1 {
+		t.Fatalf("counts = %+v", h.Summary)
+	}
+	for _, s := range h.Stacks {
+		for _, r := range s.Rows {
+			if r.Type == "disk" && r.Virtual != (r.ID == "vdb") {
+				t.Errorf("disk %s virtual = %v", r.ID, r.Virtual)
 			}
 		}
 	}
