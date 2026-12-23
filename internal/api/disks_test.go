@@ -65,3 +65,33 @@ func TestDisksSkipVirtualAndLabelCharset(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 }
+
+func TestDisksListsVirtualDisksWithoutScoreFields(t *testing.T) {
+	r := newRig(t, nil)
+	obs := func(key, v string) {
+		r.st.Observe(state.Observation{Node: "guest1", Key: key, Source: "server-status", Raw: v, At: r.now})
+	}
+	obs("disk-ser0001/disk_model", "ST4000VN008-2DR166")
+	obs("disk-ser0001/disk_temperature", "34")
+	obs("disk-ser0002/disk_model", "QEMU HARDDISK")
+	obs("disk-ser0002/disk_serial", "SER0002")
+	obs("disk-ser0002/disk_temperature", "40")
+	var rows []map[string]any
+	if err := json.Unmarshal(r.do("GET", "/api/disks", "").Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0]["id"] != "disk-ser0001" || rows[1]["id"] != "disk-ser0002" {
+		t.Fatalf("rows %+v", rows)
+	}
+	if _, has := rows[0]["virtual"]; has {
+		t.Errorf("physical row has a virtual field: %+v", rows[0])
+	}
+	if rows[1]["virtual"] != true || rows[1]["model"] != "QEMU HARDDISK" || rows[1]["label"] == "" {
+		t.Errorf("virtual row %+v", rows[1])
+	}
+	for _, k := range []string{"score", "reasons", "temperature", "failed", "selfTest", "smartTests", "verdict", "last_test", "scoreItem"} {
+		if _, has := rows[1][k]; has {
+			t.Errorf("virtual row has %q: %+v", k, rows[1])
+		}
+	}
+}

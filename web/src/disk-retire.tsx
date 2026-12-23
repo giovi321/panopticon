@@ -4,7 +4,7 @@ import { Input, Select } from "@/components/ui/input"
 import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
 import { useJSON } from "@/lib/data"
 import { useCanWrite } from "@/lib/role"
-import type { Disk } from "@/lib/disks"
+import { physicalDisks, type AnyDisk } from "@/lib/disks"
 import {
   dateOf,
   replacedByText,
@@ -111,14 +111,15 @@ export function RetireView(p: RetireViewProps) {
 // DiskLifecycle is the part of a drive's block about its place in the host:
 // the disks it replaced, and for an admin the "Disk removed" action.
 export function DiskLifecycle({ node, component, tick }: { node: string; component: string; tick: number }) {
-  const rows = useJSON<Disk[]>(`/api/disks?host=${encodeURIComponent(node)}`, tick)
+  const rows = useJSON<AnyDisk[]>(`/api/disks?host=${encodeURIComponent(node)}`, tick)
   const canWrite = useCanWrite()
   const [step, setStep] = useState<RetireViewProps["step"]>("idle")
   const [replacedBy, setReplacedBy] = useState("")
   const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState("")
-  const disk = rows.data?.find((d) => d.id === component)
+  const physical = rows.data ? physicalDisks(rows.data) : null
+  const disk = physical?.find((d) => d.id === component)
   if (rows.error && !rows.data) return <p className="text-[0.8125rem] text-ink-2">The disks of this host could not be loaded: {rows.error}</p>
   if (!rows.data) return null
   const label = disk?.label || disk?.serial || component
@@ -134,7 +135,7 @@ export function DiskLifecycle({ node, component, tick }: { node: string; compone
         <RetireView
           label={label}
           component={component}
-          choices={replacementChoices(rows.data, node, component)}
+          choices={replacementChoices(physical ?? [], node, component)}
           step={step}
           replacedBy={replacedBy}
           note={note}

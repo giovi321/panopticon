@@ -5,7 +5,7 @@ description: GET /api/storage, the layout payload, the derived items and the see
 
 What the disk layout view reads and serves: the block device topology a `server-status` agent (v1.5.0 or later) publishes on the `panopticon/storage` topic, joined with the disk health scores, array and pool items and filesystem usage Panopticon already holds. The latest layout of each host is kept in memory and in SQLite (migration 0027, table `storage_layouts`, one row per node). Panopticon reads it and shows it; it is a view of the host's own report, never a source of truth for what the host should have.
 
-A host with an agent but no layout yet is listed with `reported: false`; the host (`GET /api/storage/{node}` and `?detail=1`) then carries its physical disks in `disks` (the `GET /api/disks` rows) so the screen has something to show. The counts are `diskCount`, `stackCount` and `mountCount`, so they do not clash with the host's `disks` and `stacks` lists.
+A host with an agent but no layout yet is listed with `reported: false`; the host (`GET /api/storage/{node}` and `?detail=1`) then carries its physical disks in `disks` (the `GET /api/disks` rows) so the screen has something to show. Every host also carries `virtualDisks`, its virtual disks (the `GET /api/disks` rows with `"virtual": true`, which have no score or SMART fields); it is left out when there are none. The counts are `diskCount`, `stackCount` and `mountCount`, so they do not clash with the host's `disks` and `stacks` lists.
 
 ## GET /api/storage
 

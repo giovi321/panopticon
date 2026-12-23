@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { STORAGE_SCORE_TEXT, deviceOf, diskLabel, levelOf, tempLevel, type Disk } from "@/lib/disks"
+import { STORAGE_SCORE_TEXT, deviceOf, diskLabel, levelOf, tempLevel, type Disk, type VirtualDisk } from "@/lib/disks"
 import type { RetiredDisk } from "@/lib/disk-retire"
 import { RetiredDrives } from "@/disk-retire"
 import { SmartDriveBlock, VerdictChip, VerdictsContext, verdictText } from "@/smart-drive"
@@ -476,6 +476,40 @@ export function FlatDisks({ host, query, openComponent, tick = 0 }: { host: Stor
   )
 }
 
+// The disks of a guest that are virtual (QEMU, virtio, cloud disks): listed
+// apart under their guest, with no score, temperature, verdict or SMART
+// tests, because nothing about them is physical. What sits on them is in the
+// stacks above.
+export function VirtualDisks({ disks }: { disks: VirtualDisk[] }) {
+  if (disks.length === 0) return null
+  return (
+    <div className="border-t border-rule px-3 py-2" data-testid="virtual-disks">
+      <h3 className="text-[0.75rem] font-semibold text-ink-2">Virtual disks</h3>
+      <table className="mt-1 w-full text-sm">
+        <thead className="sr-only">
+          <tr>
+            <th>Disk</th>
+            <th>Model</th>
+            <th>Size</th>
+          </tr>
+        </thead>
+        <tbody>
+          {disks.map((d) => (
+            <tr key={d.id} className="border-t border-rule first:border-t-0">
+              <td className="py-1 pr-2 align-top">
+                <span className="break-all font-mono text-[0.8125rem]">{d.label || diskLabel(d.serial, deviceOf(d.name), d.silent === true) || d.name}</span>
+                {d.holds && <span className="block text-xs text-ink-2">{d.holds}</span>}
+              </td>
+              <td className="hidden pr-2 align-top text-[0.8125rem] text-ink-2 sm:table-cell">{d.model}</td>
+              <td className="tabular text-right align-top font-mono text-[0.8125rem] text-ink-2">{bytes(d.capacityBytes ?? undefined)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 // A host's sheet: lozenge, name, sentence and as-of time in the header; the
 // stacks in the host table's frame under it.
 export function HostSheet({
@@ -571,6 +605,7 @@ export function HostSheet({
               ))}
             </table>
           )}
+          <VirtualDisks disks={host.virtualDisks ?? []} />
         </div>
       </details>
     </section>

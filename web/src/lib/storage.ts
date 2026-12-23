@@ -2,7 +2,7 @@
 // decisions behind it. The server sets every level; nothing here recomputes
 // one.
 
-import { diskLabel, levelOf, type Disk, type DiskChain, type ScoreLevel } from "@/lib/disks"
+import { diskLabel, levelOf, type AnyDisk, type Disk, type DiskChain, type ScoreLevel, type VirtualDisk } from "@/lib/disks"
 
 export type Level = "ok" | "warning" | "critical"
 export type StoragePart = { id: string; size: number }
@@ -60,6 +60,8 @@ export type StorageHost = StorageSummary & {
   guests: { node: string; name: string; vmid: number; reported: boolean }[]
   servedTo: { node: string; name: string; target: string; fstype: string; path: string }[]
   disks?: Disk[]
+  // The host's virtual disks: no score, temperature, verdict or test.
+  virtualDisks?: VirtualDisk[]
 }
 
 // A healthy stack folds when its host has more than this many stacks.
@@ -356,6 +358,8 @@ export function stackForItem(host: StorageHost, itemKey: string): { stack: Stora
 // (disk-<serial slug>) and listed once however many stacks hold it. The
 // agent's transport (tran) is not in the storage payload rows and is not
 // reliable for this: virtio reports none, emulated AHCI reports sata.
+// Keep this list identical to virtualModel in internal/disks/virtual.go, the
+// classifier the server uses: it marks a disk "virtual": true in /api/disks.
 const VIRTUAL_MODEL = /^(qemu|vbox|vmware|virtualbox|virtio|msft virtual|virtual disk|red hat virtio|xen\b|google persistentdisk|persistentdisk|amazon elastic block)/i
 
 export function isVirtualModel(model: string | undefined | null): boolean {
@@ -388,14 +392,15 @@ export type PhysicalView = { drives: PhysicalDrive[]; virtual: number }
 
 const PASSED_FROM = /^passed through from (.+)$/i
 
-function knameOf(disk: Disk | undefined, rows: StorageRow[]): string {
+function knameOf(disk: AnyDisk | undefined, rows: StorageRow[]): string {
   const strip = (s: string | undefined) => (s ? s.replace(/^Disk\s+/, "") : "")
   return rows.find((r) => r.type === "disk")?.label || strip(rows.find((r) => r.disk)?.disk) || strip(disk?.name) || rows[0]?.label || ""
 }
 
-export function physicalView(host: StorageHost, disks: Disk[]): PhysicalView {
-  const mine = new Map<string, Disk>()
+export function physicalView(host: StorageHost, disks: AnyDisk[]): PhysicalView {
+  const mine = new Map<string, AnyDisk>()
   for (const d of host.disks ?? []) mine.set(d.id, d)
+  for (const d of host.virtualDisks ?? []) mine.set(d.id, d)
   for (const d of disks) if (d.host === host.node) mine.set(d.id, d)
   const guest = host.kind !== "" && host.kind !== "host"
 
@@ -428,13 +433,13 @@ export function physicalView(host: StorageHost, disks: Disk[]): PhysicalView {
     const serial = d?.serial ?? ""
     const passedFrom = diskRow?.links?.map((l) => PASSED_FROM.exec(l.text)?.[1]).find(Boolean)
     const isVirtual =
-      !passedFrom && (isVirtualModel(model) || (/^x?vd[a-z]+$/.test(kname) && serial === "") || (guest && !c.comp))
+      !passedFrom && (d?.virtual === true || isVirtualModel(model) || (/^x?vd[a-z]+$/.test(kname) && serial === "") || (guest && !c.comp))
     if (isVirtual) {
       virtual++
       continue
     }
     const rowScore = c.rows.find((r) => r.score !== undefined)?.score
-    const score = d ? d.score : rowScore
+    const score = d ? (d.virtual ? undefined : d.score) : rowScore
     const gone = d?.silent === true
     drives.push({
       key,
@@ -446,13 +451,13 @@ export function physicalView(host: StorageHost, disks: Disk[]): PhysicalView {
       size: diskRow?.size ?? d?.capacityBytes ?? undefined,
       score,
       level: score === undefined ? "ok" : levelOf(score),
-      temperature: d?.temperature ?? null,
+      temperature: (d && !d.virtual ? d.temperature : null) ?? null,
       ssd: d?.ssd ?? false,
       holds: d?.holds ?? "",
       chains: d?.chains ?? [],
       partitions: diskRow?.parts?.length ?? 0,
       passedFrom,
-      verdict: d?.verdict,
+      verdict: d && !d.virtual ? d.verdict : undefined,
       component: c.comp || undefined,
     })
   }
@@ -485,7 +490,7 @@ export function driveMatches(d: PhysicalDrive, q: string): boolean {
 // Every host with its drives; with a query only the hosts whose name or a
 // drive matches, a host whose name matches whole. A host with no physical
 // drive is never listed.
-export function filterPhysical(hosts: StorageHost[], disks: Disk[], q: string): { host: StorageHost; view: PhysicalView }[] {
+export function filterPhysical(hosts: StorageHost[], disks: AnyDisk[], q: string): { host: StorageHost; view: PhysicalView }[] {
   const n = needle(q)
   const out: { host: StorageHost; view: PhysicalView }[] = []
   for (const h of hosts) {

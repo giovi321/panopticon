@@ -726,7 +726,7 @@ Disk issue titles name the disk serial first, with the device in brackets: "host
 
 ### GET /api/disks
 
-The physical disks of every host, worst score first, then by host and name; `?host=<node id>` lists one host's. An empty list when no agent reports disks. The score is computed on the spot with the same function that writes the item, so the two never differ.
+The physical disks of every host, worst score first, then by host and name; `?host=<node id>` lists one host's. An empty list when no agent reports disks. The score is computed on the spot with the same function that writes the item, so the two never differ. Virtual disks (the disks of a VM as the guest sees them: a model starting QEMU, VBOX, VMware, VirtualBox, virtio, Msft Virtual, Virtual disk, Red Hat VirtIO, Xen, Google PersistentDisk or Amazon Elastic Block Store, or a `vd*` or `xvd*` device with no serial and no model) are listed after the physical ones, by host and name, with `"virtual": true` and only identity fields: `id`, `host`, `hostName`, `hostState`, `name`, `model`, `serial`, `ssd`, `capacityBytes`, `seen`, `label`, `silent`, and `holds` and `chains` where a layout reports them. They have no `score`, `reasons`, `failed`, `temperature`, `selfTest`, `scoreItem`, `verdict` or `last_test`, get no health score item, no SMART review and no self-test, and a disk that turns out to be virtual has its score item removed. A disk passed through to a guest keeps its own model and serial, so it stays physical. Physical rows have no `virtual` field.
 
 ```json
 [{
@@ -865,7 +865,7 @@ Two read-only tools in their own toolset, listed only when SMART diagnostics are
 
 What the disk layout view reads and serves: the block device topology a `server-status` agent (v1.5.0 or later) publishes on the [panopticon/storage](#topic-panopticonstorage) topic, joined with the disk health scores, array and pool items and filesystem usage Panopticon already holds. The latest layout of each host is kept in memory and in SQLite (migration 0027, table `storage_layouts`, one row per node). Panopticon reads it and shows it; it is a view of the host's own report, never a source of truth for what the host should have.
 
-A host with an agent but no layout yet is listed with `reported: false`; the host (`GET /api/storage/{node}` and `?detail=1`) then carries its physical disks in `disks` (the `GET /api/disks` rows) so the screen has something to show. The counts are `diskCount`, `stackCount` and `mountCount`, so they do not clash with the host's `disks` and `stacks` lists.
+A host with an agent but no layout yet is listed with `reported: false`; the host (`GET /api/storage/{node}` and `?detail=1`) then carries its physical disks in `disks` (the `GET /api/disks` rows) so the screen has something to show. Every host also carries `virtualDisks`, its virtual disks (the `GET /api/disks` rows with `"virtual": true`, which have no score or SMART fields); it is left out when there are none. The counts are `diskCount`, `stackCount` and `mountCount`, so they do not clash with the host's `disks` and `stacks` lists.
 
 ### GET /api/storage
 

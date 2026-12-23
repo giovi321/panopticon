@@ -60,7 +60,7 @@ func (s *Service) Update() {
 	// as having no SMART data) is removed, not left to go stale.
 	for k, leaves := range groupDisks(s.State, "") {
 		node, comp, _ := strings.Cut(k, "\x00")
-		if IsPhysical(comp, leaves) {
+		if n, ok := s.State.Node(node); ok && IsPhysical(comp, leaves) && !virtualLeaves(n, comp, leaves) {
 			continue
 		}
 		if _, have := existing[k]; have {

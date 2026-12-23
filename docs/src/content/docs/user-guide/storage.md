@@ -33,9 +33,13 @@ Colours follow levels the server sets: a score is ochre below 60 and red below 3
 
 `#/storage/<node>` opens one machine, and `#/storage/<node>/<component>` also marks the rows of one component.
 
+### Virtual disks
+
+A VM's disks as the guest sees them (QEMU, virtio, VMware, VirtualBox, Hyper-V, Xen and cloud disks) are not hardware. Under the machine's stacks they are listed in a "Virtual disks" group with name, model and size, and with no health score, temperature, verdict or SMART tests. The arrays, volumes and mounts on top of them show as usual. A disk passed through to the VM keeps its own model and serial and stays a physical drive.
+
 ### Physical drives only
 
-The switch next to the filter lists only real hardware, one flat list per machine with the columns Drive, Model, Serial, Size, Health, Temp and Holds. A VM's virtual disks are left out, and a passed-through disk shows once, under its VM. A machine with no physical drives is one line, such as "name: no physical drives, 3 virtual disks". The switch is remembered per browser.
+The switch next to the filter lists only real hardware, one flat list per machine with the columns Drive, Model, Serial, Size, Health, Temp and Holds. A VM's virtual disks are left out (they are always shown under "Virtual disks" in the normal view), and a passed-through disk shows once, under its VM. A machine with no physical drives is one line, such as "name: no physical drives, 3 virtual disks". The switch is remembered per browser.
 
 A drive is named by its serial first, with the device in brackets: `ZR5XYZ90 (sdf)`. Device names move between disks when one is swapped, the serial does not. A drive that has gone silent while its machine still reports reads `ZR5ABC12 (was sdf)`. The filter still finds a drive by its device name.
 

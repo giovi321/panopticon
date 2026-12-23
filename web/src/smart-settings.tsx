@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils"
 import { useCanWrite } from "@/lib/role"
 import { when } from "@/lib/about"
 import { call, capNote, formOf, isType, type TargetView, type TaskView } from "@/lib/ai"
-import type { Disk } from "@/lib/disks"
+import { physicalDisks, type AnyDisk, type Disk } from "@/lib/disks"
 
 // Settings > SMART diagnostics (#/settings/smart): one row per host that
 // reports SMART disks, from GET /api/smart/hosts. A host that runs the agent's
@@ -335,7 +335,7 @@ export function SmartHostsPage({ hosts, leftOut, review, disks = [] }: { hosts: 
 
 export function SmartSection({ tick }: { tick: number }) {
   const hosts = useJSON<{ hosts: SmartHost[]; leftOut: number }>("/api/smart/hosts", tick)
-  const disks = useJSON<Disk[]>("/api/disks", tick)
+  const disks = useJSON<AnyDisk[]>("/api/disks", tick)
   const targets = useJSON<{ targets: TargetView[] }>("/api/ai/targets", tick)
   const task = useJSON<TaskView>("/api/ai/tasks/smart-review", tick)
   if (hosts.signedOut) return <SignInAgain />
@@ -344,5 +344,5 @@ export function SmartSection({ tick }: { tick: number }) {
   // The review line is a courtesy: when the AI pages cannot be read it says so
   // as "no target" only if the task answered; otherwise it stays quiet.
   const review = task.data ? reviewTargetLine(task.data, targets.data?.targets ?? []) : task.error ? { text: "The SMART review target could not be read" } : { text: "Reading the SMART review target" }
-  return <SmartHostsPage hosts={hosts.data.hosts ?? []} leftOut={hosts.data.leftOut} review={review} disks={disks.data ?? []} />
+  return <SmartHostsPage hosts={hosts.data.hosts ?? []} leftOut={hosts.data.leftOut} review={review} disks={physicalDisks(disks.data ?? [])} />
 }

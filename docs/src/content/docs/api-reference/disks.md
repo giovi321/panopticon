@@ -35,7 +35,7 @@ Seeded once per database, also into a database seeded before it existed, without
 
 ## GET /api/disks
 
-The physical disks of every host, worst score first, then by host and name; `?host=<node id>` lists one host's. An empty list when no agent reports disks. The score is computed on the spot with the same function that writes the item, so the two never differ.
+The physical disks of every host, worst score first, then by host and name; `?host=<node id>` lists one host's. An empty list when no agent reports disks. The score is computed on the spot with the same function that writes the item, so the two never differ. Virtual disks (the disks of a VM as the guest sees them: a model starting QEMU, VBOX, VMware, VirtualBox, virtio, Msft Virtual, Virtual disk, Red Hat VirtIO, Xen, Google PersistentDisk or Amazon Elastic Block Store, or a `vd*` or `xvd*` device with no serial and no model) are listed after the physical ones, by host and name, with `"virtual": true` and only identity fields: `id`, `host`, `hostName`, `hostState`, `name`, `model`, `serial`, `ssd`, `capacityBytes`, `seen`, `label`, `silent`, and `holds` and `chains` where a layout reports them. They have no `score`, `reasons`, `failed`, `temperature`, `selfTest`, `scoreItem`, `verdict` or `last_test`, get no health score item, no SMART review and no self-test, and a disk that turns out to be virtual has its score item removed. A disk passed through to a guest keeps its own model and serial, so it stays physical. Physical rows have no `virtual` field.
 
 ```json
 [{
