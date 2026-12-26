@@ -110,3 +110,23 @@ func TestDiskIssueTitleNamesTheSerialFirst(t *testing.T) {
 		t.Errorf("title %q", got["disk-nbdx/disk_temperature"])
 	}
 }
+
+func TestResolveItemsReason(t *testing.T) {
+	e := newEnv(t)
+	e.clearRules()
+	e.rule(engine.Rule{Name: "down", Selector: engine.Selector{Key: "probe/*/up"},
+		Raise: "[VALUE] < 1", RaiseFor: "0s", Clear: "[VALUE] >= 1", ClearFor: "0s", Severity: engine.SevWarning})
+	e.feed("orion", "probe/web/up", "0")
+	e.eng.Evaluate()
+	id := e.issues(false)[0].ID
+	ids, err := e.eng.ResolveItems("orion", "probe/web/", "alex", "Check paused by alex", "check paused", func() {
+		e.st.ForgetItem("orion", "probe/web/up")
+	})
+	if err != nil || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("resolve: %v %v", ids, err)
+	}
+	p, _ := e.eng.Issue(id)
+	if p.State != engine.StateResolved || kinds(p) != "raised,comment,recovered" || p.Events[2].Text != "Recovered: check paused" {
+		t.Fatalf("issue %s %+v", p.State, p.Events)
+	}
+}

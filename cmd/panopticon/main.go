@@ -684,11 +684,27 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		// Always running: checks saved in Settings start and stop without a
 		// restart. Without checks a tick does nothing.
 		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log, Results: results})
+		checkService := &checks.Service{Store: db, Source: ps, Writer: results, State: st,
+			Defaults: func() config.ProbeDefaults { return live.Get().Config.Probes.Defaults }, Now: now,
+			Issues: eng, Audit: db.AddSettingsAudit}
+		// Before the first tick, so a paused check does not run at the start.
+		if err := checkService.LoadPauses(); err != nil {
+			return fmt.Errorf("check pauses: %w", err)
+		}
 		go ps.Run(ctx)
 		onChange(ctx, live, func(c config.Config) { ps.SetConfig(c.Probes) }, probeSections...)
-		checkService := &checks.Service{Store: db, Source: ps, Writer: results, State: st,
-			Defaults: func() config.ProbeDefaults { return live.Get().Config.Probes.Defaults }, Now: now}
-		_ = checkService // the API serves it
+		go func() {
+			t := time.NewTicker(30 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					checkService.Tick(now())
+				}
+			}
+		}()
 	}
 	if err := startChannels(ctx, cfg, live, db, eng, brokerFor, mm, now, log, srv); err != nil {
 		return err
