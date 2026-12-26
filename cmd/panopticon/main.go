@@ -674,39 +674,51 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	srv.Maint = mm
 	// Closed once the check results still queued at the stop are stored.
 	checksSaved := make(chan struct{})
+	quiet := func(node string, at time.Time) bool { return mm.Muted(node, at) || eng.HeldAt(node, at) }
+	if demoMode {
+		// -demo runs no probes: its checks have seeded results. Before the
+		// writer, which reads the newest ones.
+		if err := demo.SeedChecks(db, now()); err != nil {
+			return fmt.Errorf("demo checks: %w", err)
+		}
+	}
+	results := checks.NewWriter(db, quiet, log, 0)
+	checkService := &checks.Service{Store: db, Writer: results, State: st,
+		Defaults: func() config.ProbeDefaults { return live.Get().Config.Probes.Defaults }, Now: now,
+		Issues: eng, Audit: db.AddSettingsAudit, Rules: eng.RuleCover}
+	var ps *probe.Scheduler
 	if demoMode {
 		close(checksSaved)
+		checkService.Source = demo.NewCheckSource()
+		checkService.Run = func(_ context.Context, c config.ProbeCheck) probe.Result { return demo.TestCheck(c) }
 	} else {
-		results := checks.NewWriter(db, func(node string, at time.Time) bool {
-			return mm.Muted(node, at) || eng.HeldAt(node, at)
-		}, log, 0)
 		go func() { defer close(checksSaved); results.Run(ctx) }()
 		// Always running: checks saved in Settings start and stop without a
 		// restart. Without checks a tick does nothing.
-		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log, Results: results})
-		checkService := &checks.Service{Store: db, Source: ps, Writer: results, State: st,
-			Defaults: func() config.ProbeDefaults { return live.Get().Config.Probes.Defaults }, Now: now,
-			Issues: eng, Audit: db.AddSettingsAudit, Rules: eng.RuleCover}
-		srv.Checks = checkService
-		// Before the first tick, so a paused check does not run at the start.
-		if err := checkService.LoadPauses(); err != nil {
-			return fmt.Errorf("check pauses: %w", err)
-		}
+		ps = probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log, Results: results})
+		checkService.Source = ps
+	}
+	srv.Checks = checkService
+	// Before the first tick, so a paused check does not run at the start.
+	if err := checkService.LoadPauses(); err != nil {
+		return fmt.Errorf("check pauses: %w", err)
+	}
+	if ps != nil {
 		go ps.Run(ctx)
 		onChange(ctx, live, func(c config.Config) { ps.SetConfig(c.Probes) }, probeSections...)
-		go func() {
-			t := time.NewTicker(30 * time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					checkService.Tick(now())
-				}
-			}
-		}()
 	}
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				checkService.Tick(now())
+			}
+		}
+	}()
 	if err := startChannels(ctx, cfg, live, db, eng, brokerFor, mm, now, log, srv); err != nil {
 		return err
 	}

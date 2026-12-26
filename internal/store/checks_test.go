@@ -290,3 +290,36 @@ func TestPruneCheckResultsAndHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestPutCheckRollupsAndDeleteCheck(t *testing.T) {
+	s := openTemp(t)
+	r := CheckRollup{Node: "host1", Check: "web", Hour: checkT0, Total: 60, OK: 59, LatMin: 8, LatSum: 600, LatMax: 16}
+	other := r
+	other.Check = "db"
+	for _, total := range []int{30, 60} {
+		r.Total = total
+		if err := s.PutCheckRollups([]CheckRollup{r, other}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := rollups(t, s, "host1", "web"); len(got) != 1 || got[0] != r {
+		t.Fatalf("rollups %+v, want %+v", got, r)
+	}
+	for _, id := range []string{"web", "db"} {
+		appendChecks(t, s, []CheckResult{checkResult("host1", id, checkT0.Add(time.Hour), true, 10)},
+			[]CheckChange{{Node: "host1", Check: id, At: checkT0, State: "up"}})
+	}
+	if err := s.DeleteCheck("host1", "web"); err != nil {
+		t.Fatal(err)
+	}
+	left := func(id string) int {
+		cs, err := s.CheckChanges("host1", id, time.Time{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rawChecks(t, s, "host1", id)) + len(rollups(t, s, "host1", id)) + len(cs)
+	}
+	if left("web") != 0 || left("db") != 4 {
+		t.Errorf("rows left: web %d, db %d, want 0 and 4", left("web"), left("db"))
+	}
+}
