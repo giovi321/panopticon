@@ -53,7 +53,7 @@ func TestSeedChecksStates(t *testing.T) {
 			t.Errorf("%s: %d beats, want 60", r.Ref, len(r.Beats))
 		}
 	}
-	want := map[string]string{"orion/web": "up", "pike/db": "up", "marlin/tcp22": "down",
+	want := map[string]string{"orion/web": "up", "pike/db": "up", "finch/tcp22": "down",
 		"orion/cert-web": "paused", "heron/tcp22": "up"}
 	if len(got) != len(want) {
 		t.Fatalf("checks = %v, want %v", got, want)
@@ -79,11 +79,11 @@ func TestSeedChecksStates(t *testing.T) {
 	if n, _ := failed("orion", "web", time.Hour); n != 1 {
 		t.Errorf("web: %d failed beats in the last hour, want 1", n)
 	}
-	if n, total := failed("marlin", "tcp22", 20*time.Minute); n != total || total < 19 {
-		t.Errorf("marlin: %d of %d failed in the last 20 minutes, want all", n, total)
+	if n, total := failed("finch", "tcp22", 20*time.Minute); n != total || total < 19 {
+		t.Errorf("finch: %d of %d failed in the last 20 minutes, want all", n, total)
 	}
-	if _, total := failed("marlin", "tcp22", 7*24*time.Hour); total < 7*24*60 {
-		t.Errorf("marlin: %d raw results over 7 days", total)
+	if _, total := failed("finch", "tcp22", 7*24*time.Hour); total < 7*24*60 {
+		t.Errorf("finch: %d raw results over 7 days", total)
 	}
 	old, err := db.CheckResults("pike", "db", time.Time{}, checksNow.Add(-8*24*time.Hour), 0)
 	if err != nil || len(old) != 0 {
@@ -190,7 +190,14 @@ func TestDemoCheckRun(t *testing.T) {
 	if !cert.OK || cert.CertDays == nil || cert.Detail == nil || cert.Detail.Subject == "" {
 		t.Errorf("tls = %+v", cert)
 	}
-	for _, target := range []string{"10.0.0.12:22", "example.org.invalid:22"} {
+	// A seeded check that is not down answers, as the list shows it.
+	for _, target := range []string{"10.0.0.11:5432", "10.0.0.50:22"} {
+		if got := TestCheck(config.ProbeCheck{Type: "tcp", Target: target}); !got.OK || got.Err != "" {
+			t.Errorf("%s = %+v, want ok", target, got)
+		}
+	}
+	// The down check and targets nobody knows refuse.
+	for _, target := range []string{"10.0.0.41:22", "10.0.0.99:22", "example.org.invalid:22"} {
 		bad := TestCheck(config.ProbeCheck{Type: "tcp", Target: target})
 		if bad.OK || bad.Err != "connection refused" || bad.Detail == nil {
 			t.Errorf("%s = %+v", target, bad)

@@ -82,8 +82,8 @@ func demoChecks() []demoCheck {
 	}
 	heron := spec("heron", "tcp22", "10.0.0.50:22")
 	heron.Type, heron.Affects, heron.FromMap = "tcp", true, true
-	marlin := spec("marlin", "tcp22", "10.0.0.12:22")
-	marlin.Type, marlin.Affects, marlin.FromMap = "tcp", true, true
+	finch := spec("finch", "tcp22", "10.0.0.41:22")
+	finch.Type, finch.Affects, finch.FromMap = "tcp", true, true
 	cert := spec("orion", "cert-web", "photos.example.org:443")
 	cert.Type = "tls"
 	web := spec("orion", "web", "https://photos.example.org/")
@@ -93,7 +93,7 @@ func demoChecks() []demoCheck {
 	const refused = "connect: connection refused"
 	return []demoCheck{
 		{spec: heron, latency: 0.8, err: refused, outages: []demoOutage{{60 * demoDay, time.Hour}}},
-		{spec: marlin, latency: 0.6, err: refused, outages: []demoOutage{
+		{spec: finch, latency: 0.6, err: refused, outages: []demoOutage{
 			{19 * time.Minute, 0}, {15 * demoDay, time.Hour}, {300 * demoDay, 2 * time.Hour}}},
 		{spec: cert, latency: 38, err: "certificate has expired", outages: []demoOutage{{120 * demoDay, time.Hour}}},
 		{spec: web, latency: 84, err: "status 502, expected 200", outages: []demoOutage{
@@ -218,8 +218,9 @@ func SeedChecks(db checks.ResultStore, now time.Time) error {
 	return seeder.PutCheckRollups(rollups)
 }
 
-// TestCheck is one run of a check in -demo, which dials nothing: targets under
-// example.org answer, every other one refuses the connection.
+// TestCheck is one run of a check in -demo, which dials nothing: the target of
+// a seeded check that is not down answers, and so does one under example.org
+// that no seeded check has; every other one refuses the connection.
 func TestCheck(c config.ProbeCheck) probe.Result {
 	host, _, err := net.SplitHostPort(c.Target)
 	if c.Type == "http" {
@@ -228,7 +229,13 @@ func TestCheck(c config.ProbeCheck) probe.Result {
 			host = u.Hostname()
 		}
 	}
-	if err != nil || (host != "example.org" && !strings.HasSuffix(host, ".example.org")) {
+	answers := host == "example.org" || strings.HasSuffix(host, ".example.org")
+	for _, d := range demoChecks() {
+		if d.spec.Target == c.Target {
+			answers = !d.down()
+		}
+	}
+	if err != nil || !answers {
 		return probe.Result{Err: "connection refused", Latency: 2 * time.Millisecond, Detail: &probe.Detail{}}
 	}
 	r := probe.Result{OK: true, Latency: 42 * time.Millisecond, Detail: &probe.Detail{}}
