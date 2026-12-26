@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,9 +17,10 @@ import (
 
 // fakeDialer refuses the addresses in down and answers the rest.
 type fakeDialer struct {
-	mu    sync.Mutex
-	down  map[string]bool
-	calls map[string]int
+	mu     sync.Mutex
+	down   map[string]bool
+	calls  map[string]int
+	onDial func() // called on every dial, to act while a check runs
 }
 
 func newDialer() *fakeDialer { return &fakeDialer{down: map[string]bool{}, calls: map[string]int{}} }
@@ -34,6 +36,9 @@ func (d *fakeDialer) set(addr string, isDown bool) {
 }
 
 func (d *fakeDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if d.onDial != nil {
+		d.onDial()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls[address]++
@@ -51,7 +56,13 @@ type fx struct {
 	st   *state.State
 	dial *fakeDialer
 	s    *probe.Scheduler
+	sink *recSink
 }
+
+// recSink keeps every beat it is handed.
+type recSink struct{ beats []probe.Beat }
+
+func (r *recSink) Record(b probe.Beat) { r.beats = append(r.beats, b) }
 
 func (f *fx) clock() time.Time { return f.now }
 
@@ -70,10 +81,10 @@ func loadCfg(t *testing.T, yaml string) config.Probes {
 
 func newFx(t *testing.T, yaml string) *fx {
 	t.Helper()
-	f := &fx{t: t, now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), dial: newDialer()}
+	f := &fx{t: t, now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), dial: newDialer(), sink: &recSink{}}
 	f.st = state.New(f.clock, 5*time.Minute)
 	f.s = probe.New(loadCfg(t, yaml), probe.Deps{
-		State: f.st, Now: f.clock, Dialer: f.dial,
+		State: f.st, Now: f.clock, Dialer: f.dial, Results: f.sink,
 		Jitter: func(time.Duration) time.Duration { return 0 },
 	})
 	return f
@@ -508,5 +519,171 @@ func TestRemovingGroupBringsGroupNodeBack(t *testing.T) {
 	}
 	if f.avail("kestrel") != "offline" {
 		t.Errorf("a member that is still down was touched: %q", f.avail("kestrel"))
+	}
+}
+
+func TestSinkGetsEveryRawResult(t *testing.T) {
+	f := newFx(t, oneCheckCfg)
+	f.host("alpha", "192.0.2.1")
+	for i, fail := range []bool{true, false, true, true} {
+		f.dial.set("10.0.0.1:80", fail)
+		if i > 0 {
+			f.now = f.now.Add(30 * time.Second)
+		}
+		f.s.Tick(context.Background())
+		want := map[int]string{0: "<none>", 1: "true", 2: "true", 3: "false"}[i]
+		if got := f.item("alpha", "probe/web/up"); got != want {
+			t.Fatalf("result %d: up = %s, want %s", i, got, want)
+		}
+	}
+	if len(f.sink.beats) != 4 {
+		t.Fatalf("%d beats, want 4", len(f.sink.beats))
+	}
+	before := []string{"unknown", "unknown", "up", "up"}
+	after := []string{"unknown", "up", "up", "down"}
+	for i, b := range f.sink.beats {
+		if b.Node != "alpha" || b.ID != "web" || b.Result.OK != (i == 1) || b.Before != before[i] || b.After != after[i] {
+			t.Errorf("beat %d: %+v", i, b)
+		}
+		if want := f.now.Add(time.Duration(i-3) * 30 * time.Second); !b.At.Equal(want) {
+			t.Errorf("beat %d at %s, want %s", i, b.At, want)
+		}
+	}
+}
+
+func TestSinkGetsLatencyOnFailure(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close() // nothing listens: the dial is refused
+	f := newFx(t, "")
+	f.host("host1", "")
+	sink := &recSink{}
+	s := probe.New(loadCfg(t, "  checks:\n    - {id: ssh, node: host1, type: tcp, target: '"+addr+"'}\n"), probe.Deps{
+		State: f.st, Now: f.clock, Results: sink,
+		Jitter: func(time.Duration) time.Duration { return 0 },
+	})
+	s.Tick(context.Background())
+	if len(sink.beats) != 1 {
+		t.Fatalf("%d beats, want 1", len(sink.beats))
+	}
+	if r := sink.beats[0].Result; r.OK || r.Latency <= 0 || r.Err == "" {
+		t.Errorf("result %+v", r)
+	}
+}
+
+const pauseCfg = "  checks:\n    - {id: ssh, node: host1, type: tcp, target: '192.0.2.1:22', interval: 30s, down_after: 2, back_after: 2}\n"
+
+func (f *fx) status(ref string) probe.CheckStatus {
+	f.t.Helper()
+	for _, c := range f.s.Checks() {
+		if c.Spec.Ref() == ref {
+			return c
+		}
+	}
+	f.t.Fatalf("no check %s in %+v", ref, f.s.Checks())
+	return probe.CheckStatus{}
+}
+
+func (f *fx) noItems(node, prefix string) {
+	f.t.Helper()
+	for _, it := range f.st.Items(node) {
+		if strings.HasPrefix(it.Key, prefix) {
+			f.t.Errorf("item %s = %s still there", it.Key, it.Value)
+		}
+	}
+}
+
+func TestPauseReleasesNodeAndForgetsItems(t *testing.T) {
+	f := newFx(t, pauseCfg)
+	f.host("host1", "192.0.2.1")
+	f.advance(2 * time.Minute) // up once: latency item
+	f.dial.set("192.0.2.1:22", true)
+	f.advance(2 * time.Minute)
+	if f.avail("host1") != "offline" || f.item("host1", "probe/ssh/latency_ms") == "<none>" {
+		t.Fatalf("setup: avail=%q", f.avail("host1"))
+	}
+	if st := f.status("host1/ssh"); st.State != "down" || st.Paused {
+		t.Fatalf("before the pause: %+v", st)
+	}
+	calls := f.dial.calls["192.0.2.1:22"]
+	f.s.SetPaused(map[string]bool{"host1/ssh": true})
+	f.s.Tick(context.Background())
+	if f.avail("host1") != "online" {
+		t.Errorf("node not released: %q", f.avail("host1"))
+	}
+	f.noItems("host1", "probe/ssh/")
+	if st := f.status("host1/ssh"); st.State != "paused" || !st.Paused {
+		t.Errorf("status %+v", st)
+	}
+	f.advance(2 * time.Minute)
+	if n := f.dial.calls["192.0.2.1:22"]; n != calls {
+		t.Errorf("paused check dialled %d more times", n-calls)
+	}
+}
+
+func TestPausedResultInFlightIsDropped(t *testing.T) {
+	f := newFx(t, pauseCfg)
+	f.host("host1", "192.0.2.1")
+	f.s.Tick(context.Background())
+	if f.item("host1", "probe/ssh/up") != "true" {
+		t.Fatal("setup: not up")
+	}
+	f.dial.onDial = func() { f.s.SetPaused(map[string]bool{"host1/ssh": true}) }
+	f.now = f.now.Add(30 * time.Second)
+	f.s.Tick(context.Background())
+	f.noItems("host1", "probe/ssh/")
+	if len(f.sink.beats) != 1 {
+		t.Errorf("%d beats, want only the one before the pause", len(f.sink.beats))
+	}
+	if st := f.status("host1/ssh"); st.State != "paused" {
+		t.Errorf("status %+v", st)
+	}
+}
+
+func TestResumeStartsUnknown(t *testing.T) {
+	f := newFx(t, pauseCfg)
+	f.host("host1", "192.0.2.1")
+	f.s.Tick(context.Background())
+	f.s.SetPaused(map[string]bool{"host1/ssh": true})
+	f.s.Tick(context.Background())
+	f.s.SetPaused(nil)
+	f.dial.set("192.0.2.1:22", true)
+	f.s.Tick(context.Background())
+	if n := f.dial.calls["192.0.2.1:22"]; n != 2 {
+		t.Fatalf("%d dials, want the resumed check to run", n)
+	}
+	if got := f.item("host1", "probe/ssh/up"); got != "<none>" {
+		t.Errorf("up = %s after one failure from unknown", got)
+	}
+	if st := f.status("host1/ssh"); st.State != "unknown" || st.Paused {
+		t.Errorf("status %+v", st)
+	}
+}
+
+func TestChecksListsMapAndPaused(t *testing.T) {
+	f := newFx(t, fromMapCfg+`  checks:
+    - {id: web, node: host2, type: http, target: "http://files.example.org/"}
+`)
+	f.host("host1", "192.0.2.1")
+	f.host("host2", "192.0.2.2")
+	f.s.SetPaused(map[string]bool{"host2/web": true})
+	f.s.Tick(context.Background())
+	got := f.s.Checks()
+	if len(got) != 2 {
+		t.Fatalf("checks %+v", got)
+	}
+	m, w := got[0], got[1]
+	if m.Spec.Ref() != "host1/tcp22" || !m.Spec.FromMap || m.State != "up" || m.Paused || probe.TypeOf(m.Spec) != "tcp" {
+		t.Errorf("map check %+v", m)
+	}
+	if w.Spec.Ref() != "host2/web" || w.Spec.FromMap || w.State != "paused" || !w.Paused || probe.TypeOf(w.Spec) != "http" {
+		t.Errorf("explicit check %+v", w)
+	}
+	got[0].State = "changed"
+	if f.s.Checks()[0].State != "up" {
+		t.Error("Checks returns its own slice")
 	}
 }

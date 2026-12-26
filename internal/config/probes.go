@@ -82,28 +82,41 @@ func (p *Probes) applyDefaults() {
 		p.Concurrency = 16
 	}
 	for i := range p.Checks {
-		c := &p.Checks[i]
-		if c.Interval.Duration == 0 {
-			c.Interval = d.Interval
-		}
-		if c.Timeout.Duration == 0 {
-			c.Timeout = d.Timeout
-		}
-		if c.DownAfter == 0 {
-			c.DownAfter = d.DownAfter
-		}
-		if c.BackAfter == 0 {
-			c.BackAfter = d.BackAfter
-		}
-		if c.Type == "http" && c.ExpectStatus == 0 {
-			c.ExpectStatus = 200
-		}
+		p.Checks[i].applyDefaults(*d)
 	}
 	for i := range p.Groups {
 		if p.Groups[i].MinDown == 0 {
 			p.Groups[i].MinDown = 1
 		}
 	}
+}
+
+func (c *ProbeCheck) applyDefaults(d ProbeDefaults) {
+	if c.Interval.Duration == 0 {
+		c.Interval = d.Interval
+	}
+	if c.Timeout.Duration == 0 {
+		c.Timeout = d.Timeout
+	}
+	if c.DownAfter == 0 {
+		c.DownAfter = d.DownAfter
+	}
+	if c.BackAfter == 0 {
+		c.BackAfter = d.BackAfter
+	}
+	if c.Type == "http" && c.ExpectStatus == 0 {
+		c.ExpectStatus = 200
+	}
+}
+
+// ValidateProbeCheck applies the defaults to one check, normalises its target
+// and reports what the validation of the probes section would.
+func ValidateProbeCheck(c *ProbeCheck, d ProbeDefaults) error {
+	c.applyDefaults(d)
+	if err := c.validate(); err != nil {
+		return fmt.Errorf("check: %w", err)
+	}
+	return nil
 }
 
 // Enabled reports whether anything is configured to probe.
@@ -139,51 +152,15 @@ func (p *Probes) validate() error {
 	for i := range p.Checks {
 		c := &p.Checks[i]
 		where := fmt.Sprintf("probes.checks[%d]", i)
-		if !validProbeID(c.ID) || c.Node == "" {
-			return fmt.Errorf("%s: id (no spaces or slashes) and node are required", where)
-		}
+		// Only checks that passed are in seen, so an invalid one is never
+		// reported as a duplicate.
 		if seen[c.Node+"/"+c.ID] {
 			return fmt.Errorf("%s: id %q appears twice for node %q", where, c.ID, c.Node)
 		}
+		if err := c.validate(); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
 		seen[c.Node+"/"+c.ID] = true
-		if c.Interval.Duration < 5*time.Second {
-			return fmt.Errorf("%s: interval at least 5s", where)
-		}
-		if c.Timeout.Duration <= 0 || c.DownAfter < 1 || c.BackAfter < 1 {
-			return fmt.Errorf("%s: timeout must be positive, down_after and back_after at least 1", where)
-		}
-		switch c.Type {
-		case "tcp":
-			t, err := hostPort(c.Target, 22)
-			if err != nil {
-				return fmt.Errorf("%s: target: %w", where, err)
-			}
-			c.Target = t
-		case "tls":
-			t := c.Target
-			if strings.Contains(t, "://") {
-				u, err := url.Parse(t)
-				if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-					return fmt.Errorf("%s: tls target %q: use host[:port] or an https URL", where, t)
-				}
-				t = u.Host
-			}
-			t, err := hostPort(t, 443)
-			if err != nil {
-				return fmt.Errorf("%s: target: %w", where, err)
-			}
-			c.Target = t
-		case "http":
-			u, err := url.Parse(c.Target)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-				return fmt.Errorf("%s: http target %q must be an http:// or https:// URL", where, c.Target)
-			}
-			if c.ExpectStatus < 100 || c.ExpectStatus > 599 {
-				return fmt.Errorf("%s: expect_status %d is not an HTTP status", where, c.ExpectStatus)
-			}
-		default:
-			return fmt.Errorf("%s: type %q is not valid; use tcp, http or tls", where, c.Type)
-		}
 	}
 	gseen := map[string]bool{}
 	for i, g := range p.Groups {
@@ -194,6 +171,53 @@ func (p *Probes) validate() error {
 			return fmt.Errorf("probes.groups: node %q appears twice", g.Node)
 		}
 		gseen[g.Node] = true
+	}
+	return nil
+}
+
+// validate checks one check with its defaults applied and normalises its
+// target. The errors carry no prefix; the callers add theirs.
+func (c *ProbeCheck) validate() error {
+	if !validProbeID(c.ID) || c.Node == "" {
+		return fmt.Errorf("id (no spaces or slashes) and node are required")
+	}
+	if c.Interval.Duration < 5*time.Second {
+		return fmt.Errorf("interval at least 5s")
+	}
+	if c.Timeout.Duration <= 0 || c.DownAfter < 1 || c.BackAfter < 1 {
+		return fmt.Errorf("timeout must be positive, down_after and back_after at least 1")
+	}
+	switch c.Type {
+	case "tcp":
+		t, err := hostPort(c.Target, 22)
+		if err != nil {
+			return fmt.Errorf("target: %w", err)
+		}
+		c.Target = t
+	case "tls":
+		t := c.Target
+		if strings.Contains(t, "://") {
+			u, err := url.Parse(t)
+			if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+				return fmt.Errorf("tls target %q: use host[:port] or an https URL", t)
+			}
+			t = u.Host
+		}
+		t, err := hostPort(t, 443)
+		if err != nil {
+			return fmt.Errorf("target: %w", err)
+		}
+		c.Target = t
+	case "http":
+		u, err := url.Parse(c.Target)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return fmt.Errorf("http target %q must be an http:// or https:// URL", c.Target)
+		}
+		if c.ExpectStatus < 100 || c.ExpectStatus > 599 {
+			return fmt.Errorf("expect_status %d is not an HTTP status", c.ExpectStatus)
+		}
+	default:
+		return fmt.Errorf("type %q is not valid; use tcp, http or tls", c.Type)
 	}
 	return nil
 }

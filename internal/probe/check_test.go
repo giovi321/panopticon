@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"math/big"
 	"net"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/giovi321/panopticon/internal/config"
 )
 
 func realRunner(now time.Time, roots *x509.CertPool) *runner {
@@ -164,5 +167,103 @@ func TestCertificateExpired(t *testing.T) {
 	res := realRunner(now, pool).run(context.Background(), Spec{Type: typeTLS, Target: srv.Listener.Addr().String(), Timeout: 2 * time.Second})
 	if res.OK || res.CertDays == nil || *res.CertDays > -0.9 {
 		t.Errorf("expired cert: %+v days=%v", res, res.CertDays)
+	}
+}
+
+func TestRunOnceHTTPDetail(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(503)
+		w.Write([]byte(strings.Repeat("x", 5000)))
+	}))
+	defer srv.Close()
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "web", Node: "host1", Type: "http", Target: srv.URL, ExpectStatus: 200,
+		Timeout: config.Duration{Duration: 2 * time.Second},
+	}, Deps{})
+	if res.OK || res.Detail == nil || res.Detail.Status != 503 || len(res.Detail.Body) != 2048 {
+		t.Fatalf("result %+v detail %+v", res, res.Detail)
+	}
+	j, err := json.Marshal(res.Detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(j), "notAfter") {
+		t.Errorf("an http detail has a certificate expiry: %.80s", j)
+	}
+}
+
+func TestRunOnceExcerptEndsOnWholeCharacter(t *testing.T) {
+	// The 2 KiB limit falls inside the three-byte sign.
+	head := strings.Repeat("x", maxDetailBody-1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(head + "\u20ac and more"))
+	}))
+	defer srv.Close()
+	for _, keyword := range []string{"", "more"} {
+		res := RunOnce(context.Background(), config.ProbeCheck{
+			ID: "web", Node: "host1", Type: "http", Target: srv.URL, ExpectStatus: 200, Keyword: keyword,
+			Timeout: config.Duration{Duration: 2 * time.Second},
+		}, Deps{})
+		if !res.OK || res.Detail == nil || res.Detail.Body != head {
+			t.Errorf("keyword %q: result %+v, want the excerpt cut before the sign", keyword, res)
+		}
+	}
+}
+
+// A test run without a keyword reads only the excerpt, so a body that never
+// ends does not hold it until the timeout.
+func TestRunOnceReadsOnlyTheExcerpt(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Repeat("x", maxDetailBody)))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "web", Node: "host1", Type: "http", Target: srv.URL, ExpectStatus: 200,
+		Timeout: config.Duration{Duration: 10 * time.Second},
+	}, Deps{})
+	if !res.OK || res.Latency > 5*time.Second {
+		t.Errorf("result OK %v after %s", res.OK, res.Latency)
+	}
+}
+
+func TestRunOnceTLSDetail(t *testing.T) {
+	now := time.Now()
+	c, pool := shortLivedCert(t, now.Add(-time.Hour), now.Add(36*time.Hour))
+	srv := tlsServer(t, c)
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "cert", Node: "host1", Type: "tls", Target: srv.Listener.Addr().String(),
+		Timeout: config.Duration{Duration: 2 * time.Second},
+	}, Deps{TLSConfig: &tls.Config{RootCAs: pool}})
+	d := res.Detail
+	if !res.OK || d == nil || d.Subject != "CN=probe test" || d.Issuer != "CN=probe test" || !d.NotAfter.Equal(c.Leaf.NotAfter) {
+		t.Fatalf("result %+v detail %+v", res, d)
+	}
+}
+
+// deadlineDialer notes how long the context gave the dial, then fails.
+type deadlineDialer struct{ left time.Duration }
+
+func (d *deadlineDialer) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	if at, ok := ctx.Deadline(); ok {
+		d.left = time.Until(at)
+	}
+	return nil, context.DeadlineExceeded
+}
+
+func TestRunOnceTimeoutCapped(t *testing.T) {
+	d := &deadlineDialer{}
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "ssh", Node: "host1", Type: "tcp", Target: "192.0.2.1:22",
+		Timeout: config.Duration{Duration: 2 * time.Minute},
+	}, Deps{Dialer: d})
+	if res.OK || d.left <= 29*time.Second || d.left > 30*time.Second {
+		t.Errorf("result %+v, deadline in %s, want 30s", res, d.left)
 	}
 }
