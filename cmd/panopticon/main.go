@@ -39,6 +39,7 @@ import (
 	"github.com/giovi321/panopticon/internal/auth"
 	"github.com/giovi321/panopticon/internal/brokerref"
 	"github.com/giovi321/panopticon/internal/brokers"
+	"github.com/giovi321/panopticon/internal/checks"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/demo"
 	"github.com/giovi321/panopticon/internal/disklayout"
@@ -460,14 +461,6 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		go demo.RunLayouts(ctx, st, dl, now)
 	}
 
-	if !demoMode {
-		// Always running: checks saved in Settings start and stop without a
-		// restart. Without checks a tick does nothing.
-		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log})
-		go ps.Run(ctx)
-		onChange(ctx, live, func(c config.Config) { ps.SetConfig(c.Probes) }, probeSections...)
-	}
-
 	ver, rev, built := buildInfo()
 	srv := &api.Server{State: st, Version: ver, Commit: rev, BuildDate: built, Started: now(), Now: now, Ping: db.Ping,
 		Demo: demoMode, Auth: authn, Accounts: db, Engine: eng, DeleteNode: db.DeleteNode, Map: mp, Backlog: db.Backlog, GateCounts: db.GateCounts, Dashboards: db, Prefs: db,
@@ -679,6 +672,24 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		return fmt.Errorf("maintenance: %w", err)
 	}
 	srv.Maint = mm
+	// Closed once the check results still queued at the stop are stored.
+	checksSaved := make(chan struct{})
+	if demoMode {
+		close(checksSaved)
+	} else {
+		results := checks.NewWriter(db, func(node string, at time.Time) bool {
+			return mm.Muted(node, at) || eng.HeldAt(node, at)
+		}, log, 0)
+		go func() { defer close(checksSaved); results.Run(ctx) }()
+		// Always running: checks saved in Settings start and stop without a
+		// restart. Without checks a tick does nothing.
+		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log, Results: results})
+		go ps.Run(ctx)
+		onChange(ctx, live, func(c config.Config) { ps.SetConfig(c.Probes) }, probeSections...)
+		checkService := &checks.Service{Store: db, Source: ps, Writer: results, State: st,
+			Defaults: func() config.ProbeDefaults { return live.Get().Config.Probes.Defaults }, Now: now}
+		_ = checkService // the API serves it
+	}
 	if err := startChannels(ctx, cfg, live, db, eng, brokerFor, mm, now, log, srv); err != nil {
 		return err
 	}
@@ -732,6 +743,7 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 	}
 	im.Wait()
 	flush()
+	<-checksSaved
 	log.Info("stopped cleanly")
 	return rs.result(nil)
 }
