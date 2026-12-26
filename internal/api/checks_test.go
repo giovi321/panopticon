@@ -74,14 +74,26 @@ func (f *fakeChecks) Resume(ref, who, source string) error {
 	return f.err
 }
 
+// secretTarget carries what a viewer must not read.
+const secretTarget = "https://u:pw@files.example.org/status?token=abc"
+
+// wantMaskedTarget fails when body shows the secrets of secretTarget or has
+// lost the rest of it.
+func wantMaskedTarget(t *testing.T, body string) {
+	t.Helper()
+	if strings.Contains(body, "pw") || strings.Contains(body, "abc") || !strings.Contains(body, "@files.example.org/status?token=") {
+		t.Errorf("target not masked: %s", body)
+	}
+}
+
 func twoRows() []checks.Row {
 	ratio := 0.5
 	up := checks.Uptime{Ratio: &ratio, Counted: 2}
 	beat := checks.Beat{S: "down", Err: `Get "https://files.example.org/status?token=abc": refused`}
 	return []checks.Row{
-		{Ref: "host1/web", Node: "host1", ID: "web", State: "down", Last: &beat, Beats: []checks.Beat{beat},
+		{Ref: "host1/web", Node: "host1", ID: "web", State: "down", Target: secretTarget, Last: &beat, Beats: []checks.Beat{beat},
 			Uptime: map[string]checks.Uptime{"24h": up}},
-		{Ref: "host2/db", Node: "host2", ID: "db", State: "up", Beats: []checks.Beat{}},
+		{Ref: "host2/db", Node: "host2", ID: "db", State: "up", Target: "192.0.2.10:5432", Beats: []checks.Beat{}},
 	}
 }
 
@@ -102,6 +114,10 @@ func TestChecksListJSON(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "abc") {
 		t.Errorf("error text not masked: %s", w.Body)
+	}
+	wantMaskedTarget(t, w.Body.String())
+	if got[1].Target != "192.0.2.10:5432" {
+		t.Errorf("host:port target = %q", got[1].Target)
 	}
 	for query, want := range map[string]string{"?node=host2": "host2/db", "?state=down": "host1/web"} {
 		if got := decode[[]checks.Row](t, r.do("GET", "/api/checks"+query, "")); len(got) != 1 || got[0].Ref != want {
@@ -142,6 +158,7 @@ func TestCheckDetailRange(t *testing.T) {
 	if strings.Contains(w.Body.String(), "abc") {
 		t.Errorf("error text not masked: %s", w.Body)
 	}
+	wantMaskedTarget(t, w.Body.String())
 	r.want(r.do("GET", "/api/checks/host1/web", ""), 200)
 	r.want(r.do("GET", "/api/checks/host1/web?range=2d", ""), 400)
 	if got := strings.Join(f.calls, ","); got != "detail host1/web 1y,detail host1/web 24h,detail host1/web 2d" {

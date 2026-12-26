@@ -20,6 +20,10 @@ Errors answer `{"error": "..."}`. URLs inside error texts have their passwords a
 | `500` | the call failed |
 | `503` | checks are off on this server |
 
+## Targets
+
+A `target` that is a URL is shown with its password and query values replaced by `xxxxx`, and a user name without a password is replaced too. `host:port` targets are shown as they are. The config list (`GET /api/config`, admin only) holds the target as saved.
+
 ## GET /api/checks
 
 Every check: down first, then unknown, up and paused, by node and id within a state.

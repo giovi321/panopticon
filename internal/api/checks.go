@@ -84,8 +84,11 @@ func (s *Server) checkOver(ref, rng string) (checks.Detail, error) {
 	return d, nil
 }
 
-// The error of a check can quote its URL, so every one that leaves is masked.
+// A target can hold a password or a token, and viewers who cannot read the
+// config read the checks; the error of a check can quote that URL. Both are
+// masked in every answer.
 func maskRow(r *checks.Row) {
+	r.Target = maskURL(r.Target)
 	if r.Last != nil {
 		last := *r.Last
 		last.Err = maskText(last.Err)
