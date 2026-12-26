@@ -102,6 +102,7 @@ export default defineConfig({
             { label: 'Ingest and health', link: '/api-reference/ingest-health/' },
             { label: 'Rules and issues', link: '/api-reference/rules-issues/' },
             { label: 'Map', link: '/api-reference/map/' },
+            { label: 'Checks', link: '/api-reference/checks/' },
             { label: 'Containers', link: '/api-reference/containers/' },
             { label: 'Disks', link: '/api-reference/disks/' },
             { label: 'Storage', link: '/api-reference/storage/' },

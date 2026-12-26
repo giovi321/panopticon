@@ -192,6 +192,9 @@ type Server struct {
 	// nil answers 503 on /api/gate and leaves the gate out of the issue JSON.
 	Gate channels.GateStore
 
+	// Checks answers for the probe checks; nil answers 503 under /api/checks.
+	Checks ChecksService
+
 	aiPins      aiPins
 	restartOnce sync.Once
 	keyExports  exportLimiter
@@ -299,6 +302,7 @@ func (s *Server) Handler() http.Handler {
 	s.configRoutes(mux)
 	s.aiRoutes(mux)
 	s.dataRoutes(mux)
+	s.checkRoutes(mux)
 	if s.MCP != nil {
 		mux.Handle("/mcp", s.MCP)
 	}
