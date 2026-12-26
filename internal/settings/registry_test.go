@@ -388,6 +388,8 @@ func TestGateKeysRegistered(t *testing.T) {
 		{"telegram.button_ttl", "channels", "duration", "168h"},
 		{"telegram.snooze_for", "channels", "duration", "24h"},
 		{"storage.retention.gate_days", "data", "int", 400},
+		{"storage.retention.check_results_days", "data", "int", 7},
+		{"storage.retention.check_rollups_days", "data", "int", 400},
 	}
 	for _, w := range want {
 		k, ok := Lookup(w.path)

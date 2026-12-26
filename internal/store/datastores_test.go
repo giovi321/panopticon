@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func storeIDs(t *testing.T, s *Store) []string {
 func TestDataStoresListed(t *testing.T) {
 	s := openTemp(t)
 	got := storeIDs(t, s)
-	want := []string{"issues", "history", "notices", "mcp_audit", "spend", "settings_audit", "auth_events", "sessions", "smart", "gate", "telegram_actions", "snapshots"}
+	want := []string{"issues", "history", "notices", "mcp_audit", "spend", "settings_audit", "auth_events", "sessions", "smart", "gate", "check_results", "check_history", "telegram_actions", "snapshots"}
 	if len(got) != len(want) {
 		t.Fatalf("stores %v, want %v", got, want)
 	}
@@ -43,6 +44,35 @@ func TestDataStoresListed(t *testing.T) {
 	if infos[0].RetentionKey != "storage.retention.resolved_days" || infos[1].RetentionKey != "history.retention" ||
 		infos[2].RetentionKey != "storage.retention.notices_days" {
 		t.Errorf("retention keys: %+v", infos[:3])
+	}
+}
+
+func TestCheckStoresRegistered(t *testing.T) {
+	ids := StoreIDs()
+	s := openTemp(t)
+	infos, err := s.DataStores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, key := range map[string]string{
+		"check_results": "storage.retention.check_results_days",
+		"check_history": "storage.retention.check_rollups_days",
+	} {
+		if !slices.Contains(ids, id) {
+			t.Errorf("%s not registered: %v", id, ids)
+		}
+		for _, i := range infos {
+			if i.ID == id && i.RetentionKey != key {
+				t.Errorf("%s: retention key %q, want %q", id, i.RetentionKey, key)
+			}
+		}
+	}
+	d, z := 7, 0
+	var cfg config.Config
+	cfg.Storage.Retention.CheckResultsDays, cfg.Storage.Retention.CheckRollupsDays = &d, &z
+	p := RetentionPolicy(cfg)
+	if p["check_results"] != 7*24*time.Hour || p["check_history"] != 0 {
+		t.Errorf("policy %v %v", p["check_results"], p["check_history"])
 	}
 }
 

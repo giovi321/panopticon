@@ -44,6 +44,11 @@ type Retention struct {
 	// GateDays deletes notification gate decisions and their feedback older
 	// than this many days. Default 400; 0 keeps everything.
 	GateDays *int `yaml:"gate_days"`
+	// CheckResultsDays deletes raw probe check results older than this many
+	// days, default 7. CheckRollupsDays deletes the hourly rollups and state
+	// changes of checks, default 400. 0 keeps everything.
+	CheckResultsDays *int `yaml:"check_results_days"`
+	CheckRollupsDays *int `yaml:"check_rollups_days"`
 }
 
 // newRetention lists the keys of Retention that default to 0, by yaml name.
@@ -91,6 +96,14 @@ func (s *Storage) applyDefaults() {
 		v := 400
 		s.Retention.GateDays = &v
 	}
+	if s.Retention.CheckResultsDays == nil {
+		v := 7
+		s.Retention.CheckResultsDays = &v
+	}
+	if s.Retention.CheckRollupsDays == nil {
+		v := 400
+		s.Retention.CheckRollupsDays = &v
+	}
 	for _, p := range s.Retention.newRetention() {
 		if *p == nil {
 			v := 0
@@ -120,6 +133,12 @@ func (s *Storage) validate() error {
 	}
 	if *s.Retention.GateDays < 0 {
 		return fmt.Errorf("storage.retention.gate_days: must not be negative; 0 keeps everything")
+	}
+	if *s.Retention.CheckResultsDays < 0 {
+		return fmt.Errorf("storage.retention.check_results_days: must not be negative; 0 keeps everything")
+	}
+	if *s.Retention.CheckRollupsDays < 0 {
+		return fmt.Errorf("storage.retention.check_rollups_days: must not be negative; 0 keeps everything")
 	}
 	for name, p := range s.Retention.newRetention() {
 		if **p < 0 {
