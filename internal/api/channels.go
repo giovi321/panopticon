@@ -71,6 +71,10 @@ func maskText(s string) string {
 	return urlInText.ReplaceAllStringFunc(s, maskURL)
 }
 
+// MaskText is maskText for the callers outside the package, such as the MCP
+// write tools.
+func MaskText(s string) string { return maskText(s) }
+
 // channelEvents lists the event names a channel's events list accepts.
 func (s *Server) channelEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, channels.EventKinds())

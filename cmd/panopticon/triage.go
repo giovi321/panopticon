@@ -8,6 +8,7 @@ import (
 	"github.com/giovi321/panopticon/internal/ai"
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/checks"
 	"github.com/giovi321/panopticon/internal/config"
 	"github.com/giovi321/panopticon/internal/disks"
 	"github.com/giovi321/panopticon/internal/engine"
@@ -21,6 +22,10 @@ import (
 	"github.com/giovi321/panopticon/internal/topo"
 	"github.com/giovi321/panopticon/internal/triage"
 )
+
+// The checks service must serve the MCP check tools: startTriage asserts it
+// from srv.Checks at run time.
+var _ mcpwrite.CheckOps = (*checks.Service)(nil)
 
 // startTriage builds the triage targets in the configured order and the
 // MCP server, and runs the triage service until ctx ends. The MCP server
@@ -54,6 +59,10 @@ func startTriage(ctx context.Context, cfg config.Config, live *settings.Live, db
 		Audit: db, AfterDecision: srv.AckOnDecision, Reserve: srv.Reserve, Now: now, Log: log,
 		Acknowledge: srv.AckIssue, Maint: srv.Maint, Map: mp, Integrations: srv.Integrations, Smart: srv,
 		Disks: srv,
+	}
+	// srv.Checks is nil where checks do not run; the tools then say so.
+	if ops, ok := srv.Checks.(mcpwrite.CheckOps); ok {
+		write.Checks = ops
 	}
 	if srv.Gate != nil {
 		write.GateFeedback = func(ctx context.Context, id int64, verdict, note, via string) (any, error) {
