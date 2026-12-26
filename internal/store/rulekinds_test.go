@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,8 +109,44 @@ func TestSeedsOnlyFreshDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	rs, _ := s.ListRules()
-	last := rs[len(rs)-1]
-	if last.Name != "Machine unreachable" || !reflect.DeepEqual(last.Selector.Kinds, []string{"host", "vm"}) {
-		t.Fatalf("seeded %+v", last)
+	i := slices.IndexFunc(rs, func(r engine.Rule) bool { return r.Name == "Machine unreachable" })
+	if i < 0 || !reflect.DeepEqual(rs[i].Selector.Kinds, []string{"host", "vm"}) {
+		t.Fatalf("seeded %+v", rs)
+	}
+}
+
+// An upgraded install keeps its own rules: nothing is inserted or changed,
+// whether or not the seeded mark is already there.
+func TestSeedRulesLeavesExistingRulesAlone(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, x := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		r, err := engine.Rule{Name: "Public URL down: " + x, Selector: engine.Selector{Node: "host1", Key: "probe/" + x + "/up"},
+			Raise: "[VALUE] == false", RaiseFor: "1m", Clear: "[VALUE] == true", Enabled: true}.Normalize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.InsertRule(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := s.ListRules()
+	if err != nil || len(before) != 7 {
+		t.Fatalf("rules %d, %v", len(before), err)
+	}
+	for _, mark := range []string{"absent", "present"} {
+		if err := s.SeedRules(engine.DefaultRules()); err != nil {
+			t.Fatal(err)
+		}
+		after, err := s.ListRules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(after, before) {
+			t.Fatalf("mark %s: rules changed: %+v", mark, after)
+		}
 	}
 }
