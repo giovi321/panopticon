@@ -92,7 +92,9 @@ func (s *Service) LoadPauses() error {
 }
 
 // Tick ends the pauses whose time is up and drops those of checks that are
-// gone from the config and the map.
+// gone from the config and the map. For the pauses that stay it resolves again:
+// a scheduler tick under way at the pause can write the check's items once
+// more, and an issue can open on them.
 func (s *Service) Tick(now time.Time) {
 	s.pauseMu.Lock()
 	defer s.pauseMu.Unlock()
@@ -112,6 +114,9 @@ func (s *Service) Tick(now time.Time) {
 		gone := checks != nil && !known[p.Node+"/"+p.Check]
 		expired := !p.Until.IsZero() && !now.Before(p.Until)
 		if !gone && !expired {
+			if err := s.resolve(p.Node, p.Check, p.SetBy); err != nil {
+				slog.Error("resolve paused check", "node", p.Node, "check", p.Check, "err", err)
+			}
 			continue
 		}
 		if _, err := s.Store.DeleteCheckPause(p.Node, p.Check); err != nil {

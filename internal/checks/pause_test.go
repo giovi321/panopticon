@@ -94,6 +94,56 @@ func TestPauseResolvesItemIssues(t *testing.T) {
 	}
 }
 
+// A scheduler tick under way at the pause writes the item again and an issue
+// opens on it: the next Tick resolves it, and the one after does nothing.
+func TestTickResolvesAnIssueRaisedAfterThePause(t *testing.T) {
+	s, _, db, _ := pauseService(t)
+	eng := engine.New(db, s.State, s.Now, time.Hour, testLog())
+	if err := eng.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.CreateRule(engine.Rule{Name: "down", Enabled: true, Type: engine.TypeThreshold,
+		Selector: engine.Selector{Key: "probe/*/up"}, Raise: "[VALUE] < 1", RaiseFor: "0s",
+		Clear: "[VALUE] >= 1", ClearFor: "0s", Severity: engine.SevWarning}); err != nil {
+		t.Fatal(err)
+	}
+	s.Issues = eng
+	if _, err := s.Pause("host1/web", time.Time{}, "", "admin", "web"); err != nil {
+		t.Fatal(err)
+	}
+	s.State.Observe(state.Observation{Node: "host1", Key: "probe/web/up", Source: state.SourceProbe, Raw: "0", At: t0})
+	eng.Evaluate()
+	open, err := eng.Issues(false)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open issues %+v, %v", open, err)
+	}
+	s.Tick(t0)
+	p, _ := eng.Issue(open[0].ID)
+	if p.State != engine.StateResolved || p.Events[len(p.Events)-1].Text != "Recovered: check paused" {
+		t.Fatalf("issue %s %+v", p.State, p.Events)
+	}
+	if items := s.State.Items("host1"); len(items) != 0 {
+		t.Errorf("items %+v", items)
+	}
+
+	changed, cancel := eng.Subscribe()
+	defer cancel()
+	s.State.TakeDirty()
+	s.State.TakeGone()
+	s.Tick(t0)
+	select {
+	case <-changed:
+		t.Error("a tick with nothing to resolve notified the engine's subscribers")
+	default:
+	}
+	if q, _ := eng.Issue(p.ID); len(q.Events) != len(p.Events) {
+		t.Errorf("events %+v", q.Events)
+	}
+	if gone := s.State.TakeGone(); len(gone) != 0 {
+		t.Errorf("forgot %v", gone)
+	}
+}
+
 func TestPauseStoresTheRowAndReplacesIt(t *testing.T) {
 	s, _, db, now := pauseService(t)
 	if _, err := s.Pause("host1/web", time.Time{}, "first", "admin", "web"); err != nil {
