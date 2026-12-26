@@ -204,3 +204,25 @@ func TestNoAuthBlockLoads(t *testing.T) {
 		t.Errorf("partial block in local mode: %v", err)
 	}
 }
+
+func TestCheckRetentionDays(t *testing.T) {
+	base := "auth: {mode: none}\n"
+	c, err := load(t, base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Storage.Retention
+	if r.CheckResultsDays == nil || *r.CheckResultsDays != 7 || r.CheckRollupsDays == nil || *r.CheckRollupsDays != 400 {
+		t.Fatalf("defaults: %v %v", r.CheckResultsDays, r.CheckRollupsDays)
+	}
+	c, err = load(t, base+"storage: {retention: {check_results_days: 0, check_rollups_days: 0}}\n", nil)
+	if err != nil || *c.Storage.Retention.CheckResultsDays != 0 || *c.Storage.Retention.CheckRollupsDays != 0 {
+		t.Fatalf("explicit zeros: %+v %v", c.Storage.Retention, err)
+	}
+	for _, key := range []string{"check_results_days", "check_rollups_days"} {
+		_, err := load(t, base+"storage: {retention: {"+key+": -1}}\n", nil)
+		if err == nil || !strings.Contains(err.Error(), "storage.retention."+key) {
+			t.Errorf("%s: error %v, want one naming the key", key, err)
+		}
+	}
+}

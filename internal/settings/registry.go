@@ -184,6 +184,8 @@ var keys = []Key{
 	k("storage.retention.sessions_days", "data", "Keep ended sessions for (days)", "int", Hot, def(7), atLeast(0)),
 	k("storage.retention.smart_payload_days", "data", "Keep SMART report payloads for (days)", "int", Hot, def(730), atLeast(0)),
 	k("storage.retention.gate_days", "data", "Keep notification gate decisions for (days)", "int", Hot, def(400), atLeast(0)),
+	k("storage.retention.check_results_days", "data", "Keep check results for (days)", "int", Hot, def(7), atLeast(0)),
+	k("storage.retention.check_rollups_days", "data", "Keep check history for (days)", "int", Hot, def(400), atLeast(0)),
 	k("storage.snapshot.keep", "data", "Snapshots to keep", "int", Hot, def(7), atLeast(0)),
 	k("storage.snapshot.at", "data", "Snapshot and retention time", "string", Hot, def("03:30"), pat(hhmm)),
 	k("storage.snapshot.dir", "data", "Snapshot folder", "string", Hot),

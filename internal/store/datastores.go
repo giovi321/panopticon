@@ -491,6 +491,23 @@ var builtinStores = []StoreDef{
 		Prune: func(s *Store, cutoff time.Time) (int64, error) { return s.pruneGate(cutoff) },
 	},
 	{
+		ID: "check_results", Label: "Check results",
+		Tables:       []string{"check_results"},
+		RetentionKey: "storage.retention.check_results_days",
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.CheckResultsDays) },
+		Oldest:       minUnix(`SELECT min(t) FROM check_results`),
+		Prune:        func(s *Store, cutoff time.Time) (int64, error) { return s.PruneCheckResults(cutoff) },
+	},
+	{
+		ID: "check_history", Label: "Check history",
+		Tables:       []string{"check_rollups", "check_changes"},
+		RetentionKey: "storage.retention.check_rollups_days",
+		Retention:    func(c config.Config) time.Duration { return days(c.Storage.Retention.CheckRollupsDays) },
+		Oldest: minUnix(`SELECT min(t) FROM
+			(SELECT min(hour) AS t FROM check_rollups UNION ALL SELECT min(t) FROM check_changes)`),
+		Prune: func(s *Store, cutoff time.Time) (int64, error) { return s.PruneCheckHistory(cutoff) },
+	},
+	{
 		// A button stays valid until it expires; the row is kept 30 days
 		// longer so a late press reads expired and not unknown.
 		ID: "telegram_actions", Label: "Telegram buttons",
@@ -518,6 +535,17 @@ func minText(q string) func(*Store) (string, error) {
 		var v string
 		err := s.db.QueryRow(q).Scan(&v)
 		return v, err
+	}
+}
+
+// minUnix is the Oldest of a table whose times are Unix seconds.
+func minUnix(q string) func(*Store) (string, error) {
+	return func(s *Store) (string, error) {
+		var t *int64
+		if err := s.db.QueryRow(q).Scan(&t); err != nil || t == nil {
+			return "", err
+		}
+		return time.Unix(*t, 0).UTC().Format(time.RFC3339), nil
 	}
 }
 
