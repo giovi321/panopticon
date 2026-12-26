@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/giovi321/panopticon/internal/config"
 )
 
 func realRunner(now time.Time, roots *x509.CertPool) *runner {
@@ -164,5 +166,55 @@ func TestCertificateExpired(t *testing.T) {
 	res := realRunner(now, pool).run(context.Background(), Spec{Type: typeTLS, Target: srv.Listener.Addr().String(), Timeout: 2 * time.Second})
 	if res.OK || res.CertDays == nil || *res.CertDays > -0.9 {
 		t.Errorf("expired cert: %+v days=%v", res, res.CertDays)
+	}
+}
+
+func TestRunOnceHTTPDetail(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(503)
+		w.Write([]byte(strings.Repeat("x", 5000)))
+	}))
+	defer srv.Close()
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "web", Node: "host1", Type: "http", Target: srv.URL, ExpectStatus: 200,
+		Timeout: config.Duration{Duration: 2 * time.Second},
+	}, Deps{})
+	if res.OK || res.Detail == nil || res.Detail.Status != 503 || len(res.Detail.Body) != 2048 {
+		t.Fatalf("result %+v detail %+v", res, res.Detail)
+	}
+}
+
+func TestRunOnceTLSDetail(t *testing.T) {
+	now := time.Now()
+	c, pool := shortLivedCert(t, now.Add(-time.Hour), now.Add(36*time.Hour))
+	srv := tlsServer(t, c)
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "cert", Node: "host1", Type: "tls", Target: srv.Listener.Addr().String(),
+		Timeout: config.Duration{Duration: 2 * time.Second},
+	}, Deps{TLSConfig: &tls.Config{RootCAs: pool}})
+	d := res.Detail
+	if !res.OK || d == nil || d.Subject != "CN=probe test" || d.Issuer != "CN=probe test" || !d.NotAfter.Equal(c.Leaf.NotAfter) {
+		t.Fatalf("result %+v detail %+v", res, d)
+	}
+}
+
+// deadlineDialer notes how long the context gave the dial, then fails.
+type deadlineDialer struct{ left time.Duration }
+
+func (d *deadlineDialer) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	if at, ok := ctx.Deadline(); ok {
+		d.left = time.Until(at)
+	}
+	return nil, context.DeadlineExceeded
+}
+
+func TestRunOnceTimeoutCapped(t *testing.T) {
+	d := &deadlineDialer{}
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "ssh", Node: "host1", Type: "tcp", Target: "192.0.2.1:22",
+		Timeout: config.Duration{Duration: 2 * time.Minute},
+	}, Deps{Dialer: d})
+	if res.OK || d.left <= 29*time.Second || d.left > 30*time.Second {
+		t.Errorf("result %+v, deadline in %s, want 30s", res, d.left)
 	}
 }

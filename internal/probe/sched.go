@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +32,26 @@ type Deps struct {
 	// After waits for d; default time.After.
 	After func(d time.Duration) <-chan time.Time
 	Log   *slog.Logger
+	// Results gets every raw result; nil means no sink.
+	Results ResultSink
+}
+
+// Beat is one raw result of one check.
+type Beat struct {
+	Node, ID      string
+	At            time.Time
+	Result        Result
+	Before, After string // thresholded state: "unknown", "up", "down"
+}
+
+// ResultSink receives every raw result from apply. Record must not block.
+type ResultSink interface{ Record(Beat) }
+
+// CheckStatus is one configured or map check as of the last tick.
+type CheckStatus struct {
+	Spec   Spec
+	State  string // "unknown", "up", "down", "paused"
+	Paused bool
 }
 
 type status int
@@ -39,6 +61,16 @@ const (
 	up
 	down
 )
+
+func (st status) String() string {
+	switch st {
+	case up:
+		return "up"
+	case down:
+		return "down"
+	}
+	return "unknown"
+}
 
 type probeState struct {
 	spec     Spec
@@ -57,6 +89,8 @@ type Scheduler struct {
 	cfg     config.Probes
 	mu      sync.Mutex
 	pending *config.Probes
+	paused  map[string]bool // refs; replaced, never changed
+	checks  []CheckStatus   // snapshot of the last tick
 	d       Deps
 	run     *runner
 
@@ -114,6 +148,63 @@ func (s *Scheduler) adopt() {
 	}
 }
 
+// SetPaused replaces the set of paused checks, keyed node/id. From the next
+// tick a paused check does not run, holds no node offline and has no items.
+// Safe to call while Run is running.
+func (s *Scheduler) SetPaused(refs map[string]bool) {
+	p := maps.Clone(refs)
+	s.mu.Lock()
+	s.paused = p
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) pausedRefs() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paused
+}
+
+// Checks lists every configured and map check, paused ones included, sorted
+// by node and id, as of the end of the last tick. Safe to call while Run is
+// running.
+func (s *Scheduler) Checks() []CheckStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.checks)
+}
+
+// snapshot publishes what Checks returns.
+func (s *Scheduler) snapshot(specs []Spec) {
+	paused := s.pausedRefs()
+	out := make([]CheckStatus, 0, len(specs))
+	for _, sp := range specs {
+		c := CheckStatus{Spec: sp, State: unknown.String()}
+		if paused[sp.Ref()] {
+			c.State, c.Paused = "paused", true
+		} else if ps, ok := s.probes[key(sp.Node, sp.ID)]; ok {
+			c.State = ps.state.String()
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return key(out[i].Spec.Node, out[i].Spec.ID) < key(out[j].Spec.Node, out[j].Spec.ID)
+	})
+	s.mu.Lock()
+	s.checks = out
+	s.mu.Unlock()
+}
+
+// dropPaused unschedules the paused checks and removes their items. A check
+// that resumes later starts anew.
+func (s *Scheduler) dropPaused(specs []Spec, paused map[string]bool) {
+	for _, sp := range specs {
+		if paused[sp.Ref()] {
+			delete(s.probes, key(sp.Node, sp.ID))
+			s.forgetCheck(sp.Node, sp.ID)
+		}
+	}
+}
+
 func key(node, id string) string { return node + "\x00" + id }
 
 // specs resolves the explicit checks and, with from_map, one TCP check per
@@ -122,18 +213,8 @@ func (s *Scheduler) specs() []Spec {
 	var out []Spec
 	explicit := map[string]bool{}
 	for _, c := range s.cfg.Checks {
-		sp := Spec{
-			ID: c.ID, Node: c.Node, Type: checkType(c.Type), Target: c.Target,
-			Interval: c.Interval.Duration, Timeout: c.Timeout.Duration,
-			DownAfter: c.DownAfter, BackAfter: c.BackAfter,
-			ExpectStatus: c.ExpectStatus, Keyword: c.Keyword, Insecure: c.Insecure,
-			Affects: c.Type == "tcp",
-		}
-		if c.AffectsNode != nil {
-			sp.Affects = *c.AffectsNode
-		}
 		explicit[c.Node] = true
-		out = append(out, sp)
+		out = append(out, specOf(c))
 	}
 	if s.cfg.FromMap {
 		d := s.cfg.Defaults
@@ -156,6 +237,21 @@ func (s *Scheduler) specs() []Spec {
 	return out
 }
 
+// specOf resolves an explicit check.
+func specOf(c config.ProbeCheck) Spec {
+	sp := Spec{
+		ID: c.ID, Node: c.Node, Type: checkType(c.Type), Target: c.Target,
+		Interval: c.Interval.Duration, Timeout: c.Timeout.Duration,
+		DownAfter: c.DownAfter, BackAfter: c.BackAfter,
+		ExpectStatus: c.ExpectStatus, Keyword: c.Keyword, Insecure: c.Insecure,
+		Affects: c.Type == "tcp",
+	}
+	if c.AffectsNode != nil {
+		sp.Affects = *c.AffectsNode
+	}
+	return sp
+}
+
 func portOf(hostport string) string {
 	_, p, _ := net.SplitHostPort(hostport)
 	return p
@@ -170,11 +266,18 @@ func hasTag(tags []string, t string) bool {
 	return false
 }
 
-// reconcile brings the set of scheduled probes in line with the config and the
-// map. A new probe gets a random first due time within its interval.
-func (s *Scheduler) reconcile(now time.Time) {
+// reconcile brings the set of scheduled probes in line with the config, the
+// map and the pauses. A new probe gets a random first due time within its
+// interval. It returns every check, the paused ones included.
+func (s *Scheduler) reconcile(now time.Time) []Spec {
 	want := map[string]bool{}
-	for _, sp := range s.specs() {
+	specs := s.specs()
+	paused := s.pausedRefs()
+	s.dropPaused(specs, paused)
+	for _, sp := range specs {
+		if paused[sp.Ref()] {
+			continue
+		}
 		k := key(sp.Node, sp.ID)
 		want[k] = true
 		ps, ok := s.probes[k]
@@ -192,6 +295,7 @@ func (s *Scheduler) reconcile(now time.Time) {
 			delete(s.probes, k)
 		}
 	}
+	return specs
 }
 
 // seed marks nodes that are offline with a probe item saying false as ours, so
@@ -218,7 +322,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	if !s.seeded {
 		s.seed()
 	}
-	s.reconcile(now)
+	specs := s.reconcile(now)
 
 	var due []*probeState
 	for _, ps := range s.probes {
@@ -254,11 +358,18 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		return
 	}
 	at := s.d.Now()
+	// A check paused while it ran: its result is dropped.
+	paused := s.pausedRefs()
+	s.dropPaused(specs, paused)
 	for i, ps := range due {
+		if paused[ps.spec.Ref()] {
+			continue
+		}
 		s.apply(ps, results[i], at)
 		ps.next = at.Add(ps.spec.Interval + s.d.Jitter(ps.spec.Interval/10))
 	}
 	s.updateNodes(at)
+	s.snapshot(specs)
 }
 
 func (s *Scheduler) meta(ps *probeState, key, name, unit string, kind state.Kind) {
@@ -299,6 +410,9 @@ func (s *Scheduler) apply(ps *probeState, r Result, at time.Time) {
 			msg = "down: " + r.Err
 		}
 		s.d.Log.Info("probe state", "node", ps.spec.Node, "probe", ps.spec.ID, "state", msg)
+	}
+	if s.d.Results != nil {
+		s.d.Results.Record(Beat{Node: ps.spec.Node, ID: ps.spec.ID, At: at, Result: r, Before: prev.String(), After: ps.state.String()})
 	}
 	name := ps.spec.ID
 	if ps.state != unknown {
@@ -489,11 +603,16 @@ func (s *Scheduler) dropStaleItems(node string) {
 		if _, scheduled := s.probes[key(node, id)]; scheduled {
 			continue
 		}
-		prefix := "probe/" + id + "/"
-		for _, other := range s.d.State.Items(node) {
-			if other.Source == state.SourceProbe && strings.HasPrefix(other.Key, prefix) {
-				s.d.State.ForgetItem(node, other.Key)
-			}
+		s.forgetCheck(node, id)
+	}
+}
+
+// forgetCheck removes every item of the check, whatever its value.
+func (s *Scheduler) forgetCheck(node, id string) {
+	prefix := "probe/" + id + "/"
+	for _, it := range s.d.State.Items(node) {
+		if it.Source == state.SourceProbe && strings.HasPrefix(it.Key, prefix) {
+			s.d.State.ForgetItem(node, it.Key)
 		}
 	}
 }

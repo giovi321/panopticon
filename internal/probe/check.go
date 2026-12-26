@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/giovi321/panopticon/internal/config"
 )
 
 // Dialer opens connections; tests replace it.
@@ -24,7 +26,11 @@ type Dialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
-const maxBody = 1 << 20
+const (
+	maxBody        = 1 << 20
+	maxDetailBody  = 2 << 10
+	maxTestTimeout = 30 * time.Second
+)
 
 type checkType string
 
@@ -57,12 +63,44 @@ type Result struct {
 	Err      string
 	Latency  time.Duration
 	CertDays *float64
+	Detail   *Detail // filled only by RunOnce
 }
+
+// Detail is what a single test run shows beyond the verdict.
+type Detail struct {
+	Status   int       `json:"status,omitempty"`   // http
+	Body     string    `json:"body,omitempty"`     // http, first 2 KiB
+	Subject  string    `json:"subject,omitempty"`  // tls
+	Issuer   string    `json:"issuer,omitempty"`   // tls
+	NotAfter time.Time `json:"notAfter,omitempty"` // tls
+}
+
+// Ref names the check as node/id.
+func (s Spec) Ref() string { return s.Node + "/" + s.ID }
+
+// TypeOf is the check's type as text.
+func TypeOf(s Spec) string { return string(s.Type) }
 
 type runner struct {
 	dialer Dialer
 	tls    *tls.Config // base: RootCAs for tests; may be nil
 	now    func() time.Time
+	detail bool // fill Result.Detail
+}
+
+// RunOnce runs one check now, without writing anything. c must have passed
+// config.ValidateProbeCheck. The timeout is capped at 30 s.
+func RunOnce(ctx context.Context, c config.ProbeCheck, d Deps) Result {
+	if d.Dialer == nil {
+		d.Dialer = &net.Dialer{}
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	s := specOf(c)
+	s.Timeout = min(s.Timeout, maxTestTimeout)
+	r := &runner{dialer: d.Dialer, tls: d.TLSConfig, now: d.Now, detail: true}
+	return r.run(ctx, s)
 }
 
 func (r *runner) run(ctx context.Context, s Spec) Result {
@@ -125,19 +163,29 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 		return Result{Err: err.Error()}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != s.ExpectStatus {
-		return Result{Err: fmt.Sprintf("status %d, expected %d", resp.StatusCode, s.ExpectStatus)}
+	wantStatus := resp.StatusCode == s.ExpectStatus
+	var body []byte
+	var readErr error
+	if r.detail || (wantStatus && s.Keyword != "") {
+		body, readErr = io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	}
-	if s.Keyword != "" {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-		if err != nil {
-			return Result{Err: err.Error()}
-		}
-		if !strings.Contains(string(body), s.Keyword) {
-			return Result{Err: "keyword not in the response body"}
-		}
+	var res Result
+	if r.detail {
+		res.Detail = &Detail{Status: resp.StatusCode, Body: string(body[:min(len(body), maxDetailBody)])}
 	}
-	return Result{OK: true}
+	switch {
+	case !wantStatus:
+		res.Err = fmt.Sprintf("status %d, expected %d", resp.StatusCode, s.ExpectStatus)
+	// Without a keyword a scheduled run reads no body, so a read error
+	// fails a test run no more than it fails that one.
+	case s.Keyword != "" && readErr != nil:
+		res.Err = readErr.Error()
+	case s.Keyword != "" && !strings.Contains(string(body), s.Keyword):
+		res.Err = "keyword not in the response body"
+	default:
+		res.OK = true
+	}
+	return res
 }
 
 // certificate reads the leaf certificate's expiry. It handshakes without
@@ -165,6 +213,9 @@ func (r *runner) certificate(ctx context.Context, s Spec) Result {
 	now := r.now()
 	days := certs[0].NotAfter.Sub(now).Hours() / 24
 	res := Result{CertDays: &days}
+	if r.detail {
+		res.Detail = &Detail{Subject: certs[0].Subject.String(), Issuer: certs[0].Issuer.String(), NotAfter: certs[0].NotAfter}
+	}
 	if !s.Insecure {
 		opts := x509.VerifyOptions{DNSName: host, CurrentTime: now, Intermediates: x509.NewCertPool()}
 		if r.tls != nil {
