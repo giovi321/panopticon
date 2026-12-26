@@ -1,0 +1,320 @@
+package checks
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/probe"
+	"github.com/giovi321/panopticon/internal/state"
+	"github.com/giovi321/panopticon/internal/store"
+)
+
+type source []probe.CheckStatus
+
+func (s source) Checks() []probe.CheckStatus { return s }
+func (source) SetPaused(map[string]bool)     {}
+
+func check(node, id, st string) probe.CheckStatus {
+	return probe.CheckStatus{State: st, Paused: st == "paused", Spec: probe.Spec{
+		Node: node, ID: id, Type: "tcp", Target: node + ".example.org:22", Interval: time.Minute,
+		Timeout: time.Second, DownAfter: 2, BackAfter: 2, Affects: true}}
+}
+
+func defaults() config.ProbeDefaults {
+	return config.ProbeDefaults{Interval: config.Duration{Duration: time.Minute},
+		Timeout: config.Duration{Duration: 5 * time.Second}, DownAfter: 2, BackAfter: 2}
+}
+
+func newService(t *testing.T, st ResultStore, checks ...probe.CheckStatus) *Service {
+	t.Helper()
+	nodes := state.New(func() time.Time { return t0 }, time.Hour)
+	nodes.PutNode(state.Node{ID: "host1", Name: "First host"})
+	return &Service{Store: st, Source: source(checks), Writer: NewWriter(st, nil, testLog(), 0),
+		State: nodes, Defaults: defaults, Now: func() time.Time { return t0 }}
+}
+
+func TestListSortsDownUnknownUpPaused(t *testing.T) {
+	s := newService(t, openStore(t),
+		check("host1", "a", "paused"), check("host1", "b", "up"), check("host2", "a", "down"),
+		check("host1", "d", "down"), check("host1", "c", "down"), check("host1", "e", "unknown"))
+	var got []string
+	for _, r := range s.List(t0) {
+		got = append(got, r.Ref)
+	}
+	want := "host1/c host1/d host2/a host1/e host1/b host1/a"
+	if strings.Join(got, " ") != want {
+		t.Errorf("order %v, want %s", got, want)
+	}
+}
+
+func TestListRow(t *testing.T) {
+	db := openStore(t)
+	if err := db.AppendCheckResults([]store.CheckResult{result(t0.Add(-time.Minute), true)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutCheckPause(store.CheckPause{Node: "host1", Check: "web", Note: "swap", SetBy: "admin", SetAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(t, db, check("host1", "web", "paused"))
+	s.Rules = func(node, key string, affects bool) (string, string) {
+		if node != "host1" || key != "probe/web/up" || !affects {
+			t.Errorf("rules asked for %s %s %v", node, key, affects)
+		}
+		return "item", "Check down"
+	}
+	r := s.List(t0)[0]
+	if r.Node != "host1" || r.NodeName != "First host" || r.ID != "web" || r.Type != "tcp" || r.Origin != "config" ||
+		r.Target != "host1.example.org:22" || r.State != "paused" || !r.Affects || r.Rule != "item" || r.RuleName != "Check down" {
+		t.Errorf("row %+v", r)
+	}
+	if r.Paused == nil || r.Paused.Note != "swap" {
+		t.Errorf("pause %+v", r.Paused)
+	}
+	if r.Last == nil || r.Last.S != "up" || *r.Last.LatencyMS != 10 || len(r.Beats) != 1 {
+		t.Errorf("last %+v, beats %+v", r.Last, r.Beats)
+	}
+}
+
+func TestListMapChecksHaveOriginMap(t *testing.T) {
+	c := check("host2", "tcp22", "up")
+	c.Spec.FromMap = true
+	r := newService(t, openStore(t), c).List(t0)[0]
+	if r.Origin != "map" || r.NodeName != "host2" || r.Rule != "none" || r.Beats == nil || r.Last != nil {
+		t.Errorf("row %+v", r)
+	}
+}
+
+func TestDetailRejectsUnknownRange(t *testing.T) {
+	s := newService(t, openStore(t), check("host1", "web", "up"))
+	if _, err := s.Detail("host1/web", "2d", t0); !errors.Is(err, ErrInvalid) {
+		t.Errorf("err %v, want ErrInvalid", err)
+	}
+	if _, err := s.Detail("host1/nope", "24h", t0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err %v, want ErrNotFound", err)
+	}
+}
+
+func TestDetailBucketsAtMost168(t *testing.T) {
+	db := openStore(t)
+	rs := []store.CheckResult{result(t0.Add(-300*24*time.Hour), false), result(t0.Add(-time.Second), true), result(t0, true)}
+	rs[2].LatencyMS = 30
+	if err := db.AppendCheckResults(rs, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(t, db, check("host1", "web", "up"))
+	now := t0.Add(17 * time.Second)
+	for rng, counted := range map[string]int{"24h": 2, "7d": 2, "30d": 2, "1y": 3} {
+		d, err := s.Detail("host1/web", rng, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Range != rng || len(d.Buckets) > 168 || len(d.Buckets) < 100 {
+			t.Fatalf("%s: %d buckets", rng, len(d.Buckets))
+		}
+		sum := 0
+		var min, max float64 = 1000, 0
+		for _, b := range d.Buckets {
+			sum += b.Uptime.Counted
+			if (b.Avg == nil) != (b.Uptime.Counted == 0) {
+				t.Errorf("%s: bucket %+v", rng, b)
+			}
+			if b.Avg != nil {
+				if *b.Min < min {
+					min = *b.Min
+				}
+				if *b.Max > max {
+					max = *b.Max
+				}
+			}
+		}
+		if sum != counted || min != 10 || max != 30 {
+			t.Errorf("%s: counted %d (want %d), latency %v to %v", rng, sum, counted, min, max)
+		}
+	}
+}
+
+func TestDetailNewestChanges(t *testing.T) {
+	db := openStore(t)
+	var cs []store.CheckChange
+	for i := range 25 {
+		cs = append(cs, store.CheckChange{Node: "host1", Check: "web", At: t0.Add(time.Duration(i-30) * time.Minute), State: "down"})
+	}
+	if err := db.AppendCheckResults(nil, cs); err != nil {
+		t.Fatal(err)
+	}
+	d, err := newService(t, db, check("host1", "web", "up")).Detail("host1/web", "24h", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Changes) != 20 || !d.Changes[0].At.Equal(cs[24].At) {
+		t.Errorf("%d changes", len(d.Changes))
+	}
+}
+
+// A page ends on a whole second, so that paging by time skips nothing.
+func TestChangesKeepsASecondTogether(t *testing.T) {
+	db := openStore(t)
+	c := func(sec int, st string) store.CheckChange {
+		return store.CheckChange{Node: "host1", Check: "web", At: t0.Add(time.Duration(sec) * time.Second), State: st}
+	}
+	all := []store.CheckChange{c(1, "up"), c(2, "down"), c(2, "paused"), c(2, "resumed"), c(3, "up")}
+	if err := db.AppendCheckResults(nil, all); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(t, db, check("host1", "web", "up"))
+	page, err := s.Changes("host1/web", time.Time{}, 2)
+	if err != nil || len(page) != 4 {
+		t.Fatalf("first page %+v, %v", page, err)
+	}
+	rest, err := s.Changes("host1/web", page[len(page)-1].At, 2)
+	if err != nil || len(rest) != 1 || !rest[0].At.Equal(all[0].At) {
+		t.Errorf("second page %+v, %v", rest, err)
+	}
+}
+
+func TestChangesLimitCappedAt50(t *testing.T) {
+	db := openStore(t)
+	var cs []store.CheckChange
+	for i := range 60 {
+		cs = append(cs, store.CheckChange{Node: "host1", Check: "web", At: t0.Add(time.Duration(i) * time.Second), State: "up"})
+	}
+	if err := db.AppendCheckResults(nil, cs); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(t, db, check("host1", "web", "up"))
+	for _, limit := range []int{0, 500} {
+		got, err := s.Changes("host1/web", time.Time{}, limit)
+		if err != nil || len(got) != 50 {
+			t.Errorf("limit %d: %d changes, %v", limit, len(got), err)
+		}
+	}
+}
+
+func TestBeatsSpanAndCap(t *testing.T) {
+	db := openStore(t)
+	var rs []store.CheckResult
+	for i := range 2100 {
+		rs = append(rs, result(t0.Add(time.Duration(i)*time.Minute), true))
+	}
+	if err := db.AppendCheckResults(rs, []store.CheckChange{{Node: "host1", Check: "web", At: t0, State: "paused"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := newService(t, db, check("host1", "web", "up"))
+	got, err := s.Beats("host1/web", time.Time{}, time.Time{})
+	if err != nil || len(got) != 2000 || !got[1999].T.Equal(rs[2099].At) {
+		t.Errorf("%d beats, %v", len(got), err)
+	}
+	got, err = s.Beats("host1/web", rs[10].At, rs[12].At)
+	if err != nil || beatStates(got) != "up,up" {
+		t.Errorf("span %s, %v", beatStates(got), err)
+	}
+}
+
+func TestCheckTestWritesNothing(t *testing.T) {
+	spy := &spyStore{}
+	s := newService(t, spy)
+	s.State.TakeDirty()
+	days := 12.0
+	var ran config.ProbeCheck
+	s.Run = func(_ context.Context, c config.ProbeCheck) probe.Result {
+		ran = c
+		return probe.Result{OK: true, Latency: 2500 * time.Microsecond, CertDays: &days, Detail: &probe.Detail{Status: 200}}
+	}
+	got, err := s.Test(context.Background(), "admin", config.ProbeCheck{ID: "web", Node: "host1", Type: "tcp", Target: "files.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.OK || got.LatencyMS != 2.5 || *got.CertDays != 12 || got.Detail.Status != 200 {
+		t.Errorf("result %+v", got)
+	}
+	if ran.Target != "files.example.org:22" || ran.Timeout.Duration != 5*time.Second {
+		t.Errorf("ran %+v, want the defaults applied", ran)
+	}
+	s.Writer.flush()
+	if spy.appends != 0 || len(s.Writer.Recent("host1/web")) != 0 {
+		t.Error("a test run was stored")
+	}
+	if _, items := s.State.TakeDirty(); len(items) != 0 || len(s.State.Items("")) != 0 {
+		t.Error("a test run left an item")
+	}
+}
+
+func TestCheckTestRateLimit(t *testing.T) {
+	s := newService(t, &spyStore{})
+	now := t0
+	s.Now = func() time.Time { return now }
+	s.Run = func(context.Context, config.ProbeCheck) probe.Result { return probe.Result{OK: true} }
+	draft := config.ProbeCheck{ID: "web", Node: "host1", Type: "tcp", Target: "files.example.org"}
+	run := func(who string) error {
+		_, err := s.Test(context.Background(), who, draft)
+		return err
+	}
+	for i := range 10 {
+		if err := run("admin"); err != nil {
+			t.Fatalf("test %d: %v", i, err)
+		}
+		now = now.Add(time.Second)
+	}
+	if err := run("admin"); !errors.Is(err, ErrRateLimited) {
+		t.Errorf("11th: %v, want ErrRateLimited", err)
+	}
+	if err := run("other"); err != nil {
+		t.Errorf("another user: %v", err)
+	}
+	now = t0.Add(time.Minute)
+	if err := run("admin"); err != nil {
+		t.Errorf("a minute after the first: %v", err)
+	}
+
+	now = t0.Add(time.Hour)
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error)
+	s.Run = func(context.Context, config.ProbeCheck) probe.Result {
+		close(entered)
+		<-release
+		return probe.Result{OK: true}
+	}
+	go func() { done <- run("admin") }()
+	<-entered
+	if err := run("admin"); !errors.Is(err, ErrBusy) {
+		t.Errorf("concurrent: %v, want ErrBusy", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCheckTestInvalidDraft(t *testing.T) {
+	s := newService(t, &spyStore{})
+	_, err := s.Test(context.Background(), "admin", config.ProbeCheck{ID: "web", Node: "host1", Type: "ftp", Target: "files.example.org"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), `type "ftp" is not valid`) {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestCheckTestRef(t *testing.T) {
+	c := check("host1", "web", "up")
+	c.Spec.Type, c.Spec.Target = "http", "https://files.example.org/status"
+	c.Spec.ExpectStatus, c.Spec.Keyword, c.Spec.Insecure, c.Spec.Affects = 204, "ok", true, false
+	s := newService(t, &spyStore{}, c)
+	var ran config.ProbeCheck
+	s.Run = func(_ context.Context, c config.ProbeCheck) probe.Result {
+		ran = c
+		return probe.Result{Err: "timeout"}
+	}
+	got, err := s.TestRef(context.Background(), "admin", "host1/web")
+	if err != nil || got.OK || got.Err != "timeout" {
+		t.Fatalf("result %+v, %v", got, err)
+	}
+	if ran.Type != "http" || ran.Target != c.Spec.Target || ran.ExpectStatus != 204 || ran.Keyword != "ok" ||
+		!ran.Insecure || ran.Timeout.Duration != time.Second || *ran.AffectsNode {
+		t.Errorf("ran %+v", ran)
+	}
+	if _, err := s.TestRef(context.Background(), "admin", "host1/nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err %v, want ErrNotFound", err)
+	}
+}
