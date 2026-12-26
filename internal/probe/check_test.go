@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"math/big"
 	"net"
 	"net/http"
@@ -181,6 +182,54 @@ func TestRunOnceHTTPDetail(t *testing.T) {
 	}, Deps{})
 	if res.OK || res.Detail == nil || res.Detail.Status != 503 || len(res.Detail.Body) != 2048 {
 		t.Fatalf("result %+v detail %+v", res, res.Detail)
+	}
+	j, err := json.Marshal(res.Detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(j), "notAfter") {
+		t.Errorf("an http detail has a certificate expiry: %.80s", j)
+	}
+}
+
+func TestRunOnceExcerptEndsOnWholeCharacter(t *testing.T) {
+	// The 2 KiB limit falls inside the three-byte sign.
+	head := strings.Repeat("x", maxDetailBody-1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(head + "\u20ac and more"))
+	}))
+	defer srv.Close()
+	for _, keyword := range []string{"", "more"} {
+		res := RunOnce(context.Background(), config.ProbeCheck{
+			ID: "web", Node: "host1", Type: "http", Target: srv.URL, ExpectStatus: 200, Keyword: keyword,
+			Timeout: config.Duration{Duration: 2 * time.Second},
+		}, Deps{})
+		if !res.OK || res.Detail == nil || res.Detail.Body != head {
+			t.Errorf("keyword %q: result %+v, want the excerpt cut before the sign", keyword, res)
+		}
+	}
+}
+
+// A test run without a keyword reads only the excerpt, so a body that never
+// ends does not hold it until the timeout.
+func TestRunOnceReadsOnlyTheExcerpt(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Repeat("x", maxDetailBody)))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "web", Node: "host1", Type: "http", Target: srv.URL, ExpectStatus: 200,
+		Timeout: config.Duration{Duration: 10 * time.Second},
+	}, Deps{})
+	if !res.OK || res.Latency > 5*time.Second {
+		t.Errorf("result OK %v after %s", res.OK, res.Latency)
 	}
 }
 

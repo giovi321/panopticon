@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/giovi321/panopticon/internal/config"
 )
@@ -68,11 +69,11 @@ type Result struct {
 
 // Detail is what a single test run shows beyond the verdict.
 type Detail struct {
-	Status   int       `json:"status,omitempty"`   // http
-	Body     string    `json:"body,omitempty"`     // http, first 2 KiB
-	Subject  string    `json:"subject,omitempty"`  // tls
-	Issuer   string    `json:"issuer,omitempty"`   // tls
-	NotAfter time.Time `json:"notAfter,omitempty"` // tls
+	Status   int       `json:"status,omitempty"`  // http
+	Body     string    `json:"body,omitempty"`    // http, first 2 KiB
+	Subject  string    `json:"subject,omitempty"` // tls
+	Issuer   string    `json:"issuer,omitempty"`  // tls
+	NotAfter time.Time `json:"notAfter,omitzero"` // tls
 }
 
 // Ref names the check as node/id.
@@ -166,12 +167,15 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 	wantStatus := resp.StatusCode == s.ExpectStatus
 	var body []byte
 	var readErr error
-	if r.detail || (wantStatus && s.Keyword != "") {
+	switch {
+	case wantStatus && s.Keyword != "":
 		body, readErr = io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	case r.detail:
+		body, readErr = io.ReadAll(io.LimitReader(resp.Body, maxDetailBody))
 	}
 	var res Result
 	if r.detail {
-		res.Detail = &Detail{Status: resp.StatusCode, Body: string(body[:min(len(body), maxDetailBody)])}
+		res.Detail = &Detail{Status: resp.StatusCode, Body: excerpt(body)}
 	}
 	switch {
 	case !wantStatus:
@@ -186,6 +190,21 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 		res.OK = true
 	}
 	return res
+}
+
+// excerpt is the start of a body, at most maxDetailBody bytes, without a
+// character cut in half at the end.
+func excerpt(b []byte) string {
+	b = b[:min(len(b), maxDetailBody)]
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				b = b[:i]
+			}
+			break
+		}
+	}
+	return string(b)
 }
 
 // certificate reads the leaf certificate's expiry. It handshakes without
