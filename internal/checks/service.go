@@ -362,7 +362,11 @@ func (s *Service) buckets(node, id string, span, unit time.Duration, now time.Ti
 		n        int
 	}
 	sums := make([]sum, (span+width-1)/width)
+	// add returns the slice of at, or nil for a time at end or later.
 	add := func(at time.Time, n int, lo, total, hi float64) *sum {
+		if !at.Before(end) {
+			return nil
+		}
 		b := &sums[at.Sub(start)/width]
 		if b.n == 0 || lo < b.min {
 			b.min = lo
@@ -380,17 +384,23 @@ func (s *Service) buckets(node, id string, span, unit time.Duration, now time.Ti
 			return nil, err
 		}
 		for _, r := range rollups {
-			b := add(r.Hour, r.Total, r.LatMin, r.LatSum, r.LatMax)
-			b.rollups = append(b.rollups, r)
+			if b := add(r.Hour, r.Total, r.LatMin, r.LatSum, r.LatMax); b != nil {
+				b.rollups = append(b.rollups, r)
+			}
 		}
 	}
-	raw, err := s.Store.CheckResults(node, id, rawFrom, now.Add(time.Second), 0)
+	to := now.Add(time.Second)
+	if to.After(end) {
+		to = end
+	}
+	raw, err := s.Store.CheckResults(node, id, rawFrom, to, 0)
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range raw {
-		b := add(r.At, 1, r.LatencyMS, r.LatencyMS, r.LatencyMS)
-		b.raw = append(b.raw, r)
+		if b := add(r.At, 1, r.LatencyMS, r.LatencyMS, r.LatencyMS); b != nil {
+			b.raw = append(b.raw, r)
+		}
 	}
 	out := make([]Bucket, len(sums))
 	for i, b := range sums {

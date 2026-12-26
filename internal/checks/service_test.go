@@ -318,3 +318,36 @@ func TestCheckTestRef(t *testing.T) {
 		t.Errorf("err %v, want ErrNotFound", err)
 	}
 }
+
+// openEnd returns every result from from on, whatever to says.
+type openEnd struct{ *store.Store }
+
+func (s openEnd) CheckResults(node, check string, from, _ time.Time, limit int) ([]store.CheckResult, error) {
+	return s.Store.CheckResults(node, check, from, time.Time{}, limit)
+}
+
+// A probe can finish after the request took now, in the next unit.
+func TestDetailLeavesOutResultsAfterTheLastBucket(t *testing.T) {
+	db := openStore(t)
+	now := t0.Add(59*time.Minute + 59*time.Second + 400*time.Millisecond)
+	late := t0.Add(time.Hour)
+	if err := db.AppendCheckResults([]store.CheckResult{result(t0, true), result(late, true)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, st := range map[string]ResultStore{"store": db, "open end": openEnd{db}} {
+		s := newService(t, st, check("host1", "web", "up"))
+		for _, rng := range []string{"24h", "7d", "30d", "1y"} {
+			d, err := s.Detail("host1/web", rng, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := 0
+			for _, b := range d.Buckets {
+				sum += b.Uptime.Counted
+			}
+			if sum != 1 {
+				t.Errorf("%s %s: counted %d in the buckets, want 1", name, rng, sum)
+			}
+		}
+	}
+}
