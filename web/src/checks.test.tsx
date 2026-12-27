@@ -58,9 +58,19 @@ describe("checks list", () => {
     expect(view({ query: "zulu" })).toContain("No checks match")
     expect(view({ rows: [] })).toContain("No checks yet")
   })
-  it("shows the detail placeholder for a selected check", () => {
-    expect(view({ selected: "host1/alpha" })).toContain("Check details are not built yet")
-    expect(view()).not.toContain("Check details are not built yet")
+  it("shows the detail of a selected check", () => {
+    const html = view({ selected: "host1/alpha" })
+    expect(html).toContain('aria-label="Check host1/alpha"')
+    expect(html).toContain('href="#/checks"')
+    expect(view()).not.toContain('aria-label="Check ')
+  })
+  it("filters on exactly one node and offers to remove that filter", () => {
+    const two = [row("web"), row("db", { node: "host10", nodeName: "host10", ref: "host10/db" })]
+    const html = view({ rows: two, node: "host1" })
+    expect(links(html)).toEqual(["host1/web"])
+    expect(html).toContain("Node: host1")
+    expect(html).toContain('aria-label="Remove the node filter"')
+    expect(view({ rows: two })).not.toContain("Node: ")
   })
 })
 

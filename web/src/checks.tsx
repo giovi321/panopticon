@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
-import { Plus } from "lucide-react"
+import { Plus, X } from "lucide-react"
+import { CheckDetail } from "@/check-detail"
 import { BeatStrip } from "@/components/beat-strip"
 import { SignInAgain } from "@/components/sign-in-again"
 import { Button } from "@/components/ui/button"
@@ -36,7 +37,8 @@ const LOZENGE: Record<CheckRow["state"], string> = { up: "up", down: "down", unk
 // useChecks reads the list now and every 10 s while the tab is visible. As in
 // useJSON, a fetch that does not reach the server keeps the rows on screen:
 // the header says so.
-function useChecks(): { rows: CheckRow[] | null; error: string | null; signedOut: boolean } {
+// A new version reads the list at once.
+function useChecks(version: number): { rows: CheckRow[] | null; error: string | null; signedOut: boolean } {
   const [state, setState] = useState<{ rows: CheckRow[] | null; error: string | null; signedOut: boolean }>({
     rows: null,
     error: null,
@@ -71,23 +73,25 @@ function useChecks(): { rows: CheckRow[] | null; error: string | null; signedOut
       window.clearInterval(every)
       document.removeEventListener("visibilitychange", load)
     }
-  }, [])
+  }, [version])
   return state
 }
 
 const nodeFromHash = (hash: string) => new URLSearchParams(hash.split("?")[1] ?? "").get("node")
 
 export function ChecksScreen() {
-  const { rows, error, signedOut } = useChecks()
+  const [version, setVersion] = useState(0)
+  const { rows, error, signedOut } = useChecks(version)
   const [filter, setFilter] = useState<CheckFilter>("all")
-  // #/checks?node=<id> preselects the search.
-  const [query, setQuery] = useState(() => nodeFromHash(location.hash) ?? "")
+  const [query, setQuery] = useState("")
+  // #/checks?node=<id> keeps only that node's checks.
+  const [node, setNode] = useState(() => nodeFromHash(location.hash))
   const [selected, setSelected] = useState(() => checkRefFromHash(location.hash))
   useEffect(() => {
     const on = () => {
       setSelected(checkRefFromHash(location.hash))
-      const node = nodeFromHash(location.hash)
-      if (node !== null) setQuery(node)
+      const next = nodeFromHash(location.hash)
+      if (next !== null) setNode(next)
     }
     window.addEventListener("hashchange", on)
     return () => window.removeEventListener("hashchange", on)
@@ -102,6 +106,12 @@ export function ChecksScreen() {
       selected={selected}
       onFilter={setFilter}
       onQuery={setQuery}
+      node={node}
+      onClearNode={() => {
+        setNode(null)
+        if (nodeFromHash(location.hash) !== null) history.replaceState(null, "", location.hash.split("?")[0])
+      }}
+      onChanged={() => setVersion((v) => v + 1)}
       // The editor that this opens is not built yet.
       onNew={() => {}}
     />
@@ -118,11 +128,14 @@ export type ChecksViewProps = {
   onFilter: (f: CheckFilter) => void
   onQuery: (q: string) => void
   onNew: () => void
+  node?: string | null
+  onClearNode?: () => void
+  onChanged?: () => void
 }
 
-export function ChecksView({ rows, error, signedOut, filter, query, selected, onFilter, onQuery, onNew }: ChecksViewProps) {
+export function ChecksView({ rows, error, signedOut, filter, query, selected, onFilter, onQuery, onNew, node, onClearNode, onChanged }: ChecksViewProps) {
   const canWrite = useCanWrite()
-  const list = useMemo(() => filterChecks(sortChecks(rows ?? []), filter, query), [rows, filter, query])
+  const list = useMemo(() => filterChecks(sortChecks(rows ?? []), filter, query, node), [rows, filter, query, node])
   const down = (rows ?? []).filter((r) => r.state === "down").length
   return (
     <>
@@ -135,6 +148,14 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
               <span className="tabular font-semibold text-ink">{rows.length}</span> {rows.length === 1 ? "check" : "checks"},{" "}
               <span className="tabular font-semibold text-ink">{down}</span> down
             </p>
+          )}
+          {node && (
+            <span className="inline-flex items-center gap-1 rounded-sm border border-rule-strong bg-surface py-0.5 pl-2 pr-0.5 text-[0.8125rem]">
+              <span className="break-all">Node: {rows?.find((r) => r.node === node)?.nodeName ?? node}</span>
+              <Button type="button" variant="ghost" size="icon" className="size-6" aria-label="Remove the node filter" onClick={onClearNode}>
+                <X aria-hidden />
+              </Button>
+            </span>
           )}
           <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
             <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
@@ -192,11 +213,7 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
             </div>
             {selected && (
               <section aria-label={`Check ${selected}`} className="order-first min-w-0 border border-rule-strong bg-surface p-4 lg:order-none">
-                <h3 className="break-words font-mono text-[0.9375rem] font-bold">{selected}</h3>
-                <p className="mt-1 text-sm text-ink-2">Check details are not built yet</p>
-                <a href="#/checks" className="mt-2 inline-block text-sm font-semibold underline">
-                  Close
-                </a>
+                <CheckDetail key={selected} refId={selected} onChanged={onChanged} />
               </section>
             )}
           </div>

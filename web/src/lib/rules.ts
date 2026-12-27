@@ -228,3 +228,13 @@ export function fieldOfError(msg: string): string {
   }
   return ""
 }
+
+// newRuleKeyFromHash is the item key of "#/rules?new=1&key=<key>", the address
+// that opens the editor of a new rule; "" without a key, null for any other
+// address.
+export function newRuleKeyFromHash(hash: string): string | null {
+  const [path, query] = hash.split("?")
+  if (path !== "#/rules") return null
+  const q = new URLSearchParams(query ?? "")
+  return q.get("new") === "1" ? (q.get("key") ?? "") : null
+}
