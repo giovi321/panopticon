@@ -2,9 +2,13 @@ package probe
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"syscall"
@@ -30,6 +34,10 @@ var noAnswerErrnos = []syscall.Errno{
 	10051, 10053, 10054, 10060, 10061, 10065, // WSAENETUNREACH to WSAEHOSTUNREACH
 }
 
+// closedIdle is what the HTTP transport says when the far end closed before it
+// wrote the request. The error has no type and no exported value.
+const closedIdle = "http: server closed idle connection"
+
 // classify reads the error of a connection or request that got no reply. What
 // it does not recognise is CannotTell, so that an unknown failure never reads
 // as closed.
@@ -46,7 +54,26 @@ func classify(err error) Class {
 		errors.As(err, &errno) && slices.Contains(noAnswerErrnos, errno):
 		return NoAnswer
 	}
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err.Error() == closedIdle {
+		return NoAnswer
+	}
 	return CannotTell
+}
+
+// repliedTLS reports a failed handshake that shows the target replied: with a
+// certificate that does not pass, or with something that is not TLS.
+func repliedTLS(err error) bool {
+	var verification *tls.CertificateVerificationError
+	var authority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	var hostname x509.HostnameError
+	// Conn is set when the first bytes from the far end were not a TLS record.
+	var record tls.RecordHeaderError
+	return errors.Is(err, http.ErrSchemeMismatch) || // the same, when those bytes were HTTP
+		errors.As(err, &verification) || errors.As(err, &authority) ||
+		errors.As(err, &invalid) || errors.As(err, &hostname) ||
+		errors.As(err, &record) && record.Conn != nil
 }
 
 // classifyDNS reads the outcome of a lookup: records are an answer whether

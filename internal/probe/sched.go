@@ -287,7 +287,8 @@ func (s *Scheduler) reconcile(now time.Time) []Spec {
 			s.probes[k] = &probeState{spec: sp, next: now.Add(s.d.Jitter(sp.Interval)), metaDone: map[string]bool{}}
 			continue
 		}
-		if ps.spec.Target != sp.Target || ps.spec.Type != sp.Type {
+		// With ExpectFailure up means the opposite, so turning it starts anew.
+		if ps.spec.Target != sp.Target || ps.spec.Type != sp.Type || ps.spec.ExpectFailure != sp.ExpectFailure {
 			ps.okRun, ps.failRun, ps.state = 0, 0, unknown
 		}
 		ps.spec = sp

@@ -2,10 +2,12 @@ package probe
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -93,10 +95,22 @@ func TestClassHTTP(t *testing.T) {
 	wantClass(t, "404", h(notFound.URL), Answered)
 	wantClass(t, "closed port", h("http://"+closedPort(t)+"/"), NoAnswer)
 	wantClass(t, "closed without a reply", h("http://"+serveTCP(t, nil)+"/"), NoAnswer)
-	wantClass(t, "untrusted certificate", h(selfSigned.URL), NoAnswer)
-	wantClass(t, "no TLS on the port", h("https://"+serveTCP(t, nil)+"/"), NoAnswer)
-	wantClass(t, "plain HTTP on an https URL", h(strings.Replace(notFound.URL, "http:", "https:", 1)), NoAnswer)
-	s := h("http://" + silent + "/")
+	// A certificate that fails the check, or no TLS at all, is still a reply.
+	wantClass(t, "untrusted certificate", h(selfSigned.URL), Answered)
+	wantClass(t, "plain HTTP on an https URL", h(strings.Replace(notFound.URL, "http:", "https:", 1)), Answered)
+	wantClass(t, "not TLS on an https URL", h("https://"+garbage+"/"), Answered)
+	roots := x509.NewCertPool()
+	roots.AddCert(selfSigned.Certificate())
+	other := h(strings.Replace(selfSigned.URL, "127.0.0.1", "localhost", 1))
+	other.Timeout = 5 * time.Second
+	if res := realRunner(time.Now(), roots).run(context.Background(), other); res.Class != Answered {
+		t.Errorf("certificate for another name: class %q (%s)", res.Class, res.Err)
+	}
+	wantClass(t, "closed during the handshake", h("https://"+serveTCP(t, nil)+"/"), NoAnswer)
+	s := h("https://" + silent + "/")
+	s.Timeout = 300 * time.Millisecond
+	wantClass(t, "no handshake in time", s, NoAnswer)
+	s = h("http://" + silent + "/")
 	s.Timeout = 300 * time.Millisecond
 	wantClass(t, "no reply in time", s, NoAnswer)
 	wantClass(t, "redirect to nowhere", h(moved.URL), Answered)
@@ -137,6 +151,11 @@ func TestClassUnknownFailureIsCannotTell(t *testing.T) {
 	if c := classify(errors.New("something new")); c != CannotTell {
 		t.Errorf("class %q", c)
 	}
+	// The transport's own words for a close without a reply.
+	closed := &url.Error{Op: "Get", URL: "http://host1.example.org/", Err: errors.New("http: server closed idle connection")}
+	if c := classify(closed); c != NoAnswer {
+		t.Errorf("closed before the request: class %q", c)
+	}
 }
 
 func TestHealthyWithoutFlagUnchanged(t *testing.T) {
@@ -175,13 +194,33 @@ func TestExpectFailureRunOnce(t *testing.T) {
 
 func TestExpectFailureCannotTellIsUnhealthy(t *testing.T) {
 	addr := startDNS(t, testZone())
-	for name, s := range map[string]Spec{
-		"tcp":  {Type: typeTCP, Target: "nosuch.invalid:22"},
-		"http": {Type: typeHTTP, Target: "http://nosuch.invalid/", ExpectStatus: 200},
-		"tls":  {Type: typeTLS, Target: "nosuch.invalid:443"},
-		"dns":  dnsCheck(addr, "A", failingName),
+	// A resolver that never gets through, so a lookup lasts as long as the run.
+	stalled := &runner{now: time.Now, dialer: &net.Dialer{Resolver: &net.Resolver{PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}}}
+	slow := func(typ checkType, target string) Spec {
+		return Spec{Type: typ, Target: target, ExpectStatus: 200, Timeout: 300 * time.Millisecond}
+	}
+	usual := realRunner(time.Now(), nil)
+	for name, c := range map[string]struct {
+		r *runner
+		s Spec
+	}{
+		"tcp":                  {usual, Spec{Type: typeTCP, Target: "nosuch.invalid:22"}},
+		"http":                 {usual, Spec{Type: typeHTTP, Target: "http://nosuch.invalid/", ExpectStatus: 200}},
+		"tls":                  {usual, Spec{Type: typeTLS, Target: "nosuch.invalid:443"}},
+		"dns":                  {usual, dnsCheck(addr, "A", failingName)},
+		"tcp, lookup stalls":   {stalled, slow(typeTCP, "host1.example.org:22")},
+		"http, lookup stalls":  {stalled, slow(typeHTTP, "http://host1.example.org/")},
+		"https, lookup stalls": {stalled, slow(typeHTTP, "https://host1.example.org/")},
+		"tls, lookup stalls":   {stalled, slow(typeTLS, "host1.example.org:443")},
 	} {
-		res := Healthy(classOf(t, s), true)
+		if c.s.Timeout == 0 {
+			c.s.Timeout = 5 * time.Second
+		}
+		res := Healthy(c.r.run(context.Background(), c.s), true)
 		if res.OK || !strings.HasPrefix(res.Err, "cannot tell: ") || len(res.Err) == len("cannot tell: ") {
 			t.Errorf("%s: %+v", name, res)
 		}
