@@ -53,6 +53,7 @@ var routeDecisions = map[string]routeClass{
 	"DELETE /api/config/secrets/{name}":               admin,
 	"GET /api/auth/oidc/test/{id}":                    admin,
 	"POST /api/auth/oidc/test":                        admin,
+	"DELETE /api/checks/{node}/{id}/pause":            write,
 	"DELETE /api/config/{key}":                        admin,
 	"DELETE /api/dashboards/{id}":                     write,
 	"DELETE /api/holds/{node}":                        write,
@@ -74,6 +75,10 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/channels":                               read,
 	"GET /api/channels/events":                        read,
 	"GET /api/channels/{id}/deliveries":               read,
+	"GET /api/checks":                                 read,
+	"GET /api/checks/{node}/{id}":                     read,
+	"GET /api/checks/{node}/{id}/beats":               read,
+	"GET /api/checks/{node}/{id}/changes":             read,
 	"GET /api/config":                                 admin,
 	"GET /api/config/audit":                           admin,
 	"GET /api/config/schema":                          admin,
@@ -154,6 +159,8 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/ai/targets/{id}/pin":                   admin,
 	"POST /api/ai/targets/{id}/test":                  admin,
 	"POST /api/channels/{id}/test":                    write, // sends an outbound request; viewers are read only
+	"POST /api/checks/test":                           write, // sends an outbound request; viewers are read only
+	"POST /api/checks/{node}/{id}/pause":              write,
 	"POST /api/config/restart":                        admin,
 	"POST /api/dashboards":                            write,
 	"POST /api/dashboards/{id}/reset":                 write,

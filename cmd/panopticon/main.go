@@ -686,7 +686,8 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		ps := probe.New(cfg.Probes, probe.Deps{State: st, Now: now, Log: log, Results: results})
 		checkService := &checks.Service{Store: db, Source: ps, Writer: results, State: st,
 			Defaults: func() config.ProbeDefaults { return live.Get().Config.Probes.Defaults }, Now: now,
-			Issues: eng, Audit: db.AddSettingsAudit}
+			Issues: eng, Audit: db.AddSettingsAudit, Rules: eng.RuleCover}
+		srv.Checks = checkService
 		// Before the first tick, so a paused check does not run at the start.
 		if err := checkService.LoadPauses(); err != nil {
 			return fmt.Errorf("check pauses: %w", err)
