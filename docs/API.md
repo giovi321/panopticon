@@ -1975,7 +1975,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `queue_smart_review` | yes | `component` | As `POST /api/smart/reviews`: queues a manual review of a disk; when the newest passed or failed long test of the disk has a failed review, that review is queued again, still linked to the test |
 | `snooze_issue`, `unsnooze_issue` | yes | `issue` (string, such as `L27` or `256`), `until` or `for` | The `snooze` and `unsnooze` decisions, by the actor; the stack light acknowledgement follows as for a web decision. A snooze by the actor `triage` lasts at most 30 days |
 | `test_check` | yes | `ref` (`node/id`) | Runs an existing check once and stores nothing; it takes no target. One test at a time and 10 a minute for each caller |
-| `pause_check` | yes | `ref`, `note`, `until` or `for` | As `POST /api/checks/{node}/{id}/pause`; with neither `until` nor `for`, until resumed. The actor `triage` must give an end, at most 30 days ahead |
+| `pause_check` | yes | `ref`, `note`, `until` or `for` | As `POST /api/checks/{node}/{id}/pause`; with neither `until` nor `for`, until resumed. An end is at most 366 days ahead for every caller. The actor `triage` must give an end, at most 30 days ahead |
 | `resume_check` | yes | `ref` | As `DELETE /api/checks/{node}/{id}/pause` |
 | `list_node_bindings` | no | `node` | The node's bindings and suggestions |
 | `list_binding_entities` | no | `q`, `limit` | The picker: entities by provider |

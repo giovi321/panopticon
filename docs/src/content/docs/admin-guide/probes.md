@@ -41,13 +41,13 @@ Each check can override any of the four. The first run of each check is delayed 
 
 ## Explicit checks
 
-Add, test and edit checks on the [Checks screen](#checks-screen). Settings > Probes keeps the defaults, `from_map` and the groups. A check has an `id`, a `node`, a `type` (`tcp`, `http` or `tls`) and a `target`. Examples: an `http` check `web` on `host2` with target `https://files.example.org/status`, `expect_status` `200` and `keyword` `"installed":true`; a `tls` check `cert-web` on `host2` with target `files.example.org:443`; a `tcp` check `db` on `host1` with target `192.0.2.30:5432`. The fields are listed in [Configuration](../configuration/#probes).
+Add, test, edit and delete checks on the [Checks screen](#checks-screen). Settings > Probes keeps the defaults, `from_map` and the groups. A check has an `id`, a `node`, a `type` (`tcp`, `http` or `tls`) and a `target`. Examples: an `http` check `web` on `host2` with target `https://files.example.org/status`, `expect_status` `200` and `keyword` `"installed":true`; a `tls` check `cert-web` on `host2` with target `files.example.org:443`; a `tcp` check `db` on `host1` with target `192.0.2.30:5432`. The fields are listed in [Configuration](../configuration/#probes).
 
 `id` must be unique per node and contain no spaces or slashes. A check whose node is not on the map does not run. Probes never create nodes.
 
 ## Checks screen
 
-The Checks tab (`#/checks`) lists every check, the explicit ones and those made from the map. It reads the list again every 10 s. Viewers see everything; only administrators add, edit, test, pause and resume.
+The Checks tab (`#/checks`) lists every check, the explicit ones and those made from the map. It reads the list again every 10 s. Viewers see everything; only administrators add, edit, delete, test, pause and resume.
 
 ### List
 
@@ -81,16 +81,18 @@ The 24 h and 7 d ranges are drawn from the raw results, kept for 7 days by defau
 
 ### Add, edit and test
 
-"New check" opens a form with the fields of a `probes.checks` row, and "Edit" does the same for an existing check. The node and id of a saved check cannot be changed. A check set in the environment is read only. A map check cannot be edited: change its node on the map or `from_map` in Settings > Probes. The screen has no delete button: to remove a check, save the `probes.checks` list without it with `PUT /api/config/probes`.
+"New check" opens a form with the fields of a `probes.checks` row, and "Edit" does the same for an existing check. The node and id of a saved check cannot be changed. A check set in the environment is read only. A map check cannot be edited: change its node on the map or `from_map` in Settings > Probes. "Delete", at the foot of the edit form, removes a saved check after you confirm. A check set in the environment has no "Delete": remove it there. A map check has none either: it goes when its node loses its address or gets the tag `probe:none`, when the node gets an explicit check, or when `from_map` is switched off.
+
+A saved check that Panopticon refuses to load, because a field is not valid, does not run and is not in the list. Administrators see such checks in a "Not used" list above it, each with the reason and with "Edit" and "Remove".
 
 "Test" runs the form as it stands, once, and shows the outcome: passed or failed with the reason, the latency, for `http` the status and the start of the body, and for `tls` the certificate. It stores nothing, writes no item and raises no issue. The timeout of a test is capped at 30 s, and each user can run one test at a time and 10 a minute. A check can be saved after a failed test, for example when the target is down on purpose.
 
 ### Pause
 
-"Pause" in the check detail stops the check until a time, or until you resume it, with an optional note. A paused check:
+"Pause", in the check detail or in the menu of a list row, stops the check until a time, or until you resume it, with an optional note. "Resume" is in the same two places. A paused check:
 
 - Does not run, and has no items
-- Resolves the open issues of its items with the note "Check paused by <who>". The channels send this as a normal recovery
+- Resolves the open issues of its items with the note `Check paused by <who>`. The channels send this as a normal recovery
 - Releases the node: a node that only this check held offline is online again
 - Starts from the state unknown when it is resumed
 
@@ -102,7 +104,7 @@ The [MCP tools](../mcp-write-tools/) `pause_check` and `resume_check` do the sam
 
 New installs get a seeded rule "Check down": a warning on `probe/*/up` of every node. It is switched off. Switch it on under Rules to page for failing `http` and `tls` checks. An install that already had rules does not get it; write the rule yourself if you want it.
 
-Its key matches every probe check, so it also raises for `tcp`, map and group checks. A `tcp` or map check that decides the availability of a `host` or `vm` node already pages through "Machine unreachable", so with "Check down" on its failure raises a second issue. "Machine unreachable" does not select a `network` node, so a group on one is paged by "Check down" or a rule of your own.
+Its key matches every probe check, so it also raises for `tcp`, map and group checks. A check that decides the availability (`tcp` and map checks by default) of a `host` or `vm` node already pages through "Machine unreachable", so with "Check down" on its failure raises a second issue. "Machine unreachable" does not select a `network` node, so a group on one is paged by "Check down" or a rule of your own.
 
 A check that no enabled rule covers shows "No rule pages for this check", with an "Add a rule" link for administrators.
 
