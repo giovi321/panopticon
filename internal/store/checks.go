@@ -246,6 +246,45 @@ func (s *Store) CheckPauses() ([]CheckPause, error) {
 	return out, rows.Err()
 }
 
+// PutCheckRollups writes hourly rollups as they are, replacing those of the
+// same check and hour. It is for hours that have no raw results, as in the
+// sample data: AppendCheckResults computes the others again from the raw rows.
+func (s *Store) PutCheckRollups(rs []CheckRollup) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ins, err := tx.Prepare(`INSERT OR REPLACE INTO check_rollups (node, check_id, hour, total, ok, maint, lat_min, lat_sum, lat_max)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer ins.Close()
+	for _, r := range rs {
+		if _, err := ins.Exec(r.Node, r.Check, r.Hour.Unix(), r.Total, r.OK, r.Maint, r.LatMin, r.LatSum, r.LatMax); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteCheck removes the results, rollups and state changes of one check.
+// Its pause stays.
+func (s *Store) DeleteCheck(node, check string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"check_results", "check_rollups", "check_changes"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE node = ? AND check_id = ?`, node, check); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // PruneCheckResults deletes the raw results older than cutoff and returns how
 // many. The rollups stay.
 func (s *Store) PruneCheckResults(cutoff time.Time) (int64, error) {
