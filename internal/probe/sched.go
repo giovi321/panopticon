@@ -244,7 +244,9 @@ func specOf(c config.ProbeCheck) Spec {
 		Interval: c.Interval.Duration, Timeout: c.Timeout.Duration,
 		DownAfter: c.DownAfter, BackAfter: c.BackAfter,
 		ExpectStatus: c.ExpectStatus, Keyword: c.Keyword, Insecure: c.Insecure,
-		Affects: c.Type == "tcp",
+		Record: c.Record, Resolver: c.Resolver, Expect: c.Expect,
+		JSONPath: c.JSONPath, JSONExpect: c.JSONExpect, ExpectFailure: c.ExpectFailure,
+		Affects: c.Type == "tcp" && !c.ExpectFailure,
 	}
 	if c.AffectsNode != nil {
 		sp.Affects = *c.AffectsNode

@@ -530,3 +530,50 @@ func TestCandidateListRefusesLegacyTargetID(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// An older image reads a row written by a newer one: the field it does not
+// know must leave that row out, not stop the start.
+func TestStoredCheckRowWithUnknownFieldDoesNotStopStart(t *testing.T) {
+	e := mustStart(t, "", nil, map[string][]store.ListRow{"probes.checks": {
+		lrowOf("host1/ssh", `{"id":"ssh","node":"host1","type":"tcp","target":"192.0.2.10:22"}`),
+		lrowOf("host1/new", `{"id":"new","node":"host1","type":"tcp","target":"192.0.2.10:443","future_field":true}`),
+	}}, nil)
+	if c := e.Config.Probes.Checks; len(c) != 1 || c[0].ID != "ssh" {
+		t.Fatalf("checks = %+v", c)
+	}
+	if got, want := e.BadLists(), []string{"probes.checks[host1/new]"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("bad = %v, want %v", got, want)
+	}
+	var msg string
+	for _, it := range e.Lists["probes.checks"] {
+		if it.ID == "host1/new" {
+			msg = it.Error
+		}
+	}
+	if !strings.Contains(msg, "future_field") {
+		t.Errorf("error = %q, want it to name future_field", msg)
+	}
+}
+
+// A row written from a check that does not use the newer fields must stay
+// readable by an older image, which refuses keys it does not know.
+func TestItemObjectLeavesUnusedCheckFieldsOut(t *testing.T) {
+	keys := []string{"record", "resolver", "expect", "json_path", "json_expect", "expect_failure"}
+	m, err := ItemObject(config.ProbeCheck{ID: "ssh", Node: "host1", Type: "tcp", Target: "192.0.2.10:22"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			t.Errorf("plain tcp check has %s = %v", k, v)
+		}
+	}
+	m, err = ItemObject(config.ProbeCheck{ID: "name", Node: "host1", Type: "dns", Target: "files.example.org",
+		Record: "A", Expect: []string{"192.0.2.10"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m["record"] != "A" || !reflect.DeepEqual(m["expect"], []any{"192.0.2.10"}) {
+		t.Errorf("dns check = %v", m)
+	}
+}

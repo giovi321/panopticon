@@ -687,3 +687,35 @@ func TestChecksListsMapAndPaused(t *testing.T) {
 		t.Error("Checks returns its own slice")
 	}
 }
+
+func TestExpectFailureDoesNotDecideAvailability(t *testing.T) {
+	f := newFx(t, `  defaults: {interval: 60s, timeout: 2s, down_after: 2, back_after: 2}
+  checks:
+    - {id: closed, node: host1, type: tcp, target: "192.0.2.10:23", expect_failure: true}
+`)
+	f.host("host1", "192.0.2.10")
+	f.dial.set("192.0.2.10:23", true)
+	f.advance(10 * time.Minute)
+	if st := f.status("host1/closed"); st.Spec.Affects || !st.Spec.ExpectFailure {
+		t.Errorf("spec = %+v", st.Spec)
+	}
+	if f.avail("host1") != "" {
+		t.Errorf("a port that must stay closed set availability %q", f.avail("host1"))
+	}
+}
+
+func TestDNSDoesNotDecideAvailabilityByDefault(t *testing.T) {
+	f := newFx(t, `  defaults: {interval: 60s, timeout: 2s, down_after: 2, back_after: 2}
+  checks:
+    - {id: name, node: host1, type: dns, target: files.example.org, record: aaaa, resolver: 192.0.2.53, expect: ["2001:db8::1"]}
+`)
+	f.host("host1", "192.0.2.10")
+	f.advance(10 * time.Minute)
+	sp := f.status("host1/name").Spec
+	if sp.Affects || sp.Record != "AAAA" || sp.Resolver != "192.0.2.53:53" || len(sp.Expect) != 1 {
+		t.Errorf("spec = %+v", sp)
+	}
+	if f.avail("host1") != "" {
+		t.Errorf("a dns check set availability %q", f.avail("host1"))
+	}
+}
