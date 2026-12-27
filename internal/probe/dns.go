@@ -35,9 +35,9 @@ func (r *runner) dns(ctx context.Context, s Spec) Result {
 		}}
 	}
 	// The trailing dot keeps the system's search list and ndots out of the
-	// lookup. A PTR target is an address.
+	// lookup. An address, as a PTR target always is, stays as it is.
 	target := s.Target
-	if s.Record != "PTR" && !strings.HasSuffix(target, ".") {
+	if _, err := netip.ParseAddr(target); err != nil && !strings.HasSuffix(target, ".") {
 		target += "."
 	}
 	answers, err := lookup(ctx, res, s.Record, target)

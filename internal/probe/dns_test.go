@@ -58,6 +58,9 @@ func TestDNSEachRecordType(t *testing.T) {
 		{"NS", "host1.example.org", "ns1.example.org"},
 		{"SRV", "_https._tcp.example.org", "host1.example.org:443"},
 		{"PTR", "192.0.2.10", "host1.example.org"},
+		// An address is its own answer.
+		{"A", "192.0.2.1", "192.0.2.1"},
+		{"AAAA", "2001:db8::1", "2001:db8::1"},
 	} {
 		if res := runDNS(t, dnsCheck(addr, c.record, c.target, c.expect)); !res.OK {
 			t.Errorf("%s: %+v", c.record, res)
@@ -166,6 +169,9 @@ func TestDNSAsksTheAbsoluteName(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if !slices.Contains(asked, "host1.") {
+		t.Errorf("host1. was not asked for: %v", asked)
+	}
 	for _, n := range asked {
 		if n != "host1." && n != "fail.example.org." {
 			t.Errorf("asked for %s", n)
