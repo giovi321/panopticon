@@ -17,7 +17,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -79,6 +81,9 @@ type Result struct {
 	Detail    *Detail  // filled only by RunOnce
 
 	cause error // dns: the error behind Err
+	Class Class
+	Raw   *Result // the run before Healthy turned it round; nil without expect_failure
+	what  string  // what answered, for Healthy
 }
 
 // Detail is what a single test run shows beyond the verdict.
@@ -106,7 +111,8 @@ type runner struct {
 }
 
 // RunOnce runs one check now, without writing anything. c must have passed
-// config.ValidateProbeCheck. The timeout is capped at 30 s.
+// config.ValidateProbeCheck. The timeout is capped at 30 s. The result is the
+// one Healthy gives.
 func RunOnce(ctx context.Context, c config.ProbeCheck, d Deps) Result {
 	if d.Dialer == nil {
 		d.Dialer = &net.Dialer{}
@@ -117,7 +123,7 @@ func RunOnce(ctx context.Context, c config.ProbeCheck, d Deps) Result {
 	s := specOf(c)
 	s.Timeout = min(s.Timeout, maxTestTimeout)
 	r := &runner{dialer: d.Dialer, tls: d.TLSConfig, now: d.Now, detail: true}
-	return r.run(ctx, s)
+	return Healthy(r.run(ctx, s), s.ExpectFailure)
 }
 
 func (r *runner) run(ctx context.Context, s Spec) Result {
@@ -135,7 +141,7 @@ func (r *runner) run(ctx context.Context, s Spec) Result {
 	case typeDNS:
 		res = r.dns(ctx, s)
 	default:
-		res = Result{Err: "unknown type " + string(s.Type)}
+		res = Result{Err: "unknown type " + string(s.Type), Class: CannotTell}
 	}
 	res.Latency = time.Since(start)
 	return res
@@ -144,10 +150,10 @@ func (r *runner) run(ctx context.Context, s Spec) Result {
 func (r *runner) tcp(ctx context.Context, s Spec) Result {
 	c, err := r.dialer.DialContext(ctx, "tcp", s.Target)
 	if err != nil {
-		return Result{Err: err.Error()}
+		return Result{Err: err.Error(), Class: classify(err)}
 	}
 	c.Close()
-	return Result{OK: true}
+	return Result{OK: true, Class: Answered, what: "connection opened"}
 }
 
 func (r *runner) tlsConfig(insecure bool, serverName string) *tls.Config {
@@ -172,14 +178,36 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Target, nil)
+	// replied: bytes came back, from the target or from where it redirects to.
+	// The transport may still call these after Do has returned.
+	var replied, noHandshake atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GotFirstResponseByte: func() { replied.Store(true) },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err != nil {
+				noHandshake.Store(true)
+			}
+		},
+	}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodGet, s.Target, nil)
 	if err != nil {
-		return Result{Err: err.Error()}
+		return Result{Err: err.Error(), Class: CannotTell}
 	}
 	req.Header.Set("User-Agent", "panopticon-probe")
 	resp, err := client.Do(req)
 	if err != nil {
-		return Result{Err: err.Error()}
+		res := Result{Err: err.Error()}
+		switch {
+		case replied.Load():
+			res.Class, res.what = Answered, "a reply"
+		// Every way a handshake fails: the x509 and tls errors, many of which
+		// have no type of their own.
+		case noHandshake.Load():
+			res.Class = NoAnswer
+		default:
+			res.Class = classify(err)
+		}
+		return res
 	}
 	defer resp.Body.Close()
 	wantStatus := resp.StatusCode == s.ExpectStatus
@@ -194,7 +222,7 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 	case r.detail:
 		body, readErr = io.ReadAll(io.LimitReader(resp.Body, maxDetailBody))
 	}
-	var res Result
+	res := Result{Class: Answered, what: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	if r.detail {
 		res.Detail = &Detail{Status: resp.StatusCode, Body: excerpt(body)}
 	}
@@ -274,25 +302,25 @@ func excerpt(b []byte) string {
 func (r *runner) certificate(ctx context.Context, s Spec) Result {
 	host, _, err := net.SplitHostPort(s.Target)
 	if err != nil {
-		return Result{Err: err.Error()}
+		return Result{Err: err.Error(), Class: CannotTell}
 	}
 	conn, err := r.dialer.DialContext(ctx, "tcp", s.Target)
 	if err != nil {
-		return Result{Err: err.Error()}
+		return Result{Err: err.Error(), Class: classify(err)}
 	}
 	defer conn.Close()
 	cfg := r.tlsConfig(true, host)
 	tc := tls.Client(conn, cfg)
 	if err := tc.HandshakeContext(ctx); err != nil {
-		return Result{Err: err.Error()}
+		return Result{Err: err.Error(), Class: NoAnswer}
 	}
 	certs := tc.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
-		return Result{Err: "no certificate presented"}
+		return Result{Err: "no certificate presented", Class: Answered, what: "TLS handshake"}
 	}
 	now := r.now()
 	days := certs[0].NotAfter.Sub(now).Hours() / 24
-	res := Result{CertDays: &days}
+	res := Result{CertDays: &days, Class: Answered, what: "TLS handshake"}
 	if r.detail {
 		res.Detail = &Detail{Subject: certs[0].Subject.String(), Issuer: certs[0].Issuer.String(), NotAfter: certs[0].NotAfter}
 	}

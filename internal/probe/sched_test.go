@@ -749,3 +749,39 @@ func TestJSONValueItemForNumbersOnly(t *testing.T) {
 		})
 	}
 }
+
+const flagged = `  checks:
+    - {node: host1, id: closed, type: tcp, target: "host1.example.org:23", expect_failure: true, down_after: 2, interval: 15s}
+`
+
+func TestExpectFailureThresholdsUseHealthy(t *testing.T) {
+	f := newFx(t, flagged)
+	f.host("host1", "host1.example.org")
+	f.dial.set("host1.example.org:23", true)
+	f.advance(15 * time.Second)
+	if got := f.item("host1", "probe/closed/up"); got != "true" {
+		t.Fatalf("up %s after a refused connect", got)
+	}
+	if f.item("host1", "probe/closed/latency_ms") == "<none>" {
+		t.Error("no latency for a healthy result")
+	}
+	f.dial.set("host1.example.org:23", false)
+	f.advance(15 * time.Second)
+	if got := f.item("host1", "probe/closed/up"); got != "true" {
+		t.Fatalf("up %s after one answer", got)
+	}
+	f.advance(15 * time.Second)
+	if got := f.item("host1", "probe/closed/up"); got != "false" {
+		t.Errorf("up %s after two answers", got)
+	}
+}
+
+func TestExpectFailureBeatsCountHealthy(t *testing.T) {
+	f := newFx(t, flagged)
+	f.host("host1", "host1.example.org")
+	f.dial.set("host1.example.org:23", true)
+	f.advance(15 * time.Second)
+	if len(f.sink.beats) != 1 || !f.sink.beats[0].Result.OK || f.sink.beats[0].After != "up" {
+		t.Errorf("beats %+v", f.sink.beats)
+	}
+}
