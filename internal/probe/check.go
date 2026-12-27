@@ -325,6 +325,9 @@ func (r *runner) certificate(ctx context.Context, s Spec) Result {
 	cfg := r.tlsConfig(true, host)
 	tc := tls.Client(conn, cfg)
 	if err := tc.HandshakeContext(ctx); err != nil {
+		if repliedTLS(err) {
+			return Result{Err: err.Error(), Class: Answered, what: "a reply"}
+		}
 		return Result{Err: err.Error(), Class: NoAnswer}
 	}
 	certs := tc.ConnectionState().PeerCertificates

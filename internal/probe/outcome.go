@@ -61,8 +61,9 @@ func classify(err error) Class {
 	return CannotTell
 }
 
-// repliedTLS reports a failed handshake that shows the target replied: with a
-// certificate that does not pass, or with something that is not TLS.
+// repliedTLS reports a failed handshake or request that shows the target
+// replied: with a certificate that does not pass, with a TLS alert, or with
+// something that is not TLS.
 func repliedTLS(err error) bool {
 	var verification *tls.CertificateVerificationError
 	var authority x509.UnknownAuthorityError
@@ -70,10 +71,15 @@ func repliedTLS(err error) bool {
 	var hostname x509.HostnameError
 	// Conn is set when the first bytes from the far end were not a TLS record.
 	var record tls.RecordHeaderError
+	// An alert from the far end is a *net.OpError with this Op; AlertError is
+	// what QUIC gives for it.
+	var op *net.OpError
+	var alert tls.AlertError
 	return errors.Is(err, http.ErrSchemeMismatch) || // the same, when those bytes were HTTP
 		errors.As(err, &verification) || errors.As(err, &authority) ||
 		errors.As(err, &invalid) || errors.As(err, &hostname) ||
-		errors.As(err, &record) && record.Conn != nil
+		errors.As(err, &record) && record.Conn != nil ||
+		errors.As(err, &op) && op.Op == "remote error" || errors.As(err, &alert)
 }
 
 // classifyDNS reads the outcome of a lookup: records are an answer whether

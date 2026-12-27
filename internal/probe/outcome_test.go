@@ -2,8 +2,11 @@ package probe
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +53,18 @@ func serveTCP(t *testing.T, handle func(net.Conn)) string {
 		}
 	}()
 	return ln.Addr().String()
+}
+
+// alertingTLS answers a handshake without a client certificate with an alert.
+// TLS 1.2, where that alert arrives before the handshake ends.
+func alertingTLS(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MaxVersion: tls.VersionTLS12}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 // classOf runs one check. The timeout leaves room for a refused connect, which
@@ -106,6 +121,9 @@ func TestClassHTTP(t *testing.T) {
 	if res := realRunner(time.Now(), roots).run(context.Background(), other); res.Class != Answered {
 		t.Errorf("certificate for another name: class %q (%s)", res.Class, res.Err)
 	}
+	alert := h(alertingTLS(t).URL)
+	alert.Insecure = true
+	wantClass(t, "TLS alert", alert, Answered)
 	wantClass(t, "closed during the handshake", h("https://"+serveTCP(t, nil)+"/"), NoAnswer)
 	s := h("https://" + silent + "/")
 	s.Timeout = 300 * time.Millisecond
@@ -132,6 +150,14 @@ func TestClassTLS(t *testing.T) {
 	wantClass(t, "handshake", Spec{Type: typeTLS, Target: addr, Insecure: true}, Answered)
 	// The handshake completed; the chain is judged afterwards.
 	wantClass(t, "untrusted certificate", Spec{Type: typeTLS, Target: addr}, Answered)
+	wantClass(t, "TLS alert", Spec{Type: typeTLS, Target: alertingTLS(t).Listener.Addr().String()}, Answered)
+	plain := httptest.NewServer(http.NotFoundHandler())
+	defer plain.Close()
+	wantClass(t, "not TLS", Spec{Type: typeTLS, Target: plain.Listener.Addr().String()}, Answered)
+	release := make(chan struct{})
+	silent := serveTCP(t, func(net.Conn) { <-release })
+	defer close(release)
+	wantClass(t, "no handshake in time", Spec{Type: typeTLS, Target: silent, Timeout: 300 * time.Millisecond}, NoAnswer)
 	wantClass(t, "closes", Spec{Type: typeTLS, Target: serveTCP(t, nil)}, NoAnswer)
 	wantClass(t, "closed port", Spec{Type: typeTLS, Target: closedPort(t)}, NoAnswer)
 	wantClass(t, "unresolved", Spec{Type: typeTLS, Target: "nosuch.invalid:443"}, CannotTell)
