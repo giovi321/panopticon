@@ -98,6 +98,12 @@ type Service struct {
 	Run      func(ctx context.Context, c config.ProbeCheck) probe.Result
 	Defaults func() config.ProbeDefaults
 	Now      func() time.Time
+	// Issues resolves the issues of a paused check; nil means none.
+	Issues Issues
+	// Audit writes a settings-audit row for a pause or resume; nil means none.
+	Audit func(key, actor, via, note string) error
+
+	pauseMu sync.Mutex // one change of the pauses at a time
 
 	mu      sync.Mutex
 	running map[string]bool        // by who
