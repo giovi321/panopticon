@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Plus, X } from "lucide-react"
 import { CheckDetail } from "@/check-detail"
 import { CheckEditorPane, MapCheckView } from "@/check-editor"
+import { RefusedChecks } from "@/check-refused"
 import { BeatStrip } from "@/components/beat-strip"
 import { SignInAgain } from "@/components/sign-in-again"
 import { Button } from "@/components/ui/button"
@@ -88,8 +89,9 @@ export function ChecksScreen() {
   // #/checks?node=<id> keeps only that node's checks.
   const [node, setNode] = useState(() => nodeFromHash(location.hash))
   const [selected, setSelected] = useState(() => checkRefFromHash(location.hash))
-  // The open editor: ref is null for a new check.
-  const [editing, setEditing] = useState<{ ref: string | null } | null>(null)
+  // The open editor: ref is null for a new check. stored marks a config row
+  // that does not run, whatever check the map has under the same ref.
+  const [editing, setEditing] = useState<{ ref: string | null; stored?: boolean } | null>(null)
   useEffect(() => {
     const on = () => {
       setEditing(null)
@@ -107,9 +109,10 @@ export function ChecksScreen() {
     const cut = ref.lastIndexOf("/")
     location.hash = checkHref({ node: ref.slice(0, cut), id: ref.slice(cut + 1) })
   }
-  const fromMap = rows?.find((r) => r.ref === editing?.ref && r.origin === "map")
+  const fromMap = editing?.stored ? undefined : rows?.find((r) => r.ref === editing?.ref && r.origin === "map")
   return (
     <ChecksView
+      notices={<RefusedChecks version={version} onEdit={(ref) => setEditing({ ref, stored: true })} onRemoved={() => setVersion((v) => v + 1)} />}
       editor={
         editing &&
         (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} onSaved={saved} onCancel={close} />)
@@ -150,9 +153,11 @@ export type ChecksViewProps = {
   // The editor takes the place of the detail while it is open.
   editor?: ReactNode
   onEdit?: () => void
+  // Shown above the list, also when the list cannot be read.
+  notices?: ReactNode
 }
 
-export function ChecksView({ rows, error, signedOut, filter, query, selected, onFilter, onQuery, onNew, node, onClearNode, onChanged, editor, onEdit }: ChecksViewProps) {
+export function ChecksView({ rows, error, signedOut, filter, query, selected, onFilter, onQuery, onNew, node, onClearNode, onChanged, editor, onEdit, notices }: ChecksViewProps) {
   const canWrite = useCanWrite()
   const list = useMemo(() => filterChecks(sortChecks(rows ?? []), filter, query, node), [rows, filter, query, node])
   const down = (rows ?? []).filter((r) => r.state === "down").length
@@ -196,6 +201,8 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
             )}
           </div>
         </div>
+
+        {!signedOut && notices}
 
         {signedOut ? (
           <SignInAgain />
