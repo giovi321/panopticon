@@ -137,11 +137,15 @@ export function createDetailStore(f: typeof fetch, ref: string, onChanged: () =>
     },
     openPause: () => set({ pausing: true, actionError: null }),
     closePause: () => set({ pausing: false }),
-    // until is the value of a date and time input, "" for until resumed.
-    pause: (until: string, note: string) =>
-      act("Not paused", () => pauseCheck(f, ref, { until: until === "" ? "" : rfc3339(new Date(until)), note: note.trim() })),
+    pause: (until: string, note: string) => act("Not paused", () => submitPause(f, ref, until, note)),
     resume: () => act("Not resumed", () => resumeCheck(f, ref)),
   }
+}
+
+// submitPause pauses a check with what the pause form holds: until is the value
+// of a date and time input, "" for until resumed.
+export function submitPause(f: typeof fetch, ref: string, until: string, note: string): Promise<void> {
+  return pauseCheck(f, ref, { until: until === "" ? "" : rfc3339(new Date(until)), note: note.trim() })
 }
 
 // CheckDetail is the pane of the check "node/id". Give it the ref as its key.
@@ -402,7 +406,7 @@ export function CheckDetailView({
 }
 
 // PauseForm asks for the end of a pause and a note.
-export function PauseForm({ node, busy, onPause, onCancel }: { node: string; busy: boolean; onPause: (until: string, note: string) => void; onCancel: () => void }) {
+export function PauseForm({ node, busy, onPause, onCancel, id = "pause" }: { id?: string; node: string; busy: boolean; onPause: (until: string, note: string) => void; onCancel: () => void }) {
   const [until, setUntil] = useState("")
   const [note, setNote] = useState("")
   const submit = (e: FormEvent) => {
@@ -411,10 +415,10 @@ export function PauseForm({ node, busy, onPause, onCancel }: { node: string; bus
   }
   return (
     <form onSubmit={submit} aria-label="Pause this check" className="space-y-3 border border-rule-strong p-3">
-      <Field id="pause-until" label="Until" hint="Empty: until you resume it">
+      <Field id={`${id}-until`} label="Until" hint="Empty: until you resume it">
         {(a) => <Input {...a} type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />}
       </Field>
-      <Field id="pause-note" label="Note (optional)">
+      <Field id={`${id}-note`} label="Note (optional)">
         {(a) => <Input {...a} mono={false} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}
       </Field>
       <div className="flex flex-wrap items-center gap-2">

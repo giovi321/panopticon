@@ -1,4 +1,6 @@
 import { useState, useSyncExternalStore, type FormEvent } from "react"
+import { removeRow } from "@/check-refused"
+import { ConfirmPanel } from "@/components/confirm-panel"
 import { FieldControl } from "@/components/list-editor"
 import { ReadOnlyProvider } from "@/components/read-only"
 import { SignInAgain } from "@/components/sign-in-again"
@@ -7,6 +9,7 @@ import { dayText, testCheck, type CheckRow, type TestOutcome } from "@/lib/check
 import type { ConfigDoc, ListItem, Raw } from "@/lib/config"
 import { SignedOut, useJSON } from "@/lib/data"
 import { LIST_SPECS, checkRow, rowOf, saveList, storedItems, valuesOf, type ListSave } from "@/lib/lists"
+import { useCanWrite } from "@/lib/role"
 
 const spec = LIST_SPECS["probes.checks"]
 
@@ -19,16 +22,19 @@ export type EditorState = {
   saving: boolean
   result: Exclude<ListSave, { kind: "saved" }> | null // why the last save failed
   signedOut: boolean
+  confirming: boolean // the delete confirmation is open
+  deleting: boolean
+  deleteFailure: Exclude<ListSave, { kind: "saved" }> | null
 }
 
 // createEditorStore holds the draft of one check and does its requests with f.
 // initial is the row being edited, null for a new check; rows is the whole
 // probes.checks list as GET /api/config answers it. The draft starts from the
 // config row, never from GET /api/checks, which masks passwords in targets.
-export function createEditorStore(f: typeof fetch, initial: ListItem | null, rows: ListItem[], onSaved: (ref: string) => void) {
+export function createEditorStore(f: typeof fetch, initial: ListItem | null, rows: ListItem[], onSaved: (ref: string) => void, onDeleted: () => void = () => {}) {
   const base = initial?.config ?? {}
   const start = valuesOf(spec, base)
-  let state: EditorState = { values: start, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false }
+  let state: EditorState = { values: start, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false, confirming: false, deleting: false, deleteFailure: null }
   const listeners = new Set<() => void>()
   const set = (part: Partial<EditorState>) => {
     state = { ...state, ...part }
@@ -72,7 +78,7 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
       }
     },
     async save() {
-      if (state.saving || invalid()) return
+      if (state.saving || state.deleting || invalid()) return
       const ref = initial?.id ?? spec.idOf(state.values)
       if (!initial && rows.some((r) => r.id === ref)) {
         set({ fieldError: { field: "id", message: `a check ${ref} already exists` } })
@@ -90,6 +96,20 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
       const field = res.kind === "invalid" && res.item === ref && spec.fields.some((x) => x.name === res.field) ? res.field : undefined
       set({ saving: false, result: res, fieldError: field ? { field, message: res.message } : null })
     },
+    askDelete: () => set({ confirming: true, deleteFailure: null }),
+    cancelDelete: () => set({ confirming: false }),
+    // remove takes the stored row out of the list.
+    async remove() {
+      if (!initial || initial.source !== "db" || state.saving || state.deleting) return
+      set({ deleting: true, deleteFailure: null })
+      const res = await removeRow(f, initial.id)
+      if (res.kind === "saved") {
+        set({ deleting: false, confirming: false })
+        onDeleted()
+        return
+      }
+      set({ deleting: false, confirming: false, deleteFailure: res })
+    },
   }
 }
 
@@ -100,13 +120,18 @@ export type EditorViewProps = {
   onTest: () => void
   onSave: () => void
   onCancel: () => void
+  onAskDelete?: () => void
+  onCancelDelete?: () => void
+  onDelete?: () => void
 }
 
 const heading = "min-w-0 flex-1 break-words font-mono text-[0.9375rem] font-bold"
 
-export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCancel }: EditorViewProps) {
+export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCancel, onAskDelete, onCancelDelete = () => {}, onDelete = () => {} }: EditorViewProps) {
+  const canWrite = useCanWrite()
   const readOnly = initial?.source === "env"
-  const { result, outcome } = state
+  const { result, outcome, deleteFailure } = state
+  const deletable = canWrite && initial?.source === "db"
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!readOnly) onSave()
@@ -158,12 +183,37 @@ export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCa
           </Button>
         </div>
       )}
+      {deleteFailure && (
+        <div role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm">
+          <p className="font-semibold text-blaze">Not deleted</p>
+          <p className="mt-1 text-ink-2">{deleteFailure.message}</p>
+          {deleteFailure.kind === "conflict" && deleteFailure.keys.length > 0 && (
+            <ul className="mt-1 break-all font-mono text-[0.8125rem]">
+              {deleteFailure.keys.map((k) => (
+                <li key={k}>{k}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {state.testError && (
         <p role="alert" className="text-sm font-semibold text-blaze">
           Not tested: {state.testError}
         </p>
       )}
       {outcome && <Outcome o={outcome} />}
+      {deletable &&
+        (state.confirming ? (
+          <ConfirmPanel label={`Confirm deleting ${initial.id}`} confirm="Delete check" disabled={state.deleting} className="border-t border-rule pt-3 text-[0.8125rem]" onConfirm={onDelete} onCancel={onCancelDelete}>
+            <p>Delete the check {initial.id}? This cannot be undone</p>
+          </ConfirmPanel>
+        ) : (
+          <div className="border-t border-rule pt-3">
+            <Button type="button" variant="ghost" size="sm" onClick={onAskDelete}>
+              Delete
+            </Button>
+          </div>
+        ))}
     </form>
   )
 }
@@ -189,20 +239,20 @@ function Outcome({ o }: { o: TestOutcome }) {
 
 // CheckEditor edits one row of the probes.checks list. initial and rows are
 // read once: a reload of the page's data does not touch the draft.
-export function CheckEditor({ initial, rows, onSaved, onCancel }: { initial: ListItem | null; rows: ListItem[]; onSaved: (ref: string) => void; onCancel: () => void }) {
-  const [store] = useState(() => createEditorStore((input, init) => fetch(input, init), initial, rows, onSaved))
+export function CheckEditor({ initial, rows, onSaved, onCancel, onDeleted }: { initial: ListItem | null; rows: ListItem[]; onSaved: (ref: string) => void; onCancel: () => void; onDeleted?: () => void }) {
+  const [store] = useState(() => createEditorStore((input, init) => fetch(input, init), initial, rows, onSaved, onDeleted))
   const state = useSyncExternalStore(store.subscribe, store.get, store.get)
-  return <CheckEditorView state={state} initial={initial} onChange={store.change} onTest={store.test} onSave={store.save} onCancel={onCancel} />
+  return <CheckEditorView state={state} initial={initial} onChange={store.change} onTest={store.test} onSave={store.save} onCancel={onCancel} onAskDelete={store.askDelete} onCancelDelete={store.cancelDelete} onDelete={store.remove} />
 }
 
 // CheckEditorPane loads the config list and opens the editor on the check
 // refId, or on a new one for null.
-export function CheckEditorPane({ refId, onSaved, onCancel }: { refId: string | null; onSaved: (ref: string) => void; onCancel: () => void }) {
+export function CheckEditorPane({ refId, onSaved, onCancel, onDeleted }: { refId: string | null; onSaved: (ref: string) => void; onCancel: () => void; onDeleted?: () => void }) {
   const config = useJSON<ConfigDoc>("/api/config", 0)
   const rows = config.data?.lists[spec.path] ?? []
   // A row of the environment hides a stored one of the same id.
   const initial = refId === null ? null : (rows.find((r) => r.id === refId && r.source === "env") ?? rows.find((r) => r.id === refId))
-  if (config.data && initial !== undefined) return <CheckEditor initial={initial} rows={rows} onSaved={onSaved} onCancel={onCancel} />
+  if (config.data && initial !== undefined) return <CheckEditor initial={initial} rows={rows} onSaved={onSaved} onCancel={onCancel} onDeleted={onDeleted} />
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-3">

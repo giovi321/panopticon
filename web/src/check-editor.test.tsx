@@ -4,6 +4,7 @@ import { CheckEditorView, MapCheckView, createEditorStore, type EditorViewProps 
 import { testCheck, type CheckRow } from "@/lib/checks"
 import type { ListItem } from "@/lib/config"
 import { SignedOut } from "@/lib/data"
+import { MeContext } from "@/lib/role"
 
 const item = (node: string, id: string, config: Record<string, unknown> = {}, over: Partial<ListItem> = {}): ListItem => ({
   id: `${node}/${id}`,
@@ -166,5 +167,48 @@ describe("read-only checks", () => {
     expect(out).not.toContain("Save")
     expect(out).toContain('href="#/map/node/host1"')
     expect(out).toContain('href="#/settings/probes"')
+  })
+})
+
+describe("deleting a check", () => {
+  const list = { values: {}, secrets: {}, lists: { "probes.checks": rows }, secretsAvailable: true, secretsReason: "" }
+  const withDelete = (initial: ListItem, answers: Record<string, [number, unknown]> = {}) => {
+    const api = server({ "/api/config": [200, list], ...answers })
+    const deleted = vi.fn()
+    const store = createEditorStore(api.f, initial, rows, noop, deleted)
+    return { ...api, store, deleted }
+  }
+  it("asks first, then saves the list without the row, the others as stored", async () => {
+    const { store, calls, deleted } = withDelete(rows[1])
+    expect(html(store, { initial: rows[1] })).toContain(">Delete<")
+    store.askDelete()
+    expect(html(store, { initial: rows[1] })).toContain("Delete check")
+    expect(calls).toEqual([])
+    await store.remove()
+    expect(calls[1]).toEqual({ url: "/api/config/probes", method: "PUT", body: { list: "probes.checks", rows: [rows[0].config] } })
+    expect(deleted).toHaveBeenCalledOnce()
+  })
+  it("shows why a delete was refused", async () => {
+    const { store, deleted } = withDelete(rows[1], { "/api/config/probes": [409, { error: "set in the environment", keys: [] }] })
+    store.askDelete()
+    await store.remove()
+    const out = html(store, { initial: rows[1] })
+    expect(out).toContain("Not deleted")
+    expect(out).toContain("set in the environment")
+    expect(deleted).not.toHaveBeenCalled()
+  })
+  it("offers no Delete for an environment row, a map check or a new check", () => {
+    expect(html(withDelete(rows[2]).store, { initial: rows[2] })).not.toContain("Delete")
+    expect(html(editor(null).store)).not.toContain("Delete")
+    expect(renderToStaticMarkup(<MapCheckView check={{ ref: "host1/tcp22", node: "host1", nodeName: "host1" } as CheckRow} onCancel={noop} />)).not.toContain("Delete")
+  })
+  it("offers no Delete to a viewer", () => {
+    const { store } = withDelete(rows[1])
+    const out = renderToStaticMarkup(
+      <MeContext.Provider value={{ name: "alex", method: "local", role: "viewer" }}>
+        <CheckEditorView state={store.get()} initial={rows[1]} onChange={noop} onTest={noop} onSave={noop} onCancel={noop} />
+      </MeContext.Provider>,
+    )
+    expect(out).not.toContain("Delete")
   })
 })

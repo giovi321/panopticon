@@ -2,6 +2,9 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ChecksScreen, ChecksView, type ChecksViewProps } from "@/checks"
 import { MeContext, type Me } from "@/lib/role"
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react"
+import { RowMenu, createRowPauseStore } from "@/checks"
+import { rfc3339 } from "@/lib/maintenance"
 import type { CheckRow } from "@/lib/checks"
 
 beforeAll(() => {
@@ -97,5 +100,67 @@ describe("viewer", () => {
       )
     expect(screen("viewer")).not.toContain("New check")
     expect(screen("admin")).toContain("New check")
+  })
+})
+
+describe("the row menu", () => {
+  type El = ReactElement<Record<string, unknown>>
+  const find = (n: ReactNode, match: (e: El) => boolean, out: El[] = []): El[] => {
+    Children.forEach(n, (c) => {
+      if (!isValidElement(c)) return
+      if (match(c as El)) out.push(c as El)
+      find((c as El).props.children as ReactNode, match, out)
+    })
+    return out
+  }
+  const items = (r: CheckRow) => {
+    const onPause = vi.fn()
+    const onResume = vi.fn()
+    const tree = RowMenu({ r, busy: false, onPause, onResume })
+    return { onPause, onResume, found: find(tree, (e) => typeof e.props.onSelect === "function") }
+  }
+  it("is on every row for an administrator and on none for a viewer", () => {
+    expect(view()).toContain('aria-label="Actions for alpha on host1"')
+    expect(view()).toContain('aria-label="Actions for bravo on host1"')
+    expect(view({}, "viewer")).not.toContain("Actions for")
+  })
+  it("offers Pause for a running check and Resume for a paused one", () => {
+    const up = items(rows[0])
+    expect(up.found.map((e) => e.props.children)).toEqual(["Pause"])
+    ;(up.found[0].props.onSelect as () => void)()
+    expect(up.onPause).toHaveBeenCalledOnce()
+    const paused = items(rows[1])
+    expect(paused.found.map((e) => e.props.children)).toEqual(["Resume"])
+    ;(paused.found[0].props.onSelect as () => void)()
+    expect(paused.onResume).toHaveBeenCalledOnce()
+  })
+  const server = (status = 200) => {
+    const calls: { url: string; method: string; body?: unknown }[] = []
+    const f = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      return new Response(JSON.stringify(status === 200 ? {} : { error: "audit failed" }), { status })
+    })
+    return { calls, f: f as unknown as typeof fetch }
+  }
+  it("posts the body the detail posts, and resumes with DELETE", async () => {
+    const api = server()
+    const changed = vi.fn()
+    const store = createRowPauseStore(api.f, changed)
+    store.open("host1/alpha")
+    expect(store.get().pausing).toBe("host1/alpha")
+    await store.pause("2026-12-28T09:30", "  moving  ")
+    expect(store.get().pausing).toBeNull()
+    await store.resume("host1/bravo")
+    expect(api.calls).toEqual([
+      { url: "/api/checks/host1/alpha/pause", method: "POST", body: { until: rfc3339(new Date("2026-12-28T09:30")), note: "moving" } },
+      { url: "/api/checks/host1/bravo/pause", method: "DELETE", body: undefined },
+    ])
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+  it("keeps the dialog and says why a pause failed", async () => {
+    const store = createRowPauseStore(server(500).f, () => {})
+    store.open("host1/alpha")
+    await store.pause("", "")
+    expect(store.get()).toMatchObject({ pausing: "host1/alpha", error: { ref: "host1/alpha", message: "Not paused: audit failed" }, busy: false })
   })
 })

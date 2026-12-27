@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { Plus, X } from "lucide-react"
-import { CheckDetail } from "@/check-detail"
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
+import { MoreHorizontal, Plus, X } from "lucide-react"
+import { CheckDetail, PauseForm, submitPause } from "@/check-detail"
 import { CheckEditorPane, MapCheckView } from "@/check-editor"
 import { RefusedChecks } from "@/check-refused"
 import { BeatStrip } from "@/components/beat-strip"
 import { SignInAgain } from "@/components/sign-in-again"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input, Select } from "@/components/ui/input"
 import { SignedOut, liveMonitor } from "@/lib/data"
 import { useCanWrite } from "@/lib/role"
@@ -15,6 +16,7 @@ import {
   dayText,
   fetchChecks,
   filterChecks,
+  resumeCheck,
   sortChecks,
   uptimeText,
   type CheckFilter,
@@ -79,6 +81,76 @@ function useChecks(version: number): { rows: CheckRow[] | null; error: string | 
   return state
 }
 
+type RowPause = {
+  pausing: string | null // the ref whose pause form is open
+  busy: boolean
+  error: { ref: string; message: string } | null
+}
+
+// createRowPauseStore pauses and resumes from the list, with the calls of the
+// detail. onChanged runs after each, also after an error: the server can hold
+// the pause and still answer with one.
+export function createRowPauseStore(f: typeof fetch, onChanged: () => void) {
+  let state: RowPause = { pausing: null, busy: false, error: null }
+  const listeners = new Set<() => void>()
+  const set = (part: Partial<RowPause>) => {
+    state = { ...state, ...part }
+    listeners.forEach((l) => l())
+  }
+  async function act(ref: string, what: string, run: () => Promise<void>) {
+    if (state.busy) return
+    set({ busy: true, error: null })
+    try {
+      await run()
+      set({ pausing: null })
+    } catch (e) {
+      set({ error: { ref, message: `${what}: ${e instanceof SignedOut ? "you are signed out" : (e as Error).message}` } })
+    }
+    set({ busy: false })
+    onChanged()
+  }
+  return {
+    get: () => state,
+    subscribe: (l: () => void) => {
+      listeners.add(l)
+      return () => {
+        listeners.delete(l)
+      }
+    },
+    open: (ref: string) => set({ pausing: ref, error: null }),
+    close: () => set({ pausing: null }),
+    pause(until: string, note: string) {
+      const ref = state.pausing
+      return ref === null ? Promise.resolve() : act(ref, "Not paused", () => submitPause(f, ref, until, note))
+    },
+    resume: (ref: string) => act(ref, "Not resumed", () => resumeCheck(f, ref)),
+  }
+}
+
+export function RowMenu({ r, busy, onPause, onResume }: { r: CheckRow; busy: boolean; onPause: () => void; onResume: () => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Actions for ${r.id} on ${r.nodeName}`}
+        className="mr-1 mt-1 grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-11"
+      >
+        <MoreHorizontal className="size-4" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {r.paused ? (
+          <DropdownMenuItem disabled={busy} onSelect={onResume}>
+            Resume
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem disabled={busy} onSelect={onPause}>
+            Pause
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 const nodeFromHash = (hash: string) => new URLSearchParams(hash.split("?")[1] ?? "").get("node")
 
 export function ChecksScreen() {
@@ -109,13 +181,19 @@ export function ChecksScreen() {
     const cut = ref.lastIndexOf("/")
     location.hash = checkHref({ node: ref.slice(0, cut), id: ref.slice(cut + 1) })
   }
+  const deleted = () => {
+    close()
+    setSelected(null)
+    setVersion((v) => v + 1)
+    location.hash = "#/checks"
+  }
   const fromMap = editing?.stored ? undefined : rows?.find((r) => r.ref === editing?.ref && r.origin === "map")
   return (
     <ChecksView
       notices={<RefusedChecks version={version} onEdit={(ref) => setEditing({ ref, stored: true })} onRemoved={() => setVersion((v) => v + 1)} />}
       editor={
         editing &&
-        (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} onSaved={saved} onCancel={close} />)
+        (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} onSaved={saved} onCancel={close} onDeleted={deleted} />)
       }
       onEdit={() => setEditing({ ref: selected })}
       rows={rows}
@@ -161,6 +239,8 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
   const canWrite = useCanWrite()
   const list = useMemo(() => filterChecks(sortChecks(rows ?? []), filter, query, node), [rows, filter, query, node])
   const down = (rows ?? []).filter((r) => r.state === "down").length
+  const [rowPause] = useState(() => createRowPauseStore((input, init) => fetch(input, init), () => onChanged?.()))
+  const paused = useSyncExternalStore(rowPause.subscribe, rowPause.get, rowPause.get)
   return (
     <>
       <h1 className="sr-only">Checks</h1>
@@ -231,7 +311,22 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
                 <ul className="divide-y divide-rule">
                   {list.map((r) => (
                     <li key={r.ref}>
-                      <Row r={r} selected={r.ref === selected} />
+                      <div className="flex items-start">
+                        <div className="min-w-0 flex-1">
+                          <Row r={r} selected={r.ref === selected} />
+                        </div>
+                        {canWrite && <RowMenu r={r} busy={paused.busy} onPause={() => rowPause.open(r.ref)} onResume={() => rowPause.resume(r.ref)} />}
+                      </div>
+                      {paused.error?.ref === r.ref && (
+                        <p role="alert" className="px-3 pb-2 text-sm font-semibold text-blaze">
+                          {paused.error.message}
+                        </p>
+                      )}
+                      {canWrite && paused.pausing === r.ref && !r.paused && (
+                        <div className="px-3 pb-3">
+                          <PauseForm id={`row-pause-${r.ref}`} node={r.node} busy={paused.busy} onPause={rowPause.pause} onCancel={rowPause.close} />
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
