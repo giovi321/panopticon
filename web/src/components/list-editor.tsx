@@ -54,7 +54,7 @@ function summary(spec: ListSpec, cfg: Record<string, unknown>): string {
     .join("  ")
 }
 
-function FieldControl({ f, value, onChange, disabled, error, extra }: { f: ListField; value: Raw; onChange: (v: Raw) => void; disabled?: boolean; error?: string; extra?: React.ReactNode }) {
+export function FieldControl({ f, value, onChange, disabled, error, extra }: { f: ListField; value: Raw; onChange: (v: Raw) => void; disabled?: boolean; error?: string; extra?: React.ReactNode }) {
   const id = useId()
   const common = { id, disabled, "aria-invalid": error ? true : undefined, "aria-describedby": error ? `${id}-err` : f.hint ? `${id}-hint` : undefined }
   let control: React.ReactNode

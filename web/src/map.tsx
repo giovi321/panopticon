@@ -44,6 +44,7 @@ import {
 } from "@/lib/highlight"
 import { HighlightBar, HighlightPopover, type Change } from "@/map-highlight"
 import { BoundTo } from "@/map-bindings"
+import { NodeChecks } from "@/map-checks"
 import { NodeOps } from "@/map-issues"
 import { StorageLine } from "@/storage-links"
 import { pausedUntil, trailUntil } from "@/lib/holds"
@@ -1280,6 +1281,7 @@ function NodePanel({
         </p>
       )}
       {node && <NodeOps node={node} tick={tick} onChanged={() => onRefresh?.()} onNotice={onNotice} />}
+      {node && <NodeChecks node={node.id} tick={tick} />}
       {node && <StorageLine node={node.id} tick={tick} />}
       {node && <BoundTo node={node} onNotice={onNotice} onChanged={() => onRefresh?.()} />}
       {node && canWrite && (
