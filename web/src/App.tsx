@@ -26,16 +26,18 @@ import { pageFromHash } from "@/lib/dashboard-pages"
 import { SettingsScreen } from "@/settings"
 import { StorageScreen } from "@/storage"
 import { GateScreen } from "@/gate"
+import { ChecksScreen } from "@/checks"
 
 // The map pulls in xyflow and elkjs; load them only when the Map tab opens.
 const MapScreen = lazy(() => import("@/map"))
 
-const TABS = ["Status", "Map", "Storage", "Rules", "Issues", "Maintenance", "Settings"] as const
-type Route = "status" | "map" | "storage" | "rules" | "issues" | "gate" | "maintenance" | "settings"
+const TABS = ["Status", "Map", "Checks", "Storage", "Rules", "Issues", "Maintenance", "Settings"] as const
+type Route = "status" | "map" | "checks" | "storage" | "rules" | "issues" | "gate" | "maintenance" | "settings"
 // Built screens and the hash that opens them; the other tabs stay "soon".
 const ROUTE_OF: Partial<Record<(typeof TABS)[number], { route: Route; href: string }>> = {
   Status: { route: "status", href: "#/" },
   Map: { route: "map", href: "#/map" },
+  Checks: { route: "checks", href: "#/checks" },
   Storage: { route: "storage", href: "#/storage" },
   Rules: { route: "rules", href: "#/rules" },
   Issues: { route: "issues", href: "#/issues" },
@@ -48,6 +50,7 @@ function currentRoute(): Route {
   if (h.startsWith("maintenance")) return "maintenance"
   if (h.startsWith("settings")) return "settings"
   if (h === "gate" || h.startsWith("gate/") || h.startsWith("gate?")) return "gate"
+  if (h === "checks" || h.startsWith("checks/") || h.startsWith("checks?")) return "checks"
   if (h === "storage" || h.startsWith("storage/")) return "storage"
   return h.startsWith("rules") ? "rules" : h.startsWith("map") ? "map" : h.startsWith("issues") ? "issues" : "status"
 }
@@ -368,6 +371,8 @@ export default function App() {
         <RulesScreen tick={live.tick} />
       ) : route === "maintenance" ? (
         <MaintenanceScreen tick={live.tick} />
+      ) : route === "checks" ? (
+        <ChecksScreen />
       ) : route === "storage" ? (
         <StorageScreen tick={live.tick} />
       ) : route === "map" ? (
