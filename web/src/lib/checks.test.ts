@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { beatTitle, checkRefFromHash, fetchChecks, filterChecks, sortChecks, uptimeText, type CheckRow } from "@/lib/checks"
+import { beatTitle, checkRefFromHash, fetchChanges, fetchCheck, fetchChecks, filterChecks, pauseCheck, resumeCheck, sortChecks, uptimeText, type CheckRow } from "@/lib/checks"
 
 const row = (node: string, id: string, over: Partial<CheckRow> = {}): CheckRow => ({
   ref: `${node}/${id}`,
@@ -100,5 +100,43 @@ describe("fetchChecks", () => {
   })
   it("passes on the server's message", async () => {
     await expect(fetchChecks(answer(503, { error: "checks are off" }))).rejects.toThrow("checks are off")
+  })
+})
+
+describe("filterChecks with a node", () => {
+  const rows = [row("host1", "web"), row("host10", "web"), row("host2", "db", { target: "host1.example.org:5432" })]
+
+  it("keeps only the checks of exactly that node", () => {
+    expect(refs(filterChecks(rows, "all", "", "host1"))).toEqual(["host1/web"])
+  })
+  it("still applies the search and the filter", () => {
+    expect(refs(filterChecks(rows, "all", "db", "host1"))).toEqual([])
+    expect(refs(filterChecks(rows, "down", "", "host1"))).toEqual([])
+    expect(refs(filterChecks(rows, "all", "host1", null))).toEqual(["host1/web", "host10/web", "host2/db"])
+  })
+})
+
+describe("check requests", () => {
+  const answering = (status: number, body: unknown) => vi.fn(async () => new Response(status === 204 ? null : JSON.stringify(body), { status }))
+  const as = (f: ReturnType<typeof answering>) => f as unknown as typeof fetch
+  const sent = (f: ReturnType<typeof answering>) => f.mock.calls[0] as unknown as [string, RequestInit]
+
+  it("asks for one check over a range, its changes, and pauses and resumes it", async () => {
+    let f = answering(200, {})
+    await fetchCheck(as(f), "host 1/web", "7d")
+    expect(sent(f)[0]).toBe("/api/checks/host%201/web?range=7d")
+    f = answering(200, [])
+    await fetchChanges(as(f), "host1/web", "2026-12-24T10:00:00Z")
+    expect(sent(f)[0]).toBe("/api/checks/host1/web/changes?before=2026-12-24T10%3A00%3A00Z")
+    f = answering(200, {})
+    await pauseCheck(as(f), "host1/web", { until: "", note: "x" })
+    expect(sent(f)[1].method).toBe("POST")
+    expect(sent(f)[1].body).toBe('{"until":"","note":"x"}')
+    f = answering(204, null)
+    await resumeCheck(as(f), "host1/web")
+    expect(sent(f)[1].method).toBe("DELETE")
+  })
+  it("passes on the server's message", async () => {
+    await expect(resumeCheck(as(answering(404, { error: "no such check" })), "host1/web")).rejects.toThrow("no such check")
   })
 })

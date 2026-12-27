@@ -1,3 +1,4 @@
+import { newRuleKeyFromHash } from "@/lib/rules"
 import { describe, expect, it } from "vitest"
 import { kindChoices, matchNodes, overrideCount, overrideWords, selectorWords, tagChoices, toggle, type Override, type Rule, type RuleNode } from "./rules"
 
@@ -83,5 +84,15 @@ describe("overrideCount", () => {
   it("counts nodes, not overrides", () => {
     expect(overrideCount(r([ov({ raise: "[VALUE] > 95" }), ov({ key: "mem/used", raiseFor: "1m" })]))).toBe("1 node with its own limits")
     expect(overrideCount(r([ov({ raise: "[VALUE] > 95" }), ov({ node: "plex", raiseFor: "1m" })]))).toBe("2 nodes with their own limits")
+  })
+})
+
+describe("newRuleKeyFromHash", () => {
+  it("reads the key of a prefilled new rule", () => {
+    expect(newRuleKeyFromHash("#/rules?new=1&key=probe/web/up")).toBe("probe/web/up")
+    expect(newRuleKeyFromHash("#/rules?new=1")).toBe("")
+  })
+  it("is null for any other address", () => {
+    for (const h of ["#/rules", "#/rules/3", "#/rules?key=probe/web/up", "#/checks?new=1&key=a"]) expect(newRuleKeyFromHash(h)).toBeNull()
   })
 })

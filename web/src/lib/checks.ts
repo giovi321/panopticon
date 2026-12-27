@@ -21,6 +21,12 @@ export type CheckRow = {
   rule: "none" | "availability" | "item"
   ruleName?: string
 }
+export type Range = "24h" | "7d" | "30d" | "1y"
+export const RANGES: Range[] = ["24h", "7d", "30d", "1y"]
+// Bucket is one slice of a range; the times are null without results.
+export type Bucket = { at: string; minMs: number | null; avgMs: number | null; maxMs: number | null; uptime: Uptime }
+export type CheckChange = { t: string; state: "unknown" | "up" | "down" | "paused" | "resumed"; err?: string }
+export type CheckDetail = CheckRow & { range: Range; buckets: Bucket[]; changes: CheckChange[] }
 export type CheckFilter = "all" | "down" | "up" | "paused" | "explicit" | "map"
 
 const ORDER: Record<CheckRow["state"], number> = { down: 0, unknown: 1, up: 2, paused: 3 }
@@ -29,9 +35,11 @@ export function sortChecks(rows: CheckRow[]): CheckRow[] {
   return [...rows].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.node.localeCompare(b.node) || a.id.localeCompare(b.id))
 }
 
-export function filterChecks(rows: CheckRow[], f: CheckFilter, q: string): CheckRow[] {
+// node, when set, keeps the checks of exactly that node id.
+export function filterChecks(rows: CheckRow[], f: CheckFilter, q: string, node?: string | null): CheckRow[] {
   const needle = q.trim().toLowerCase()
   return rows.filter((r) => {
+    if (node && r.node !== node) return false
     if (f === "explicit" && r.origin !== "config") return false
     if (f === "map" && r.origin !== "map") return false
     if ((f === "down" || f === "up" || f === "paused") && r.state !== f) return false
@@ -68,23 +76,61 @@ export function dayText(t: string): string {
   return Number.isNaN(d.getTime()) ? t : `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`
 }
 
+// timeText is "Thu 24 Dec 10:02" in the reader's time zone.
+export function timeText(t: string): string {
+  const d = new Date(t)
+  if (Number.isNaN(d.getTime())) return t
+  return `${dayText(t)} ${[d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":")}`
+}
+
 // beatTitle is the hover text of one bar: "Thu 24 Dec 10:02, down, 5001 ms, timeout".
 export function beatTitle(b: Beat): string {
-  const d = new Date(b.t)
-  const hm = [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":")
-  const parts = [`${dayText(b.t)} ${hm}`, b.s === "maint" ? "maintenance" : b.s]
+  const parts = [timeText(b.t), b.s === "maint" ? "maintenance" : b.s]
   if (b.latencyMs !== undefined) parts.push(`${Math.round(b.latencyMs)} ms`)
   if (b.err) parts.push(b.err)
   return parts.join(", ")
 }
 
-export async function fetchChecks(f: typeof fetch, node?: string): Promise<CheckRow[]> {
-  const url = node ? `/api/checks?node=${encodeURIComponent(node)}` : "/api/checks"
-  const r = await f(url, { headers: { Accept: "application/json" } })
+// request throws SignedOut on 401 and the server's message on any other error.
+async function request(f: typeof fetch, url: string, method = "GET", body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = { Accept: "application/json" }
+  if (body !== undefined) headers["Content-Type"] = "application/json"
+  const r = await f(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
   if (r.status === 401) throw new SignedOut()
   if (!r.ok) {
     const b = (await r.json().catch(() => null)) as { error?: unknown } | null
     throw new Error(typeof b?.error === "string" && b.error !== "" ? b.error : `${url} answered ${r.status}`)
   }
+  return r
+}
+
+// checkPath is the API path of the check "node/id".
+function checkPath(ref: string): string {
+  const cut = ref.lastIndexOf("/")
+  return `/api/checks/${encodeURIComponent(ref.slice(0, cut))}/${encodeURIComponent(ref.slice(cut + 1))}`
+}
+
+export async function fetchChecks(f: typeof fetch, node?: string): Promise<CheckRow[]> {
+  const r = await request(f, node ? `/api/checks?node=${encodeURIComponent(node)}` : "/api/checks")
   return (await r.json()) as CheckRow[]
+}
+
+export async function fetchCheck(f: typeof fetch, ref: string, range: Range): Promise<CheckDetail> {
+  const r = await request(f, `${checkPath(ref)}?range=${range}`)
+  return (await r.json()) as CheckDetail
+}
+
+// fetchChanges reads the page of state changes before the time before.
+export async function fetchChanges(f: typeof fetch, ref: string, before: string): Promise<CheckChange[]> {
+  const r = await request(f, `${checkPath(ref)}/changes?before=${encodeURIComponent(before)}`)
+  return (await r.json()) as CheckChange[]
+}
+
+// until is an RFC 3339 time, or "" for until resumed.
+export async function pauseCheck(f: typeof fetch, ref: string, pause: { until: string; note: string }): Promise<void> {
+  await request(f, `${checkPath(ref)}/pause`, "POST", pause)
+}
+
+export async function resumeCheck(f: typeof fetch, ref: string): Promise<void> {
+  await request(f, `${checkPath(ref)}/pause`, "DELETE")
 }

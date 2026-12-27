@@ -25,6 +25,7 @@ import {
   matchItems,
   kindChoices,
   matchNodes,
+  newRuleKeyFromHash,
   overrideCount,
   overrideWords,
   tagChoices,
@@ -243,10 +244,14 @@ export function RulesScreen({ tick }: { tick: number }) {
     const m = /^#\/rules\/(\d+)(\/test)?\/?$/.exec(location.hash)
     return m ? { id: Number(m[1]), test: !!m[2] } : null
   })
-  const [editing, setEditing] = useState<number | "new" | null>(deep?.id ?? null)
+  // #/rules?new=1&key=<key> opens a new rule with the item key filled.
+  const [newKey, setNewKey] = useState(() => newRuleKeyFromHash(location.hash))
+  const [editing, setEditing] = useState<number | "new" | null>(deep?.id ?? (newKey !== null ? "new" : null))
   useEffect(() => {
     const want = typeof editing === "number" ? `#/rules/${editing}` : "#/rules"
-    if (!location.hash.startsWith(want)) history.replaceState(null, "", want)
+    // Once the new rule's editor is closed, a reload must not open it again.
+    const stale = editing === null && newRuleKeyFromHash(location.hash) !== null
+    if (stale || !location.hash.startsWith(want)) history.replaceState(null, "", want)
   }, [editing])
   const [notice, setNotice] = useState<Notice>(null)
   const [busy, setBusy] = useState<number | null>(null)
@@ -303,6 +308,7 @@ export function RulesScreen({ tick }: { tick: number }) {
                 className="ml-auto"
                 onClick={() => {
                   setNotice(null)
+                  setNewKey(null)
                   setEditing("new")
                 }}
               >
@@ -394,6 +400,7 @@ export function RulesScreen({ tick }: { tick: number }) {
           <RuleEditor
             key={editing === "new" ? "new" : current!.id}
             rule={current}
+            initialKey={newKey ?? ""}
             autoTest={!!deep?.test && current?.id === deep.id}
             nodes={nodeList}
             items={itemList}
@@ -736,6 +743,7 @@ function OverrideList({
 
 export function RuleEditor({
   rule,
+  initialKey = "",
   autoTest,
   nodes,
   items,
@@ -747,6 +755,8 @@ export function RuleEditor({
   onDeleted,
 }: {
   rule: Rule | null
+  // initialKey fills the item key of a new rule.
+  initialKey?: string
   autoTest: boolean
   nodes: RuleNode[]
   items: RuleItem[]
@@ -759,7 +769,7 @@ export function RuleEditor({
 }) {
   // A viewer reads the whole rule as text and nothing saves.
   const ro = !useCanWrite()
-  const [d, setD] = useState<Draft>(rule ? toDraft(rule) : BLANK)
+  const [d, setD] = useState<Draft>(rule ? toDraft(rule) : { ...BLANK, key: initialKey })
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [general, setGeneral] = useState("")
   const [saving, setSaving] = useState(false)
