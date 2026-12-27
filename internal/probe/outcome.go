@@ -2,15 +2,13 @@ package probe
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"slices"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -28,7 +26,7 @@ const (
 // to it. Windows reports its own numbers for them, which are no errno
 // elsewhere.
 var noAnswerErrnos = []syscall.Errno{
-	syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ECONNABORTED,
+	syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ECONNABORTED, syscall.EPIPE,
 	syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT,
 	1225, 1231, 1232, // ERROR_CONNECTION_REFUSED, _NETWORK_UNREACHABLE, _HOST_UNREACHABLE
 	10051, 10053, 10054, 10060, 10061, 10065, // WSAENETUNREACH to WSAEHOSTUNREACH
@@ -37,6 +35,21 @@ var noAnswerErrnos = []syscall.Errno{
 // closedIdle is what the HTTP transport says when the far end closed before it
 // wrote the request. The error has no type and no exported value.
 const closedIdle = "http: server closed idle connection"
+
+// countingConn notes that the far end sent something. Whatever fails after
+// that, the target replied: no list of the ways it can fail is needed.
+type countingConn struct {
+	net.Conn
+	got *atomic.Bool
+}
+
+func (c countingConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.got.Store(true)
+	}
+	return n, err
+}
 
 // classify reads the error of a connection or request that got no reply. What
 // it does not recognise is CannotTell, so that an unknown failure never reads
@@ -59,27 +72,6 @@ func classify(err error) Class {
 		return NoAnswer
 	}
 	return CannotTell
-}
-
-// repliedTLS reports a failed handshake or request that shows the target
-// replied: with a certificate that does not pass, with a TLS alert, or with
-// something that is not TLS.
-func repliedTLS(err error) bool {
-	var verification *tls.CertificateVerificationError
-	var authority x509.UnknownAuthorityError
-	var invalid x509.CertificateInvalidError
-	var hostname x509.HostnameError
-	// Conn is set when the first bytes from the far end were not a TLS record.
-	var record tls.RecordHeaderError
-	// An alert from the far end is a *net.OpError with this Op; AlertError is
-	// what QUIC gives for it.
-	var op *net.OpError
-	var alert tls.AlertError
-	return errors.Is(err, http.ErrSchemeMismatch) || // the same, when those bytes were HTTP
-		errors.As(err, &verification) || errors.As(err, &authority) ||
-		errors.As(err, &invalid) || errors.As(err, &hostname) ||
-		errors.As(err, &record) && record.Conn != nil ||
-		errors.As(err, &op) && op.Op == "remote error" || errors.As(err, &alert)
 }
 
 // classifyDNS reads the outcome of a lookup: records are an answer whether

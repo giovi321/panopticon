@@ -101,10 +101,7 @@ func TestClassHTTP(t *testing.T) {
 	release := make(chan struct{})
 	silent := serveTCP(t, func(net.Conn) { <-release })
 	defer close(release)
-	garbage := serveTCP(t, func(c net.Conn) {
-		c.Read(make([]byte, 1024))
-		c.Write([]byte("hello\r\n\r\n"))
-	})
+	garbage := replyTo(t, []byte("hello\r\n\r\n"))
 	h := func(url string) Spec { return Spec{Type: typeHTTP, Target: url, ExpectStatus: 200} }
 
 	wantClass(t, "404", h(notFound.URL), Answered)
@@ -269,5 +266,40 @@ func TestExpectFailureAnsweredText(t *testing.T) {
 		if res := Healthy(classOf(t, s), true); res.OK || res.Err != want {
 			t.Errorf("%s: %+v", want, res)
 		}
+	}
+}
+
+// replyTo reads what a client sends first, answers with b and closes its side.
+// It reads on until the client leaves: closing with data unread resets the
+// connection, which can lose the reply.
+func replyTo(t *testing.T, b []byte) string {
+	t.Helper()
+	return serveTCP(t, func(c net.Conn) {
+		c.Read(make([]byte, 4096))
+		c.Write(b)
+		c.(*net.TCPConn).CloseWrite()
+		io.Copy(io.Discard, c)
+	})
+}
+
+// A handshake that fails after the target sent something is an answer, however
+// the client words the failure.
+func TestClassHandshakeFailureAfterBytes(t *testing.T) {
+	// A ServerHello for TLS 1.0, below what the client accepts.
+	oldHello := append([]byte{0x16, 3, 1, 0, 42, 2, 0, 0, 38, 3, 1}, make([]byte, 32)...)
+	oldHello = append(oldHello, 0, 0, 0x2f, 0)
+	for _, c := range []struct {
+		name  string
+		reply []byte
+		want  Class
+	}{
+		{"unsupported protocol version", oldHello, Answered},
+		{"oversized record", []byte{0x16, 3, 3, 0xff, 0xff}, Answered},
+		{"cut off inside a record", []byte{0x16, 3, 3}, Answered},
+		{"closed after the hello", nil, NoAnswer},
+	} {
+		addr := replyTo(t, c.reply)
+		wantClass(t, "tls, "+c.name, Spec{Type: typeTLS, Target: addr}, c.want)
+		wantClass(t, "https, "+c.name, Spec{Type: typeHTTP, Target: "https://" + addr + "/", ExpectStatus: 200}, c.want)
 	}
 }

@@ -171,30 +171,30 @@ func (r *runner) tlsConfig(insecure bool, serverName string) *tls.Config {
 }
 
 func (r *runner) http(ctx context.Context, s Spec) Result {
+	// got: bytes came back, from the target or from where it redirects to.
+	var got, resolving atomic.Bool
 	tr := &http.Transport{
-		DialContext:       r.dialer.DialContext,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			c, err := r.dialer.DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			return countingConn{Conn: c, got: &got}, nil
+		},
 		TLSClientConfig:   r.tlsConfig(s.Insecure, ""),
 		DisableKeepAlives: true,
 	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr}
-	// replied: bytes came back, from the target or from where it redirects to.
-	// The transport may still call these after Do has returned.
 	// resolving: a name lookup started and has not succeeded. The transport
 	// reports the end of the context in place of the dial's error
-	// (golang.org/issue/16049), so the error cannot tell.
-	var replied, resolving, noHandshake atomic.Bool
+	// (golang.org/issue/16049), so the error cannot tell. The trace may still
+	// be called after Do has returned.
 	trace := &httptrace.ClientTrace{
-		GotFirstResponseByte: func() { replied.Store(true) },
-		DNSStart:             func(httptrace.DNSStartInfo) { resolving.Store(true) },
+		DNSStart: func(httptrace.DNSStartInfo) { resolving.Store(true) },
 		DNSDone: func(i httptrace.DNSDoneInfo) {
 			if i.Err == nil {
 				resolving.Store(false)
-			}
-		},
-		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
-			if err != nil {
-				noHandshake.Store(true)
 			}
 		},
 	}
@@ -207,16 +207,10 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 	if err != nil {
 		res := Result{Err: err.Error()}
 		switch {
-		case replied.Load():
+		case got.Load():
 			res.Class, res.what = Answered, "a reply"
 		case resolving.Load():
 			res.Class = CannotTell
-		case repliedTLS(err):
-			res.Class, res.what = Answered, "a reply"
-		// A handshake cut off or closed, in any of the other ways it fails,
-		// many of which have no type of their own.
-		case noHandshake.Load():
-			res.Class = NoAnswer
 		default:
 			res.Class = classify(err)
 		}
@@ -323,12 +317,13 @@ func (r *runner) certificate(ctx context.Context, s Spec) Result {
 	}
 	defer conn.Close()
 	cfg := r.tlsConfig(true, host)
-	tc := tls.Client(conn, cfg)
+	var got atomic.Bool
+	tc := tls.Client(countingConn{Conn: conn, got: &got}, cfg)
 	if err := tc.HandshakeContext(ctx); err != nil {
-		if repliedTLS(err) {
+		if got.Load() {
 			return Result{Err: err.Error(), Class: Answered, what: "a reply"}
 		}
-		return Result{Err: err.Error(), Class: NoAnswer}
+		return Result{Err: err.Error(), Class: classify(err)}
 	}
 	certs := tc.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
