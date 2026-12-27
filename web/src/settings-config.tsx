@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react"
 import { ConfirmPanel, useFocusBack } from "@/components/confirm-panel"
-import { SettingRow, SecretRow } from "@/components/setting-row"
+import { SettingRow, SecretRow, settingAnchor } from "@/components/setting-row"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SignInAgain } from "@/components/sign-in-again"
@@ -145,6 +145,18 @@ function Lists({ keys, doc, section, onSaved, onDirty }: { keys: SchemaKey[]; do
       {keys.map((k) => {
         const spec = LIST_SPECS[k.path]
         const items = doc.lists[k.path] ?? []
+        // Checks have their own screen, with their results and a test run.
+        if (k.path === "probes.checks")
+          return (
+            <div key={k.path} id={settingAnchor(k.path)} className="scroll-mt-24 border-b border-rule px-4 py-3 text-[0.8125rem] last:border-b-0">
+              <p className="text-ink-2">
+                Checks are added and edited on the Checks screen.{" "}
+                <a href="#/checks" className="font-semibold text-ink underline decoration-rule-strong underline-offset-[0.2em] hover:decoration-ink">
+                  Open Checks
+                </a>
+              </p>
+            </div>
+          )
         if (spec)
           return (
             <ListEditor

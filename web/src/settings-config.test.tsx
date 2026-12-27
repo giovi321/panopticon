@@ -267,3 +267,22 @@ describe("footer sentence", () => {
     expect(html).toMatch(/<span class="text-\[0\.75rem\] text-ink-3">No changes</)
   })
 })
+
+describe("Probes page", () => {
+  it("links to the Checks screen instead of the checks list, and keeps the groups", () => {
+    const probes: Schema = {
+      sections: ["probes"],
+      keys: [
+        { path: "probes.checks", section: "probes", label: "Probe checks", type: "list", class: "hot", secret: false },
+        { path: "probes.groups", section: "probes", label: "Probe groups", type: "list", class: "hot", secret: false },
+      ],
+    }
+    const d: ConfigDoc = { ...doc, lists: { "probes.checks": [{ id: "host1/web", source: "db", hidden: false, config: { node: "host1", id: "web" } }] } }
+    const html = renderToStaticMarkup(<ConfigForm schema={probes} doc={d} section="probes" title="Probes" draft={{}} errors={{}} problem={null} saving={false} onChange={() => {}} onSave={() => {}} onClear={() => {}} />)
+    expect(html).toContain("Checks are added and edited on the Checks screen")
+    expect(html).toContain('href="#/checks"')
+    expect(html).not.toContain("Add check")
+    expect(html).not.toContain("Save probe checks")
+    expect(html).toContain("Add group")
+  })
+})

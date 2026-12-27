@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Plus, X } from "lucide-react"
 import { CheckDetail } from "@/check-detail"
+import { CheckEditorPane, MapCheckView } from "@/check-editor"
 import { BeatStrip } from "@/components/beat-strip"
 import { SignInAgain } from "@/components/sign-in-again"
 import { Button } from "@/components/ui/button"
@@ -87,8 +88,11 @@ export function ChecksScreen() {
   // #/checks?node=<id> keeps only that node's checks.
   const [node, setNode] = useState(() => nodeFromHash(location.hash))
   const [selected, setSelected] = useState(() => checkRefFromHash(location.hash))
+  // The open editor: ref is null for a new check.
+  const [editing, setEditing] = useState<{ ref: string | null } | null>(null)
   useEffect(() => {
     const on = () => {
+      setEditing(null)
       setSelected(checkRefFromHash(location.hash))
       const next = nodeFromHash(location.hash)
       if (next !== null) setNode(next)
@@ -96,8 +100,21 @@ export function ChecksScreen() {
     window.addEventListener("hashchange", on)
     return () => window.removeEventListener("hashchange", on)
   }, [])
+  const close = () => setEditing(null)
+  const saved = (ref: string) => {
+    close()
+    setVersion((v) => v + 1)
+    const cut = ref.lastIndexOf("/")
+    location.hash = checkHref({ node: ref.slice(0, cut), id: ref.slice(cut + 1) })
+  }
+  const fromMap = rows?.find((r) => r.ref === editing?.ref && r.origin === "map")
   return (
     <ChecksView
+      editor={
+        editing &&
+        (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} onSaved={saved} onCancel={close} />)
+      }
+      onEdit={() => setEditing({ ref: selected })}
       rows={rows}
       error={error}
       signedOut={signedOut}
@@ -112,8 +129,7 @@ export function ChecksScreen() {
         if (nodeFromHash(location.hash) !== null) history.replaceState(null, "", location.hash.split("?")[0])
       }}
       onChanged={() => setVersion((v) => v + 1)}
-      // The editor that this opens is not built yet.
-      onNew={() => {}}
+      onNew={() => setEditing({ ref: null })}
     />
   )
 }
@@ -131,9 +147,12 @@ export type ChecksViewProps = {
   node?: string | null
   onClearNode?: () => void
   onChanged?: () => void
+  // The editor takes the place of the detail while it is open.
+  editor?: ReactNode
+  onEdit?: () => void
 }
 
-export function ChecksView({ rows, error, signedOut, filter, query, selected, onFilter, onQuery, onNew, node, onClearNode, onChanged }: ChecksViewProps) {
+export function ChecksView({ rows, error, signedOut, filter, query, selected, onFilter, onQuery, onNew, node, onClearNode, onChanged, editor, onEdit }: ChecksViewProps) {
   const canWrite = useCanWrite()
   const list = useMemo(() => filterChecks(sortChecks(rows ?? []), filter, query, node), [rows, filter, query, node])
   const down = (rows ?? []).filter((r) => r.state === "down").length
@@ -180,13 +199,13 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
 
         {signedOut ? (
           <SignInAgain />
-        ) : error ? (
+        ) : error && !editor ? (
           <div role="alert" className="border border-blaze bg-blaze-wash p-4 text-sm">
             <p className="font-semibold text-blaze">Could not load checks</p>
             <p className="mt-1 text-ink-2">{error}. This page retries every 10 s.</p>
           </div>
         ) : (
-          <div className={cn("grid items-start gap-4", selected && "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
+          <div className={cn("grid items-start gap-4", (selected || editor) && "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
             <div className="min-w-0 border border-rule-strong bg-surface">
               {!rows ? (
                 <div aria-busy="true" className="space-y-4 p-4">
@@ -211,9 +230,9 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
                 </ul>
               )}
             </div>
-            {selected && (
-              <section aria-label={`Check ${selected}`} className="order-first min-w-0 border border-rule-strong bg-surface p-4 lg:order-none">
-                <CheckDetail key={selected} refId={selected} onChanged={onChanged} />
+            {(selected || editor) && (
+              <section aria-label={selected ? `Check ${selected}` : "New check"} className="order-first min-w-0 border border-rule-strong bg-surface p-4 lg:order-none">
+                {editor || <CheckDetail key={selected} refId={selected!} onChanged={onChanged} onEdit={onEdit} />}
               </section>
             )}
           </div>

@@ -92,6 +92,12 @@ async function loaded(initial: Partial<CheckDetail> = {}, older: CheckChange[] =
 }
 
 describe("check detail header", () => {
+  it("offers the settings of a map check, not an edit", async () => {
+    const { store } = await loaded({ origin: "map" })
+    const out = html(view({ state: store.get() }))
+    expect(out).toContain(">Check settings<")
+    expect(out).not.toContain(">Edit<")
+  })
   it("names the check, its target, its state since the newest change and its rule", async () => {
     const { store } = await loaded()
     const out = html(view({ state: store.get() }))

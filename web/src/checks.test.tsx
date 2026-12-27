@@ -39,6 +39,17 @@ const view = (over: Partial<ChecksViewProps> = {}, role: "admin" | "viewer" = "a
     </MeContext.Provider>,
   )
 }
+describe("the editor pane", () => {
+  it("takes the place of the detail, also while the list cannot be read", () => {
+    const out = view({ selected: "host1/web", editor: <p>the editor</p>, error: "answered 500" })
+    expect(out).toContain("the editor")
+    expect(out).not.toContain("Could not load checks")
+  })
+  it("opens for a new check with no check selected", () => {
+    expect(view({ editor: <p>the editor</p> })).toContain('aria-label="New check"')
+  })
+})
+
 const links = (html: string) => [...html.matchAll(/href="#\/checks\/([^"]+)"/g)].map((m) => m[1])
 
 describe("checks list", () => {

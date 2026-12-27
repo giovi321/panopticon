@@ -145,7 +145,7 @@ export function createDetailStore(f: typeof fetch, ref: string, onChanged: () =>
 }
 
 // CheckDetail is the pane of the check "node/id". Give it the ref as its key.
-export function CheckDetail({ refId, onChanged }: { refId: string; onChanged?: () => void }) {
+export function CheckDetail({ refId, onChanged, onEdit = () => {} }: { refId: string; onChanged?: () => void; onEdit?: () => void }) {
   const canWrite = useCanWrite()
   const [store] = useState(() => createDetailStore((input, init) => fetch(input, init), refId, onChanged))
   const state = useSyncExternalStore(store.subscribe, store.get, store.get)
@@ -178,8 +178,7 @@ export function CheckDetail({ refId, onChanged }: { refId: string; onChanged?: (
       onPauseClose={store.closePause}
       onPause={(until, note) => store.pause(until, note)}
       onResume={() => store.resume()}
-      // The editor that this opens is not built yet.
-      onEdit={() => {}}
+      onEdit={onEdit}
     />
   )
 }
@@ -304,11 +303,9 @@ export function CheckDetailView({
                 Pause
               </Button>
             )}
-            {d.origin === "config" && (
-              <Button type="button" variant="outline" size="sm" onClick={onEdit}>
-                Edit
-              </Button>
-            )}
+            <Button type="button" variant="outline" size="sm" onClick={onEdit}>
+              {d.origin === "config" ? "Edit" : "Check settings"}
+            </Button>
           </div>
         )}
       </header>

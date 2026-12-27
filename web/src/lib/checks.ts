@@ -126,6 +126,21 @@ export async function fetchChanges(f: typeof fetch, ref: string, before: string)
   return (await r.json()) as CheckChange[]
 }
 
+export type TestOutcome = {
+  ok: boolean
+  err?: string
+  latencyMs: number
+  certDays?: number
+  detail?: { status?: number; body?: string; subject?: string; issuer?: string; notAfter?: string }
+}
+
+// testCheck runs a draft, a probes.checks row, once. A check that ran and
+// failed is an outcome with ok false; a test that did not run throws.
+export async function testCheck(f: typeof fetch, draft: Record<string, unknown>): Promise<TestOutcome> {
+  const r = await request(f, "/api/checks/test", "POST", draft)
+  return (await r.json()) as TestOutcome
+}
+
 // until is an RFC 3339 time, or "" for until resumed.
 export async function pauseCheck(f: typeof fetch, ref: string, pause: { until: string; note: string }): Promise<void> {
   await request(f, `${checkPath(ref)}/pause`, "POST", pause)

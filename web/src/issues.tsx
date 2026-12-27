@@ -34,6 +34,7 @@ import {
 } from "@/lib/issues"
 import { cn } from "@/lib/utils"
 import { StoragePanel } from "@/storage-links"
+import { ChecksLink } from "@/map-checks"
 import { SmartIssuePanel, diskOfItem } from "@/smart-drive"
 
 // ------------------------------------------------------------------ list
@@ -629,7 +630,10 @@ export function IssuePage({ issueRef: ref, tick }: { issueRef: string; tick: num
                   <Stamp p={p} />
                 </dd>
                 <dt className="text-ink-2">Node</dt>
-                <dd>{p.node ? <NodeRef name={p.node} link={link} /> : <span className="text-ink-3">–</span>}</dd>
+                <dd>
+                  {p.node ? <NodeRef name={p.node} link={link} /> : <span className="text-ink-3">–</span>}
+                  <ChecksLink node={p.node ? (link(p.node) ?? p.node) : null} tick={tick} />
+                </dd>
                 <dt className="text-ink-2">Root cause</dt>
                 <dd>
                   {p.root ? <NodeRef name={p.root} link={link} /> : <span className="text-ink-3">–</span>}
