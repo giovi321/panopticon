@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -89,19 +90,37 @@ func valueOf(v any) (Value, error) {
 	return Value{Text: strings.TrimSuffix(b.String(), "\n")}, nil
 }
 
+// maxNumber is the longest literal that gets rewritten. A server chooses the
+// text, and arbitrary precision on a long one takes seconds.
+const maxNumber = 40
+
 // numberOf writes a number in its shortest form, unless a float64 would change
-// its integer digits: then the text stays as written. A number out of the
-// float64 range has no Num.
+// its integer digits or the literal is longer than maxNumber: then the text
+// stays as written. A number out of the float64 range has no Num.
 func numberOf(lit string) Value {
 	f, err := strconv.ParseFloat(lit, 64)
 	if err != nil {
 		return Value{Text: lit}
 	}
 	short := strconv.FormatFloat(f, 'f', -1, 64)
-	if !sameInteger(lit, short) {
+	// Below 1 both integer parts are 0, however small the exponent says the
+	// number is. From 1 up, a short literal within the float64 range has a
+	// small exponent, so the exact comparison is cheap.
+	if len(lit) > maxNumber || math.Abs(f) >= 1 && !sameInteger(lit, short) {
 		return Value{Text: lit, Num: &f}
 	}
 	return Value{Text: short, Num: &f}
+}
+
+// NumberText writes s the way Lookup writes a number in a document, and
+// reports whether s is a JSON number at all.
+func NumberText(s string) (string, bool) {
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	// The ends rule out white space and every other kind of JSON value.
+	if s == "" || s[0] != '-' && !digit(s[0]) || !digit(s[len(s)-1]) || !json.Valid([]byte(s)) {
+		return "", false
+	}
+	return numberOf(s).Text, true
 }
 
 // sameInteger reports whether two numbers have the same integer part.

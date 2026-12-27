@@ -239,7 +239,15 @@ func assertJSON(s Spec, body []byte, res *Result) error {
 	if res.Detail != nil {
 		res.Detail.JSONValue = excerpt([]byte(v.Text))
 	}
-	if s.JSONExpect != "" && v.Text != s.JSONExpect {
+	want := s.JSONExpect
+	// A number is compared in the same form on both sides: 1.0 matches 1. A
+	// string stays as it is.
+	if v.Num != nil {
+		if n, ok := jsonfield.NumberText(want); ok {
+			want = n
+		}
+	}
+	if s.JSONExpect != "" && v.Text != want {
 		return fmt.Errorf("value %s, expected %s", excerpt([]byte(v.Text)), s.JSONExpect)
 	}
 	return nil

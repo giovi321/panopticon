@@ -372,3 +372,18 @@ func TestHTTPStatusCheckedFirst(t *testing.T) {
 		t.Errorf("result %+v", res)
 	}
 }
+
+func TestHTTPJSONExpectNumberForms(t *testing.T) {
+	url := jsonServer(t, 200, `{"one":1,"k":1000,"s":"1.0"}`)
+	for _, c := range []struct {
+		path, expect string
+		ok           bool
+	}{
+		{"one", "1.0", true}, {"k", "1e3", true}, {"one", "2.0", false},
+		{"s", "1.0", true}, {"s", "1", false},
+	} {
+		if res := runJSON(url, "", c.path, c.expect); res.OK != c.ok {
+			t.Errorf("%s = %s: %+v", c.path, c.expect, res)
+		}
+	}
+}

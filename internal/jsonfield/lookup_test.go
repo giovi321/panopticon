@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func look(t *testing.T, path, body string) (Value, error) {
@@ -78,5 +79,40 @@ func TestLookupMissingAndNotJSON(t *testing.T) {
 	}
 	if _, err := look(t, "a", "{\"a\":1}\r\n  \n"); err != nil {
 		t.Errorf("trailing white space: %v", err)
+	}
+}
+
+// A monitored server chooses the number, so reading it must stay cheap.
+func TestLookupNumberCost(t *testing.T) {
+	digits := strings.Repeat("7", 900_000)
+	for _, lit := range []string{digits, "0." + digits, digits + "e-999999"} {
+		start := time.Now()
+		v, err := look(t, "n", `{"n":`+lit+`}`)
+		if took := time.Since(start); took > 500*time.Millisecond {
+			t.Errorf("%.10s... (%d bytes) took %s", lit, len(lit), took)
+		} else {
+			t.Logf("%d bytes took %s", len(lit), took)
+		}
+		if err != nil || v.Text != lit {
+			t.Errorf("%.10s...: text of %d bytes, %v, want the literal", lit, len(v.Text), err)
+		}
+	}
+	for lit, want := range map[string]string{"1e-999999": "0", "1e-1000001": "0", "-1e-1000001": "-0", "1e1000001": "1e1000001"} {
+		if v, err := look(t, "n", `{"n":`+lit+`}`); err != nil || v.Text != want {
+			t.Errorf("%s: %q, %v, want %q", lit, v.Text, err, want)
+		}
+	}
+}
+
+func TestLookupNumberTextOfExpectation(t *testing.T) {
+	for in, want := range map[string]string{"1.0": "1", "1e3": "1000", "-0.50": "-0.5", "12345678901234567890": "12345678901234567890"} {
+		if got, ok := NumberText(in); !ok || got != want {
+			t.Errorf("%s: %q, %v, want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "true", "ready", "01", "1.", " 1", "1 ", "+1", "0x10", "Inf", `"1"`} {
+		if got, ok := NumberText(in); ok {
+			t.Errorf("%q taken for the number %q", in, got)
+		}
 	}
 }
