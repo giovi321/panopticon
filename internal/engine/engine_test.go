@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -526,11 +527,11 @@ func TestDefaultRulesSeededOnce(t *testing.T) {
 	e := newEnv(t)
 	all, _ := e.eng.Rules()
 	nd := len(engine.DockerRules()) + len(engine.IntegrationRules()) + len(engine.WebhookRules()) + len(engine.UnifiRules()) + len(engine.DiskRules()) + len(engine.StorageRules()) + len(engine.SmartRules()) + len(engine.KernelRules())
-	if len(all) != 5+nd {
-		t.Fatalf("seeded %d rules, want 5 and the %d Docker rules: %+v", len(all), nd, all)
+	if len(all) != 6+nd {
+		t.Fatalf("seeded %d rules, want 6 and the %d Docker rules: %+v", len(all), nd, all)
 	}
-	rs := all[:5]
-	want := map[string]string{"Disk usage": "fs_usage/*", "Memory usage": "memory_used", "Failed systemd units": "systemd_failed_units", "RAID failed devices": "*/raid_failed_devices"}
+	rs := all[:6]
+	want := map[string]string{"Disk usage": "fs_usage/*", "Memory usage": "memory_used", "Failed systemd units": "systemd_failed_units", "RAID failed devices": "*/raid_failed_devices", "Check down": "probe/*/up"}
 	var avail bool
 	for _, r := range rs {
 		if r.Type == engine.TypeAvailability {
@@ -546,7 +547,7 @@ func TestDefaultRulesSeededOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.restart()
-	if rs2, _ := e.eng.Rules(); len(rs2) != 4+nd {
+	if rs2, _ := e.eng.Rules(); len(rs2) != 5+nd {
 		t.Fatalf("a deleted default came back: %d rules", len(rs2))
 	}
 	// Even with every rule deleted, seeding does not run again.
@@ -555,6 +556,26 @@ func TestDefaultRulesSeededOnce(t *testing.T) {
 	if rs3, _ := e.eng.Rules(); len(rs3) != 0 {
 		t.Fatalf("seeded again into an empty table: %d", len(rs3))
 	}
+}
+
+func TestDefaultRulesHaveCheckDownOff(t *testing.T) {
+	for _, r := range engine.DefaultRules() {
+		if r.Name != "Check down" {
+			continue
+		}
+		want := engine.Rule{Name: "Check down", Type: engine.TypeThreshold,
+			Selector: engine.Selector{Node: "*", Key: "probe/*/up"},
+			Raise:    "[VALUE] == false", RaiseFor: "0s", Clear: "[VALUE] == true", ClearFor: "0s",
+			Severity: engine.SevWarning, Enabled: false}
+		if !reflect.DeepEqual(r, want) {
+			t.Fatalf("Check down = %+v", r)
+		}
+		if _, err := r.Normalize(); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatal("no Check down default rule")
 }
 
 func TestDefaultsEndToEnd(t *testing.T) {

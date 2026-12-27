@@ -339,6 +339,12 @@ func DefaultRules() []Rule {
 			Severity: SevCritical, Enabled: true},
 		{Name: "Machine unreachable", Type: TypeAvailability, Selector: Selector{Node: "*", Kinds: []string{"host", "vm"}},
 			RaiseFor: "2m", ClearFor: "1m", Severity: SevCritical, Enabled: true},
+		// Off until the owner switches it on. The probe thresholds already
+		// debounce, so it adds no wait. The key also matches tcp, map and group
+		// checks.
+		{Name: "Check down", Type: TypeThreshold, Selector: Selector{Node: "*", Key: "probe/*/up"},
+			Raise: "[VALUE] == false", RaiseFor: "0s", Clear: "[VALUE] == true", ClearFor: "0s",
+			Severity: SevWarning, Enabled: false},
 	}
 }
 
