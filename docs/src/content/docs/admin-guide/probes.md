@@ -65,7 +65,7 @@ One bar per result, the newest on the right: the last 60, or 30 on narrow screen
 | Red | The run failed |
 | Short grey | No result for more than two intervals |
 | Outlined | The check was paused; one bar stands for the whole pause |
-| Dot over a shorter bar | The result was taken while a maintenance window or a node hold covered the node |
+| Dot over a shorter grey bar | The result was taken while a maintenance window or a node hold covered the node |
 
 The bars show each result as it came. The state of the check, and the `up` item, change only after `down_after` failures or `back_after` successes, so one red bar does not make a check down.
 

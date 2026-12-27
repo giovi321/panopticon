@@ -49,8 +49,8 @@ export function filterChecks(rows: CheckRow[], f: CheckFilter, q: string, node?:
 
 // uptimeText cuts to two decimals and never rounds up, so one failed result
 // cannot read as 100%. The small addend undoes the float error of ratio * 1e4.
-export function uptimeText(u: Uptime): string {
-  return u.ratio === null ? "no data" : `${Math.floor(u.ratio * 10000 + 1e-6) / 100}%`
+export function uptimeText(u: Uptime | undefined): string {
+  return u === undefined || u.ratio === null ? "no data" : `${Math.floor(u.ratio * 10000 + 1e-6) / 100}%`
 }
 
 export function checkRefFromHash(hash: string): string | null {

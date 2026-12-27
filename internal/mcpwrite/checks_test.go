@@ -12,6 +12,7 @@ import (
 	"github.com/giovi321/panopticon/internal/actor"
 	"github.com/giovi321/panopticon/internal/checks"
 	"github.com/giovi321/panopticon/internal/mcpwrite"
+	"github.com/giovi321/panopticon/internal/probe"
 	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/triage"
 )
@@ -21,10 +22,14 @@ type fakeChecks struct {
 	calls []string
 	until time.Time
 	err   error
+	res   *checks.TestResult // what TestRef answers, when set
 }
 
 func (f *fakeChecks) TestRef(_ context.Context, who, ref string) (checks.TestResult, error) {
 	f.calls = append(f.calls, "test "+ref+" "+who)
+	if f.res != nil {
+		return *f.res, f.err
+	}
 	return checks.TestResult{Err: `Get "https://user:secret@files.example.org/?token=abc": refused`}, f.err
 }
 
@@ -70,6 +75,27 @@ func TestTestCheckTakesRefOnly(t *testing.T) {
 	tool := toolMap(r)["test_check"]
 	if tool["inputSchema"].(map[string]any)["additionalProperties"] != false {
 		t.Fatalf("schema %v", tool["inputSchema"])
+	}
+}
+
+func TestTestCheckGivesTriageNoBody(t *testing.T) {
+	_, f, ts := checksRig(t)
+	f.res = &checks.TestResult{OK: true, Detail: &probe.Detail{Status: 200, Body: "page text", Subject: "CN=files.example.org"}}
+	tool, ok := ts.Find("test_check")
+	if !ok {
+		t.Fatal("no test_check")
+	}
+	for who, body := range map[string]bool{triage.ActorName: false, "Triage": false, "ops-laptop": true} {
+		out, err := tool.Run(actor.With(context.Background(), who), json.RawMessage(`{"ref":"orion/web"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "page text") != body || !strings.Contains(out, "200") || !strings.Contains(out, "CN=files.example.org") {
+			t.Errorf("%s: %s", who, out)
+		}
+	}
+	if f.res.Detail.Body != "page text" {
+		t.Error("the service's result was changed")
 	}
 }
 

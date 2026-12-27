@@ -42,7 +42,7 @@ func TestListSortsDownUnknownUpPaused(t *testing.T) {
 		check("host1", "a", "paused"), check("host1", "b", "up"), check("host2", "a", "down"),
 		check("host1", "d", "down"), check("host1", "c", "down"), check("host1", "e", "unknown"))
 	var got []string
-	for _, r := range s.List(t0) {
+	for _, r := range s.List("", t0) {
 		got = append(got, r.Ref)
 	}
 	want := "host1/c host1/d host2/a host1/e host1/b host1/a"
@@ -66,7 +66,7 @@ func TestListRow(t *testing.T) {
 		}
 		return "item", "Check down"
 	}
-	r := s.List(t0)[0]
+	r := s.List("", t0)[0]
 	if r.Node != "host1" || r.NodeName != "First host" || r.ID != "web" || r.Type != "tcp" || r.Origin != "config" ||
 		r.Target != "host1.example.org:22" || r.State != "paused" || !r.Affects || r.Rule != "item" || r.RuleName != "Check down" {
 		t.Errorf("row %+v", r)
@@ -82,9 +82,62 @@ func TestListRow(t *testing.T) {
 func TestListMapChecksHaveOriginMap(t *testing.T) {
 	c := check("host2", "tcp22", "up")
 	c.Spec.FromMap = true
-	r := newService(t, openStore(t), c).List(t0)[0]
+	r := newService(t, openStore(t), c).List("", t0)[0]
 	if r.Origin != "map" || r.NodeName != "host2" || r.Rule != "none" || r.Beats == nil || r.Last != nil {
 		t.Errorf("row %+v", r)
+	}
+}
+
+// broken fails every read of the changes, and records the nodes it was asked for.
+type broken struct {
+	*store.Store
+	asked *[]string
+}
+
+func (b broken) CheckChanges(node, _ string, _ time.Time, _ int) ([]store.CheckChange, error) {
+	*b.asked = append(*b.asked, node)
+	return nil, errors.New("disk I/O error")
+}
+
+func TestListRowOnReadErrorHasEveryUptime(t *testing.T) {
+	var asked []string
+	r := newService(t, broken{openStore(t), &asked}, check("host1", "web", "up")).List("", t0)[0]
+	for _, k := range []string{"24h", "30d", "1y"} {
+		if u, ok := r.Uptime[k]; !ok || u.Ratio != nil || u.Counted != 0 {
+			t.Errorf("uptime %s = %+v, present %v", k, u, ok)
+		}
+	}
+	if r.Beats == nil {
+		t.Error("beats are nil")
+	}
+}
+
+func TestListOfANodeReadsOnlyItsChecks(t *testing.T) {
+	var asked []string
+	s := newService(t, broken{openStore(t), &asked}, check("host1", "web", "up"), check("host2", "web", "up"))
+	rows := s.List("host2", t0)
+	if len(rows) != 1 || rows[0].Ref != "host2/web" || strings.Join(asked, " ") != "host2" {
+		t.Errorf("rows %+v, read %v", rows, asked)
+	}
+}
+
+func TestListRuleOnAnotherItemOfTheCheck(t *testing.T) {
+	for _, typ := range []string{"tls", "tcp"} {
+		want := map[string]string{"tls": "item", "tcp": "none"}[typ]
+		c := check("host1", "web", "up")
+		if typ == "tls" {
+			c.Spec.Type = "tls"
+		}
+		s := newService(t, openStore(t), c)
+		s.Rules = func(_, key string, _ bool) (string, string) {
+			if key == "probe/web/cert_days" {
+				return "item", "Certificate expires"
+			}
+			return "none", ""
+		}
+		if r := s.List("", t0)[0]; r.Rule != want {
+			t.Errorf("%s: rule %q %q, want %q", typ, r.Rule, r.RuleName, want)
+		}
 	}
 }
 

@@ -92,9 +92,17 @@ func (t *Toolset) testCheck(ctx context.Context, in json.RawMessage) (string, er
 	if err := t.checkCall(in, &a, &a.Ref); err != nil {
 		return "", err
 	}
-	res, err := t.Checks.TestRef(ctx, actor.From(ctx), a.Ref)
+	who := actor.From(ctx)
+	res, err := t.Checks.TestRef(ctx, who, a.Ref)
 	if err != nil {
 		return "", checkErr(err)
+	}
+	// The triage model holds every write tool, so it gets no page text from
+	// the checked service.
+	if actor.IsTriage(who) && res.Detail != nil {
+		d := *res.Detail
+		d.Body = ""
+		res.Detail = &d
 	}
 	res.Err = api.MaskText(res.Err)
 	return asJSON(res)

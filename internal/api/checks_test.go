@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,10 @@ func (f *fakeChecks) call(format string, a ...any) {
 	f.calls = append(f.calls, fmt.Sprintf(format, a...))
 }
 
-func (f *fakeChecks) List(time.Time) []checks.Row { return f.rows }
+func (f *fakeChecks) List(node string, _ time.Time) []checks.Row {
+	f.call("list %s", node)
+	return slices.DeleteFunc(slices.Clone(f.rows), func(r checks.Row) bool { return node != "" && r.Node != node })
+}
 
 func (f *fakeChecks) Detail(ref, rng string, _ time.Time) (checks.Detail, error) {
 	f.call("detail %s %s", ref, rng)
@@ -105,7 +109,8 @@ func checksRig(t *testing.T, f *fakeChecks) (*rig, *api.Server) {
 }
 
 func TestChecksListJSON(t *testing.T) {
-	r, _ := checksRig(t, &fakeChecks{rows: twoRows()})
+	f := &fakeChecks{rows: twoRows()}
+	r, _ := checksRig(t, f)
 	w := r.do("GET", "/api/checks", "")
 	r.want(w, 200)
 	got := decode[[]checks.Row](t, w)
@@ -126,6 +131,10 @@ func TestChecksListJSON(t *testing.T) {
 	}
 	if w := r.do("GET", "/api/checks?node=host3", ""); strings.TrimSpace(w.Body.String()) != "[]" {
 		t.Errorf("empty list = %s", w.Body)
+	}
+	// The service filters by node, so it computes no other node's rows.
+	if !slices.Contains(f.calls, "list host2") {
+		t.Errorf("calls %q", f.calls)
 	}
 }
 

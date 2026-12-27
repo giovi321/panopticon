@@ -8,7 +8,7 @@ const BAR: Record<BeatState, string> = {
   down: "h-4 bg-blaze",
   unknown: "h-1.5 bg-ink-3",
   paused: "h-4 border border-ink-3",
-  maint: "h-2.5 bg-up",
+  maint: "h-2.5 bg-ink-3",
 }
 
 // BeatStrip draws the newest max results, one bar each, the newest on the

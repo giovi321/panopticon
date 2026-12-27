@@ -380,7 +380,7 @@ func TestGetCheckTrimsBeats(t *testing.T) {
 
 type stubChecks struct{ api.ChecksService }
 
-func (stubChecks) List(time.Time) []checks.Row {
+func (stubChecks) List(string, time.Time) []checks.Row {
 	return []checks.Row{{Ref: "host1/web", Target: "http://user:secret@files.example.org"}}
 }
 func (stubChecks) Detail(ref, _ string, _ time.Time) (checks.Detail, error) {
