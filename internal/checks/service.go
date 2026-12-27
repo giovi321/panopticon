@@ -110,12 +110,15 @@ type Service struct {
 	tests   map[string][]time.Time // starts in the last minute, by who
 }
 
-// List returns every check: down first, then unknown, up and paused, and by
-// node and id within a state.
-func (s *Service) List(now time.Time) []Row {
+// List returns the checks of node, every check when it is empty: down first,
+// then unknown, up and paused, and by node and id within a state.
+func (s *Service) List(node string, now time.Time) []Row {
 	pauses := s.pauses()
 	out := []Row{}
 	for _, c := range s.Source.Checks() {
+		if node != "" && c.Spec.Node != node {
+			continue
+		}
 		r, err := s.row(c, pauses, now)
 		if err != nil {
 			slog.Error("read check", "check", c.Spec.Ref(), "err", err)
@@ -301,7 +304,9 @@ func (s *Service) row(c probe.CheckStatus, pauses map[string]*store.CheckPause, 
 	r := Row{
 		Ref: sp.Ref(), Node: sp.Node, NodeName: sp.Node, ID: sp.ID, Type: probe.TypeOf(sp), Target: sp.Target,
 		Origin: "config", State: c.State, Affects: sp.Affects, Paused: pauses[sp.Ref()],
-		Beats: []Beat{}, Uptime: map[string]Uptime{}, Rule: "none",
+		Beats: []Beat{}, Rule: "none",
+		// All three from the start: a row cut short by a read error has them.
+		Uptime: map[string]Uptime{"24h": {}, "30d": {}, "1y": {}},
 	}
 	if sp.FromMap {
 		r.Origin = "map"
@@ -310,8 +315,16 @@ func (s *Service) row(c probe.CheckStatus, pauses map[string]*store.CheckPause, 
 		r.NodeName = n.Name
 	}
 	if s.Rules != nil {
-		if kind, name := s.Rules(sp.Node, "probe/"+sp.ID+"/up", sp.Affects); kind != "" {
-			r.Rule, r.RuleName = kind, name
+		// Every item the check writes, up first; the first rule found wins.
+		items := []string{"up", "latency_ms"}
+		if r.Type == "tls" {
+			items = append(items, "cert_days")
+		}
+		for _, item := range items {
+			if kind, name := s.Rules(sp.Node, "probe/"+sp.ID+"/"+item, sp.Affects); kind != "" && kind != "none" {
+				r.Rule, r.RuleName = kind, name
+				break
+			}
 		}
 	}
 	recent := s.Writer.Recent(r.Ref)

@@ -74,6 +74,7 @@ Every error is JSON with one field. The message names the field at fault:
 | `POST /api/map/import` | Import an `outage-dependencies.json` | [Map](../map/) |
 | `GET`, `PUT /api/map/nodes/{id}/bindings`, `POST .../bindings/accept`, `POST .../bindings/dismiss`, `GET /api/bindings/entities`, `GET /api/bindings/suggestions` | Map node bindings | [API.md, Map node bindings](https://github.com/giovi321/panopticon/blob/main/docs/API.md#map-node-bindings) |
 | `GET /api/holds`, `PUT`, `DELETE /api/holds/{node}` | Node holds | [Node holds](../holds/) |
+| `GET /api/checks`, `GET /api/checks/{node}/{id}`, `.../changes`, `.../beats`, `POST /api/checks/test`, `POST`, `DELETE /api/checks/{node}/{id}/pause` | Probe checks | [Checks](../checks/) |
 | `GET /api/containers` | Docker containers and stacks | [Containers](../containers/) |
 | `GET /api/disks` | Physical disks with health scores | [Disks](../disks/) |
 | `GET /api/storage`, `GET /api/storage/{node}` | Disk layout of each host | [Storage](../storage/) |

@@ -57,6 +57,9 @@ describe("filterChecks", () => {
 
 describe("uptimeText", () => {
   const u = (ratio: number | null) => uptimeText({ ratio, counted: 100 })
+  it("says no data for a range the row lacks", () => {
+    expect(uptimeText(undefined)).toBe("no data")
+  })
   it("writes a percentage with at most two decimals", () => {
     expect(u(null)).toBe("no data")
     expect(u(0.9995)).toBe("99.95%")

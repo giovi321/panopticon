@@ -18,7 +18,7 @@ import (
 
 // ChecksService answers for the probe checks; *checks.Service implements it.
 type ChecksService interface {
-	List(now time.Time) []checks.Row
+	List(node string, now time.Time) []checks.Row
 	Detail(ref, rng string, now time.Time) (checks.Detail, error)
 	Changes(ref string, before time.Time, limit int) ([]store.CheckChange, error)
 	Beats(ref string, from, to time.Time) ([]checks.Beat, error)
@@ -61,8 +61,8 @@ func (s *Server) checkRows(node, state string) []checks.Row {
 	if s.Checks == nil {
 		return out
 	}
-	for _, r := range s.Checks.List(s.Now()) {
-		if (node != "" && r.Node != node) || (state != "" && r.State != state) {
+	for _, r := range s.Checks.List(node, s.Now()) {
+		if state != "" && r.State != state {
 			continue
 		}
 		maskRow(&r)

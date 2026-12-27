@@ -45,7 +45,7 @@ panopticon record | replay | compare | vault-plan | runner-test
 | Flag | Meaning |
 |---|---|
 | `-addr` | Listen address, overrides `PANOPTICON_LISTEN` |
-| `-demo` | Serve fixed sample hosts and issues; probes do not run. Needs no database and no file |
+| `-demo` | Serve fixed sample hosts, issues and checks; probes do not run. Needs no database and no file |
 | `-import-map` | Import an `outage-dependencies.json` into the map at start, then serve. Safe to repeat |
 | `-config` | An old config file, read only for the one-time import; the default is `PANOPTICON_CONFIG`. A path that does not exist is not an error: Panopticon logs that there is nothing to import and starts. `-demo` never reads it |
 
@@ -121,7 +121,7 @@ A `secret:` reference to any other stored secret is refused. Break-glass users a
 
 ### Data and retention
 
-Settings > Data and retention lists nine stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity, sign-in events, sessions and snapshots. Each has a retention key in days (snapshots: a count to keep). The keys added with the notices store default to `0`, which keeps everything, so an upgrade deletes nothing from those; sign-in events are kept 365 days and ended sessions 7 days. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
+Settings > Data and retention lists the stores: issues and events, history samples, notices, MCP activity, AI spend, settings activity, sign-in events, sessions, SMART tests and reviews, notification gate, check results, check history, Telegram buttons and snapshots. Each has a retention key in days (snapshots: a count to keep), except Telegram buttons, whose rows are kept a fixed time. "Check results" holds the raw results of the probe checks; "Check history" holds their hourly totals and state changes. The keys added with the notices store default to `0`, which keeps everything, so an upgrade deletes nothing from those; sign-in events are kept 365 days and ended sessions 7 days. "Apply now" runs the deletion for one store at once. Snapshots can be taken at once unless `storage.snapshot.keep` is `0`.
 
 "Compact the database" runs `VACUUM`. It needs free disk space in the database folder of twice the database plus its write-ahead log, and it blocks all reads and writes until it ends. SQLite's temporary files go to a `tmp` folder next to the database.
 
@@ -242,6 +242,8 @@ See [Probes](../probes/).
 | `storage.retention.sessions_days` | `7` | Expired and revoked sessions are deleted this many days after they ended. `0` keeps everything |
 | `storage.retention.gate_days` | `400` | Notification gate decisions and their feedback older than this many days are deleted, except decisions a held or waiting delivery still points to. `0` keeps everything. Telegram button rows are deleted 30 days after they expire, with no key |
 | `storage.retention.smart_payload_days` | `730` | The raw `smartctl` payload of SMART test results older than this many days is cleared, except on the 3 newest tests of each disk. The result rows stay. `0` keeps every payload |
+| `storage.retention.check_results_days` | `7` | Raw results of the probe checks older than this many days are deleted. `0` keeps everything |
+| `storage.retention.check_rollups_days` | `400` | Hourly totals and state changes of the probe checks older than this many days are deleted. `0` keeps everything |
 
 Snapshots and retention run once a day at `storage.snapshot.at`, the snapshot first. The retention keys `storage.retention.notices_days`, `storage.retention.mcp_audit_days`, `storage.retention.spend_days` and `storage.retention.settings_audit_days` apply at the next run after they are saved; the upgrade deletes nothing because they start at `0`. See [Backups](../backups/).
 

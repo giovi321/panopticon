@@ -17,6 +17,11 @@ describe("BeatStrip", () => {
     expect(states(html)).toEqual(["up", "down"])
     expect(html).toContain('aria-label="Last 2 results: 1 up, 1 down"')
   })
+  it("does not draw maintenance as success", () => {
+    const html = renderToStaticMarkup(<BeatStrip beats={beats("maint")} max={60} />)
+    expect(html).toContain("bg-ink-3")
+    expect(html).not.toContain("bg-up")
+  })
   it("counts up and down in its label", () => {
     const html = renderToStaticMarkup(<BeatStrip beats={beats("up", "up", "down", "maint")} max={60} />)
     expect(html).toContain('aria-label="Last 4 results: 2 up, 1 down"')

@@ -55,7 +55,7 @@ func TestUptimeAcrossHourBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newService(t, db, check("host1", "web", "up"))
-	rows := s.List(now)
+	rows := s.List("", now)
 	for _, rng := range []string{"24h", "30d", "1y"} {
 		u := rows[0].Uptime[rng]
 		if u.Counted != 4 || u.Ratio == nil || *u.Ratio != 0.75 {
