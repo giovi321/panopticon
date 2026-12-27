@@ -69,11 +69,15 @@ Set `expect_failure: true` on a check of any type to make it healthy only while 
 
 | Class | When | Check |
 |---|---|---|
-| No answer | Connection refused, timeout, no route, reset or close before any reply, a TLS handshake cut off with no reply, a DNS lookup with `no such name` or `empty answer` | Healthy |
-| Answered | A TCP connection opens, any HTTP response, a completed TLS handshake, a certificate the probe does not trust, a TLS alert or a reply that is not TLS, a DNS answer with records | Unhealthy, with an error such as `answered: connection opened`, `answered: HTTP 200`, `answered: TLS handshake` or `answered: 2 records` |
-| Cannot tell | The name of the target does not resolve or the lookup stalls, an invalid URL or target, the DNS resolver fails, any failure Panopticon does not recognise | Unhealthy, with an error that starts `cannot tell:` |
+| No answer | Connection refused, timeout, no route, reset or close before any reply, a TLS handshake cut off or closed with no reply, a DNS lookup with `no such name` or `empty answer` | Healthy |
+| Answered | A TCP connection opens, any HTTP response, a completed TLS handshake, a certificate the probe does not trust, a TLS alert or a reply that is not TLS, a TLS handshake that fails after the server sent data (such as a server that offers TLS 1.0 only), a DNS answer with records | Unhealthy, with an error such as `answered: connection opened`, `answered: HTTP 200`, `answered: TLS handshake` or `answered: 2 records` |
+| Cannot tell | The name of the target does not resolve or the lookup stalls, an invalid URL or target, the DNS resolver fails, any failure Panopticon does not recognise, a TLS handshake failure among them | Unhealthy, with an error that starts `cannot tell:` |
 
-A run that cannot tell is unhealthy, so a failed lookup or an unknown error never reads as closed. A timeout or a missing route counts as no answer whatever the cause, so a healthy result also appears while the whole host is down or cut off. Pair the check with a normal one on the same host.
+A run that cannot tell is unhealthy. For a `tcp`, `http` or `tls` check, a target name that does not resolve therefore never reads as closed.
+
+A `dns` check is different: `no such name` and `empty answer` are no answer, so a flagged `dns` check with a misspelt name reads healthy. Before you set `expect_failure`, run a test without it: a name that is spelt right and has records passes and lists them.
+
+A timeout or a missing route counts as no answer whatever the cause, so a healthy result also appears while the whole host is down or cut off. Pair the check with a normal one on the same host.
 
 `expect_failure` cannot be combined with `affects_node: true`, and such a check never decides the availability of its node. Turning the flag on or off resets the state of the check to unknown.
 
@@ -164,7 +168,7 @@ Every map node with an address and without the tag `probe:none` gets a TCP check
 
 ## Availability
 
-A node is offline when none of its availability-deciding checks is up and at least one is down. `tcp` checks decide by default; `http`, `tls`, `dns` and checks with `expect_failure` do not, so a failing web page does not mark its host offline. Set `affects_node: true` on a check to change that.
+A node is offline when none of its availability-deciding checks is up and at least one is down. `tcp` checks decide by default; `http`, `tls`, `dns` and checks with `expect_failure` do not, so a failing web page does not mark its host offline. Set `affects_node: true` on a check to change that, except with `expect_failure`.
 
 The probe sets the node's availability through the same state as the other sources, so the "Machine unreachable" rule and root-cause folding work for probed nodes. A probe writes online only for a node it set offline itself, so a host that another source reports offline stays offline. Probe results move the node's last-seen time, so a host that answers on port 22 but whose agent died shows as up with stale items.
 

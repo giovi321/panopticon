@@ -197,7 +197,7 @@ No key here is required for an install that has none of them: the default is loc
 | `probes.checks[].expect` | none | dns: list of values that must all be in the answer; empty means at least one record |
 | `probes.checks[].insecure` | `false` | http, tls: skip certificate verification |
 | `probes.checks[].expect_failure` | `false` | Any type: healthy only while the target [does not answer](../probes/#checks-that-must-not-answer) |
-| `probes.checks[].affects_node` | `true` for tcp, `false` otherwise and with `expect_failure` | Whether the check decides the node's availability. `true` is refused with `expect_failure` |
+| `probes.checks[].affects_node` | `true` for tcp without `expect_failure`, `false` otherwise | Whether the check decides the node's availability. `true` is refused with `expect_failure` |
 | `probes.groups[].node` | | A network node whose state comes from its members |
 | `probes.groups[].min_down` | `1` | Members that must be down for the group node to be down |
 | `probes.groups[].members` | nodes tagged `group:<node>` | Member node ids |

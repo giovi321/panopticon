@@ -250,7 +250,10 @@ func TestCheck(c config.ProbeCheck) probe.Result {
 	if c.Type == "dns" {
 		err = nil
 	}
-	if err != nil || !answers {
+	if err != nil || host == "" {
+		return probe.Result{Err: "invalid target", Class: probe.CannotTell, Latency: 2 * time.Millisecond, Detail: &probe.Detail{}}
+	}
+	if !answers {
 		msg := "connection refused"
 		if c.Type == "dns" {
 			msg = "no such name"

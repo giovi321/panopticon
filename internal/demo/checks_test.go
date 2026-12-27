@@ -226,6 +226,12 @@ func TestDemoCheckRun(t *testing.T) {
 	if !closed.OK || closed.Err != "" || closed.Raw == nil || closed.Raw.OK {
 		t.Errorf("must not answer = %+v", closed)
 	}
+	// A target that cannot be read says nothing about the far end.
+	for _, c := range []config.ProbeCheck{{Type: "tcp", Target: "no-port"}, {Type: "http", Target: "no-url"}, {Type: "dns"}} {
+		if got := TestCheck(c); got.OK || got.Class != probe.CannotTell {
+			t.Errorf("%s %q = %+v, want cannot tell", c.Type, c.Target, got)
+		}
+	}
 	// The down check and targets nobody knows refuse.
 	for _, target := range []string{"10.0.0.41:22", "10.0.0.99:22", "example.org.invalid:22"} {
 		bad := TestCheck(config.ProbeCheck{Type: "tcp", Target: target})
