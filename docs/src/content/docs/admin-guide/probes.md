@@ -70,8 +70,10 @@ Set `expect_failure: true` on a check of any type to make it healthy only while 
 | Class | When | Check |
 |---|---|---|
 | No answer | Connection refused, timeout, no route, reset or close before any reply, a TLS handshake cut off or closed with no reply, a DNS lookup with `no such name` or `empty answer` | Healthy |
-| Answered | A TCP connection opens, any HTTP response, a completed TLS handshake, a certificate the probe does not trust, a TLS alert or a reply that is not TLS, a TLS handshake that fails after the server sent data (such as a server that offers TLS 1.0 only), a DNS answer with records | Unhealthy, with an error such as `answered: connection opened`, `answered: HTTP 200`, `answered: TLS handshake` or `answered: 2 records` |
-| Cannot tell | The name of the target does not resolve or the lookup stalls, an invalid URL or target, the DNS resolver fails, any failure Panopticon does not recognise, a TLS handshake failure among them | Unhealthy, with an error that starts `cannot tell:` |
+| Answered | A `tcp` check's connection opens, any HTTP response, a completed TLS handshake, a certificate the probe does not trust, a TLS alert or a reply that is not TLS, a TLS handshake that fails after the server sent data (such as a server that offers TLS 1.0 only), a DNS answer with records | Unhealthy, with an error such as `answered: connection opened`, `answered: HTTP 200`, `answered: TLS handshake` or `answered: 2 records` |
+| Cannot tell | The name of the target does not resolve or the lookup stalls, an invalid URL or target, the DNS resolver fails, a failure Panopticon does not recognise, such as a TLS handshake that fails that way before the target sent anything | Unhealthy, with an error that starts `cannot tell:` |
+
+For `http` and `tls` checks, a connection that opens and then closes or stays silent is no answer. To prove a port is closed, use a `tcp` check.
 
 A run that cannot tell is unhealthy. For a `tcp`, `http` or `tls` check, a target name that does not resolve therefore never reads as closed.
 
