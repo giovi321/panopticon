@@ -164,3 +164,10 @@ describe("the row menu", () => {
     expect(store.get()).toMatchObject({ pausing: "host1/alpha", error: { ref: "host1/alpha", message: "Not paused: audit failed" }, busy: false })
   })
 })
+
+describe("an inverted check", () => {
+  it("is marked in the list", () => {
+    expect(view({ rows: [row("web", { expectFailure: true })] })).toContain("must not answer")
+    expect(view()).not.toContain("must not answer")
+  })
+})

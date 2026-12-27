@@ -212,3 +212,68 @@ describe("deleting a check", () => {
     expect(out).not.toContain("Delete")
   })
 })
+
+describe("fields by check type", () => {
+  const labels = (type: string) => {
+    const { store } = editor(null)
+    store.change("type", type)
+    return [...html(store).matchAll(/<label[^>]*>([^<]*)/g)].map((m) => m[1])
+  }
+  const dns = ["Record type", "Resolver", "Expected answers"]
+  const json = ["JSON path", "Expected JSON value"]
+  const http = [...json, "Expected status", "Keyword in the body"]
+  it("shows the record fields for dns and hides the http ones", () => {
+    const out = labels("dns")
+    for (const l of dns) expect(out).toContain(l)
+    for (const l of http) expect(out).not.toContain(l)
+  })
+  it("shows the JSON fields for http", () => {
+    const out = labels("http")
+    for (const l of http) expect(out).toContain(l)
+    for (const l of dns) expect(out).not.toContain(l)
+  })
+  it("offers the inverted check for every type", () => {
+    for (const t of ["tcp", "http", "tls", "dns"]) expect(labels(t)).toContain("Healthy only while it does not answer")
+  })
+})
+
+describe("test output of dns, JSON and inverted checks", () => {
+  const run = async (answer: unknown) => {
+    const { store } = editor(rows[0], { "/api/checks/test": [200, answer] })
+    await store.test()
+    return html(store)
+  }
+  it("lists the answers of a lookup", async () => {
+    const out = await run({ ok: true, latencyMs: 3, detail: { answers: ["192.0.2.10", "192.0.2.11"] } })
+    expect(out).toContain("Answers")
+    expect(out).toContain(">192.0.2.10</li>")
+    expect(out).toContain(">192.0.2.11</li>")
+    expect(out).not.toContain("Raw:")
+  })
+  it("shows the value at the JSON path", async () => {
+    expect(await run({ ok: true, latencyMs: 3, detail: { status: 200, jsonValue: "healthy" } })).toContain("JSON value: healthy")
+  })
+  it("says that a target answered which must not", async () => {
+    const out = await run({ ok: false, err: "answered: HTTP 200", latencyMs: 8, detail: { status: 200 }, raw: { ok: true, class: "answered" } })
+    expect(out).toContain("Raw: answered (HTTP 200). Healthy: no, expected no answer")
+  })
+  it("says so without a description of the answer", async () => {
+    const out = await run({ ok: false, err: "answered", latencyMs: 8, raw: { ok: true, class: "answered" } })
+    expect(out).toContain("Raw: answered. Healthy: no, expected no answer")
+  })
+  it("says that a silent target is healthy", async () => {
+    const out = await run({ ok: true, latencyMs: 8, raw: { ok: false, err: "connection refused", class: "no_answer" } })
+    expect(out).toContain("Raw: no answer (connection refused). Healthy: yes")
+  })
+  it("says that a run which cannot tell is not healthy", async () => {
+    const out = await run({ ok: false, err: "cannot tell: no such resolver", latencyMs: 8, raw: { ok: false, err: "no such resolver", class: "cannot_tell" } })
+    expect(out).toContain("Raw: cannot tell (no such resolver). Healthy: no, the run does not show whether the target answers")
+  })
+  it("shows the refusal of an inverted check that decides availability", async () => {
+    const { store } = editor(rows[0], { "/api/config/probes": [400, { error: "expect_failure cannot be combined with affects_node: true" }] })
+    store.change("expect_failure", true)
+    store.change("affects_node", "yes")
+    await store.save()
+    expect(html(store)).toContain("expect_failure cannot be combined with affects_node: true")
+  })
+})

@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch"
 import { StoreSecret } from "@/components/row-secret"
 import { durationText, stamp, type ListItem, type Raw, type SchemaKey } from "@/lib/config"
 import { cn } from "@/lib/utils"
-import { checkRow, hiddenLine, rowOf, rowSecretName, saveList, valuesOf, type ListField, type ListSave, type ListSpec } from "@/lib/lists"
+import { applies, checkRow, hiddenLine, rowOf, rowSecretName, saveList, valuesOf, type ListField, type ListSave, type ListSpec } from "@/lib/lists"
 
 // A list setting that keeps rows in the database. File rows are read only,
 // with their source. Stored rows can be added, edited and removed; one save
@@ -244,7 +244,7 @@ export function ListEditor({
                 </div>
                 {r.open && !r.removed && (
                   <div className="mt-2 grid gap-x-6 gap-y-3 border-t border-rule pt-3 sm:grid-cols-2">
-                    {spec.fields.map((f) => {
+                    {spec.fields.filter((f) => applies(f, r.values)).map((f) => {
                       const err = fieldError && fieldError.key === r.key && fieldError.field === f.name ? fieldError.message : undefined
                       const fieldPath = f.name
                       return (

@@ -14,6 +14,14 @@ export type ListField = {
   required?: boolean
   // idPart fields make up the id of the row, which is fixed once it exists.
   idPart?: boolean
+  // onlyFor names the values of the row's type field this field applies to.
+  // For another type it is hidden and left out of the row.
+  onlyFor?: string[]
+}
+
+// applies says whether the field belongs to a row with the form values v.
+export function applies(f: ListField, v: Record<string, Raw>): boolean {
+  return !f.onlyFor || f.onlyFor.includes(String(v.type ?? ""))
 }
 
 export type ListSpec = {
@@ -34,16 +42,22 @@ export const LIST_SPECS: Record<string, ListSpec> = {
     fields: [
       { name: "node", label: "Node", kind: "text", required: true, idPart: true },
       { name: "id", label: "Check id", kind: "text", required: true, idPart: true },
-      { name: "type", label: "Type", kind: "enum", options: ["tcp", "http", "tls"], required: true },
+      { name: "type", label: "Type", kind: "enum", options: ["tcp", "http", "tls", "dns"], required: true },
       { name: "target", label: "Target", kind: "text", required: true },
+      { name: "record", label: "Record type", kind: "enum", options: ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "PTR"], onlyFor: ["dns"] },
+      { name: "resolver", label: "Resolver", kind: "text", onlyFor: ["dns"] },
+      { name: "expect", label: "Expected answers", kind: "strings", onlyFor: ["dns"] },
       { name: "interval", label: "Interval", kind: "duration" },
       { name: "timeout", label: "Timeout", kind: "duration" },
       { name: "down_after", label: "Down after failures", kind: "int" },
       { name: "back_after", label: "Up after successes", kind: "int" },
-      { name: "expect_status", label: "Expected status", kind: "int" },
-      { name: "keyword", label: "Keyword in the body", kind: "text" },
+      { name: "expect_status", label: "Expected status", kind: "int", onlyFor: ["http"] },
+      { name: "keyword", label: "Keyword in the body", kind: "text", onlyFor: ["http"] },
+      { name: "json_path", label: "JSON path", kind: "text", onlyFor: ["http"] },
+      { name: "json_expect", label: "Expected JSON value", kind: "text", onlyFor: ["http"] },
       { name: "insecure", label: "Skip certificate check", kind: "bool" },
       { name: "affects_node", label: "Decides the node's availability", kind: "tri" },
+      { name: "expect_failure", label: "Healthy only while it does not answer", kind: "bool" },
     ],
   },
   "probes.groups": {
@@ -101,6 +115,7 @@ export function rowOf(spec: ListSpec, base: Record<string, unknown>, v: Record<s
   const row: Record<string, unknown> = { ...base }
   for (const f of spec.fields) {
     delete row[f.name]
+    if (!applies(f, v)) continue
     const raw = v[f.name]
     const text = String(raw ?? "").trim()
     switch (f.kind) {
@@ -115,6 +130,12 @@ export function rowOf(spec: ListSpec, base: Record<string, unknown>, v: Record<s
         if (text !== "") row[f.name] = Number(text)
         break
       case "strings": {
+        // An unedited list goes back as stored: a value may hold a comma.
+        const stored = base[f.name]
+        if (Array.isArray(stored) && stored.length && stored.join(", ").trim() === text) {
+          row[f.name] = stored
+          break
+        }
         const l = text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
         if (l.length) row[f.name] = l
         break
@@ -130,6 +151,7 @@ export function rowOf(spec: ListSpec, base: Record<string, unknown>, v: Record<s
 // the first field that fails, with the field's name.
 export function checkRow(spec: ListSpec, v: Record<string, Raw>): { field: string; message: string } | null {
   for (const f of spec.fields) {
+    if (!applies(f, v)) continue
     const text = String(v[f.name] ?? "").trim()
     if (f.required && text === "") return { field: f.name, message: "is required" }
     if (text === "") continue

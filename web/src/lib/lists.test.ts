@@ -76,3 +76,38 @@ describe("withSaved", () => {
     expect(withSaved(saved, "ingest.senders", false)).toEqual([])
   })
 })
+
+describe("the check fields by type", () => {
+  const field = (name: string) => checks.fields.find((f) => f.name === name)!
+  it("offers dns and the new fields", () => {
+    expect(field("type").options).toEqual(["tcp", "http", "tls", "dns"])
+    expect(field("record")).toMatchObject({ label: "Record type", kind: "enum", options: ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "PTR"], onlyFor: ["dns"] })
+    expect(field("resolver")).toMatchObject({ label: "Resolver", kind: "text", onlyFor: ["dns"] })
+    expect(field("expect")).toMatchObject({ label: "Expected answers", kind: "strings", onlyFor: ["dns"] })
+    expect(field("json_path")).toMatchObject({ label: "JSON path", kind: "text", onlyFor: ["http"] })
+    expect(field("json_expect")).toMatchObject({ label: "Expected JSON value", kind: "text", onlyFor: ["http"] })
+    expect(field("expect_status").onlyFor).toEqual(["http"])
+    expect(field("keyword").onlyFor).toEqual(["http"])
+    expect(field("expect_failure")).toMatchObject({ label: "Healthy only while it does not answer", kind: "bool" })
+    expect(field("expect_failure").onlyFor).toBeUndefined()
+  })
+  it("never sends a field the type does not take", () => {
+    const base = { node: "host1", id: "web", type: "http", target: "https://files.example.org/", keyword: "ok", expect_status: 200, json_path: "a.b", json_expect: "1" }
+    const row = rowOf(checks, base, { ...valuesOf(checks, base), type: "dns", target: "example.org", record: "MX", resolver: "192.0.2.53", expect: "mail.example.org" })
+    expect(row).toEqual({ node: "host1", id: "web", type: "dns", target: "example.org", record: "MX", resolver: "192.0.2.53", expect: ["mail.example.org"] })
+    const back = rowOf(checks, row, { ...valuesOf(checks, row), type: "tcp", target: "host1.example.org:22" })
+    expect(back).toEqual({ node: "host1", id: "web", type: "tcp", target: "host1.example.org:22" })
+  })
+  it("leaves empty new fields out of the row", () => {
+    const v = { ...valuesOf(checks, {}), node: "host1", id: "ns", type: "dns", target: "example.org" }
+    expect(rowOf(checks, {}, v)).toEqual({ node: "host1", id: "ns", type: "dns", target: "example.org" })
+  })
+  it("does not check a hidden field", () => {
+    const v = { ...valuesOf(checks, {}), node: "host1", id: "ssh", type: "tcp", target: "h:22", expect_status: "x" }
+    expect(checkRow(checks, v)).toBeNull()
+  })
+  it("keeps stored expected answers that hold a comma while they are not edited", () => {
+    const base = { node: "host1", id: "txt", type: "dns", target: "example.org", record: "TXT", expect: ["a=1, b=2"] }
+    expect(rowOf(checks, base, { ...valuesOf(checks, base), interval: "5m" }).expect).toEqual(["a=1, b=2"])
+  })
+})
