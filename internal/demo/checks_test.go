@@ -13,6 +13,7 @@ import (
 
 	"github.com/giovi321/panopticon/internal/checks"
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/probe"
 	"github.com/giovi321/panopticon/internal/state"
 	"github.com/giovi321/panopticon/internal/store"
 )
@@ -54,7 +55,8 @@ func TestSeedChecksStates(t *testing.T) {
 		}
 	}
 	want := map[string]string{"orion/web": "up", "pike/db": "up", "finch/tcp22": "down",
-		"orion/cert-web": "paused", "heron/tcp22": "up"}
+		"orion/cert-web": "paused", "heron/tcp22": "up",
+		"gw/dns-photos": "up", "orion/telnet": "up"}
 	if len(got) != len(want) {
 		t.Fatalf("checks = %v, want %v", got, want)
 	}
@@ -103,6 +105,22 @@ func TestSeedChecksStates(t *testing.T) {
 	}
 	if len(pauses) != 1 || pauses[0].Check != "cert-web" || pauses[0].Note == "" || !pauses[0].Until.After(checksNow) {
 		t.Errorf("pauses = %+v", pauses)
+	}
+}
+
+func TestSeedChecksNewTypes(t *testing.T) {
+	svc, _ := seededChecks(t)
+	got := map[string]checks.Row{}
+	for _, r := range svc.List("", checksNow) {
+		got[r.Ref] = r
+	}
+	dns, ok := got["gw/dns-photos"]
+	if !ok || dns.Type != "dns" || dns.Target != "photos.example.org" || dns.ExpectFailure || dns.State != "up" {
+		t.Errorf("dns row = %+v, listed %v", dns, ok)
+	}
+	closed, ok := got["orion/telnet"]
+	if !ok || closed.Type != "tcp" || closed.Target != "10.0.0.10:23" || !closed.ExpectFailure || closed.State != "up" || closed.Affects {
+		t.Errorf("expect_failure row = %+v, listed %v", closed, ok)
 	}
 }
 
@@ -169,6 +187,9 @@ func TestDemoNamesOnlyInChecks(t *testing.T) {
 		if u, uerr := url.Parse(c.Spec.Target); uerr == nil && u.Host != "" {
 			host, err = u.Hostname(), nil
 		}
+		if c.Spec.Type == "dns" {
+			host, err = c.Spec.Target, nil
+		}
 		if err != nil {
 			t.Fatalf("%s: target %q: %v", c.Spec.Ref(), c.Spec.Target, err)
 		}
@@ -195,6 +216,15 @@ func TestDemoCheckRun(t *testing.T) {
 		if got := TestCheck(config.ProbeCheck{Type: "tcp", Target: target}); !got.OK || got.Err != "" {
 			t.Errorf("%s = %+v, want ok", target, got)
 		}
+	}
+	dns := TestCheck(config.ProbeCheck{Type: "dns", Target: "photos.example.org", Expect: []string{"10.0.0.10"}})
+	if !dns.OK || dns.Detail == nil || len(dns.Detail.Answers) != 1 || dns.Detail.Answers[0] != "10.0.0.10" {
+		t.Errorf("dns = %+v", dns)
+	}
+	// The check that must not answer reads healthy: its target refuses.
+	closed := probe.Healthy(TestCheck(config.ProbeCheck{Type: "tcp", Target: "10.0.0.10:23"}), true)
+	if !closed.OK || closed.Err != "" || closed.Raw == nil || closed.Raw.OK {
+		t.Errorf("must not answer = %+v", closed)
 	}
 	// The down check and targets nobody knows refuse.
 	for _, target := range []string{"10.0.0.41:22", "10.0.0.99:22", "example.org.invalid:22"} {

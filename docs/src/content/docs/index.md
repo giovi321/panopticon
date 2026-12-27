@@ -11,7 +11,7 @@ It is written for one estate and one operator. An issue is a thread you can snoo
 
 ## What it does
 
-- Reads host metrics from [server-status](https://giovi321.github.io/server-status/) over MQTT, takes any other value through a webhook, and runs its own TCP, HTTP and TLS probes
+- Reads host metrics from [server-status](https://giovi321.github.io/server-status/) over MQTT, takes any other value through a webhook, and runs its own TCP, HTTP, TLS and DNS probes
 - Evaluates rules with separate raise and clear levels, hold durations and staleness, so a value that hovers near a limit opens one issue, not ten
 - Keeps a map of sites, hosts, VMs, containers, services, devices and networks with typed dependency links, and folds a child's issue into its parent's when the parent is down
 - Lets you snooze, ignore or unsnooze each issue from the UI, the API or a line in its issue note

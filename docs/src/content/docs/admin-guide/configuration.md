@@ -185,13 +185,19 @@ No key here is required for an install that has none of them: the default is loc
 | `probes.defaults.back_after` | `2` | Consecutive successes before it is up again |
 | `probes.checks[].id` | | Check id, no spaces or slashes, unique per node |
 | `probes.checks[].node` | | Map node the check belongs to. A check whose node is not on the map does not run |
-| `probes.checks[].type` | | `tcp`, `http` or `tls` |
-| `probes.checks[].target` | | `host[:port]` for tcp (port 22 by default) and tls (443 by default, an `https://` URL also works); a URL for http |
+| `probes.checks[].type` | | `tcp`, `http`, `tls` or `dns` |
+| `probes.checks[].target` | | `host[:port]` for tcp (port 22 by default) and tls (443 by default, an `https://` URL also works); a URL for http; a name for dns (`_service._proto.name` for SRV, an address for PTR) |
 | `probes.checks[].interval`, `timeout`, `down_after`, `back_after` | from `defaults` | Per-check timing |
 | `probes.checks[].expect_status` | `200` | http: expected status |
 | `probes.checks[].keyword` | none | http: text that must appear in the first 1 MiB of the body |
+| `probes.checks[].json_path` | none | http: [JSON field](../probes/#json-field) of the body, such as `checks.db.ok` or `items[0].state` |
+| `probes.checks[].json_expect` | none | http: the text the field at `json_path` must read; empty means the path must exist. Needs `json_path` |
+| `probes.checks[].record` | `A` | dns: `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `SRV` or `PTR` |
+| `probes.checks[].resolver` | the container's resolver | dns: server to ask, `host[:port]`, port 53 by default |
+| `probes.checks[].expect` | none | dns: list of values that must all be in the answer; empty means at least one record |
 | `probes.checks[].insecure` | `false` | http, tls: skip certificate verification |
-| `probes.checks[].affects_node` | `true` for tcp, `false` otherwise | Whether the check decides the node's availability |
+| `probes.checks[].expect_failure` | `false` | Any type: healthy only while the target [does not answer](../probes/#checks-that-must-not-answer) |
+| `probes.checks[].affects_node` | `true` for tcp, `false` otherwise and with `expect_failure` | Whether the check decides the node's availability. `true` is refused with `expect_failure` |
 | `probes.groups[].node` | | A network node whose state comes from its members |
 | `probes.groups[].min_down` | `1` | Members that must be down for the group node to be down |
 | `probes.groups[].members` | nodes tagged `group:<node>` | Member node ids |
