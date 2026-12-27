@@ -257,6 +257,9 @@ func (c *ProbeCheck) validateDNS() error {
 		return fmt.Errorf("record %q is not valid; use A, AAAA, CNAME, MX, TXT, NS, SRV or PTR", c.Record)
 	}
 	c.Record = record
+	if record != "PTR" && !isDNSName(c.Target) {
+		return fmt.Errorf("target %q is not a DNS name", c.Target)
+	}
 	if c.Resolver != "" {
 		r, err := hostPort(c.Resolver, 53)
 		if err != nil {
@@ -270,6 +273,32 @@ func (c *ProbeCheck) validateDNS() error {
 		}
 	}
 	return nil
+}
+
+// isDNSName reports whether v has the shape of a domain name that the Go
+// resolver sends out. It answers "no such name" to any other without asking,
+// which would read as a target that does not answer.
+func isDNSName(v string) bool {
+	v = strings.TrimSuffix(v, ".")
+	if len(v) > 253 {
+		return false
+	}
+	named := false // a name of digits only is an address
+	for label := range strings.SplitSeq(v, ".") {
+		if len(label) < 1 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range []byte(label) {
+			switch {
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '_', c == '-':
+				named = true
+			case c >= '0' && c <= '9':
+			default:
+				return false
+			}
+		}
+	}
+	return named
 }
 
 // checkExpected reports whether v can be a value of a record of this type.
