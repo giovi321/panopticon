@@ -338,6 +338,9 @@ func (s *Service) row(c probe.CheckStatus, pauses map[string]*store.CheckPause, 
 		if r.Type == "tls" {
 			items = append(items, "cert_days")
 		}
+		if r.Type == "http" && sp.JSONPath != "" {
+			items = append(items, "json_value")
+		}
 		for _, item := range items {
 			if kind, name := s.Rules(sp.Node, "probe/"+sp.ID+"/"+item, sp.Affects); kind != "" && kind != "none" {
 				r.Rule, r.RuleName = kind, name
