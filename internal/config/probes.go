@@ -3,10 +3,13 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/giovi321/panopticon/internal/jsonfield"
 )
 
 // Probes configures Panopticon's own probes, run from the Panopticon host.
@@ -38,7 +41,7 @@ type ProbeDefaults struct {
 type ProbeCheck struct {
 	ID           string   `yaml:"id"`
 	Node         string   `yaml:"node"`
-	Type         string   `yaml:"type"` // tcp, http or tls
+	Type         string   `yaml:"type"` // tcp, http, tls or dns
 	Target       string   `yaml:"target"`
 	Interval     Duration `yaml:"interval"`
 	Timeout      Duration `yaml:"timeout"`
@@ -48,9 +51,16 @@ type ProbeCheck struct {
 	Keyword      string   `yaml:"keyword"`       // http, must appear in the body
 	Insecure     bool     `yaml:"insecure"`      // http, tls: skip certificate verification
 	// AffectsNode says whether this check decides the node's availability.
-	// Default: true for tcp, false for http and tls, so a failing web page
-	// does not mark the host offline.
+	// Default: true for tcp, false for the other types, so a failing web page
+	// does not mark the host offline, and false with expect_failure.
 	AffectsNode *bool `yaml:"affects_node"`
+
+	Record        string   `yaml:"record"`         // dns: A, AAAA, CNAME, MX, TXT, NS, SRV, PTR; default A
+	Resolver      string   `yaml:"resolver"`       // dns: host[:port], port 53; empty = the container's resolver
+	Expect        []string `yaml:"expect"`         // dns: every value must be in the answer; empty = at least one record
+	JSONPath      string   `yaml:"json_path"`      // http
+	JSONExpect    string   `yaml:"json_expect"`    // http; empty = the path must exist
+	ExpectFailure bool     `yaml:"expect_failure"` // any type: healthy only while the target does not answer
 }
 
 // ProbeGroup marks a network node down when at least MinDown of its member
@@ -106,6 +116,9 @@ func (c *ProbeCheck) applyDefaults(d ProbeDefaults) {
 	}
 	if c.Type == "http" && c.ExpectStatus == 0 {
 		c.ExpectStatus = 200
+	}
+	if c.Type == "dns" && c.Record == "" {
+		c.Record = "A"
 	}
 }
 
@@ -216,8 +229,105 @@ func (c *ProbeCheck) validate() error {
 		if c.ExpectStatus < 100 || c.ExpectStatus > 599 {
 			return fmt.Errorf("expect_status %d is not an HTTP status", c.ExpectStatus)
 		}
+	case "dns":
+		if err := c.validateDNS(); err != nil {
+			return err
+		}
 	default:
-		return fmt.Errorf("type %q is not valid; use tcp, http or tls", c.Type)
+		return fmt.Errorf("type %q is not valid; use tcp, http, tls or dns", c.Type)
+	}
+	return c.validateOptions()
+}
+
+// validateDNS checks the fields of a dns check and normalises record and
+// resolver.
+func (c *ProbeCheck) validateDNS() error {
+	c.Target = strings.TrimSpace(c.Target)
+	if c.Target == "" {
+		return fmt.Errorf("target: is empty")
+	}
+	record := strings.ToUpper(c.Record)
+	switch record {
+	case "A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV":
+	case "PTR":
+		if _, err := netip.ParseAddr(c.Target); err != nil {
+			return fmt.Errorf("target %q: a PTR record needs an IP address", c.Target)
+		}
+	default:
+		return fmt.Errorf("record %q is not valid; use A, AAAA, CNAME, MX, TXT, NS, SRV or PTR", c.Record)
+	}
+	c.Record = record
+	if c.Resolver != "" {
+		r, err := hostPort(c.Resolver, 53)
+		if err != nil {
+			return fmt.Errorf("resolver: %w", err)
+		}
+		c.Resolver = r
+	}
+	for _, v := range c.Expect {
+		if err := checkExpected(record, v); err != nil {
+			return fmt.Errorf("expect: %w", err)
+		}
+	}
+	return nil
+}
+
+// checkExpected reports whether v can be a value of a record of this type.
+func checkExpected(record, v string) error {
+	switch record {
+	case "A":
+		if a, err := netip.ParseAddr(v); err != nil || !a.Is4() {
+			return fmt.Errorf("%q is not an IPv4 address", v)
+		}
+	case "AAAA":
+		if a, err := netip.ParseAddr(v); err != nil || !a.Is6() {
+			return fmt.Errorf("%q is not an IPv6 address", v)
+		}
+	case "SRV":
+		host, port, err := net.SplitHostPort(v)
+		n, perr := strconv.Atoi(port)
+		if err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("%q is not host:port", v)
+		}
+	default:
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("a value is empty")
+		}
+	}
+	return nil
+}
+
+// validateOptions refuses the fields that belong to another type and the
+// combinations that cannot work.
+func (c *ProbeCheck) validateOptions() error {
+	if c.Type != "dns" {
+		switch {
+		case c.Record != "":
+			return fmt.Errorf("record applies to dns checks only")
+		case c.Resolver != "":
+			return fmt.Errorf("resolver applies to dns checks only")
+		case len(c.Expect) > 0:
+			return fmt.Errorf("expect applies to dns checks only")
+		}
+	}
+	if c.Type != "http" {
+		switch {
+		case c.JSONPath != "":
+			return fmt.Errorf("json_path applies to http checks only")
+		case c.JSONExpect != "":
+			return fmt.Errorf("json_expect applies to http checks only")
+		}
+	}
+	if c.JSONPath != "" {
+		if _, err := jsonfield.Parse(c.JSONPath); err != nil {
+			return fmt.Errorf("json_path: %w", err)
+		}
+	} else if c.JSONExpect != "" {
+		return fmt.Errorf("json_expect needs json_path")
+	}
+	// The node would read online while the target is silent.
+	if c.ExpectFailure && c.AffectsNode != nil && *c.AffectsNode {
+		return fmt.Errorf("expect_failure cannot be combined with affects_node: true")
 	}
 	return nil
 }

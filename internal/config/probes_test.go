@@ -61,3 +61,116 @@ func TestValidateProbeCheckAppliesDefaults(t *testing.T) {
 		t.Errorf("expect_status %d", web.ExpectStatus)
 	}
 }
+
+func dnsCheck(mod func(*ProbeCheck)) ProbeCheck {
+	c := ProbeCheck{ID: "name", Node: "host1", Type: "dns", Target: "files.example.org"}
+	mod(&c)
+	return c
+}
+
+// wantCheckError fails unless c is refused with an error that holds want.
+func wantCheckError(t *testing.T, name string, c ProbeCheck, want string) {
+	t.Helper()
+	err := ValidateProbeCheck(&c, testDefaults())
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("%s: err = %v, want it to hold %q", name, err, want)
+	}
+}
+
+func TestProbeCheckDNSValidation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mod  func(*ProbeCheck)
+		want string
+	}{
+		"no target":        {func(c *ProbeCheck) { c.Target = " " }, "target"},
+		"record":           {func(c *ProbeCheck) { c.Record = "AXFR" }, "record"},
+		"ptr name":         {func(c *ProbeCheck) { c.Record = "PTR" }, "target"},
+		"resolver port":    {func(c *ProbeCheck) { c.Resolver = "dns.example.org:99999" }, "resolver"},
+		"a not an ip":      {func(c *ProbeCheck) { c.Expect = []string{"not-an-ip"} }, "expect"},
+		"a ipv6":           {func(c *ProbeCheck) { c.Expect = []string{"2001:db8::1"} }, "expect"},
+		"aaaa ipv4":        {func(c *ProbeCheck) { c.Record, c.Expect = "AAAA", []string{"192.0.2.1"} }, "expect"},
+		"srv no port":      {func(c *ProbeCheck) { c.Record, c.Expect = "SRV", []string{"host1.example.org"} }, "expect"},
+		"srv bad port":     {func(c *ProbeCheck) { c.Record, c.Expect = "SRV", []string{"host1.example.org:0"} }, "expect"},
+		"srv no host":      {func(c *ProbeCheck) { c.Record, c.Expect = "SRV", []string{":389"} }, "expect"},
+		"empty txt":        {func(c *ProbeCheck) { c.Record, c.Expect = "TXT", []string{"a", " "} }, "expect"},
+		"second not an ip": {func(c *ProbeCheck) { c.Expect = []string{"192.0.2.1", "x"} }, "expect"},
+	} {
+		wantCheckError(t, name, dnsCheck(tc.mod), tc.want)
+	}
+
+	c := dnsCheck(func(c *ProbeCheck) {
+		c.Record, c.Resolver, c.Expect = "aaaa", "192.0.2.53", []string{"2001:db8::1"}
+	})
+	if err := ValidateProbeCheck(&c, testDefaults()); err != nil {
+		t.Fatal(err)
+	}
+	if c.Record != "AAAA" || c.Resolver != "192.0.2.53:53" || c.Target != "files.example.org" {
+		t.Errorf("record %q resolver %q target %q", c.Record, c.Resolver, c.Target)
+	}
+
+	for name, mod := range map[string]func(*ProbeCheck){
+		"default": func(*ProbeCheck) {},
+		"ptr":     func(c *ProbeCheck) { c.Record, c.Target = "ptr", "2001:db8::1" },
+		"srv": func(c *ProbeCheck) {
+			c.Record, c.Target, c.Expect = "SRV", "_ldap._tcp.example.org", []string{"host1.example.org:389"}
+		},
+		"mx": func(c *ProbeCheck) { c.Record, c.Expect = "MX", []string{"host1.example.org"} },
+	} {
+		c := dnsCheck(mod)
+		if err := ValidateProbeCheck(&c, testDefaults()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if name == "default" && (c.Record != "A" || c.Resolver != "") {
+			t.Errorf("default: record %q resolver %q", c.Record, c.Resolver)
+		}
+	}
+}
+
+func TestProbeCheckFieldsOnWrongType(t *testing.T) {
+	tcp := func(mod func(*ProbeCheck)) ProbeCheck {
+		c := ProbeCheck{ID: "a", Node: "host1", Type: "tcp", Target: "example.org"}
+		mod(&c)
+		return c
+	}
+	for want, mod := range map[string]func(*ProbeCheck){
+		"record applies to dns checks only":       func(c *ProbeCheck) { c.Record = "A" },
+		"resolver applies to dns checks only":     func(c *ProbeCheck) { c.Resolver = "192.0.2.53" },
+		"expect applies to dns checks only":       func(c *ProbeCheck) { c.Expect = []string{"192.0.2.1"} },
+		"json_path applies to http checks only":   func(c *ProbeCheck) { c.JSONPath = "ok" },
+		"json_expect applies to http checks only": func(c *ProbeCheck) { c.JSONExpect = "true" },
+	} {
+		wantCheckError(t, want, tcp(mod), want)
+	}
+}
+
+func TestProbeCheckJSONPathValidation(t *testing.T) {
+	web := func(path, expect string) ProbeCheck {
+		return ProbeCheck{ID: "web", Node: "host1", Type: "http", Target: "https://files.example.org/",
+			JSONPath: path, JSONExpect: expect}
+	}
+	wantCheckError(t, "bad path", web("a..b", ""), "json_path")
+	wantCheckError(t, "expect alone", web("", "true"), "json_expect")
+	for _, c := range []ProbeCheck{web("checks.db.ok", "true"), web("items[0].state", "")} {
+		if err := ValidateProbeCheck(&c, testDefaults()); err != nil {
+			t.Errorf("%s: %v", c.JSONPath, err)
+		}
+	}
+}
+
+func TestExpectFailureRefusesAffectsTrue(t *testing.T) {
+	yes, no := true, false
+	c := ProbeCheck{ID: "a", Node: "host1", Type: "tcp", Target: "example.org", ExpectFailure: true, AffectsNode: &yes}
+	wantCheckError(t, "affects true", c, "expect_failure cannot be combined with affects_node: true")
+	for _, affects := range []*bool{nil, &no} {
+		c.AffectsNode = affects
+		one := c
+		if err := ValidateProbeCheck(&one, testDefaults()); err != nil {
+			t.Errorf("affects %v: %v", affects, err)
+		}
+	}
+}
+
+func TestTypeListMessage(t *testing.T) {
+	c := ProbeCheck{ID: "a", Node: "host1", Type: "icmp", Target: "example.org"}
+	wantCheckError(t, "icmp", c, `type "icmp" is not valid; use tcp, http, tls or dns`)
+}

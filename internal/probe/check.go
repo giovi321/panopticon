@@ -39,6 +39,7 @@ const (
 	typeTCP  checkType = "tcp"
 	typeHTTP checkType = "http"
 	typeTLS  checkType = "tls"
+	typeDNS  checkType = "dns"
 )
 
 // Spec is one resolved probe.
@@ -46,7 +47,7 @@ type Spec struct {
 	ID           string
 	Node         string
 	Type         checkType
-	Target       string // host:port for tcp and tls, a URL for http
+	Target       string // host:port for tcp and tls, a URL for http, a name or address for dns
 	Interval     time.Duration
 	Timeout      time.Duration
 	DownAfter    int
@@ -56,6 +57,13 @@ type Spec struct {
 	Insecure     bool
 	Affects      bool // decides the node's availability
 	FromMap      bool
+
+	Record        string   // dns: the record type
+	Resolver      string   // dns: host:port, or empty
+	Expect        []string // dns
+	JSONPath      string   // http
+	JSONExpect    string   // http
+	ExpectFailure bool     // healthy only while the target does not answer
 }
 
 // Result is one run of one probe.
