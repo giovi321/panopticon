@@ -554,3 +554,26 @@ func TestStoredCheckRowWithUnknownFieldDoesNotStopStart(t *testing.T) {
 		t.Errorf("error = %q, want it to name future_field", msg)
 	}
 }
+
+// A row written from a check that does not use the newer fields must stay
+// readable by an older image, which refuses keys it does not know.
+func TestItemObjectLeavesUnusedCheckFieldsOut(t *testing.T) {
+	keys := []string{"record", "resolver", "expect", "json_path", "json_expect", "expect_failure"}
+	m, err := ItemObject(config.ProbeCheck{ID: "ssh", Node: "host1", Type: "tcp", Target: "192.0.2.10:22"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			t.Errorf("plain tcp check has %s = %v", k, v)
+		}
+	}
+	m, err = ItemObject(config.ProbeCheck{ID: "name", Node: "host1", Type: "dns", Target: "files.example.org",
+		Record: "A", Expect: []string{"192.0.2.10"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m["record"] != "A" || !reflect.DeepEqual(m["expect"], []any{"192.0.2.10"}) {
+		t.Errorf("dns check = %v", m)
+	}
+}

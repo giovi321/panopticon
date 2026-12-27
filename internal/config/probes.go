@@ -55,12 +55,12 @@ type ProbeCheck struct {
 	// does not mark the host offline, and false with expect_failure.
 	AffectsNode *bool `yaml:"affects_node"`
 
-	Record        string   `yaml:"record"`         // dns: A, AAAA, CNAME, MX, TXT, NS, SRV, PTR; default A
-	Resolver      string   `yaml:"resolver"`       // dns: host[:port], port 53; empty = the container's resolver
-	Expect        []string `yaml:"expect"`         // dns: every value must be in the answer; empty = at least one record
-	JSONPath      string   `yaml:"json_path"`      // http
-	JSONExpect    string   `yaml:"json_expect"`    // http; empty = the path must exist
-	ExpectFailure bool     `yaml:"expect_failure"` // any type: healthy only while the target does not answer
+	Record        string   `yaml:"record,omitempty"`         // dns: A, AAAA, CNAME, MX, TXT, NS, SRV, PTR; default A
+	Resolver      string   `yaml:"resolver,omitempty"`       // dns: host[:port], port 53; empty = the container's resolver
+	Expect        []string `yaml:"expect,omitempty"`         // dns: every value must be in the answer; empty = at least one record
+	JSONPath      string   `yaml:"json_path,omitempty"`      // http
+	JSONExpect    string   `yaml:"json_expect,omitempty"`    // http; empty = the path must exist
+	ExpectFailure bool     `yaml:"expect_failure,omitempty"` // any type: healthy only while the target does not answer
 }
 
 // ProbeGroup marks a network node down when at least MinDown of its member
