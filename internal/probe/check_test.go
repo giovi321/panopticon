@@ -267,3 +267,123 @@ func TestRunOnceTimeoutCapped(t *testing.T) {
 		t.Errorf("result %+v, deadline in %s, want 30s", res, d.left)
 	}
 }
+
+// jsonServer answers every request with the status and body.
+func jsonServer(t *testing.T, status int, body string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func runJSON(url, keyword, path, expect string) Result {
+	return realRunner(time.Now(), nil).run(context.Background(), Spec{Type: typeHTTP, Target: url,
+		ExpectStatus: 200, Keyword: keyword, JSONPath: path, JSONExpect: expect, Timeout: 5 * time.Second})
+}
+
+func TestHTTPJSONPath(t *testing.T) {
+	url := jsonServer(t, 200, `{"installed":true,"count":3}`)
+	if res := runJSON(url, "", "installed", "true"); !res.OK || res.JSONValue != nil {
+		t.Errorf("match: %+v", res)
+	}
+	if res := runJSON(url, "", "count", ""); !res.OK || res.JSONValue == nil || *res.JSONValue != 3 {
+		t.Errorf("number that only has to exist: %+v", res)
+	}
+	if res := runJSON(url, "", "missing", ""); res.OK || res.Err != "path missing not found" {
+		t.Errorf("missing: %+v", res)
+	}
+	if res := runJSON(jsonServer(t, 200, "<html>"), "", "installed", ""); res.OK || res.Err != "body is not JSON" {
+		t.Errorf("html: %+v", res)
+	}
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "web", Node: "host1", Type: "http", Target: url, ExpectStatus: 200, JSONPath: "count", JSONExpect: "4",
+		Timeout: config.Duration{Duration: 2 * time.Second},
+	}, Deps{})
+	if res.OK || res.Detail == nil || res.Detail.JSONValue != "3" || res.Detail.Body == "" {
+		t.Errorf("test run: %+v detail %+v", res, res.Detail)
+	}
+}
+
+// A test run reads the whole body for the path, not only the excerpt.
+func TestHTTPJSONTestRunReadsPastTheExcerpt(t *testing.T) {
+	long := strings.Repeat("x", 2*maxDetailBody)
+	res := RunOnce(context.Background(), config.ProbeCheck{
+		ID: "web", Node: "host1", Type: "http", Target: jsonServer(t, 200, `{"pad":"`+long+`","ok":true}`),
+		ExpectStatus: 200, JSONPath: "ok", Timeout: config.Duration{Duration: 2 * time.Second},
+	}, Deps{})
+	if !res.OK || res.Detail == nil || res.Detail.JSONValue != "true" || len(res.Detail.Body) != maxDetailBody {
+		t.Errorf("result %+v", res)
+	}
+}
+
+func TestHTTPJSONMismatch(t *testing.T) {
+	url := jsonServer(t, 200, `{"installed":false,"long":"`+strings.Repeat("y", 3*maxDetailBody)+`"}`)
+	if res := runJSON(url, "", "installed", "true"); res.OK || res.Err != "value false, expected true" {
+		t.Errorf("mismatch: %+v", res)
+	}
+	if res := runJSON(url, "", "long", "y"); res.OK || len(res.Err) > maxDetailBody+64 {
+		t.Errorf("long value: OK %v, error of %d bytes", res.OK, len(res.Err))
+	}
+}
+
+func TestHTTPJSONBodyOverCap(t *testing.T) {
+	// {"ok":true,"pad":"…"} of exactly n bytes.
+	doc := func(n int) string {
+		const head, tail = `{"ok":true,"pad":"`, `"}`
+		return head + strings.Repeat("x", n-len(head)-len(tail)) + tail
+	}
+	if res := runJSON(jsonServer(t, 200, doc(maxBody+10)), "", "ok", "true"); res.OK || res.Err != "body over 1 MiB" {
+		t.Errorf("over the cap: OK %v err %q", res.OK, res.Err)
+	}
+	if res := runJSON(jsonServer(t, 200, doc(maxBody)), "", "ok", "true"); !res.OK {
+		t.Errorf("at the cap: OK %v err %q", res.OK, res.Err)
+	}
+	// The first MiB alone is a whole document; it must not be judged.
+	cut := jsonServer(t, 200, `{"ok":true}`+strings.Repeat(" ", maxBody))
+	if res := runJSON(cut, "", "ok", "true"); res.OK || res.Err != "body over 1 MiB" {
+		t.Errorf("cut document: OK %v err %q", res.OK, res.Err)
+	}
+	// A keyword alone still searches the first MiB of a larger body.
+	if res := runJSON(jsonServer(t, 200, doc(maxBody+10)), "ok", "", ""); !res.OK {
+		t.Errorf("keyword alone: OK %v err %q", res.OK, res.Err)
+	}
+}
+
+func TestHTTPKeywordAndJSONBothMustPass(t *testing.T) {
+	url := jsonServer(t, 200, `{"state":"ready","n":5}`)
+	if res := runJSON(url, "ready", "state", "ready"); !res.OK {
+		t.Errorf("both right: %+v", res)
+	}
+	if res := runJSON(url, "ready", "state", "down"); res.OK || res.Err != "value ready, expected down" {
+		t.Errorf("path wrong: %+v", res)
+	}
+	res := runJSON(url, "absent", "n", "5")
+	if res.OK || res.Err != "keyword not in the response body" || res.JSONValue == nil {
+		t.Errorf("keyword wrong: %+v", res)
+	}
+}
+
+func TestHTTPStatusCheckedFirst(t *testing.T) {
+	res := runJSON(jsonServer(t, 500, `{"n":1}`), "", "n", "1")
+	if res.OK || res.Err != "status 500, expected 200" || res.JSONValue != nil {
+		t.Errorf("result %+v", res)
+	}
+}
+
+func TestHTTPJSONExpectNumberForms(t *testing.T) {
+	url := jsonServer(t, 200, `{"one":1,"k":1000,"s":"1.0"}`)
+	for _, c := range []struct {
+		path, expect string
+		ok           bool
+	}{
+		{"one", "1.0", true}, {"k", "1e3", true}, {"one", "2.0", false},
+		{"s", "1.0", true}, {"s", "1", false},
+	} {
+		if res := runJSON(url, "", c.path, c.expect); res.OK != c.ok {
+			t.Errorf("%s = %s: %+v", c.path, c.expect, res)
+		}
+	}
+}
