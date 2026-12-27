@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -402,5 +403,68 @@ func TestDetailLeavesOutResultsAfterTheLastBucket(t *testing.T) {
 				t.Errorf("%s %s: counted %d in the buckets, want 1", name, rng, sum)
 			}
 		}
+	}
+}
+
+func TestCheckTestReturnsRawAndHealthy(t *testing.T) {
+	s := newService(t, &spyStore{})
+	s.Run = func(context.Context, config.ProbeCheck) probe.Result {
+		return probe.Result{OK: true, Class: probe.Answered}
+	}
+	draft := config.ProbeCheck{ID: "closed", Node: "host1", Type: "tcp", Target: "files.example.org", ExpectFailure: true}
+	got, err := s.Test(context.Background(), "admin", draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OK || got.Err != "answered" || got.Raw == nil || !got.Raw.OK || got.Raw.Err != "" || got.Raw.Class != "answered" {
+		t.Errorf("result %+v, raw %+v", got, got.Raw)
+	}
+	draft.ExpectFailure = false
+	if got, err = s.Test(context.Background(), "admin", draft); err != nil || !got.OK || got.Raw != nil {
+		t.Errorf("without the flag: %+v, %v", got, err)
+	}
+}
+
+func TestRowCarriesExpectFailure(t *testing.T) {
+	c := check("host1", "closed", "up")
+	c.Spec.ExpectFailure = true
+	rows := newService(t, openStore(t), c, check("host1", "web", "up")).List("", t0)
+	if len(rows) != 2 || !rows[0].ExpectFailure || rows[1].ExpectFailure {
+		t.Errorf("rows %+v", rows)
+	}
+}
+
+func TestCheckTestRefDNSAndExpectFailure(t *testing.T) {
+	d := check("host1", "name", "up")
+	d.Spec.Type, d.Spec.Target, d.Spec.Affects = "dns", "files.example.org", false
+	d.Spec.Record, d.Spec.Resolver, d.Spec.Expect = "A", "192.0.2.53:53", []string{"192.0.2.10"}
+	h := check("host1", "web", "up")
+	h.Spec.Type, h.Spec.Target, h.Spec.Affects = "http", "https://files.example.org/status", false
+	h.Spec.ExpectStatus, h.Spec.JSONPath, h.Spec.JSONExpect, h.Spec.ExpectFailure = 200, "status", "ok", true
+	s := newService(t, &spyStore{}, d, h)
+	var ran config.ProbeCheck
+	s.Run = func(_ context.Context, c config.ProbeCheck) probe.Result {
+		ran = c
+		return probe.Result{Err: "refused", Class: probe.NoAnswer}
+	}
+	got, err := s.TestRef(context.Background(), "admin", "host1/name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran.Record != "A" || ran.Resolver != "192.0.2.53:53" || !slices.Equal(ran.Expect, d.Spec.Expect) || ran.ExpectFailure {
+		t.Errorf("ran %+v", ran)
+	}
+	if got.OK || got.Raw != nil {
+		t.Errorf("result %+v", got)
+	}
+	got, err = s.TestRef(context.Background(), "admin", "host1/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran.JSONPath != "status" || ran.JSONExpect != "ok" || !ran.ExpectFailure {
+		t.Errorf("ran %+v", ran)
+	}
+	if !got.OK || got.Err != "" || got.Raw == nil || got.Raw.OK || got.Raw.Err != "refused" || got.Raw.Class != "no_answer" {
+		t.Errorf("result %+v, raw %+v", got, got.Raw)
 	}
 }

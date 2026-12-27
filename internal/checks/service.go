@@ -24,21 +24,23 @@ type Source interface {
 
 // Row is one check in the list.
 type Row struct {
-	Ref      string            `json:"ref"` // node/id
-	Node     string            `json:"node"`
-	NodeName string            `json:"nodeName"`
-	ID       string            `json:"id"`
-	Type     string            `json:"type"`
-	Target   string            `json:"target"`
-	Origin   string            `json:"origin"` // "config" or "map"
-	State    string            `json:"state"`
-	Affects  bool              `json:"affectsNode"`
-	Paused   *store.CheckPause `json:"paused,omitempty"`
-	Last     *Beat             `json:"last,omitempty"`
-	Beats    []Beat            `json:"beats"`
-	Uptime   map[string]Uptime `json:"uptime"`             // "24h", "30d", "1y"
-	Rule     string            `json:"rule"`               // "none", "availability", "item"
-	RuleName string            `json:"ruleName,omitempty"` // the first enabled rule that covers it
+	Ref      string `json:"ref"` // node/id
+	Node     string `json:"node"`
+	NodeName string `json:"nodeName"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Target   string `json:"target"`
+	Origin   string `json:"origin"` // "config" or "map"
+	State    string `json:"state"`
+	Affects  bool   `json:"affectsNode"`
+	// ExpectFailure: healthy only while the target does not answer.
+	ExpectFailure bool              `json:"expectFailure"`
+	Paused        *store.CheckPause `json:"paused,omitempty"`
+	Last          *Beat             `json:"last,omitempty"`
+	Beats         []Beat            `json:"beats"`
+	Uptime        map[string]Uptime `json:"uptime"`             // "24h", "30d", "1y"
+	Rule          string            `json:"rule"`               // "none", "availability", "item"
+	RuleName      string            `json:"ruleName,omitempty"` // the first enabled rule that covers it
 }
 
 // Bucket is the response time and uptime of one slice of a range.
@@ -65,6 +67,16 @@ type TestResult struct {
 	LatencyMS float64       `json:"latencyMs"`
 	CertDays  *float64      `json:"certDays,omitempty"`
 	Detail    *probe.Detail `json:"detail,omitempty"`
+	// Raw is the run itself, for a check with expect_failure; OK and Err are
+	// then what the check makes of it.
+	Raw *RawResult `json:"raw,omitempty"`
+}
+
+// RawResult is what a run saw before expect_failure turned it round.
+type RawResult struct {
+	OK    bool   `json:"ok"`
+	Err   string `json:"err,omitempty"`
+	Class string `json:"class"` // "no_answer", "answered" or "cannot_tell"
 }
 
 var (
@@ -237,8 +249,12 @@ func (s *Service) Test(ctx context.Context, who string, draft config.ProbeCheck)
 			return probe.RunOnce(ctx, c, probe.Deps{Now: s.Now})
 		}
 	}
-	r := run(ctx, draft)
-	return TestResult{OK: r.OK, Err: r.Err, LatencyMS: millis(r.Latency), CertDays: r.CertDays, Detail: r.Detail}, nil
+	r := probe.Healthy(run(ctx, draft), draft.ExpectFailure)
+	out := TestResult{OK: r.OK, Err: r.Err, LatencyMS: millis(r.Latency), CertDays: r.CertDays, Detail: r.Detail}
+	if r.Raw != nil {
+		out.Raw = &RawResult{OK: r.Raw.OK, Err: r.Raw.Err, Class: string(r.Raw.Class)}
+	}
+	return out, nil
 }
 
 // TestRef runs an existing check once, under the limits of Test.
@@ -253,6 +269,8 @@ func (s *Service) TestRef(ctx context.Context, who, ref string) (TestResult, err
 		Interval: config.Duration{Duration: sp.Interval}, Timeout: config.Duration{Duration: sp.Timeout},
 		DownAfter: sp.DownAfter, BackAfter: sp.BackAfter,
 		ExpectStatus: sp.ExpectStatus, Keyword: sp.Keyword, Insecure: sp.Insecure, AffectsNode: &sp.Affects,
+		Record: sp.Record, Resolver: sp.Resolver, Expect: sp.Expect,
+		JSONPath: sp.JSONPath, JSONExpect: sp.JSONExpect, ExpectFailure: sp.ExpectFailure,
 	})
 }
 
@@ -303,7 +321,7 @@ func (s *Service) row(c probe.CheckStatus, pauses map[string]*store.CheckPause, 
 	sp := c.Spec
 	r := Row{
 		Ref: sp.Ref(), Node: sp.Node, NodeName: sp.Node, ID: sp.ID, Type: probe.TypeOf(sp), Target: sp.Target,
-		Origin: "config", State: c.State, Affects: sp.Affects, Paused: pauses[sp.Ref()],
+		Origin: "config", State: c.State, Affects: sp.Affects, ExpectFailure: sp.ExpectFailure, Paused: pauses[sp.Ref()],
 		Beats: []Beat{}, Rule: "none",
 		// All three from the start: a row cut short by a read error has them.
 		Uptime: map[string]Uptime{"24h": {}, "30d": {}, "1y": {}},

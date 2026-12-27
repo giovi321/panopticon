@@ -32,11 +32,11 @@ type Deps struct {
 	// After waits for d; default time.After.
 	After func(d time.Duration) <-chan time.Time
 	Log   *slog.Logger
-	// Results gets every raw result; nil means no sink.
+	// Results gets every result; nil means no sink.
 	Results ResultSink
 }
 
-// Beat is one raw result of one check.
+// Beat is one result of one check, as Healthy reads it.
 type Beat struct {
 	Node, ID      string
 	At            time.Time
@@ -44,7 +44,7 @@ type Beat struct {
 	Before, After string // thresholded state: "unknown", "up", "down"
 }
 
-// ResultSink receives every raw result from apply. Record must not block.
+// ResultSink receives every result from apply. Record must not block.
 type ResultSink interface{ Record(Beat) }
 
 // CheckStatus is one configured or map check as of the last tick.
@@ -287,7 +287,8 @@ func (s *Scheduler) reconcile(now time.Time) []Spec {
 			s.probes[k] = &probeState{spec: sp, next: now.Add(s.d.Jitter(sp.Interval)), metaDone: map[string]bool{}}
 			continue
 		}
-		if ps.spec.Target != sp.Target || ps.spec.Type != sp.Type {
+		// With ExpectFailure up means the opposite, so turning it starts anew.
+		if ps.spec.Target != sp.Target || ps.spec.Type != sp.Type || ps.spec.ExpectFailure != sp.ExpectFailure {
 			ps.okRun, ps.failRun, ps.state = 0, 0, unknown
 		}
 		ps.spec = sp
@@ -367,7 +368,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		if paused[ps.spec.Ref()] {
 			continue
 		}
-		s.apply(ps, results[i], at)
+		s.apply(ps, Healthy(results[i], ps.spec.ExpectFailure), at)
 		ps.next = at.Add(ps.spec.Interval + s.d.Jitter(ps.spec.Interval/10))
 	}
 	s.updateNodes(at)

@@ -64,7 +64,14 @@ func (r *runner) dns(ctx context.Context, s Spec) Result {
 	if err == nil {
 		err = matchDNS(s.Record, answers, s.Expect)
 	}
-	var out Result
+	out := Result{Class: classifyDNS(len(answers), err)}
+	switch len(answers) {
+	case 0:
+	case 1:
+		out.what = "1 record"
+	default:
+		out.what = fmt.Sprintf("%d records", len(answers))
+	}
 	if r.detail && len(answers) > 0 {
 		out.Detail = &Detail{Answers: answers}
 	}
