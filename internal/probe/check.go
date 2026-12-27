@@ -1,7 +1,8 @@
 // Package probe runs Panopticon's own reachability checks: TCP connect,
-// HTTP(S) GET and TLS certificate expiry. Results become observations on the
-// node, and a node whose probes say down is marked offline in the state so the
-// availability rule and the folding work as for any other source.
+// HTTP(S) GET, TLS certificate expiry and DNS lookups. Results become
+// observations on the node, and a node whose probes say down is marked offline
+// in the state so the availability rule and the folding work as for any other
+// source.
 //
 // There is no raw ICMP. The container runs as nonroot without NET_RAW, so
 // "ping" is a TCP connect to a port the host answers on (22 by default).
@@ -73,6 +74,8 @@ type Result struct {
 	Latency  time.Duration
 	CertDays *float64
 	Detail   *Detail // filled only by RunOnce
+
+	cause error // dns: the error behind Err
 }
 
 // Detail is what a single test run shows beyond the verdict.
@@ -82,6 +85,7 @@ type Detail struct {
 	Subject  string    `json:"subject,omitempty"` // tls
 	Issuer   string    `json:"issuer,omitempty"`  // tls
 	NotAfter time.Time `json:"notAfter,omitzero"` // tls
+	Answers  []string  `json:"answers,omitempty"` // dns
 }
 
 // Ref names the check as node/id.
@@ -124,6 +128,8 @@ func (r *runner) run(ctx context.Context, s Spec) Result {
 		res = r.http(ctx, s)
 	case typeTLS:
 		res = r.certificate(ctx, s)
+	case typeDNS:
+		res = r.dns(ctx, s)
 	default:
 		res = Result{Err: "unknown type " + string(s.Type)}
 	}
