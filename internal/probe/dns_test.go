@@ -32,7 +32,7 @@ func testZone() map[string][]dnsmessage.Resource {
 		},
 		"files.example.org.":       {rr("files.example.org.", &dnsmessage.TXTResource{TXT: []string{"v=spf1 -all"}})},
 		"alias.example.org.":       {rr("alias.example.org.", &dnsmessage.CNAMEResource{CNAME: name(host)})},
-		"_https._tcp.example.org.": {rr("_https._tcp.example.org.", &dnsmessage.SRVResource{Port: 443, Target: name(host)})},
+		"_https._tcp.example.org.": {rr("_https._tcp.example.org.", srvBody(0, 0, 443, host))},
 		"10.2.0.192.in-addr.arpa.": {rr("10.2.0.192.in-addr.arpa.", &dnsmessage.PTRResource{PTR: name(host)})},
 		truncatedName:              {a(truncatedName, "192.0.2.20")},
 	}

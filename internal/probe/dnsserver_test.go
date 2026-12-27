@@ -146,8 +146,8 @@ func rr(name string, body dnsmessage.ResourceBody) dnsmessage.Resource {
 		t = dnsmessage.TypeTXT
 	case *dnsmessage.NSResource:
 		t = dnsmessage.TypeNS
-	case *dnsmessage.SRVResource:
-		t = dnsmessage.TypeSRV
+	case *dnsmessage.UnknownResource:
+		t = body.(*dnsmessage.UnknownResource).Type
 	case *dnsmessage.PTRResource:
 		t = dnsmessage.TypePTR
 	}
@@ -155,4 +155,17 @@ func rr(name string, body dnsmessage.ResourceBody) dnsmessage.Resource {
 		Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(name), Type: t, Class: dnsmessage.ClassINET, TTL: 60},
 		Body:   body,
 	}
+}
+
+// srvBody is SRV RDATA encoded by hand: priority, weight, port, then the
+// fully qualified target as an uncompressed wire format name.
+func srvBody(priority, weight, port uint16, target string) *dnsmessage.UnknownResource {
+	var data []byte
+	for _, v := range []uint16{priority, weight, port} {
+		data = binary.BigEndian.AppendUint16(data, v)
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(target, "."), ".") {
+		data = append(append(data, byte(len(label))), label...)
+	}
+	return &dnsmessage.UnknownResource{Type: dnsmessage.TypeSRV, Data: append(data, 0)}
 }
