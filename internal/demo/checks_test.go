@@ -47,7 +47,7 @@ func seededChecks(t *testing.T) (*checks.Service, *store.Store) {
 func TestSeedChecksStates(t *testing.T) {
 	svc, db := seededChecks(t)
 	got := map[string]string{}
-	for _, r := range svc.List(checksNow) {
+	for _, r := range svc.List("", checksNow) {
 		got[r.Ref] = r.State
 		if len(r.Beats) != 60 {
 			t.Errorf("%s: %d beats, want 60", r.Ref, len(r.Beats))
@@ -108,7 +108,7 @@ func TestSeedChecksStates(t *testing.T) {
 
 func TestSeedChecksQuietOnHeldNode(t *testing.T) {
 	svc, _ := seededChecks(t)
-	for _, r := range svc.List(checksNow) {
+	for _, r := range svc.List("", checksNow) {
 		for _, b := range r.Beats {
 			if r.Node == "heron" && b.S != "maint" {
 				t.Fatalf("heron beat = %+v, want maint", b)
@@ -122,7 +122,7 @@ func TestSeedChecksQuietOnHeldNode(t *testing.T) {
 
 func TestSeedChecksRangesHaveData(t *testing.T) {
 	svc, _ := seededChecks(t)
-	for _, row := range svc.List(checksNow) {
+	for _, row := range svc.List("", checksNow) {
 		for _, rng := range []string{"24h", "7d", "30d", "1y"} {
 			d, err := svc.Detail(row.Ref, rng, checksNow)
 			if err != nil {
