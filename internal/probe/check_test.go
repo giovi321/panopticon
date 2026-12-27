@@ -302,8 +302,27 @@ func TestHTTPJSONPath(t *testing.T) {
 		ID: "web", Node: "host1", Type: "http", Target: url, ExpectStatus: 200, JSONPath: "count", JSONExpect: "4",
 		Timeout: config.Duration{Duration: 2 * time.Second},
 	}, Deps{})
-	if res.OK || res.Detail == nil || res.Detail.JSONValue != "3" || res.Detail.Body == "" {
+	if res.OK || res.Detail == nil || res.Detail.JSONValue == nil || *res.Detail.JSONValue != "3" || res.Detail.Body == "" {
 		t.Errorf("test run: %+v detail %+v", res, res.Detail)
+	}
+}
+
+// An empty string at the path is a value: a test run shows it. A path that does
+// not resolve shows none.
+func TestHTTPJSONTestRunShowsAnEmptyValue(t *testing.T) {
+	url := jsonServer(t, 200, `{"note":""}`)
+	for path, want := range map[string]string{"note": `"jsonValue":""`, "missing": ""} {
+		res := RunOnce(context.Background(), config.ProbeCheck{
+			ID: "web", Node: "host1", Type: "http", Target: url, ExpectStatus: 200, JSONPath: path,
+			Timeout: config.Duration{Duration: 2 * time.Second},
+		}, Deps{})
+		b, err := json.Marshal(res.Detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(b); strings.Contains(got, "jsonValue") != (want != "") || !strings.Contains(got, want) {
+			t.Errorf("%s: detail %s, want %q", path, got, want)
+		}
 	}
 }
 
@@ -314,7 +333,7 @@ func TestHTTPJSONTestRunReadsPastTheExcerpt(t *testing.T) {
 		ID: "web", Node: "host1", Type: "http", Target: jsonServer(t, 200, `{"pad":"`+long+`","ok":true}`),
 		ExpectStatus: 200, JSONPath: "ok", Timeout: config.Duration{Duration: 2 * time.Second},
 	}, Deps{})
-	if !res.OK || res.Detail == nil || res.Detail.JSONValue != "true" || len(res.Detail.Body) != maxDetailBody {
+	if !res.OK || res.Detail == nil || res.Detail.JSONValue == nil || *res.Detail.JSONValue != "true" || len(res.Detail.Body) != maxDetailBody {
 		t.Errorf("result %+v", res)
 	}
 }

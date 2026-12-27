@@ -142,6 +142,24 @@ func TestListRuleOnAnotherItemOfTheCheck(t *testing.T) {
 	}
 }
 
+func TestListRuleOnTheJSONValue(t *testing.T) {
+	for _, path := range []string{"queue.length", ""} {
+		want := map[string]string{"queue.length": "item", "": "none"}[path]
+		c := check("host1", "web", "up")
+		c.Spec.Type, c.Spec.JSONPath = "http", path
+		s := newService(t, openStore(t), c)
+		s.Rules = func(_, key string, _ bool) (string, string) {
+			if key == "probe/web/json_value" {
+				return "item", "Queue too long"
+			}
+			return "none", ""
+		}
+		if r := s.List("", t0)[0]; r.Rule != want {
+			t.Errorf("path %q: rule %q %q, want %q", path, r.Rule, r.RuleName, want)
+		}
+	}
+}
+
 func TestDetailRejectsUnknownRange(t *testing.T) {
 	s := newService(t, openStore(t), check("host1", "web", "up"))
 	if _, err := s.Detail("host1/web", "2d", t0); !errors.Is(err, ErrInvalid) {

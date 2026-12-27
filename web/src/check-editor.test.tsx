@@ -259,6 +259,9 @@ describe("test output of dns, JSON and inverted checks", () => {
   it("shows the value at the JSON path", async () => {
     expect(await run({ ok: true, latencyMs: 3, detail: { status: 200, jsonValue: "healthy" } })).toContain("JSON value: healthy")
   })
+  it("shows an empty value at the JSON path", async () => {
+    expect(await run({ ok: true, latencyMs: 3, detail: { status: 200, jsonValue: "" } })).toContain("JSON value: empty string")
+  })
   it("says that a target answered which must not", async () => {
     const out = await run({ ok: false, err: "answered: HTTP 200", latencyMs: 8, detail: { status: 200 }, raw: { ok: true, class: "answered" } })
     expect(out).toContain("Raw: answered (HTTP 200). Healthy: no, expected no answer")

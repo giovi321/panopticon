@@ -70,7 +70,7 @@ The console works at 390 px wide.
 - AI notification gate (off until switched on): an AI step decides whether a page goes out or is held, fail-open, with Telegram buttons for your own account only; a burst cap per rule and node and an hourly flood guard per channel apply with the gate off too
 - SMART review retry: Review now retries a failed review of the newest long test
 - Viewers see no integration secret references
-- Own probes: TCP, HTTP and TLS certificate checks
+- Own probes: TCP, HTTP, TLS certificate and DNS checks
 - MCP server with named bearer tokens, read and write tools, and an activity log
 - Maintenance windows, boot grace, daily digests, nightly database snapshots, `/metrics`, rule replay and compare against another alerting system
 

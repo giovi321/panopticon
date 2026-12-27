@@ -90,7 +90,7 @@ type Result struct {
 type Detail struct {
 	Status    int       `json:"status,omitempty"`    // http
 	Body      string    `json:"body,omitempty"`      // http, first 2 KiB
-	JSONValue string    `json:"jsonValue,omitempty"` // http, the value at JSONPath, first 2 KiB
+	JSONValue *string   `json:"jsonValue,omitempty"` // http, the value at JSONPath, first 2 KiB; nil if it did not resolve
 	Subject   string    `json:"subject,omitempty"`   // tls
 	Issuer    string    `json:"issuer,omitempty"`    // tls
 	NotAfter  time.Time `json:"notAfter,omitzero"`   // tls
@@ -272,7 +272,8 @@ func assertJSON(s Spec, body []byte, res *Result) error {
 	}
 	res.JSONValue = v.Num
 	if res.Detail != nil {
-		res.Detail.JSONValue = excerpt([]byte(v.Text))
+		text := excerpt([]byte(v.Text))
+		res.Detail.JSONValue = &text
 	}
 	want := s.JSONExpect
 	// A number is compared in the same form on both sides: 1.0 matches 1. A

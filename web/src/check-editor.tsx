@@ -239,7 +239,7 @@ function Outcome({ o }: { o: TestOutcome }) {
       <p className="tabular font-mono">{Math.round(o.latencyMs)} ms</p>
       {o.certDays !== undefined && <p>Certificate expires in {Math.floor(o.certDays)} days</p>}
       {d?.status !== undefined && <p>HTTP status {d.status}</p>}
-      {d?.jsonValue !== undefined && <p className="break-all">JSON value: {d.jsonValue}</p>}
+      {d?.jsonValue !== undefined && <p className="break-all">JSON value: {d.jsonValue || "empty string"}</p>}
       {d?.answers && d.answers.length > 0 && (
         <div>
           <p>Answers</p>

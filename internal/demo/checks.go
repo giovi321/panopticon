@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,10 @@ func demoChecks() []demoCheck {
 	web.Type, web.ExpectStatus = "http", 200
 	db := spec("pike", "db", "10.0.0.11:5432")
 	db.Type, db.Affects = "tcp", true
+	dns := spec("gw", "dns-photos", "photos.example.org")
+	dns.Type, dns.Record, dns.Expect = "dns", "A", []string{"10.0.0.10"}
+	telnet := spec("orion", "telnet", "10.0.0.10:23")
+	telnet.Type, telnet.ExpectFailure = "tcp", true
 	const refused = "connect: connection refused"
 	return []demoCheck{
 		{spec: heron, latency: 0.8, err: refused, outages: []demoOutage{{60 * demoDay, time.Hour}}},
@@ -100,6 +105,8 @@ func demoChecks() []demoCheck {
 			{23 * time.Minute, time.Minute}, {40 * demoDay, 2 * time.Hour}, {200 * demoDay, time.Hour}}},
 		{spec: db, latency: 1.4, err: refused, outages: []demoOutage{
 			{3 * demoDay, 10 * time.Minute}, {90 * demoDay, 3 * time.Hour}}},
+		{spec: dns, latency: 3.2, err: "no such name", outages: []demoOutage{{30 * demoDay, time.Hour}}},
+		{spec: telnet, latency: 0.7, err: "answered: connection opened", outages: []demoOutage{{70 * demoDay, time.Hour}}},
 	}
 }
 
@@ -220,9 +227,13 @@ func SeedChecks(db checks.ResultStore, now time.Time) error {
 
 // TestCheck is one run of a check in -demo, which dials nothing: the target of
 // a seeded check that is not down answers, and so does one under example.org
-// that no seeded check has; every other one refuses the connection.
+// that no seeded check has; every other one refuses the connection. A seeded
+// check that must not answer has a target that refuses while it is up.
 func TestCheck(c config.ProbeCheck) probe.Result {
 	host, _, err := net.SplitHostPort(c.Target)
+	if c.Type == "dns" {
+		host = c.Target
+	}
 	if c.Type == "http" {
 		var u *url.URL
 		if u, err = url.Parse(c.Target); err == nil {
@@ -232,14 +243,30 @@ func TestCheck(c config.ProbeCheck) probe.Result {
 	answers := host == "example.org" || strings.HasSuffix(host, ".example.org")
 	for _, d := range demoChecks() {
 		if d.spec.Target == c.Target {
-			answers = !d.down()
+			answers = d.down() == d.spec.ExpectFailure
 		}
 	}
-	if err != nil || !answers {
-		return probe.Result{Err: "connection refused", Latency: 2 * time.Millisecond, Detail: &probe.Detail{}}
+	// A dns target is a name or an address, with no port to split off.
+	if c.Type == "dns" {
+		err = nil
 	}
-	r := probe.Result{OK: true, Latency: 42 * time.Millisecond, Detail: &probe.Detail{}}
+	if err != nil || host == "" {
+		return probe.Result{Err: "invalid target", Class: probe.CannotTell, Latency: 2 * time.Millisecond, Detail: &probe.Detail{}}
+	}
+	if !answers {
+		msg := "connection refused"
+		if c.Type == "dns" {
+			msg = "no such name"
+		}
+		return probe.Result{Err: msg, Class: probe.NoAnswer, Latency: 2 * time.Millisecond, Detail: &probe.Detail{}}
+	}
+	r := probe.Result{OK: true, Class: probe.Answered, Latency: 42 * time.Millisecond, Detail: &probe.Detail{}}
 	switch c.Type {
+	case "dns":
+		r.Detail.Answers = []string{"10.0.0.10"}
+		if len(c.Expect) > 0 {
+			r.Detail.Answers = slices.Clone(c.Expect)
+		}
 	case "http":
 		r.Detail.Status = c.ExpectStatus
 		if r.Detail.Status == 0 {

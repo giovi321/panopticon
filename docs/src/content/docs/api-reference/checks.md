@@ -3,7 +3,7 @@ title: Checks
 description: Endpoints that list probe checks, read their history, test a draft and pause or resume a check.
 ---
 
-A check is one probe of a node: `tcp`, `http` or `tls`. Its ref is `<node>/<id>`, for example `host1/web`. These endpoints read checks, run a draft once and pause them. Creating, editing and deleting a check goes through the `probes.checks` list of `PUT /api/config/probes`.
+A check is one probe of a node: `tcp`, `http`, `tls` or `dns`. Its ref is `<node>/<id>`, for example `host1/web`. These endpoints read checks, run a draft once and pause them. Creating, editing and deleting a check goes through the `probes.checks` list of `PUT /api/config/probes`.
 
 ## Roles and errors
 
@@ -62,6 +62,7 @@ Every check: down first, then unknown, up and paused, by node and id within a st
 |---|---|
 | `origin` | `config` for a check of the list, `map` for one made from the map |
 | `affectsNode` | whether the check decides the node's availability |
+| `expectFailure` | `true` for a check that is healthy only while the target does not answer |
 | `paused` | present while paused: `until` (`""` until resumed), `note`, `setBy`, `source`, `setAt` |
 | `last` | the newest result; left out before the first one |
 | `beats` | the newest 60 results, oldest first. `s` is `up`, `down`, `unknown` (no result), `paused` or `maint` (under a maintenance window or a node hold) |
@@ -130,7 +131,18 @@ A check that ran and failed answers `200` with `ok` false.
 }
 ```
 
-`detail` holds `status` and the first 2 KiB of `body` for `http`, and `subject`, `issuer` and `notAfter` for `tls`. For `tls`, `certDays` is the number of days until the certificate expires.
+`detail` holds `status`, the first 2 KiB of `body` and, with a `json_path`, `jsonValue` for `http`; `subject`, `issuer` and `notAfter` for `tls`; `answers` for `dns`. For `tls`, `certDays` is the number of days until the certificate expires.
+
+For a draft with `expect_failure`, `ok` and `err` are the [healthy outcome](../../admin-guide/probes/#checks-that-must-not-answer), and `raw` holds the run as it was, with `class` one of `no_answer`, `answered` or `cannot_tell`:
+
+```json
+{
+  "ok": false,
+  "err": "answered: connection opened",
+  "latencyMs": 2,
+  "raw": { "ok": true, "class": "answered" }
+}
+```
 
 ## POST /api/checks/{node}/{id}/pause
 

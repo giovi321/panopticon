@@ -98,6 +98,16 @@ func TestProbeCheckDNSValidation(t *testing.T) {
 		wantCheckError(t, name, dnsCheck(tc.mod), tc.want)
 	}
 
+	for _, target := range []string{
+		"files.example.org:53", "http://files.example.org", "files example.org", "files.example.org/x",
+		"files..example.org", ".files.example.org", "files.example.org..", ".",
+		"-files.example.org", "files-.example.org", "192.0.2.1", "2001:db8::1",
+		strings.Repeat("a", 64) + ".example.org",
+		strings.Repeat("a.", 126) + "aa",
+	} {
+		wantCheckError(t, target, dnsCheck(func(c *ProbeCheck) { c.Target = target }), "is not a DNS name")
+	}
+
 	c := dnsCheck(func(c *ProbeCheck) {
 		c.Record, c.Resolver, c.Expect = "aaaa", "192.0.2.53", []string{"2001:db8::1"}
 	})
@@ -114,7 +124,13 @@ func TestProbeCheckDNSValidation(t *testing.T) {
 		"srv": func(c *ProbeCheck) {
 			c.Record, c.Target, c.Expect = "SRV", "_ldap._tcp.example.org", []string{"host1.example.org:389"}
 		},
-		"mx": func(c *ProbeCheck) { c.Record, c.Expect = "MX", []string{"host1.example.org"} },
+		"mx":           func(c *ProbeCheck) { c.Record, c.Expect = "MX", []string{"host1.example.org"} },
+		"trailing dot": func(c *ProbeCheck) { c.Target = "files.example.org." },
+		"one label":    func(c *ProbeCheck) { c.Target = "host1" },
+		"longest": func(c *ProbeCheck) {
+			c.Target = strings.Repeat("a", 63) + "." + strings.Repeat("a.", 94) + "a."
+		},
+		"253 bytes": func(c *ProbeCheck) { c.Target = strings.Repeat("a.", 126) + "a." },
 	} {
 		c := dnsCheck(mod)
 		if err := ValidateProbeCheck(&c, testDefaults()); err != nil {

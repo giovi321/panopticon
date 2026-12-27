@@ -139,6 +139,10 @@ CI prints the digest of each image it pushes. Changing the digest is then the up
 
 A newer database with an older image is not supported: migrations only run forward.
 
+### Checks with DNS or the newer fields
+
+An image from before the `dns` check type and the fields `record`, `resolver`, `expect`, `json_path`, `json_expect` and `expect_failure` cannot read a check row that uses any of them. The start goes on and the other checks keep running. Each such row shows with an error in the list, and its check stops until you upgrade again or edit the row. Rows that do not use the new type or fields are not affected.
+
 ## After an upgrade
 
 - New settings have defaults; an existing database keeps working unless the release notes say otherwise
