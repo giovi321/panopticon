@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,7 +118,7 @@ func TestDNSResolverUnreachable(t *testing.T) {
 	s.Timeout = time.Second
 	start := time.Now()
 	res := runDNS(t, s)
-	if took := time.Since(start); took > 3*time.Second {
+	if took := time.Since(start); took > 1500*time.Millisecond {
 		t.Errorf("took %s", took)
 	}
 	if res.OK || res.Err == "" || errors.Is(res.cause, errNoSuchName) || errors.Is(res.cause, errEmptyAnswer) {
@@ -135,6 +137,63 @@ func TestDNSServerFailure(t *testing.T) {
 		var de *net.DNSError
 		if res.OK || !errors.As(res.cause, &de) || de.IsNotFound || de.Server != addr {
 			t.Errorf("%s: %+v", record, res)
+		}
+	}
+}
+
+// A name without the trailing dot would be subject to the system's search
+// list, and could be answered by another name's records.
+func TestDNSAsksTheAbsoluteName(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	addr := startDNS(t, testZone(), func(n string) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, n)
+	})
+	for _, c := range []struct{ record, target, want string }{
+		{"A", "fail.example.org", "fail.example.org."},
+		{"TXT", "fail.example.org.", "fail.example.org."},
+	} {
+		res := runDNS(t, dnsCheck(addr, c.record, c.target))
+		var de *net.DNSError
+		if !errors.As(res.cause, &de) || de.Name != c.want {
+			t.Errorf("%s %s: looked up %+v, want the name %s", c.record, c.target, res.cause, c.want)
+		}
+	}
+	for _, record := range []string{"A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV"} {
+		runDNS(t, dnsCheck(addr, record, "host1"))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, n := range asked {
+		if n != "host1." && n != "fail.example.org." {
+			t.Errorf("asked for %s", n)
+		}
+	}
+}
+
+// Only a reply says that a name exists, not an echoed query.
+func TestReplyConnNeedsAReply(t *testing.T) {
+	for _, c := range []struct {
+		flags []byte
+		want  bool
+	}{
+		{[]byte{0, 1, 0x01, 0x00}, false}, // a query
+		{[]byte{0, 1, 0x81, 0x83}, false}, // NXDOMAIN
+		{[]byte{0, 1, 0x81, 0x80}, true},
+	} {
+		near, far := net.Pipe()
+		go far.Write(c.flags)
+		var named atomic.Bool
+		conn := &replyConn{Conn: near, named: &named}
+		if _, err := conn.Read(make([]byte, 16)); err != nil {
+			t.Fatal(err)
+		}
+		near.Close()
+		far.Close()
+		if named.Load() != c.want {
+			t.Errorf("flags %x: named %v", c.flags[2:], named.Load())
 		}
 	}
 }

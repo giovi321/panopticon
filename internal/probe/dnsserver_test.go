@@ -18,7 +18,8 @@ const failingName = "fail.example.org."
 
 // startDNS serves zone on 127.0.0.1 over UDP and TCP on one port. Keys are
 // fully qualified lower case names; other names get NXDOMAIN.
-func startDNS(t *testing.T, zone map[string][]dnsmessage.Resource) string {
+// Each seen function gets the name of every question.
+func startDNS(t *testing.T, zone map[string][]dnsmessage.Resource, seen ...func(string)) string {
 	t.Helper()
 	var ln net.Listener
 	var pc net.PacketConn
@@ -42,6 +43,12 @@ func startDNS(t *testing.T, zone map[string][]dnsmessage.Resource) string {
 			n, from, err := pc.ReadFrom(buf)
 			if err != nil {
 				return
+			}
+			var in dnsmessage.Message
+			if in.Unpack(buf[:n]) == nil && len(in.Questions) == 1 {
+				for _, f := range seen {
+					f(in.Questions[0].Name.String())
+				}
 			}
 			if res := dnsReply(zone, buf[:n], true); res != nil {
 				pc.WriteTo(res, from)

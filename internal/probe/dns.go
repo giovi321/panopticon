@@ -34,7 +34,13 @@ func (r *runner) dns(ctx context.Context, s Spec) Result {
 			return c, err
 		}}
 	}
-	answers, err := lookup(ctx, res, s.Record, s.Target)
+	// The trailing dot keeps the system's search list and ndots out of the
+	// lookup. A PTR target is an address.
+	target := s.Target
+	if s.Record != "PTR" && !strings.HasSuffix(target, ".") {
+		target += "."
+	}
+	answers, err := lookup(ctx, res, s.Record, target)
 	var de *net.DNSError
 	if errors.As(err, &de) {
 		switch {
@@ -71,7 +77,7 @@ func (r *runner) dns(ctx context.Context, s Spec) Result {
 }
 
 // replyConn is a UDP connection to a resolver that notes a reply without an
-// error code.
+// error code (QR bit set, RCODE 0).
 type replyConn struct {
 	net.Conn
 	packet net.PacketConn // the same connection; the Go resolver looks for this
@@ -80,7 +86,7 @@ type replyConn struct {
 
 func (c *replyConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
-	if n >= 4 && b[3]&0x0f == 0 {
+	if n >= 4 && b[2]&0x80 != 0 && b[3]&0x0f == 0 {
 		c.named.Store(true)
 	}
 	return n, err
