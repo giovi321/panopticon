@@ -232,6 +232,12 @@ describe("fields by check type", () => {
     for (const l of http) expect(out).toContain(l)
     for (const l of dns) expect(out).not.toContain(l)
   })
+  it("edits expected answers in a box of lines", () => {
+    const { store } = editor(null)
+    store.change("type", "dns")
+    store.change("expect", "a=1, b=2\nc=3")
+    expect(html(store)).toMatch(/<textarea[^>]*>a=1, b=2\nc=3<\/textarea>/)
+  })
   it("offers the inverted check for every type", () => {
     for (const t of ["tcp", "http", "tls", "dns"]) expect(labels(t)).toContain("Healthy only while it does not answer")
   })

@@ -17,6 +17,9 @@ export type ListField = {
   // onlyFor names the values of the row's type field this field applies to.
   // For another type it is hidden and left out of the row.
   onlyFor?: string[]
+  // lines makes a strings field take one value per line, so a value may hold
+  // a comma.
+  lines?: boolean
 }
 
 // applies says whether the field belongs to a row with the form values v.
@@ -44,9 +47,9 @@ export const LIST_SPECS: Record<string, ListSpec> = {
       { name: "id", label: "Check id", kind: "text", required: true, idPart: true },
       { name: "type", label: "Type", kind: "enum", options: ["tcp", "http", "tls", "dns"], required: true },
       { name: "target", label: "Target", kind: "text", required: true },
-      { name: "record", label: "Record type", kind: "enum", options: ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "PTR"], onlyFor: ["dns"] },
+      { name: "record", label: "Record type", kind: "enum", options: ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "PTR"], onlyFor: ["dns"], hint: "Default A" },
       { name: "resolver", label: "Resolver", kind: "text", onlyFor: ["dns"] },
-      { name: "expect", label: "Expected answers", kind: "strings", onlyFor: ["dns"] },
+      { name: "expect", label: "Expected answers", kind: "strings", onlyFor: ["dns"], lines: true, hint: "One per line" },
       { name: "interval", label: "Interval", kind: "duration" },
       { name: "timeout", label: "Timeout", kind: "duration" },
       { name: "down_after", label: "Down after failures", kind: "int" },
@@ -55,7 +58,7 @@ export const LIST_SPECS: Record<string, ListSpec> = {
       { name: "keyword", label: "Keyword in the body", kind: "text", onlyFor: ["http"] },
       { name: "json_path", label: "JSON path", kind: "text", onlyFor: ["http"] },
       { name: "json_expect", label: "Expected JSON value", kind: "text", onlyFor: ["http"] },
-      { name: "insecure", label: "Skip certificate check", kind: "bool" },
+      { name: "insecure", label: "Skip certificate check", kind: "bool", onlyFor: ["http", "tls"] },
       { name: "affects_node", label: "Decides the node's availability", kind: "tri" },
       { name: "expect_failure", label: "Healthy only while it does not answer", kind: "bool" },
     ],
@@ -96,7 +99,7 @@ export function valuesOf(spec: ListSpec, cfg: Record<string, unknown>): Record<s
         out[f.name] = v === true ? "yes" : v === false ? "no" : ""
         break
       case "strings":
-        out[f.name] = Array.isArray(v) ? v.join(", ") : ""
+        out[f.name] = Array.isArray(v) ? v.join(f.lines ? "\n" : ", ") : ""
         break
       case "duration":
         out[f.name] = typeof v === "string" ? durationText(v) : ""
@@ -130,13 +133,7 @@ export function rowOf(spec: ListSpec, base: Record<string, unknown>, v: Record<s
         if (text !== "") row[f.name] = Number(text)
         break
       case "strings": {
-        // An unedited list goes back as stored: a value may hold a comma.
-        const stored = base[f.name]
-        if (Array.isArray(stored) && stored.length && stored.join(", ").trim() === text) {
-          row[f.name] = stored
-          break
-        }
-        const l = text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
+        const l = text.split(f.lines ? "\n" : /[,\n]/).map((x) => x.trim()).filter(Boolean)
         if (l.length) row[f.name] = l
         break
       }

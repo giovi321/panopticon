@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import { ReadValue, useReadOnly } from "@/components/read-only"
 import { StoreSecret } from "@/components/row-secret"
 import { durationText, stamp, type ListItem, type Raw, type SchemaKey } from "@/lib/config"
 import { cn } from "@/lib/utils"
@@ -56,6 +57,7 @@ function summary(spec: ListSpec, cfg: Record<string, unknown>): string {
 
 export function FieldControl({ f, value, onChange, disabled, error, extra }: { f: ListField; value: Raw; onChange: (v: Raw) => void; disabled?: boolean; error?: string; extra?: React.ReactNode }) {
   const id = useId()
+  const readOnly = useReadOnly()
   const common = { id, disabled, "aria-invalid": error ? true : undefined, "aria-describedby": error ? `${id}-err` : f.hint ? `${id}-hint` : undefined }
   let control: React.ReactNode
   if (f.kind === "bool") control = <Switch id={id} checked={value === true} onCheckedChange={onChange} disabled={disabled} aria-label={f.label} />
@@ -80,6 +82,19 @@ export function FieldControl({ f, value, onChange, disabled, error, extra }: { f
           </>
         )}
       </Select>
+    )
+  else if (f.lines)
+    control = readOnly ? (
+      <ReadValue id={id} value={String(value)} className="whitespace-pre-line" />
+    ) : (
+      <textarea
+        {...common}
+        rows={3}
+        spellCheck={false}
+        value={String(value)}
+        onChange={(e) => onChange(e.target.value)}
+        className="block w-full max-w-[26rem] resize-y rounded-sm border border-rule-strong bg-surface px-2.5 py-1.5 font-mono text-[0.8125rem] text-ink hover:border-ink disabled:opacity-50 aria-[invalid=true]:border-blaze"
+      />
     )
   else control = <Input {...common} type="text" autoComplete="off" spellCheck={false} value={String(value)} onChange={(e) => onChange(e.target.value)} className={f.kind === "int" || f.kind === "duration" ? "max-w-[10rem]" : "max-w-[26rem]"} />
   return (

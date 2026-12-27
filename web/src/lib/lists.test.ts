@@ -11,12 +11,12 @@ describe("list rows", () => {
     expect(checks.idOf({ node: "host1", id: "" })).toBe("")
   })
   it("turns a stored row into a form and back without losing unknown fields", () => {
-    const base = { node: "host1", id: "ssh", type: "tcp", target: "192.0.2.10:22", interval: "1m0s", insecure: true, future_field: 7 }
+    const base = { node: "host1", id: "ssh", type: "tls", target: "192.0.2.10:22", interval: "1m0s", insecure: true, future_field: 7 }
     const v = valuesOf(checks, base)
     expect(v.interval).toBe("1m")
     expect(v.insecure).toBe(true)
     const row = rowOf(checks, base, { ...v, target: "192.0.2.11:22", keyword: "" })
-    expect(row).toMatchObject({ node: "host1", id: "ssh", type: "tcp", target: "192.0.2.11:22", interval: "1m", insecure: true, future_field: 7 })
+    expect(row).toMatchObject({ node: "host1", id: "ssh", type: "tls", target: "192.0.2.11:22", interval: "1m", insecure: true, future_field: 7 })
     expect("keyword" in row).toBe(false)
   })
   it("sends numbers as numbers, lists as lists and the tri-state as a boolean when chosen", () => {
@@ -90,6 +90,21 @@ describe("the check fields by type", () => {
     expect(field("keyword").onlyFor).toEqual(["http"])
     expect(field("expect_failure")).toMatchObject({ label: "Healthy only while it does not answer", kind: "bool" })
     expect(field("expect_failure").onlyFor).toBeUndefined()
+  })
+  it("takes one expected answer per line, commas included", () => {
+    expect(field("expect")).toMatchObject({ lines: true, hint: "One per line" })
+    expect(field("record").hint).toBe("Default A")
+    const v = { ...valuesOf(checks, {}), node: "host1", id: "txt", type: "dns", target: "example.org", record: "TXT", expect: "a=1, b=2\n\n c=3 \n" }
+    const row = rowOf(checks, {}, v)
+    expect(row.expect).toEqual(["a=1, b=2", "c=3"])
+    const form = valuesOf(checks, row)
+    expect(form.expect).toBe("a=1, b=2\nc=3")
+    expect(rowOf(checks, row, { ...form, expect: `${form.expect}\nd=4` }).expect).toEqual(["a=1, b=2", "c=3", "d=4"])
+  })
+  it("offers the certificate skip for http and tls only", () => {
+    expect(field("insecure").onlyFor).toEqual(["http", "tls"])
+    const v = { ...valuesOf(checks, {}), node: "host1", id: "ssh", type: "tcp", target: "h:22", insecure: true }
+    expect(rowOf(checks, {}, v)).not.toHaveProperty("insecure")
   })
   it("never sends a field the type does not take", () => {
     const base = { node: "host1", id: "web", type: "http", target: "https://files.example.org/", keyword: "ok", expect_status: 200, json_path: "a.b", json_expect: "1" }
