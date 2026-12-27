@@ -3,6 +3,8 @@ package probe_test
 import (
 	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -717,5 +719,33 @@ func TestDNSDoesNotDecideAvailabilityByDefault(t *testing.T) {
 	}
 	if f.avail("host1") != "" {
 		t.Errorf("a dns check set availability %q", f.avail("host1"))
+	}
+}
+
+func TestJSONValueItemForNumbersOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"n":42,"s":"42"}`))
+	}))
+	defer srv.Close()
+	for _, c := range []struct{ name, path, expect, want string }{
+		{"number", "n", "", "42"},
+		{"string", "s", "", "<none>"},
+		{"failed comparison", "n", "43", "42"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+			f := &fx{t: t, now: now}
+			f.st = state.New(f.clock, 5*time.Minute)
+			cfg := loadCfg(t, `  checks:
+    - {id: web, node: host1, type: http, target: "`+srv.URL+`", json_path: "`+c.path+`", json_expect: "`+c.expect+`"}
+`)
+			f.s = probe.New(cfg, probe.Deps{State: f.st, Now: f.clock,
+				Jitter: func(time.Duration) time.Duration { return 0 }})
+			f.host("host1", "")
+			f.s.Tick(context.Background())
+			if got := f.item("host1", "probe/web/json_value"); got != c.want {
+				t.Errorf("json_value = %s, want %s", got, c.want)
+			}
+		})
 	}
 }

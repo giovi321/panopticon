@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/giovi321/panopticon/internal/config"
+	"github.com/giovi321/panopticon/internal/jsonfield"
 )
 
 // Dialer opens connections; tests replace it.
@@ -69,23 +71,25 @@ type Spec struct {
 
 // Result is one run of one probe.
 type Result struct {
-	OK       bool
-	Err      string
-	Latency  time.Duration
-	CertDays *float64
-	Detail   *Detail // filled only by RunOnce
+	OK        bool
+	Err       string
+	Latency   time.Duration
+	CertDays  *float64
+	JSONValue *float64 // http: the number at JSONPath, whether or not it matched
+	Detail    *Detail  // filled only by RunOnce
 
 	cause error // dns: the error behind Err
 }
 
 // Detail is what a single test run shows beyond the verdict.
 type Detail struct {
-	Status   int       `json:"status,omitempty"`  // http
-	Body     string    `json:"body,omitempty"`    // http, first 2 KiB
-	Subject  string    `json:"subject,omitempty"` // tls
-	Issuer   string    `json:"issuer,omitempty"`  // tls
-	NotAfter time.Time `json:"notAfter,omitzero"` // tls
-	Answers  []string  `json:"answers,omitempty"` // dns
+	Status    int       `json:"status,omitempty"`    // http
+	Body      string    `json:"body,omitempty"`      // http, first 2 KiB
+	JSONValue string    `json:"jsonValue,omitempty"` // http, the value at JSONPath, first 2 KiB
+	Subject   string    `json:"subject,omitempty"`   // tls
+	Issuer    string    `json:"issuer,omitempty"`    // tls
+	NotAfter  time.Time `json:"notAfter,omitzero"`   // tls
+	Answers   []string  `json:"answers,omitempty"`   // dns
 }
 
 // Ref names the check as node/id.
@@ -181,9 +185,12 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 	wantStatus := resp.StatusCode == s.ExpectStatus
 	var body []byte
 	var readErr error
+	// The verdict needs the body only for a keyword or a JSON path.
+	judged := s.Keyword != "" || s.JSONPath != ""
 	switch {
-	case wantStatus && s.Keyword != "":
-		body, readErr = io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	case wantStatus && judged:
+		// One byte more than the cap tells a body over it from one at it.
+		body, readErr = io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	case r.detail:
 		body, readErr = io.ReadAll(io.LimitReader(resp.Body, maxDetailBody))
 	}
@@ -194,16 +201,48 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 	switch {
 	case !wantStatus:
 		res.Err = fmt.Sprintf("status %d, expected %d", resp.StatusCode, s.ExpectStatus)
-	// Without a keyword a scheduled run reads no body, so a read error
-	// fails a test run no more than it fails that one.
-	case s.Keyword != "" && readErr != nil:
+	// Without a keyword or a path a scheduled run reads no body, so a read
+	// error fails a test run no more than it fails that one.
+	case judged && readErr != nil:
 		res.Err = readErr.Error()
-	case s.Keyword != "" && !strings.Contains(string(body), s.Keyword):
-		res.Err = "keyword not in the response body"
 	default:
-		res.OK = true
+		if s.Keyword != "" && !strings.Contains(string(body[:min(len(body), maxBody)]), s.Keyword) {
+			res.Err = "keyword not in the response body"
+		}
+		// The path is read after a failed keyword too, for its number; the
+		// keyword's error stays.
+		if s.JSONPath != "" {
+			if err := assertJSON(s, body, &res); err != nil && res.Err == "" {
+				res.Err = err.Error()
+			}
+		}
+		res.OK = res.Err == ""
 	}
 	return res
+}
+
+// assertJSON looks JSONPath up in the body, records what is there and compares
+// it with JSONExpect, if set. A body over the cap is not parsed.
+func assertJSON(s Spec, body []byte, res *Result) error {
+	if len(body) > maxBody {
+		return errors.New("body over 1 MiB")
+	}
+	path, err := jsonfield.Parse(s.JSONPath)
+	if err != nil {
+		return err
+	}
+	v, err := path.Lookup(body)
+	if err != nil {
+		return err
+	}
+	res.JSONValue = v.Num
+	if res.Detail != nil {
+		res.Detail.JSONValue = excerpt([]byte(v.Text))
+	}
+	if s.JSONExpect != "" && v.Text != s.JSONExpect {
+		return fmt.Errorf("value %s, expected %s", excerpt([]byte(v.Text)), s.JSONExpect)
+	}
+	return nil
 }
 
 // excerpt is the start of a body, at most maxDetailBody bytes, without a

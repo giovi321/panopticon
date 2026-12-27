@@ -427,6 +427,9 @@ func (s *Scheduler) apply(ps *probeState, r Result, at time.Time) {
 	if r.CertDays != nil {
 		s.put(ps, "cert_days", name+" certificate days left", "d", state.KindNumber, strconv.FormatFloat(*r.CertDays, 'f', 1, 64), at)
 	}
+	if r.JSONValue != nil {
+		s.put(ps, "json_value", name+" JSON value", "", state.KindNumber, strconv.FormatFloat(*r.JSONValue, 'f', -1, 64), at)
+	}
 }
 
 type verdict int
