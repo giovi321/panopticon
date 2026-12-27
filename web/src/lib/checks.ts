@@ -13,6 +13,7 @@ export type CheckRow = {
   origin: "config" | "map"
   state: "up" | "down" | "unknown" | "paused"
   affectsNode: boolean
+  expectFailure?: boolean // healthy only while the target does not answer
   // until is "" for a pause that lasts until the check is resumed.
   paused?: { until: string; note: string; setBy: string }
   last?: Beat
@@ -131,7 +132,10 @@ export type TestOutcome = {
   err?: string
   latencyMs: number
   certDays?: number
-  detail?: { status?: number; body?: string; subject?: string; issuer?: string; notAfter?: string }
+  detail?: { status?: number; body?: string; subject?: string; issuer?: string; notAfter?: string; answers?: string[]; jsonValue?: string }
+  // raw is the run itself, only for a check with expect_failure; ok and err
+  // are then the verdict.
+  raw?: { ok: boolean; err?: string; class: "no_answer" | "answered" | "cannot_tell" }
 }
 
 // testCheck runs a draft, a probes.checks row, once. A check that ran and

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { dayText, testCheck, type CheckRow, type TestOutcome } from "@/lib/checks"
 import type { ConfigDoc, ListItem, Raw } from "@/lib/config"
 import { SignedOut, useJSON } from "@/lib/data"
-import { LIST_SPECS, checkRow, rowOf, saveList, storedItems, valuesOf, type ListSave } from "@/lib/lists"
+import { LIST_SPECS, applies, checkRow, rowOf, saveList, storedItems, valuesOf, type ListSave } from "@/lib/lists"
 import { useCanWrite } from "@/lib/role"
 
 const spec = LIST_SPECS["probes.checks"]
@@ -148,7 +148,7 @@ export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCa
       {readOnly && <p className="text-[0.8125rem] text-ink-2">Set in the environment (probes.checks). Change it there</p>}
       <ReadOnlyProvider value={readOnly}>
         <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-          {spec.fields.map((f) => (
+          {spec.fields.filter((f) => applies(f, state.values)).map((f) => (
             <FieldControl
               key={f.name}
               f={f}
@@ -218,6 +218,17 @@ export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCa
   )
 }
 
+const RAW: Record<NonNullable<TestOutcome["raw"]>["class"], string> = { no_answer: "no answer", answered: "answered", cannot_tell: "cannot tell" }
+
+// rawLine words the run of an inverted check beside its verdict. What answered
+// is in the verdict's error, "answered: HTTP 200"; else the run's own error
+// says what happened.
+function rawLine(o: TestOutcome, raw: NonNullable<TestOutcome["raw"]>): string {
+  const what = raw.class === "answered" ? (o.err?.startsWith("answered: ") ? o.err.slice("answered: ".length) : "") : (raw.err ?? "")
+  const healthy = o.ok ? "yes" : raw.class === "answered" ? "no, expected no answer" : "no, the run does not show whether the target answers"
+  return `Raw: ${RAW[raw.class]}${what ? ` (${what})` : ""}. Healthy: ${healthy}`
+}
+
 // Outcome is what one test run answered.
 function Outcome({ o }: { o: TestOutcome }) {
   const d = o.detail
@@ -228,6 +239,18 @@ function Outcome({ o }: { o: TestOutcome }) {
       <p className="tabular font-mono">{Math.round(o.latencyMs)} ms</p>
       {o.certDays !== undefined && <p>Certificate expires in {Math.floor(o.certDays)} days</p>}
       {d?.status !== undefined && <p>HTTP status {d.status}</p>}
+      {d?.jsonValue !== undefined && <p className="break-all">JSON value: {d.jsonValue}</p>}
+      {d?.answers && d.answers.length > 0 && (
+        <div>
+          <p>Answers</p>
+          <ul className="break-all font-mono">
+            {d.answers.map((a, i) => (
+              <li key={i}>{a}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {o.raw && <p className="break-words">{rawLine(o, o.raw)}</p>}
       {d?.subject && <p className="break-all">Subject: {d.subject}</p>}
       {d?.issuer && <p className="break-all">Issuer: {d.issuer}</p>}
       {expires && <p>Expires: {expires}</p>}

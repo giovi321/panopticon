@@ -356,6 +356,7 @@ function Row({ r, selected }: { r: CheckRow; selected: boolean }) {
         <span className="min-w-0 break-all font-mono text-[0.875rem] font-bold">{r.id}</span>
         <span className="min-w-0 break-all text-[0.8125rem] text-ink-2">{r.nodeName}</span>
         <span className="font-mono text-[0.75rem] text-ink-3">{r.type}</span>
+        {r.expectFailure && <span className="border border-rule-strong px-1 text-[0.6875rem] text-ink-2">must not answer</span>}
         <span className="ml-auto md:hidden">
           <BeatStrip beats={r.beats} max={30} />
         </span>
