@@ -1802,6 +1802,10 @@ The gate is paused through the setting `gate.paused_until` (an RFC 3339 time; em
 
 `storage.retention.gate_days` (default 400, `0` keeps everything) deletes decisions and their feedback older than that, nightly. It keeps a decision that a held or gated delivery still points to and a decision that a kept decision supersedes. The Telegram button rows are a second store, "Telegram buttons", deleted 30 days after they expire; it has no setting. Both are in `GET /api/data/stores`.
 
+## Checks
+
+The routes of the probe checks are `GET /api/checks`, `GET /api/checks/{node}/{id}`, `.../changes`, `.../beats`, `POST /api/checks/test` and `POST`, `DELETE /api/checks/{node}/{id}/pause`. See the [API reference](src/content/docs/api-reference/checks.md).
+
 ## Stack light
 
 A signal tower ("stack light") per issue, per host and for the whole estate, computed on the server so the console and MQTT show the same lamps. Lamps top to bottom: red, yellow, green, then blue and white. Red, yellow and green keep their IEC 60204-1 meaning; blue and white show a Panopticon state the owner picks in Settings > Status light.
@@ -1917,6 +1921,8 @@ The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is
 | `list_disks` | `node` (optional) | As `GET /api/disks` (`?host=`) |
 | `get_about` | none | `GET /api/about` as `about`, and the status of `GET /api/health` as `health` |
 | `get_storage_layout` | `node` (optional) | Without `node`: one summary per host (disks, stacks, mounts, worst disk score, stacks needing attention, as of). With `node` (an id as `list_issues` or `get_map` gives it): that host's stacks (arrays, pools, volume groups, lone disks) with member disks, health scores, states, ZFS error counts, filesystems, mount points and links to guests and network mounts. An unknown node is the error `unknown node "<id>"`; without a layout tracker the answer is "storage layouts are not available". Read only, so it is not written to the MCP activity log. |
+| `list_checks` | `node` (optional), `state` (`down`, `unknown`, `up` or `paused`) | As `GET /api/checks`, without the beats |
+| `get_check` | `ref` (`node/id`) | One check: the fields of `list_checks`, its last 20 beats (oldest first) and last 20 state changes (newest first) |
 
 These read tools call the same functions as the HTTP handlers (`internal/mcpread` over the API server), so an answer and its limits are the same. The `claudeapi` target is offered them with the other read tools. A feature that is switched off answers its error, for example `stack light is off`.
 
@@ -1968,6 +1974,9 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 | `retire_disk` | yes, destructive | `component`, `replacedBy`, `note`, `host` | As `POST /api/disks/{component}/retire`: the disk's items leave at once, its issues resolve with a note, the retirement is kept. Refused for the actor `triage` |
 | `queue_smart_review` | yes | `component` | As `POST /api/smart/reviews`: queues a manual review of a disk; when the newest passed or failed long test of the disk has a failed review, that review is queued again, still linked to the test |
 | `snooze_issue`, `unsnooze_issue` | yes | `issue` (string, such as `L27` or `256`), `until` or `for` | The `snooze` and `unsnooze` decisions, by the actor; the stack light acknowledgement follows as for a web decision. A snooze by the actor `triage` lasts at most 30 days |
+| `test_check` | yes | `ref` (`node/id`) | Runs an existing check once and stores nothing; it takes no target. One test at a time and 10 a minute for each caller |
+| `pause_check` | yes | `ref`, `note`, `until` or `for` | As `POST /api/checks/{node}/{id}/pause`; with neither `until` nor `for`, until resumed. The actor `triage` must give an end, at most 30 days ahead |
+| `resume_check` | yes | `ref` | As `DELETE /api/checks/{node}/{id}/pause` |
 | `list_node_bindings` | no | `node` | The node's bindings and suggestions |
 | `list_binding_entities` | no | `q`, `limit` | The picker: entities by provider |
 | `bind_node` | yes | `node`, `ref` | Adds one binding, keeps the others (`PUT /api/map/nodes/{id}/bindings` path) |
@@ -1977,7 +1986,7 @@ The same server also serves the write toolset (`internal/mcpwrite`): it designs 
 
 Tools whose dependency is not wired are left out: the maintenance tools without maintenance windows, the map tools without the map, the integration tools without integrations, the SMART tools without the SMART operations, `retire_disk` without the disk retirement service. Users, sessions and passwords, MCP tokens, AI targets and tasks, settings and secrets, channel edits, integration create, edit and delete, data compaction, snapshots and retention, restart and the secrets key export have no MCP tool, by design.
 
-`mute_rule`, `ignore_issue`, `delete_rule`, `delete_map_node` and `delete_map_link` are refused for the actor `triage` (`triage does not mute rules`, and so on): triage runs on alert text from outside, so it must not silence or remove a rule, silence an issue without an end, or remove map entries. A rule patch that sets `mutedUntil` or `enabled` to false is refused for it too, through `update_rule` and `set_rule_enabled` alike, and so is a patch that changes `routes` or `digest` (`triage does not change rule routing`); it may still change a rule's other fields, switch a rule on and lift a mute. It may snooze an issue for at most 30 days and open, change and end maintenance windows. The refusal is audited as an error row.
+`mute_rule`, `ignore_issue`, `delete_rule`, `delete_map_node` and `delete_map_link` are refused for the actor `triage` (`triage does not mute rules`, and so on): triage runs on alert text from outside, so it must not silence or remove a rule, silence an issue without an end, or remove map entries. A rule patch that sets `mutedUntil` or `enabled` to false is refused for it too, through `update_rule` and `set_rule_enabled` alike, and so is a patch that changes `routes` or `digest` (`triage does not change rule routing`); it may still change a rule's other fields, switch a rule on and lift a mute. It may snooze an issue and pause a check for at most 30 days, and open, change and end maintenance windows. The refusal is audited as an error row.
 
 Rules created or edited through MCP use `internal/ruleops`, the code behind the HTTP handlers, so the checks and the store path are the same. Card and dashboard CSS obeys the same limits and the same advanced-mode rule as the web save: it is stored either way and applied only while advanced mode is on in Settings > Dashboard, which no MCP tool can change; the answer says so when CSS is stored with advanced mode off.
 

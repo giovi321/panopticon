@@ -59,7 +59,7 @@ After an evaluation that changed something, the engine notifies its subscribers:
 
 ## Seeded rules
 
-On first start, with an empty rules table, five rules are inserted: Disk usage, Memory usage, Failed systemd units, RAID failed devices and Machine unreachable. A database that was seeded earlier keeps its "Host unreachable" rule as it is. They are seeded once; deleting them is permanent. See [First sign-in](../../getting-started/first-sign-in/).
+On first start, with an empty rules table, six rules are inserted: Disk usage, Memory usage, Failed systemd units, RAID failed devices, Machine unreachable and Check down, the last one switched off. A database that was seeded earlier keeps its "Host unreachable" rule as it is. They are seeded once; deleting them is permanent. See [First sign-in](../../getting-started/first-sign-in/).
 
 ## Testing approach
 

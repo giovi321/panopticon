@@ -41,9 +41,70 @@ Each check can override any of the four. The first run of each check is delayed 
 
 ## Explicit checks
 
-Add checks in Settings > Probes. A check has an `id`, a `node`, a `type` (`tcp`, `http` or `tls`) and a `target`. Examples: an `http` check `web` on `host2` with target `https://files.example.com/status`, `expect_status` `200` and `keyword` `"installed":true`; a `tls` check `cert-web` on `host2` with target `files.example.com:443`; a `tcp` check `db` on `host3` with target `192.0.2.30:5432`. The fields are listed in [Configuration](../configuration/#probes).
+Add, test and edit checks on the [Checks screen](#checks-screen). Settings > Probes keeps the defaults, `from_map` and the groups. A check has an `id`, a `node`, a `type` (`tcp`, `http` or `tls`) and a `target`. Examples: an `http` check `web` on `host2` with target `https://files.example.org/status`, `expect_status` `200` and `keyword` `"installed":true`; a `tls` check `cert-web` on `host2` with target `files.example.org:443`; a `tcp` check `db` on `host1` with target `192.0.2.30:5432`. The fields are listed in [Configuration](../configuration/#probes).
 
 `id` must be unique per node and contain no spaces or slashes. A check whose node is not on the map does not run. Probes never create nodes.
+
+## Checks screen
+
+The Checks tab (`#/checks`) lists every check, the explicit ones and those made from the map. It reads the list again every 10 s. Viewers see everything; only administrators add, edit, test, pause and resume.
+
+### List
+
+Each row shows the state, id, node, type, beat strip, uptime over 24 h and 30 d, and the latency of the last result. Down checks come first, then unknown, up and paused. Search matches the node, node name, check id and target. The filter shows all checks, only down, up or paused ones, or only explicit or map checks.
+
+A row opens the check at `#/checks/<node>/<id>`. An issue on a node with checks, and the Checks section of the map's node panel, link there too.
+
+### Beat strip
+
+One bar per result, the newest on the right: the last 60, or 30 on narrow screens and in the map's node panel. Hover a bar to read its time, outcome, latency and error.
+
+| Bar | Meaning |
+|---|---|
+| Green | The run succeeded |
+| Red | The run failed |
+| Short grey | No result for more than two intervals |
+| Outlined | The check was paused; one bar stands for the whole pause |
+| Dot over a shorter bar | The result was taken while a maintenance window or a node hold covered the node |
+
+The bars show each result as it came. The state of the check, and the `up` item, change only after `down_after` failures or `back_after` successes, so one red bar does not make a check down.
+
+### Uptime
+
+Uptime is successful results divided by all results. Results under a maintenance window or a node hold are left out of both and drawn as maintenance bars. A paused check has no results, so the pause does not count either. A range with no counted result shows "no data", never 100%. The percentage is cut to two decimals and not rounded up.
+
+### Check detail
+
+The detail shows the target, the state and since when, the uptime over 24 h, 30 d and 1 y, and the rule that pages for the check. For a range of 24 h, 7 d, 30 d or 1 y it draws the response time (minimum, average and maximum) and the uptime of each slice. The response time of a failed run is the time until it failed, and it counts too. Below are the state changes, newest first, and the open issues of the node.
+
+The 24 h and 7 d ranges are drawn from the raw results, kept for 7 days by default, and the longer ones from hourly totals, kept for 400 days. See [`storage.retention`](../configuration/#storage). History starts with the first result: nothing is filled in from before.
+
+### Add, edit and test
+
+"New check" opens a form with the fields of a `probes.checks` row, and "Edit" does the same for an existing check. The node and id of a saved check cannot be changed. A check set in the environment is read only. A map check cannot be edited: change its node on the map or `from_map` in Settings > Probes. The screen has no delete button: to remove a check, save the `probes.checks` list without it with `PUT /api/config/probes`.
+
+"Test" runs the form as it stands, once, and shows the outcome: passed or failed with the reason, the latency, for `http` the status and the start of the body, and for `tls` the certificate. It stores nothing, writes no item and raises no issue. The timeout of a test is capped at 30 s, and each user can run one test at a time and 10 a minute. A check can be saved after a failed test, for example when the target is down on purpose.
+
+### Pause
+
+"Pause" in the check detail stops the check until a time, or until you resume it, with an optional note. A paused check:
+
+- Does not run, and has no items
+- Resolves the open issues of its items with the note "Check paused by <who>". The channels send this as a normal recovery
+- Releases the node: a node that only this check held offline is online again
+- Starts from the state unknown when it is resumed
+
+A pause is not a mute. To stop the pages of a node and keep its checks running, hold the node (see [Map and dependencies](../../user-guide/map/)) or open a [maintenance window](../maintenance/); the pause form links to "Hold the node instead". Map checks can be paused too. A pause is dropped when its check leaves both the settings and the map.
+
+The [MCP tools](../mcp-write-tools/) `pause_check` and `resume_check` do the same. A pause set by a triage run needs an end at most 30 days ahead.
+
+### The "Check down" rule
+
+New installs get a seeded rule "Check down": a warning on `probe/*/up` of every node. It is switched off. Switch it on under Rules to page for failing `http` and `tls` checks. An install that already had rules does not get it; write the rule yourself if you want it.
+
+Its key matches every probe check, so it also raises for `tcp`, map and group checks. A `tcp` or map check that decides the availability of a `host` or `vm` node already pages through "Machine unreachable", so with "Check down" on its failure raises a second issue. "Machine unreachable" does not select a `network` node, so a group on one is paged by "Check down" or a rule of your own.
+
+A check that no enabled rule covers shows "No rule pages for this check", with an "Add a rule" link for administrators.
 
 ## Probes from the map
 
