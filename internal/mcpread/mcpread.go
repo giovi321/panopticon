@@ -18,6 +18,8 @@ import (
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/checks"
+	"github.com/giovi321/panopticon/internal/store"
 	"github.com/giovi321/panopticon/internal/triage"
 )
 
@@ -31,6 +33,8 @@ type Views interface {
 	StackLight() (any, error)
 	ContainerList(node string) map[string]any
 	Disks(host string) any
+	CheckList(node, state string) any
+	CheckDetail(ref string) (any, error)
 	About() any
 	Health(ctx context.Context) any
 	GateDecisions(q api.GateQuery) ([]api.GateDecisionView, error)
@@ -153,6 +157,22 @@ func (t *Toolset) Tools() []triage.Tool {
 			Name:        "get_about",
 			Description: "The build (version, commit, build date, mode, uptime, database size, snapshots) and the health status (database, MQTT, vault, ingest age, outbox, triage targets). Read only.",
 			Run:         t.getAbout,
+		},
+		{
+			Name:        "list_checks",
+			Description: "The probe checks, down first: ref (node/id), type, target, state, pause, last result, uptime over 24h, 30d and 1y, and whether a rule pages for them. Read only.",
+			Properties: map[string]any{
+				"node":  str("Only the checks of this node id"),
+				"state": map[string]any{"type": "string", "enum": []string{"down", "unknown", "up", "paused"}, "description": "Only the checks in this state"},
+			},
+			Run: t.listChecks,
+		},
+		{
+			Name:        "get_check",
+			Description: "One probe check: what list_checks gives for it, plus its last 20 beats (results, oldest first) and last 20 state changes (newest first). Read only.",
+			Properties:  map[string]any{"ref": str("Check ref, node/id, as list_checks gives it")},
+			Required:    []string{"ref"},
+			Run:         t.getCheck,
 		},
 	}
 }
@@ -321,4 +341,57 @@ func (t *Toolset) getAbout(ctx context.Context, in json.RawMessage) (string, err
 		return "", err
 	}
 	return asJSON(map[string]any{"about": t.Views.About(), "health": t.Views.Health(ctx)})
+}
+
+// checkRows is how many beats and state changes get_check gives.
+const checkRows = 20
+
+func (t *Toolset) listChecks(_ context.Context, in json.RawMessage) (string, error) {
+	var a struct {
+		Node  string `json:"node"`
+		State string `json:"state"`
+	}
+	if err := decode(in, &a); err != nil {
+		return "", err
+	}
+	v := t.Views.CheckList(a.Node, a.State)
+	rows, ok := v.([]checks.Row)
+	if !ok {
+		return "", fmt.Errorf("checks: unexpected answer %T", v)
+	}
+	type row struct {
+		checks.Row
+		Beats []checks.Beat `json:"beats,omitempty"` // hides Row.Beats; stays empty
+	}
+	out := make([]row, len(rows))
+	for i, r := range rows {
+		out[i] = row{Row: r}
+	}
+	return asJSON(out)
+}
+
+func (t *Toolset) getCheck(_ context.Context, in json.RawMessage) (string, error) {
+	var a struct {
+		Ref string `json:"ref"`
+	}
+	if err := decode(in, &a); err != nil {
+		return "", err
+	}
+	if a.Ref == "" {
+		return "", errors.New("ref is required")
+	}
+	v, err := t.Views.CheckDetail(a.Ref)
+	if err != nil {
+		return "", err
+	}
+	d, ok := v.(checks.Detail)
+	if !ok {
+		return "", fmt.Errorf("checks: unexpected answer %T", v)
+	}
+	// The latency buckets of the screen's chart are left out.
+	d.Beats = d.Beats[max(0, len(d.Beats)-checkRows):]
+	return asJSON(struct {
+		checks.Row
+		Changes []store.CheckChange `json:"changes"`
+	}{d.Row, d.Changes[:min(len(d.Changes), checkRows)]})
 }

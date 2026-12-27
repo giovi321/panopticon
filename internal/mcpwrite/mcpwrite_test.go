@@ -201,7 +201,7 @@ func TestListShowsBothAndAnnotatesWrites(t *testing.T) {
 			t.Errorf("%s should write", n)
 		}
 	}
-	if writes != 26 {
+	if writes != 29 {
 		t.Errorf("%d write tools", writes)
 	}
 }

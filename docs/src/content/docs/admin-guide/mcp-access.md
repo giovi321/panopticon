@@ -26,9 +26,11 @@ These read tools show what the matching API endpoints show, with the same limits
 - `get_integration_inbox` (`id`): the objects an instance knows and their state
 - `get_stack_light`
 - `list_containers` and `list_disks`, each with an optional `node`
+- `list_checks` (`node`, `state` of `down`, `unknown`, `up` or `paused`): the probe checks with their state, last result and uptime, without the beats
+- `get_check` (`ref` as `node/id`): the uptime figures of one check, its last 20 results and last 20 state changes
 - `get_about`: the build and the health status
 
-The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, issues, maintenance windows, the map, the integration inbox, SMART, holds, bindings and issue numbers.
+The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, issues, maintenance windows, the map, the integration inbox, SMART, holds, bindings, issue numbers and probe checks.
 
 ## Register Claude Code
 

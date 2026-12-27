@@ -11,6 +11,7 @@ import (
 
 	"github.com/giovi321/panopticon/internal/api"
 	"github.com/giovi321/panopticon/internal/channels"
+	"github.com/giovi321/panopticon/internal/checks"
 	"github.com/giovi321/panopticon/internal/engine"
 	"github.com/giovi321/panopticon/internal/mcpread"
 	"github.com/giovi321/panopticon/internal/state"
@@ -26,6 +27,10 @@ type fake struct {
 	node   string
 	err    error
 	gate   api.GateQuery
+	state  string
+	ref    string
+	rows   []checks.Row
+	detail checks.Detail
 }
 
 func (f *fake) GateDecisions(q api.GateQuery) ([]api.GateDecisionView, error) {
@@ -54,7 +59,15 @@ func (f *fake) ContainerList(node string) map[string]any {
 	f.node = node
 	return map[string]any{"hosts": []string{}}
 }
-func (f *fake) Disks(host string) any      { f.node = host; return []string{} }
+func (f *fake) Disks(host string) any { f.node = host; return []string{} }
+func (f *fake) CheckList(node, state string) any {
+	f.node, f.state = node, state
+	return f.rows
+}
+func (f *fake) CheckDetail(ref string) (any, error) {
+	f.ref = ref
+	return f.detail, f.err
+}
 func (f *fake) About() any                 { return map[string]string{"version": "test"} }
 func (f *fake) Health(context.Context) any { return map[string]string{"status": "ok"} }
 
@@ -70,7 +83,7 @@ func run(t *testing.T, ts *mcpread.Toolset, name, args string) (string, error) {
 func TestToolsAreReadOnlyAndNamed(t *testing.T) {
 	ts := &mcpread.Toolset{Views: &fake{}}
 	want := []string{"get_history", "list_issue_deliveries", "list_channels", "list_maintenance_windows", "get_integration_inbox",
-		"get_stack_light", "list_containers", "list_disks", "list_gate_decisions", "get_about"}
+		"get_stack_light", "list_containers", "list_disks", "list_gate_decisions", "get_about", "list_checks", "get_check"}
 	got := ts.Tools()
 	if len(got) != len(want) {
 		t.Fatalf("%d tools", len(got))
@@ -301,5 +314,86 @@ func TestListGateDecisionsAgainstTheAPIServer(t *testing.T) {
 	off := &mcpread.Toolset{Views: &api.Server{State: st, Now: now, Engine: eng}}
 	if _, err := run(t, off, "list_gate_decisions", `{}`); err == nil || !strings.Contains(err.Error(), "gate is off") {
 		t.Errorf("without the gate store: %v", err)
+	}
+}
+
+func TestListChecksTool(t *testing.T) {
+	f := &fake{rows: []checks.Row{{Ref: "host1/web", State: "down", Beats: []checks.Beat{{S: "down"}}}}}
+	ts := &mcpread.Toolset{Views: f}
+	out, err := run(t, ts, "list_checks", `{"node":"host1","state":"down"}`)
+	if err != nil || f.node != "host1" || f.state != "down" {
+		t.Fatalf("%v, node %q state %q", err, f.node, f.state)
+	}
+	if !strings.Contains(out, `"ref": "host1/web"`) || strings.Contains(out, "beats") {
+		t.Fatalf("out %s", out)
+	}
+	if len(f.rows[0].Beats) != 1 {
+		t.Error("the view's rows were changed")
+	}
+	f.rows = []checks.Row{}
+	if out, err := run(t, ts, "list_checks", ``); err != nil || out != "[]" {
+		t.Errorf("empty: %q %v", out, err)
+	}
+	if _, err := run(t, ts, "list_checks", `{"bogus":1}`); err == nil {
+		t.Error("unknown argument accepted")
+	}
+}
+
+func TestGetCheckTrimsBeats(t *testing.T) {
+	f := &fake{}
+	at := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	f.detail.Ref = "host1/web"
+	f.detail.Uptime = map[string]checks.Uptime{"24h": {}}
+	f.detail.Buckets = []checks.Bucket{{At: at}}
+	for i := range 60 {
+		f.detail.Beats = append(f.detail.Beats, checks.Beat{T: at.Add(time.Duration(i) * time.Minute), S: "up"})
+	}
+	for i := range 25 { // newest first
+		f.detail.Changes = append(f.detail.Changes, store.CheckChange{Node: "host1", Check: "web", At: at.Add(-time.Duration(i) * time.Hour), State: "up"})
+	}
+	out, err := run(t, &mcpread.Toolset{Views: f}, "get_check", `{"ref":"host1/web"}`)
+	if err != nil || f.ref != "host1/web" {
+		t.Fatalf("%v, ref %q", err, f.ref)
+	}
+	var got checks.Detail
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Beats) != 20 || !got.Beats[0].T.Equal(at.Add(40*time.Minute)) || !got.Beats[19].T.Equal(at.Add(59*time.Minute)) {
+		t.Errorf("beats %d %+v", len(got.Beats), got.Beats)
+	}
+	if len(got.Changes) != 20 || !got.Changes[0].At.Equal(at) {
+		t.Errorf("changes %d", len(got.Changes))
+	}
+	if len(got.Uptime) != 1 || strings.Contains(out, "buckets") {
+		t.Errorf("out %s", out)
+	}
+	ts := &mcpread.Toolset{Views: f}
+	if _, err := run(t, ts, "get_check", `{}`); err == nil {
+		t.Error("missing ref accepted")
+	}
+	f.err = checks.ErrNotFound
+	if _, err := run(t, ts, "get_check", `{"ref":"host1/nosuch"}`); !errors.Is(err, checks.ErrNotFound) {
+		t.Errorf("err %v", err)
+	}
+}
+
+type stubChecks struct{ api.ChecksService }
+
+func (stubChecks) List(time.Time) []checks.Row {
+	return []checks.Row{{Ref: "host1/web", Target: "http://user:secret@files.example.org"}}
+}
+func (stubChecks) Detail(ref, _ string, _ time.Time) (checks.Detail, error) {
+	return checks.Detail{Row: checks.Row{Ref: ref}}, nil
+}
+
+// The tools read the types *api.Server answers with, masked by it.
+func TestCheckToolsOverTheAPIServer(t *testing.T) {
+	ts := &mcpread.Toolset{Views: &api.Server{Checks: stubChecks{}, Now: time.Now}}
+	for name, args := range map[string]string{"list_checks": `{}`, "get_check": `{"ref":"host1/web"}`} {
+		out, err := run(t, ts, name, args)
+		if err != nil || !strings.Contains(out, "host1/web") || strings.Contains(out, "secret") {
+			t.Errorf("%s: %q %v", name, out, err)
+		}
 	}
 }

@@ -39,7 +39,7 @@ type Audit interface {
 }
 
 // Toolset holds the dependencies of the write tools. A tool whose
-// dependency is nil is left out of the list.
+// dependency is nil is left out of the list, except the check tools.
 type Toolset struct {
 	Dashboards *dashboard.Service
 	Rules      *ruleops.Ops
@@ -67,6 +67,9 @@ type Toolset struct {
 	Smart SmartOps
 	// Disks marks disks removed; nil leaves retire_disk out.
 	Disks DiskOps
+	// Checks tests, pauses and resumes probe checks; nil makes the three
+	// check tools answer that checks are off.
+	Checks CheckOps
 	// Reserve reserves a vault issue number for an actor; nil (no vault
 	// channel) leaves reserve_issue_number out.
 	Reserve func(actor string, seen int) (tracker.Reservation, error)
@@ -101,6 +104,7 @@ func (t *Toolset) Tools() []triage.Tool {
 	all = append(all, t.smartTools()...)
 	all = append(all, t.diskTools()...)
 	all = append(all, t.gateTools()...)
+	all = append(all, t.checkTools()...)
 	for i := range all {
 		if all[i].Write {
 			all[i] = t.audited(all[i])
