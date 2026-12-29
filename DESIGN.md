@@ -184,7 +184,7 @@ A cool granite neutral scale (hue 250, chroma under 0.015) carrying one yellow b
 - **Ochre** (`ochre`, `ochre-wash`): warning and stale hosts, warning issues, and any meter value at or above its limit (90 %, or 80 °C)
 
 ### Tertiary
-- **Alpine Blue** (`alpine`, `alpine-wash`): the triage agent and nothing else. The thinking orb, the triage status line in a thread, the agent's messages (alpine wash panel with an alpine "Agent" label) and the "Ask the agent" button
+- **Alpine Blue** (`alpine`, `alpine-wash`): the triage agent and nothing else. The thinking orb, the triage status line in a thread, the agent's messages (alpine wash panel with an alpine "Agent" label), the "Ask the agent" button, and in the SMART panel the newest review column's wash and the review ticks under a trend chart. The one use outside the agent is the thinking orb marking other work in progress
 
 ### Neutral
 - **Granite Ground** (`ground`): the page behind everything
@@ -257,7 +257,7 @@ Squared, plain and quiet; a decision is a small labelled button with a line icon
 - **Shape:** near-square corners (2px)
 - **Outline (Snooze, Unsnooze, Ignore):** sheet white with a strong hairline border, ink label at 600, 32px high, 12px side padding, 16px Lucide line icon before the label
 - **Hover / Focus:** border turns ink and fill turns sunk over 150ms; keyboard focus is a 2px ring 2px outside the button, ink by day, sign yellow by night, band ink inside the shell
-- **Agent:** solid alpine with a white label, reserved for "Ask the agent". Disabled at 50 % opacity while agent triage is not built, with a note beside it saying so
+- **Agent:** solid alpine with a white label, reserved for asking the agent: "Ask the agent" on an issue, "Review now" on a drive. Disabled at 50 % opacity while agent triage is not built, with a note beside it saying so
 - **Disabled:** 50 % opacity, no pointer events
 
 ### Badges
@@ -283,6 +283,24 @@ Sheet white, strong hairline border. Header (12px by 16px, hairline below): a 24
 
 ### Thinking orb
 The agent's triage state as a small round sign. Idle: an empty ink 3 ring with a small dot. Thinking: an alpine arc sweeping the ring every 1.4s while the alpine core breathes between 70 % and 105 % scale. Answered: a solid alpine disc with a white centre. Failed: a blaze disc with a white bar, the no-entry sign. Under reduced motion the sweep and breath stop.
+
+**The Orb Marks The Agent Rule.** Every state where something is being worked on for the user gets the thinking orb beside it: agent reviews and triage, rule tests, SMART test runs, saves, and any later task of that kind. It is thinking while the work waits or runs. For agent work it is also answered once done, failed when it failed and idle when nothing was asked. A button that starts such work sits next to an orb that turns to thinking the moment it is pressed. Plain page loading is not work of this kind and keeps the grey skeleton bars. No spinner, progress bar or other loader stands in for the orb.
+
+### SMART panel
+A drive's story read across time: the latest verdict, its counters over 30 days, the agent's reasoning, then the signals down the side with the reviews across the top. In Storage it is the drive's block under its row, a "SMART tests" heading on sunk at 40 % strength, with 16px between parts
+
+- **Header:** a 20px orb, "Agent review" in 700, the verdict (chip, "healthy" in ink 2, or the review's state), then "was <verdict> on <day>" in ink 2 when the finished review before said something else. Under it a meta line in label type: confidence, array risk in 600 ochre when there is any, what triggered the review, the time in Mono followed by its age in trail units in ink 3 ("6 d ago"), and the cost. At the right, the orb (18px) and "Review now" as the agent button, thinking while the request is in flight or a review waits to run
+- **Newer review:** a review waiting, deferred or failed after the latest verdict gets its own line above the header with a 14px orb, so it never hides that verdict. With no review at all, an idle orb and "No review yet" stand beside "Review now"
+- **Trend charts:** "Readings, last 30 days" with a review and test tick legend, then temperature, health score, pending sectors and reallocated sectors (see Trend chart under Dashboard figures), two across and four across from 48rem of panel width. A counter with no stored points has no chart
+- **Agent panel:** alpine wash, "Agent" in 700 alpine, the summary (0.875rem, at most 80ch) and "Next steps" as a numbered list with Mono ink 3 numbers, in two columns from 48rem of its own width
+- **Signal matrix:** a hairline table on sheet white: the signal (22 % of the width, SMART field names in Mono and breaking after "_" or "/", phrases in 600), up to four review columns oldest to newest, each headed by a 14px orb, date and verdict, then the newest finished review's full evidence in ink 2 under "Reading on <day>". The newest finished review's column is washed alpine. A cell holds the short value, its full evidence on hover, Mono when it starts with a figure, ink 3 when unchanged, and an en dash when there is nothing to show
+- **Changed cells:** 600 ink with a 7px ink lozenge before the value, explained by a line under the table. Rows are split into "Decides the verdict" and "Other readings" when the weights differ, and changed rows come first in each group
+- **Narrow matrix:** below 42rem of container width the header and review columns go, rows stack as signal over reading, and a changed signal keeps the lozenge before its name and says "was <value> on <day>" in 600 under the reading
+- **Tests:** a table of Finished, Test (type and result, "judged by the latest review" on that row) and Took, newest 12. Under it, where the host can run tests, the test type select and "Test now" in outline with a 32px height, and a 16px thinking orb while the request is in flight
+- **Earlier reviews:** a hairline list, each with a 14px orb, Mono time, verdict, trigger and summary. From 56rem of panel width Tests sits left (1fr) and Earlier reviews right (1.45fr)
+- **Disk removed:** closes the Storage block, with its own flow
+- **Issue page:** the panel under a "SMART" heading shows the header, the agent panel and a matrix of the latest review against the one before, then "Test the review judged" (or "Last test") as one line with the test controls, and a link to the drive in Storage. It has no trend charts, test table or earlier reviews
+- **Viewers:** "Review now" and the test controls are absent for a user who cannot write
 
 ### Navigation
 The yellow band holds the wordmark on an ink plate, then the tabs. The current tab is ink at 700 with a 3px ink underline flush with the band's bottom. Unbuilt tabs are in `sign-ink-2` with a Mono "soon" after the name, `aria-disabled`, and no link. The freshness readout is a small ink dot and "Updated 3 s ago" in `sign-ink-2` while the event stream is up (the dot ticks once per update; on phone only the figure, "3 s", in Mono), a hollow ring and "Reconnecting" in full ink while it is down, and after 30 s "Offline for 2 min" in bold with a strip under the band: surface, a hatched top edge like a snoozed sign, "Showing figures from 21:14", and "Retry now". No signal colour: the estate is not down, the browser's link to it is. The content below dims to 75 % while offline. The user name opens the account menu (shadcn DropdownMenu, flat sheet, no shadow): who is signed in and how, Settings, About this Panopticon, the version in Mono with its build time, Copy version, and Sign out.
@@ -320,6 +338,7 @@ The yellow band holds the wordmark on an ink plate, then the tabs. The current t
 - **Sparkline:** 60 by 18 beside a table figure, a 1.25px ink 3 line on a scale around the data (at least 12 units tall), the newest value as a 3px square; ochre when that value is at or over the limit. Decorative: the figure carries the value
 - **Gauge:** a 240 degree dial open at the bottom, a 7px arc on the meter track; ink 3 below the warning level, ochre at or past it, blaze at or past the critical level, and the Mono figure in the middle takes the same colour. Each level is a short tick across the rim, ink for warning, blaze for critical. The caption sits under the dial in label type
 - **Time series:** one value axis, never two. Lines are told apart by weight, grey step and dash, never by hue, because the hues carry states: the chosen line is 2.25px ink, the others 1.5px ink 2 or 1.25px ink 3 solid, dashed, dotted or dash-dot, each keeping its style by its place in the node list. Every line is named at its end in 10px Mono with its value (a legend above the plot when narrow). The grid is a hairline at three values, axes in 10px Mono ink 3. A limit is a dashed ochre line labelled "limit 90", with 4px ochre squares on the points at or over it. The crosshair is a 1px ink line with a sheet white tip listing every line's value, ochre and bold at or over the limit
+- **Trend chart:** one counter over 30 days in a sheet white box with a strong hairline, the label in label type and the newest value in bold Mono (0.9375rem) at the right. A 40px plot with a 1.5px ink line on a scale at least 12 units tall; a flat run is one crisp segment. When the newest value is at its limit the figure and line turn ochre; when a point at its limit falls in range, a dashed ochre limit line and 4px ochre squares on those points appear. Under the plot a hairline axis carries 1px by 6px ticks, alpine for reviews, ink 3 for tests and blaze for failed tests, over a Mono ink 3 line with the first day, the range ("flat at", "not enough history", or the limit in ochre) and the last day. When the charts fail to load, one ink 2 sentence names the error and says they retry; with no stored history, one sentence says there is no trend to draw
 - **Mini map:** compact map signs (sheet white, strong hairline, lozenge and Mono name, the count plate of the map) on the card's plate; links as on the map, 1.6px ink 2 when a failure passes, 1px ink 3 when it does not. Dimmed signs keep an opaque face and fade only their edge and contents
 
 ### Empty, loading and error states
@@ -350,7 +369,7 @@ Loading shows 0.6rem hairline-coloured skeleton bars in place of rows and finger
 
 ### Don't:
 - **Don't** use sign yellow for a state, a severity, a badge or a highlight inside the work area
-- **Don't** use alpine blue for links, primary actions or anything that is not the triage agent
+- **Don't** use alpine blue for links, primary actions or anything that is not the triage agent; the thinking orb on other work in progress is the one exception
 - **Don't** add shadows or lift surfaces on hover; darken to `sunk` instead
 - **Don't** round corners beyond 2px (4px at most for `lg`); the orb and the live dot are the only circles
 - **Don't** colour a healthy host or add a state word to it

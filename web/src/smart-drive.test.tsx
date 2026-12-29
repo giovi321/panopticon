@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { VerdictChip, verdictText, DiskVerdict, SmartReviewBlock, SmartTestLine, SmartDriveBlock, TRIGGER_WORD, VerdictsContext, diskOfItem, splitReviews } from "@/smart-drive"
+import { VerdictChip, verdictText, DiskVerdict, SmartReviewBlock, reviewOrb, buildMatrix, shortValue, age, atLimit, SmartTestLine, SmartDriveBlock, TRIGGER_WORD, VerdictsContext, diskOfItem, splitReviews } from "@/smart-drive"
 import { Health, PhysicalSheet, FlatDisks } from "@/storage-rows"
 import { DEFAULT_COLUMNS, columnsOf, hashWantsSmart, parseStorageHash, smartHash, type StorageRow } from "@/lib/storage"
 import { sortDisks, type Disk } from "@/lib/disks"
@@ -84,10 +84,12 @@ describe("physical drive rows", () => {
   })
 })
 
+const text = (html: string) => html.replace(/<[^>]+>/g, "")
+
 describe("review block", () => {
   const review = { id: 4, node: "host1", component: "disk-a", trigger: "test", state: "done", verdict: "replace_soon", confidence: "medium", summary: "Pending sectors grew.", reasons: [{ signal: "Current_Pending_Sector", evidence: "8, was 0", weight: "major" }], arrayRisk: "reduced", actions: ["Replace the drive"], createdAt: "2026-12-01T10:00:00Z", costUsd: 0.02 }
   it("shows verdict, summary, reasons and actions", () => {
-    const out = renderToStaticMarkup(<SmartReviewBlock review={review} />)
+    const out = text(renderToStaticMarkup(<SmartReviewBlock review={review} />))
     expect(out).toContain("replace soon")
     expect(out).toContain("Pending sectors grew.")
     expect(out).toContain("Current_Pending_Sector")
@@ -97,6 +99,80 @@ describe("review block", () => {
   it("says a failed review failed, without a verdict chip", () => {
     const out = renderToStaticMarkup(<SmartReviewBlock review={{ ...review, state: "failed", verdict: undefined, reasons: undefined, actions: undefined }} />)
     expect(out).toContain("failed")
+  })
+})
+
+describe("review orb", () => {
+  it("shows the agent's state for each review state", () => {
+    expect(reviewOrb("done")).toBe("answered")
+    expect(reviewOrb("pending")).toBe("thinking")
+    expect(reviewOrb("failed")).toBe("failed")
+    expect(reviewOrb("deferred")).toBe("idle")
+    expect(reviewOrb(undefined)).toBe("idle")
+  })
+  it("puts the orb on the review block", () => {
+    const r = { id: 1, node: "host1", component: "disk-a", trigger: "manual", state: "done", verdict: "healthy" }
+    expect(renderToStaticMarkup(<SmartReviewBlock review={r} />)).toContain('data-state="answered"')
+  })
+})
+
+describe("evidence", () => {
+  const base = { id: 1, node: "host1", component: "disk-a", trigger: "manual", state: "done", verdict: "watch" }
+  it("splits the signals that decide the verdict from the other readings", () => {
+    const out = text(renderToStaticMarkup(<SmartReviewBlock review={{ ...base, reasons: [{ signal: "Reported_Uncorrect", evidence: "0", weight: "major" }, { signal: "Temperature_Celsius", evidence: "46 C", weight: "minor" }] }} />))
+    expect(out).toContain("Decides the verdict")
+    expect(out).toContain("Other readings")
+    expect(out.indexOf("Reported_Uncorrect")).toBeLessThan(out.indexOf("Temperature_Celsius"))
+    expect(out).not.toContain(">major<")
+  })
+  it("has no group headings when every signal has the same weight", () => {
+    const out = text(renderToStaticMarkup(<SmartReviewBlock review={{ ...base, reasons: [{ signal: "smart_status", evidence: "passed", weight: "major" }] }} />))
+    expect(out).not.toContain("Decides the verdict")
+    expect(out).toContain("smart_status")
+  })
+})
+
+describe("signal matrix", () => {
+  const r = (id: number, state: string, reasons?: { signal: string; evidence: string; weight?: string }[]) => ({ id, node: "host1", component: "disk-a", trigger: "test", state, verdict: "healthy", reasons, finishedAt: `2026-12-${10 + id}T10:00:00Z` })
+  it("cuts a reading to what fits in a cell", () => {
+    expect(shortValue("0, unchanged since 2026-12-16")).toBe("0")
+    expect(shortValue("46 C now, lifetime max 52 C")).toBe("46 C")
+    expect(shortValue("long test passed on 2026-12-21 with two clean runs")).toBe("long test passed…")
+    expect(shortValue(undefined)).toBe("")
+  })
+  it("puts the oldest review left and marks what moved", () => {
+    const m = buildMatrix([r(3, "done", [{ signal: "Temperature_Celsius", evidence: "46 C" }, { signal: "Reported_Uncorrect", evidence: "0", weight: "major" }]), r(2, "failed"), r(1, "done", [{ signal: "Temperature_Celsius", evidence: "48 C" }])], 4)
+    expect(m.cols.map((c) => c.id)).toEqual([1, 2, 3])
+    expect(m.rows[0].signal).toBe("Reported_Uncorrect")
+    const t = m.rows.find((x) => x.signal === "Temperature_Celsius")!
+    expect(t.cells).toEqual(["48 C", null, "46 C"])
+    expect(t.changed).toEqual([false, false, true])
+    expect(m.rows[0].cells[0]).toBe("")
+  })
+  it("keeps at most the asked number of reviews and skips pending ones", () => {
+    const m = buildMatrix([r(5, "pending"), r(4, "done", []), r(3, "done", []), r(2, "done", [])], 2)
+    expect(m.cols.map((c) => c.id)).toEqual([3, 4])
+  })
+})
+
+describe("trail age and limits", () => {
+  const now = Date.parse("2026-12-29T12:00:00Z")
+  it("writes ages in trail-sign units", () => {
+    expect(age("2026-12-29T11:48:00Z", now)).toBe("12 min")
+    expect(age("2026-12-29T07:00:00Z", now)).toBe("5 h")
+    expect(age("2026-12-23T12:00:00Z", now)).toBe("6 d")
+    expect(age(undefined, now)).toBe("")
+  })
+  it("reads a limit upward, or downward for a score", () => {
+    expect(atLimit({ limit: 55 }, 55)).toBe(true)
+    expect(atLimit({ limit: 55 }, 54)).toBe(false)
+    expect(atLimit({ limit: 80, low: true }, 78)).toBe(true)
+    expect(atLimit({ limit: 80, low: true }, 100)).toBe(false)
+  })
+  it("puts the signal that moved first in its group", () => {
+    const r = (id: number, ev: string) => ({ id, node: "h", component: "d", trigger: "test", state: "done", finishedAt: `2026-12-1${id}T00:00:00Z`, reasons: [{ signal: "A_one", evidence: "0", weight: "major" }, { signal: "B_two", evidence: ev, weight: "major" }] })
+    const m = buildMatrix([r(2, "8"), r(1, "0")], 4)
+    expect(m.rows.map((x) => x.signal)).toEqual(["B_two", "A_one"])
   })
 })
 
