@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { VerdictChip, verdictText, DiskVerdict, SmartReviewBlock, SmartTestLine, SmartDriveBlock, TRIGGER_WORD, VerdictsContext, diskOfItem, splitReviews } from "@/smart-drive"
+import { VerdictChip, verdictText, DiskVerdict, SmartReviewBlock, reviewOrb, SmartTestLine, SmartDriveBlock, TRIGGER_WORD, VerdictsContext, diskOfItem, splitReviews } from "@/smart-drive"
 import { Health, PhysicalSheet, FlatDisks } from "@/storage-rows"
 import { DEFAULT_COLUMNS, columnsOf, hashWantsSmart, parseStorageHash, smartHash, type StorageRow } from "@/lib/storage"
 import { sortDisks, type Disk } from "@/lib/disks"
@@ -97,6 +97,36 @@ describe("review block", () => {
   it("says a failed review failed, without a verdict chip", () => {
     const out = renderToStaticMarkup(<SmartReviewBlock review={{ ...review, state: "failed", verdict: undefined, reasons: undefined, actions: undefined }} />)
     expect(out).toContain("failed")
+  })
+})
+
+describe("review orb", () => {
+  it("shows the agent's state for each review state", () => {
+    expect(reviewOrb("done")).toBe("answered")
+    expect(reviewOrb("pending")).toBe("thinking")
+    expect(reviewOrb("failed")).toBe("failed")
+    expect(reviewOrb("deferred")).toBe("idle")
+    expect(reviewOrb(undefined)).toBe("idle")
+  })
+  it("puts the orb on the review block", () => {
+    const r = { id: 1, node: "host1", component: "disk-a", trigger: "manual", state: "done", verdict: "healthy" }
+    expect(renderToStaticMarkup(<SmartReviewBlock review={r} />)).toContain('data-state="answered"')
+  })
+})
+
+describe("evidence", () => {
+  const base = { id: 1, node: "host1", component: "disk-a", trigger: "manual", state: "done", verdict: "watch" }
+  it("splits the signals that decide the verdict from the other readings", () => {
+    const out = renderToStaticMarkup(<SmartReviewBlock review={{ ...base, reasons: [{ signal: "Reported_Uncorrect", evidence: "0", weight: "major" }, { signal: "Temperature_Celsius", evidence: "46 C", weight: "minor" }] }} />)
+    expect(out).toContain("Decides the verdict")
+    expect(out).toContain("Other readings")
+    expect(out.indexOf("Reported_Uncorrect")).toBeLessThan(out.indexOf("Temperature_Celsius"))
+    expect(out).not.toContain(">major<")
+  })
+  it("has no group headings when every signal has the same weight", () => {
+    const out = renderToStaticMarkup(<SmartReviewBlock review={{ ...base, reasons: [{ signal: "smart_status", evidence: "passed", weight: "major" }] }} />)
+    expect(out).not.toContain("Decides the verdict")
+    expect(out).toContain("smart_status")
   })
 })
 
