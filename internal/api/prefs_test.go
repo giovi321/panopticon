@@ -33,6 +33,16 @@ func TestPrefsAPI(t *testing.T) {
 	if w := r.do("PUT", "/api/prefs/other", `1`); w.Code != http.StatusNotFound {
 		t.Errorf("unknown key = %d", w.Code)
 	}
+	// the saved views and open folders of the Checks and Rules screens
+	for _, key := range []string{"checks.views", "rules.views", "checks.open", "rules.open"} {
+		body := `{"name":"` + key + `"}`
+		if w := r.do("PUT", "/api/prefs/"+key, body); w.Code != http.StatusNoContent {
+			t.Errorf("put %s = %d %s", key, w.Code, w.Body)
+		}
+		if w := r.do("GET", "/api/prefs/"+key, ""); w.Code != 200 || w.Body.String() != body {
+			t.Errorf("get %s = %d %s", key, w.Code, w.Body)
+		}
+	}
 	// off when no store
 	off := (&api.Server{State: r.st, Now: func() time.Time { return r.now }}).Handler()
 	rec := httptest.NewRecorder()

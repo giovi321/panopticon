@@ -53,6 +53,7 @@ var routeDecisions = map[string]routeClass{
 	"DELETE /api/config/secrets/{name}":               admin,
 	"GET /api/auth/oidc/test/{id}":                    admin,
 	"POST /api/auth/oidc/test":                        admin,
+	"DELETE /api/folders/{id}":                        write,
 	"DELETE /api/checks/{node}/{id}/pause":            write,
 	"DELETE /api/config/{key}":                        admin,
 	"DELETE /api/dashboards/{id}":                     write,
@@ -75,6 +76,7 @@ var routeDecisions = map[string]routeClass{
 	"GET /api/channels":                               read,
 	"GET /api/channels/events":                        read,
 	"GET /api/channels/{id}/deliveries":               read,
+	"GET /api/folders":                                read,
 	"GET /api/checks":                                 read,
 	"GET /api/checks/{node}/{id}":                     read,
 	"GET /api/checks/{node}/{id}/beats":               read,
@@ -159,6 +161,9 @@ var routeDecisions = map[string]routeClass{
 	"POST /api/ai/targets/{id}/pin":                   admin,
 	"POST /api/ai/targets/{id}/test":                  admin,
 	"POST /api/channels/{id}/test":                    write, // sends an outbound request; viewers are read only
+	"PATCH /api/folders/{id}":                         write,
+	"POST /api/folders":                               write,
+	"PUT /api/folders/items":                          write,
 	"POST /api/checks/test":                           write, // sends an outbound request; viewers are read only
 	"POST /api/checks/{node}/{id}/pause":              write,
 	"POST /api/config/restart":                        admin,

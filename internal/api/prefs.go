@@ -17,6 +17,10 @@ type PrefsStore interface {
 // prefKeys is the allowlist of preference keys; a screen adds its own here.
 var prefKeys = map[string]bool{
 	"storage.physical.columns": true,
+	"checks.views":             true,
+	"rules.views":              true,
+	"checks.open":              true,
+	"rules.open":               true,
 }
 
 const prefMax = 8 << 10
