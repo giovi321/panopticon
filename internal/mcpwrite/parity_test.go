@@ -396,6 +396,12 @@ func TestTriageRefusedForIgnoreAndMapDeletes(t *testing.T) {
 		}
 		return out
 	}
+	// The descriptions say what the tools do, so none claims a refusal.
+	for _, name := range []string{"create_maintenance_window", "update_maintenance_window", "end_maintenance_window"} {
+		if tool, _ := p.ts.Find(name); strings.Contains(tool.Description, "Refused") {
+			t.Errorf("%s description claims a refusal: %s", name, tool.Description)
+		}
+	}
 	run("create_map_node", `{"id":"host8","name":"Host 8","kind":"host"}`)
 	var w maint.Window
 	if err := json.Unmarshal([]byte(run("create_maintenance_window", `{"scope":"node:host8","duration":"1h","reason":"reboot"}`)), &w); err != nil || w.ID == 0 {
