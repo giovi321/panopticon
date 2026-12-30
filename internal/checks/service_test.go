@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -484,5 +485,56 @@ func TestCheckTestRefDNSAndExpectFailure(t *testing.T) {
 	}
 	if !got.OK || got.Err != "" || got.Raw == nil || got.Raw.OK || got.Raw.Err != "refused" || got.Raw.Class != "no_answer" {
 		t.Errorf("result %+v, raw %+v", got, got.Raw)
+	}
+}
+
+func TestSinceOf(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 1, 2, h, m, 0, 0, time.UTC) }
+	ch := func(st string, h, m int) store.CheckChange { return store.CheckChange{State: st, At: at(h, m)} }
+	flips := []store.CheckChange{ch("down", 10, 5), ch("up", 9, 0), ch("down", 8, 0)}
+	for _, tc := range []struct {
+		name    string
+		changes []store.CheckChange
+		state   string
+		want    time.Time // zero: nil
+	}{
+		{"newest down", flips, "down", at(10, 5)},
+		{"older up", flips, "up", at(9, 0)},
+		{"resumed counts for up", []store.CheckChange{ch("resumed", 10, 0), ch("paused", 9, 0)}, "up", at(10, 0)},
+		{"paused", []store.CheckChange{ch("paused", 9, 0)}, "paused", at(9, 0)},
+		{"no changes", nil, "up", time.Time{}},
+		{"no change of the state", flips, "unknown", time.Time{}},
+		{"resumed does not count for down", []store.CheckChange{ch("resumed", 10, 0)}, "down", time.Time{}},
+	} {
+		got := sinceOf(tc.changes, tc.state)
+		switch {
+		case tc.want.IsZero():
+			if got != nil {
+				t.Errorf("%s: %v, want nil", tc.name, got)
+			}
+		case got == nil || !got.Equal(tc.want):
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestListRowsCarrySince(t *testing.T) {
+	db := openStore(t)
+	at := t0.Add(-time.Hour).UTC().Truncate(time.Second)
+	if err := db.AppendCheckResults(nil, []store.CheckChange{{Node: "host1", Check: "web", At: at, State: "down"}}); err != nil {
+		t.Fatal(err)
+	}
+	rows := newService(t, db, check("host1", "web", "down"), check("host2", "web", "up")).List("", t0)
+	if rows[0].Since == nil || !rows[0].Since.Equal(at) {
+		t.Errorf("since %v, want %v", rows[0].Since, at)
+	}
+	for i, want := range []string{`"since":"` + at.Format(time.RFC3339) + `"`, ""} {
+		b, err := json.Marshal(rows[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && strings.Contains(string(b), `"since"`) || !strings.Contains(string(b), want) {
+			t.Errorf("row %s: %s", rows[i].Ref, b)
+		}
 	}
 }
