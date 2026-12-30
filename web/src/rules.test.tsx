@@ -150,6 +150,17 @@ describe("rules outline", () => {
     expect(s).not.toContain("Spare rule")
     expect(s).not.toContain("Disk usage")
   })
+  it("a strip row is two lines on a phone: name and time, then path and key", () => {
+    const s = strip(view({ folders: store(tree) }))
+    const row = (s.match(/<li.*?<\/li>/g) ?? []).find((r) => r.includes("Memory usage")) ?? ""
+    expect(row).toContain('title="Memory usage"')
+    expect(row).toMatch(/max-sm:truncate[^"]*">Memory usage</)
+    // The key beside the name from sm up, on the second line below it.
+    expect(row).toMatch(/max-sm:hidden[^"]*">[^<]+<\/span><\/button>/)
+    expect(row).toMatch(/max-sm:row-start-2 max-sm:truncate/)
+    expect(row).toMatch(/<span class="sm:hidden"> · <span class="font-mono">/)
+    expect(row).toMatch(/max-sm:row-start-1[^"]*font-semibold text-ink/)
+  })
   it("problem folders render open", () => {
     const html = view({ folders: store(tree) })
     expect(tr(html, "Close Probes")).toContain('aria-expanded="true"')

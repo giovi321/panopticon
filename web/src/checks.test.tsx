@@ -150,6 +150,14 @@ describe("checks outline", () => {
     expect(strip).toContain("charlie")
     expect(strip).not.toContain("alpha")
   })
+  it("a strip row truncates its item on a phone, with the full text in a title", () => {
+    const html = view({ folders: store(tree) })
+    const strip = html.slice(html.indexOf('<section aria-label="Needs attention"'), html.indexOf("<table"))
+    expect(strip).toContain('title="charlie on host1"')
+    expect(strip).toMatch(/max-sm:truncate[^"]*">charlie</)
+    expect(strip).toMatch(/max-sm:row-start-2 max-sm:truncate/)
+    expect(table(html)).not.toContain('title="charlie on host1"')
+  })
   it("problem folders render open on first load", () => {
     const html = view({ folders: store(tree) })
     expect(tr(html, "Close Infrastructure")).toContain('aria-expanded="true"')

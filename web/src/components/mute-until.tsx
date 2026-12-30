@@ -245,8 +245,14 @@ function Popover({
     }
   }, [anchor])
 
+  // Focus waits for the position: a hidden box cannot take it. Once, so that a
+  // render while open leaves the focus in its field.
+  const placed = pos !== null
   useEffect(() => {
-    box.current?.focus()
+    if (placed) box.current?.focus()
+  }, [placed])
+
+  useEffect(() => {
     const down = (e: PointerEvent) => {
       const t = e.target as Node
       if (box.current?.contains(t) || anchor.current?.contains(t)) return

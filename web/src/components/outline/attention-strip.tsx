@@ -12,6 +12,7 @@ export function AttentionStrip<T>({
   refOf,
   renderItem,
   pathOf,
+  keyOf,
   timeOf,
   tone,
   rowTone,
@@ -20,7 +21,8 @@ export function AttentionStrip<T>({
   refOf: (t: T) => string
   renderItem: (t: T) => ReactNode // the item as in the tree, compact
   pathOf: (t: T) => string[] // [] means Not in a folder
-  timeOf: (t: T) => string
+  keyOf?: (t: T) => string // on a phone it follows the path, not the item
+  timeOf: (t: T) => string // parts joined by " · "
   tone: Tone // the worst of the rows: it colours the border
   rowTone: (t: T) => Tone // a blaze row takes the blaze wash
 }) {
@@ -36,13 +38,37 @@ export function AttentionStrip<T>({
         Needs attention <span className="tabular font-mono font-normal text-ink-2">{rows.length}</span>
       </h2>
       <ul>
-        {rows.map((t) => (
-          <li key={refOf(t)} className={cn("flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 border-t border-rule px-3 py-1.5 text-sm", rowTone(t) === "blaze" && "bg-blaze-wash")}>
-            <div className="min-w-0">{renderItem(t)}</div>
-            <span className="text-xs text-ink-3">{pathOf(t).join(" › ") || "Not in a folder"}</span>
-            <span className="tabular ml-auto font-mono font-semibold text-ink">{timeOf(t)}</span>
-          </li>
-        ))}
+        {rows.map((t) => {
+          const path = pathOf(t).join(" › ") || "Not in a folder"
+          const key = keyOf?.(t)
+          // On a phone the first part of the time stays beside the item.
+          const [time, ...more] = timeOf(t).split(" · ")
+          return (
+            <li
+              key={refOf(t)}
+              className={cn(
+                "grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-t border-rule px-3 py-1.5 text-sm sm:flex sm:flex-wrap sm:gap-x-4 sm:gap-y-1",
+                rowTone(t) === "blaze" && "bg-blaze-wash",
+              )}
+            >
+              <div className="min-w-0">{renderItem(t)}</div>
+              <span className="text-xs text-ink-3 max-sm:col-span-2 max-sm:row-start-2 max-sm:truncate" title={[path, key, ...more].filter(Boolean).join(" · ")}>
+                {path}
+                {key && (
+                  <span className="sm:hidden">
+                    {" · "}
+                    <span className="font-mono">{key}</span>
+                  </span>
+                )}
+                {more.length > 0 && <span className="sm:hidden"> · {more.join(" · ")}</span>}
+              </span>
+              <span className="max-sm:col-start-2 max-sm:row-start-1 max-sm:whitespace-nowrap tabular ml-auto text-right font-mono font-semibold text-ink">
+                {time}
+                {more.length > 0 && <span className="max-sm:hidden"> · {more.join(" · ")}</span>}
+              </span>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

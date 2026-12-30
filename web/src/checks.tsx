@@ -310,8 +310,10 @@ export function ChecksView({
   })
   const { moveItems, chosen } = editing
 
-  const link = (r: CheckRow) => (
+  // In the attention strip a phone gives the item one line.
+  const link = (r: CheckRow, strip = false) => (
     <a
+      title={strip ? `${r.id} on ${r.nodeName}` : undefined}
       href={checkHref(r, query)}
       draggable={false}
       aria-current={r.ref === selected ? "true" : undefined}
@@ -321,8 +323,8 @@ export function ChecksView({
         <span className="lozenge" data-state={LOZENGE[r.state]} aria-hidden />
         <span className="sr-only">{r.state}</span>
       </span>
-      <span className={cn("min-w-0 break-all font-mono text-[0.875rem]", r.state === "down" ? "font-bold text-blaze" : "font-semibold")}>{r.id}</span>
-      <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2">{r.nodeName}</span>
+      <span className={cn("min-w-0 break-all font-mono text-[0.875rem]", strip && "max-sm:truncate", r.state === "down" ? "font-bold text-blaze" : "font-semibold")}>{r.id}</span>
+      <span className={cn("min-w-0 break-all font-mono text-[0.8125rem] text-ink-2", strip && "max-sm:truncate")}>{r.nodeName}</span>
     </a>
   )
 
@@ -476,7 +478,7 @@ export function ChecksView({
                       tone={worstTone(checkModel, strip)}
                       rowTone={(r) => toneOf(checkModel, r)}
                       refOf={checkModel.ref}
-                      renderItem={link}
+                      renderItem={(r) => link(r, true)}
                       pathOf={(r) => folderPath(data?.folders ?? [], data?.items[r.ref])}
                       timeOf={(r) => checkTime(r, new Date())}
                     />

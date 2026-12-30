@@ -152,6 +152,12 @@ describe("filter bar", () => {
     expect(button(tree, "Node")).toContain('aria-pressed="true"')
     expect(button(tree, "Folder")).toContain('aria-pressed="false"')
   })
+  it("gives the search its own line on a phone", () => {
+    const html = bar({})
+    const box = html.slice(0, html.indexOf('type="search"'))
+    expect(box).toContain("grow basis-[calc(100%-7rem)]")
+    expect(box).not.toContain("flex-1")
+  })
   it("stays usable for a viewer", () => {
     const html = renderToStaticMarkup(
       <ReadOnlyProvider value={true}>

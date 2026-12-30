@@ -86,7 +86,8 @@ export function FilterBar<T>({
   return (
     <ReadOnlyProvider value={false}>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1 sm:w-[300px] sm:flex-none">
+        {/* On a phone only Filters fits beside the search; Tree by takes the next line. */}
+        <div className="min-w-0 grow basis-[calc(100%-7rem)] sm:w-[300px] sm:flex-none">
           <Input
             type="search"
             mono={false}

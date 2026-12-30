@@ -520,21 +520,22 @@ export function RulesView({
   const { moveItems, chosen } = editing
 
   // The strip shows a rule by its lozenge, its name and what it watches.
-  const compact = (r: Rule) => {
+  const stripKey = (r: Rule) => {
     const w = selectorWords(r)
+    return r.type === "availability" ? (w.node ?? "every node") : w.what
+  }
+  const compact = (r: Rule) => {
     return (
       <button
         type="button"
         onClick={() => onOpen(r.id)}
         aria-label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`}
         aria-pressed={selected === r.id}
-        className="flex min-w-0 items-center gap-2 text-left hover:underline"
+        className="flex min-w-0 max-w-full items-center gap-2 text-left hover:underline"
       >
         <Mark state={model.state(r)} enabled={r.enabled} />
-        <span className={cn("min-w-0 break-words", byRule.has(r.id) ? "font-bold text-blaze" : "font-semibold")}>{r.name}</span>
-        <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2">
-          {r.type === "availability" ? (w.node ?? "every node") : w.what}
-        </span>
+        <span title={r.name} className={cn("min-w-0 break-words max-sm:truncate", byRule.has(r.id) ? "font-bold text-blaze" : "font-semibold")}>{r.name}</span>
+        <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2 max-sm:hidden">{stripKey(r)}</span>
       </button>
     )
   }
@@ -650,6 +651,7 @@ export function RulesView({
                       rowTone={(r) => toneOf(model, r)}
                       refOf={model.ref}
                       renderItem={compact}
+                      keyOf={stripKey}
                       pathOf={(r) => folderPath(data?.folders ?? [], data?.items[model.ref(r)])}
                       timeOf={(r) => ruleTime(r, byRule.get(r.id) ?? [], now)}
                     />
