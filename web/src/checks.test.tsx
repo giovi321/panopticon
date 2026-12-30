@@ -18,6 +18,8 @@ vi.mock("@/components/ui/dropdown-menu", () => {
     DropdownMenu: ({ children }: P) => <>{children}</>,
     DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
     DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioGroup: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioItem: ({ children }: P) => <div>{children}</div>,
     DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
   }
 })
@@ -199,7 +201,7 @@ describe("checks outline", () => {
     const two = [row("web"), row("db", { node: "host10", nodeName: "host10", ref: "host10/db" })]
     const html = view({ rows: two, filters: parseFilterHash(checkModel, "#/checks?node=host1") })
     expect(links(html)).toEqual(["host1/web"])
-    expect(html).toContain('<option value="host1" selected="">host1</option>')
+    expect(html).toMatch(/data-set="true"[^>]*><span class="truncate">Node: host1</)
   })
 })
 

@@ -2,15 +2,57 @@
 // pickers and the Tree by switch. It holds no filter state of its own.
 
 import { useState } from "react"
+import { ChevronDown } from "lucide-react"
 import { ReadOnlyProvider } from "@/components/read-only"
 import { Button } from "@/components/ui/button"
-import { Input, Select } from "@/components/ui/input"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
 import type { Folder } from "@/lib/folders"
 import { folderOptions, type FilterState, type ScreenModel } from "@/lib/outline"
 import { cn } from "@/lib/utils"
 
 export const CHIP =
   "inline-flex h-7 items-center gap-1.5 rounded-sm border border-rule-strong bg-surface px-[9px] text-xs font-semibold text-ink transition-colors duration-150 hover:border-ink aria-[pressed=false]:hover:bg-sunk aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-ground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+
+// A picker as a chip: its label while unset, pressed as "label: value" when set.
+// The empty value clears it.
+function PickerChip({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: string
+  options: { value: string; label: string; depth?: number }[]
+  onChange: (v: string) => void
+}) {
+  const chosen = options.find((o) => o.value === value)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          data-set={chosen ? "true" : undefined}
+          className={cn(CHIP, "max-w-full sm:max-w-[14rem]", chosen ? "border-ink bg-ink text-ground" : "hover:bg-sunk")}
+        >
+          <span className="truncate">{chosen ? `${label}: ${chosen.label}` : label}</span>
+          <ChevronDown aria-hidden className="size-3.5 shrink-0" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          <DropdownMenuRadioItem value="">Any</DropdownMenuRadioItem>
+          {options.map((o) => (
+            <DropdownMenuRadioItem key={o.value} value={o.value} style={o.depth ? { paddingLeft: `${0.5 + o.depth}rem` } : undefined}>
+              {o.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 export function FilterBar<T>({
   model,
@@ -90,34 +132,17 @@ export function FilterBar<T>({
             const value = state[p.key]
             // A value from the address that no item offers still has to show.
             if (value !== null && !options.some((o) => o.value === value)) options.push({ value, label: value })
-            return (
-              <Select key={p.key} aria-label={p.label} className="h-8 sm:w-auto sm:max-w-[14rem]" value={value ?? ""} onChange={(e) => set({ [p.key]: e.target.value || null })}>
-                <option value="">{p.label}</option>
-                {options.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            )
+            return <PickerChip key={p.key} label={p.label} value={value ?? ""} options={options} onChange={(v) => set({ [p.key]: v || null })} />
           })}
-          <Select
-            aria-label="Folder"
-            className="h-8 sm:w-auto sm:max-w-[14rem]"
+          <PickerChip
+            label="Folder"
             value={String(state.folder ?? "")}
-            onChange={(e) => {
-              const v = e.target.value
-              set({ folder: v === "" ? null : v === "none" ? "none" : Number(v) })
-            }}
-          >
-            <option value="">Folder</option>
-            {folderOptions(folders).map((o) => (
-              <option key={o.value} value={o.value}>
-                {"\u00a0\u00a0".repeat(o.depth) + o.label}
-              </option>
-            ))}
-            <option value="none">Not in a folder</option>
-          </Select>
+            options={[
+              ...folderOptions(folders).map((o) => ({ value: String(o.value), label: o.label, depth: o.depth })),
+              { value: "none", label: "Not in a folder" },
+            ]}
+            onChange={(v) => set({ folder: v === "" ? null : v === "none" ? "none" : Number(v) })}
+          />
         </div>
 
         <div className="flex items-center gap-2 sm:ml-auto">

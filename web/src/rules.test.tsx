@@ -37,6 +37,8 @@ vi.mock("@/components/ui/dropdown-menu", () => {
     DropdownMenu: ({ children }: P) => <>{children}</>,
     DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
     DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioGroup: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioItem: ({ children }: P) => <div>{children}</div>,
     DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
   }
 })
