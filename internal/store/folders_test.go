@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -255,5 +256,137 @@ func TestFolderPositionStored(t *testing.T) {
 	}
 	if len(folders) != 2 || folders[0].ID != a.ID || folders[0].Position != 3 || folders[1].ID != b.ID {
 		t.Errorf("order = %+v", folders)
+	}
+}
+
+// putItem places an item ref in a folder of the checks screen.
+func putItem(t *testing.T, s *Store, ref string, folder int64) {
+	t.Helper()
+	if _, err := s.db.Exec(`INSERT INTO folder_items (screen, item_ref, folder_id) VALUES ('checks', ?, ?)`, ref, folder); err != nil {
+		t.Fatalf("place %s: %v", ref, err)
+	}
+}
+
+// deleteFolder deletes a folder and returns what the checks screen then holds.
+func deleteFolder(t *testing.T, s *Store, id int64) ([]Folder, map[string]int64) {
+	t.Helper()
+	if err := s.DeleteFolder(id); err != nil {
+		t.Fatal(err)
+	}
+	folders, items, err := s.Folders("checks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return folders, items
+}
+
+func TestDeleteFolderMovesToParent(t *testing.T) {
+	s := folderStore(t)
+	infra := mkFolder(t, s, "checks", nil, "Infrastructure")
+	remote := mkFolder(t, s, "checks", &infra.ID, "Remote access")
+	docs := mkFolder(t, s, "checks", &infra.ID, "Docs")
+	putItem(t, s, "host1/ssh", remote.ID)
+	putItem(t, s, "host2/ssh", docs.ID)
+	folders, items := deleteFolder(t, s, remote.ID)
+	if items["host1/ssh"] != infra.ID || items["host2/ssh"] != docs.ID {
+		t.Errorf("items = %v", items)
+	}
+	if len(folders) != 2 || folders[0].ID != docs.ID || folders[1].ID != infra.ID {
+		t.Errorf("folders = %+v", folders)
+	}
+}
+
+func TestDeleteTopFolderUnfiles(t *testing.T) {
+	s := folderStore(t)
+	top := mkFolder(t, s, "checks", nil, "Infrastructure")
+	docs := mkFolder(t, s, "checks", &top.ID, "Docs")
+	putItem(t, s, "host1/web", top.ID)
+	folders, items := deleteFolder(t, s, top.ID)
+	if _, filed := items["host1/web"]; filed {
+		t.Errorf("items = %v", items)
+	}
+	if len(folders) != 1 || folders[0].ID != docs.ID || folders[0].ParentID != nil {
+		t.Errorf("folders = %+v", folders)
+	}
+}
+
+func TestDeleteFolderMergesRecursively(t *testing.T) {
+	s := folderStore(t)
+	p := mkFolder(t, s, "checks", nil, "P")
+	d := mkFolder(t, s, "checks", &p.ID, "D")
+	gone := mkChain(t, s, &d.ID, "Apps", "Web")
+	kept := mkChain(t, s, &p.ID, "apps", "web")
+	putItem(t, s, "host1/w1", gone[1].ID)
+	putItem(t, s, "host1/d", d.ID)
+	putItem(t, s, "host1/w2", kept[1].ID)
+	putItem(t, s, "host1/p", kept[0].ID)
+	folders, items := deleteFolder(t, s, d.ID)
+	want := map[string]int64{"host1/w1": kept[1].ID, "host1/w2": kept[1].ID, "host1/d": p.ID, "host1/p": kept[0].ID}
+	if !maps.Equal(items, want) {
+		t.Errorf("items = %v, want %v", items, want)
+	}
+	// Sorted by name: apps, P, web.
+	if len(folders) != 3 || folders[0].ID != kept[0].ID || folders[1].ID != p.ID || folders[2].ID != kept[1].ID {
+		t.Fatalf("folders = %+v", folders)
+	}
+	if *folders[0].ParentID != p.ID || *folders[2].ParentID != kept[0].ID {
+		t.Errorf("parents = %+v", folders)
+	}
+}
+
+// A child may carry the deleted folder's own name, which is free once that
+// folder is gone: no merge into it and no clash with it.
+func TestDeleteFolderWithChildOfSameName(t *testing.T) {
+	s := folderStore(t)
+	p := mkFolder(t, s, "checks", nil, "P")
+	for _, parent := range []*int64{&p.ID, nil} {
+		c := mkChain(t, s, parent, "Docs", "Docs")
+		putItem(t, s, "host1/"+c[1].Name, c[1].ID)
+		_, items := deleteFolder(t, s, c[0].ID)
+		got := getFolder(t, s, "checks", c[1].ID)
+		if (got.ParentID == nil) != (parent == nil) || parent != nil && *got.ParentID != *parent {
+			t.Errorf("child = %+v", got)
+		}
+		if items["host1/Docs"] != c[1].ID {
+			t.Errorf("items = %v", items)
+		}
+		deleteFolder(t, s, c[1].ID)
+		if _, err := s.db.Exec(`DELETE FROM folder_items`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDeleteFolderTwiceIsNotFound(t *testing.T) {
+	s := folderStore(t)
+	f := mkFolder(t, s, "checks", nil, "Docs")
+	if err := s.DeleteFolder(f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFolder(f.ID); !errors.Is(err, ErrFolderNotFound) {
+		t.Errorf("second delete = %v", err)
+	}
+}
+
+func TestDeleteFolderIsOneTransaction(t *testing.T) {
+	s := folderStore(t)
+	p := mkFolder(t, s, "checks", nil, "P")
+	d := mkFolder(t, s, "checks", &p.ID, "D")
+	sub := mkFolder(t, s, "checks", &d.ID, "Apps")
+	mkFolder(t, s, "checks", &p.ID, "apps")
+	putItem(t, s, "host1/web", sub.ID)
+	putItem(t, s, "host2/web", d.ID)
+	deleteFolder(t, s, d.ID)
+	for _, q := range []string{
+		`SELECT count(*) FROM pragma_foreign_key_check`,
+		`SELECT count(*) FROM folder_items WHERE folder_id NOT IN (SELECT id FROM folders)`,
+	} {
+		var n int
+		if err := s.db.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s = %d", q, n)
+		}
 	}
 }

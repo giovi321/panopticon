@@ -189,6 +189,81 @@ func (s *Store) UpdateFolder(id int64, c FolderChange) (Folder, error) {
 	return f, nil
 }
 
+// DeleteFolder removes a folder. Its subfolders and items move to its parent,
+// and at the top level its items become unfiled. A subfolder whose name the
+// parent already holds merges into that folder, all the way down.
+func (s *Store) DeleteFolder(id int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var screen string
+	err = tx.QueryRow(`SELECT screen FROM folders WHERE id = ?`, id).Scan(&screen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrFolderNotFound
+	}
+	if err != nil {
+		return err
+	}
+	folders, err := screenFolders(tx, screen)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(folders, func(f Folder) bool { return f.ID == id })
+	target := folders[i].ParentID
+	// A subfolder may carry the deleted folder's own name. Its row stays until
+	// the end, so it gets a name no folder can have (names are trimmed).
+	if _, err := tx.Exec(`UPDATE folders SET name = ' ' || id WHERE id = ?`, id); err != nil {
+		return err
+	}
+	others := slices.Delete(slices.Clone(folders), i, i+1)
+	for _, c := range others {
+		if c.ParentID == nil || *c.ParentID != id {
+			continue
+		}
+		if err := placeFolder(tx, others, c, target); err != nil {
+			return err
+		}
+	}
+	if target == nil {
+		_, err = tx.Exec(`DELETE FROM folder_items WHERE folder_id = ?`, id)
+	} else {
+		_, err = tx.Exec(`UPDATE folder_items SET folder_id = ? WHERE folder_id = ?`, *target, id)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM folders WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// placeFolder puts c under parentID. When a folder there has its name, c
+// merges into that one instead: items and subfolders move, then c goes.
+func placeFolder(tx *sql.Tx, folders []Folder, c Folder, parentID *int64) error {
+	dst, clash := siblingNamed(folders, parentID, c.Name)
+	if !clash {
+		_, err := tx.Exec(`UPDATE folders SET parent_id = ? WHERE id = ?`, parentID, c.ID)
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE folder_items SET folder_id = ? WHERE folder_id = ?`, dst.ID, c.ID); err != nil {
+		return err
+	}
+	for _, sub := range folders {
+		if sub.ParentID == nil || *sub.ParentID != c.ID {
+			continue
+		}
+		if err := placeFolder(tx, folders, sub, &dst.ID); err != nil {
+			return err
+		}
+	}
+	// The cascade would take anything still inside, so this comes last.
+	_, err := tx.Exec(`DELETE FROM folders WHERE id = ?`, c.ID)
+	return err
+}
+
 // folderName trims a name and checks its length in characters.
 func folderName(name string) (string, error) {
 	name = strings.TrimSpace(name)
