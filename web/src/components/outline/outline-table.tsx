@@ -2,12 +2,14 @@
 // place, with the screen's own item rows under them. It holds no open state,
 // selection or folders of its own.
 
-import { Children, cloneElement, isValidElement, useState, type DragEvent, type ReactElement, type ReactNode } from "react"
+import { Children, cloneElement, isValidElement, useRef, useState, type DragEvent, type ReactElement, type ReactNode } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { ThinkingOrb } from "@/components/thinking-orb"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { canDrop, decodeDrag, DRAG_TYPE, encodeDrag, type DragPayload } from "@/lib/drag"
+import type { Folder } from "@/lib/folders"
 import type { Group, Outline, ScreenModel, Tone } from "@/lib/outline"
 import { cn } from "@/lib/utils"
 
@@ -16,15 +18,6 @@ export type OutlineCtx = { depth: number; indent: number } // indent = 12 + 24 *
 const indentOf = (depth: number) => 12 + 24 * depth
 
 const TONE: Record<Tone, string> = { blaze: "font-bold text-blaze", ochre: "font-bold text-ochre", ink2: "text-ink-2" }
-
-const DRAG_TYPE = "application/x-panopticon-outline"
-type DragPayload = { kind: "items"; refs: string[] } | { kind: "folder"; id: number }
-
-// Only this table writes DRAG_TYPE, so a payload that is there is well formed.
-function readDrag(e: DragEvent): DragPayload | null {
-  const s = e.dataTransfer.getData(DRAG_TYPE)
-  return s ? (JSON.parse(s) as DragPayload) : null
-}
 
 type RowProps = { children?: ReactNode; className?: string }
 
@@ -54,25 +47,39 @@ export function OutlineTable<T>({
   renderItem: (t: T, ctx: OutlineCtx) => ReactNode
   folderMenu?: (g: Group<T>) => ReactNode // admin only, Folder tree only
   busyKey?: string | null // group key or item ref with a write in flight
-  selection?: { selected: Set<string>; onSelect: (ref: string, on: boolean) => void } // admin, Folder tree
-  drag?: { onDropItems: (refs: string[], folderId: number | null) => void; onDropFolder: (id: number, parentId: number | null) => void }
+  // admin, Folder tree; labelOf names an item in its checkbox label
+  selection?: { selected: Set<string>; onSelect: (ref: string, on: boolean) => void; labelOf?: (ref: string) => string }
+  drag?: {
+    folders: Folder[] // all of them, filtered out or not
+    onDropItems: (refs: string[], folderId: number | null) => void
+    onDropFolder: (id: number, parentId: number | null) => void
+  }
   emptyText: string
   onClearFilters: () => void
 }) {
   // The group the user last opened: only the rows under it animate in.
   const [opened, setOpened] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null) // the drop target under the pointer
+  // The payload in flight: a browser hides the data of a drag until the drop.
+  const dragged = useRef<DragPayload | null>(null)
   const span = columns + (selection ? 1 : 0)
   const orb = <ThinkingOrb state="thinking" size={16} className="ml-2 align-middle" />
 
   const start = (payload: DragPayload) => (e: DragEvent) => {
     e.dataTransfer.effectAllowed = "move"
-    e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(payload))
+    e.dataTransfer.setData(DRAG_TYPE, encodeDrag(payload))
+    dragged.current = payload
+  }
+
+  const end = () => {
+    dragged.current = null
+    setOver(null)
   }
 
   const dropTarget = (key: string, folderId: number | null) => ({
     onDragOver: (e: DragEvent) => {
-      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+      const p = dragged.current
+      if (!e.dataTransfer.types.includes(DRAG_TYPE) || !p || !canDrop(p, folderId, drag!.folders)) return
       e.preventDefault()
       setOver(key)
     },
@@ -83,9 +90,10 @@ export function OutlineTable<T>({
     onDrop: (e: DragEvent) => {
       e.preventDefault()
       setOver(null)
-      const p = readDrag(e)
-      if (p?.kind === "items") drag!.onDropItems(p.refs, folderId)
-      else if (p && p.id !== folderId) drag!.onDropFolder(p.id, folderId)
+      const p = decodeDrag(e.dataTransfer.getData(DRAG_TYPE))
+      if (!p || !canDrop(p, folderId, drag!.folders)) return
+      if (p.kind === "items") drag!.onDropItems(p.refs, folderId)
+      else drag!.onDropFolder(p.id, folderId)
     },
   })
 
@@ -102,7 +110,7 @@ export function OutlineTable<T>({
     if (selection)
       cells.unshift(
         <TableCell key="select" className="w-10">
-          <Checkbox aria-label={`Select ${ref}`} checked={selection.selected.has(ref)} onCheckedChange={(on) => selection.onSelect(ref, on)} />
+          <Checkbox aria-label={`Select ${selection.labelOf?.(ref) ?? ref}`} checked={selection.selected.has(ref)} onCheckedChange={(on) => selection.onSelect(ref, on)} />
         </TableCell>,
       )
     // Dragging a ticked item moves every ticked item.
@@ -114,7 +122,7 @@ export function OutlineTable<T>({
         "aria-level": depth + 1,
         "aria-selected": selection ? selection.selected.has(ref) : undefined,
         className: cn(props.className, entering && "outline-enter"),
-        ...(drag && { draggable: true, onDragStart: start({ kind: "items", refs }), onDragEnd: () => setOver(null) }),
+        ...(drag && { draggable: true, onDragStart: start({ kind: "items", refs }), onDragEnd: end }),
       },
       ...cells,
     )
@@ -131,7 +139,7 @@ export function OutlineTable<T>({
         aria-level={g.depth + 1}
         aria-expanded={isOpen}
         className={cn(entering && "outline-enter", over === g.key && "outline-2 -outline-offset-2 outline-ink")}
-        {...(drag && g.folder && { draggable: true, onDragStart: start({ kind: "folder", id: g.folder.id }), onDragEnd: () => setOver(null) })}
+        {...(drag && g.folder && { draggable: true, onDragStart: start({ kind: "folder", id: g.folder.id }), onDragEnd: end })}
         {...(drag && (g.folder || g.key === "none") && dropTarget(g.key, id))}
       >
         {selection && <TableCell className="w-10" />}

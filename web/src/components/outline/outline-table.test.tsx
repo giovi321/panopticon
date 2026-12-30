@@ -95,7 +95,7 @@ describe("outline table", () => {
     const html = table(["f1", "f2", "none"], {
       folderMenu: (g) => <button aria-label={`Actions for folder ${g.label}`} />,
       selection: { selected: new Set(["host1"]), onSelect: () => {} },
-      drag: { onDropItems: () => {}, onDropFolder: () => {} },
+      drag: { folders: data.folders, onDropItems: () => {}, onDropFolder: () => {} },
     })
     expect(row(html, "Close Infrastructure")).toContain('aria-label="Actions for folder Infrastructure"')
     expect(html).not.toContain("Actions for folder Not in a folder")
@@ -103,6 +103,11 @@ describe("outline table", () => {
     expect(row(html, ">host1<")).toContain('draggable="true"')
     expect(row(html, "Close Infrastructure")).toContain('draggable="true"')
     expect(row(html, "Close Not in a folder")).not.toContain('draggable="true"')
+  })
+  it("labelOf names the checkbox, the ref without it", () => {
+    const selection = { selected: new Set<string>(), onSelect: () => {} }
+    expect(table(["f1", "f2"], { selection })).toContain('aria-label="Select host1"')
+    expect(table(["f1", "f2"], { selection: { ...selection, labelOf: (ref) => `${ref} disk` } })).toContain('aria-label="Select host1 disk"')
   })
   it("busy group shows the orb", () => {
     const html = table(["f1"], { busyKey: "f2" })
