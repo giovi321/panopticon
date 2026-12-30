@@ -143,10 +143,6 @@ export function placedIn(data: FolderData | null, ref: string): number | null {
   return data?.folders.some((f) => f.id === id) ? (id as number) : null
 }
 
-function folderOf<T>(model: ScreenModel<T>, t: T, data: FolderData | null): number | null {
-  return placedIn(data, model.ref(t))
-}
-
 // A folder filter counts only once the folders are read and, for an id, hold it.
 export function knownFilter(s: FilterState, data: FolderData | null): FilterState {
   if (s.folder === null) return s
@@ -173,7 +169,7 @@ export function matches<T>(model: ScreenModel<T>, t: T, s: FilterState, data: Fo
 
   if (model.pickers.some((p) => s[p.key] !== null && !p.test(t, s[p.key] as string))) return false
 
-  const at = folderOf(model, t, data)
+  const at = placedIn(data, model.ref(t))
   const wanted = knownFilter(s, data).folder
   if (wanted === "none" && at !== null) return false
   if (typeof wanted === "number" && (at === null || !subtree(data!.folders, wanted).has(at))) return false
@@ -254,7 +250,7 @@ export function buildOutline<T>(model: ScreenModel<T>, items: T[], data: FolderD
 
   const placed = new Map<number | null, T[]>()
   for (const t of sorted) {
-    const at = folderOf(model, t, data)
+    const at = placedIn(data, model.ref(t))
     placed.set(at, [...(placed.get(at) ?? []), t])
   }
   const under = (f: Folder): T[] => [...subtree(data.folders, f.id)].flatMap((id) => placed.get(id) ?? [])

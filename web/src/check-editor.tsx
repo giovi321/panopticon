@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type FormEvent } from "react"
+import { useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import { removeRow } from "@/check-refused"
 import { ConfirmPanel } from "@/components/confirm-panel"
 import { FieldControl } from "@/components/list-editor"
@@ -47,14 +47,16 @@ export type EditorState = {
 // probes.checks list as GET /api/config answers it. The draft starts from the
 // config row, never from GET /api/checks, which masks passwords in targets.
 // onSaved gets unmoved when the check is saved but not in the chosen folder.
-export function createEditorStore(f: typeof fetch, initial: ListItem | null, rows: ListItem[], onSaved: (ref: string, unmoved?: boolean) => void, onDeleted: () => void = () => {}, folder: EditorFolder | null = null) {
+// folder answers the folders as they are now: they can load after the editor
+// opened.
+export function createEditorStore(f: typeof fetch, initial: ListItem | null, rows: ListItem[], onSaved: (ref: string, unmoved?: boolean) => void, onDeleted: () => void = () => {}, folder: () => EditorFolder | null = () => null) {
   // The row as it is stored and the list that holds it. Both move on when a
   // save leaves the editor open.
   let stored = initial
   let list = rows
   let base = initial?.config ?? {}
   let start = valuesOf(spec, base)
-  let state: EditorState = { values: start, folder: initial ? undefined : (folder?.start ?? null), unmoved: null, savedNew: false, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false, confirming: false, deleting: false, deleteFailure: null }
+  let state: EditorState = { values: start, folder: initial ? undefined : (folder()?.start ?? null), unmoved: null, savedNew: false, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false, confirming: false, deleting: false, deleteFailure: null }
   const listeners = new Set<() => void>()
   const set = (part: Partial<EditorState>) => {
     state = { ...state, ...part }
@@ -108,8 +110,9 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
       const row = draft()
       const values = state.values
       // What the field shows: the picked folder, else where the check is now.
+      const folders = folder()
       const picked = state.folder
-      const chosen = picked !== undefined ? picked : stored ? (folder?.placementOf(stored.id) ?? null) : null
+      const chosen = picked !== undefined ? picked : stored ? (folders?.placementOf(stored.id) ?? null) : null
       const send = storedItems(list).map((i) => (i.id === stored?.id ? row : (i.config ?? {})))
       if (!stored) send.push(row)
       set({ saving: true, result: null, unmoved: null })
@@ -120,13 +123,13 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
         return
       }
       // A new or renamed ref can hold the placement a deleted check left.
-      if (folder && folderChanged(chosen, folder.placementOf(ref)) && !(await folder.place([ref], chosen))) {
+      if (folders && folderChanged(chosen, folders.placementOf(ref)) && !(await folders.place([ref], chosen))) {
         const next: ListItem = { id: ref, source: "db", hidden: false, config: row }
         list = stored ? list.map((r) => (r === stored ? next : r)) : [...list, next]
         stored = next
         base = row
         start = values
-        set({ saving: false, savedNew: !initial, folder: chosen, unmoved: folder.takeError() ?? "another folder change is running" })
+        set({ saving: false, savedNew: !initial, folder: chosen, unmoved: folders.takeError() ?? "another folder change is running" })
         onSaved(ref, true)
         return
       }
@@ -334,7 +337,9 @@ type Saved = (ref: string, unmoved?: boolean) => void
 // not touch the draft. The folders offered are the current ones, and an
 // untouched Folder field follows the stored placement.
 export function CheckEditor({ initial, rows, folder, onSaved, onCancel, onDeleted }: { initial: ListItem | null; rows: ListItem[]; folder?: EditorFolder | null; onSaved: Saved; onCancel: () => void; onDeleted?: () => void }) {
-  const [store] = useState(() => createEditorStore((input, init) => fetch(input, init), initial, rows, onSaved, onDeleted, folder ?? null))
+  const latest = useRef<EditorFolder | null>(null)
+  latest.current = folder ?? null
+  const [store] = useState(() => createEditorStore((input, init) => fetch(input, init), initial, rows, onSaved, onDeleted, () => latest.current))
   const state = useSyncExternalStore(store.subscribe, store.get, store.get)
   return <CheckEditorView state={state} initial={initial} folders={folder?.folders} placed={initial && folder ? folder.placementOf(initial.id) : null} onFolder={store.changeFolder} onChange={store.change} onTest={store.test} onSave={store.save} onCancel={onCancel} onAskDelete={store.askDelete} onCancelDelete={store.cancelDelete} onDelete={store.remove} />
 }

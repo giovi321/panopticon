@@ -1208,7 +1208,8 @@ export function RuleEditor({
     setSaving(true)
     setErrors({})
     setGeneral("")
-    // A new rule is in no folder yet.
+    // Rule ids are new and deleting a rule removes its placement, so a new
+    // rule is in no folder.
     const changed = !!folders && !!onPlace && folderChanged(chosen, isNew ? null : folder)
     let res!: Result
     const outcome = await saveThenPlace(

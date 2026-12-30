@@ -310,9 +310,9 @@ describe("the folder of a check", () => {
         return words
       },
     }
-    const store = createEditorStore(api.f, initial, rows, saved, undefined, folder)
+    const store = createEditorStore(api.f, initial, rows, saved, undefined, () => folder)
     const writes = () => api.calls.filter((c) => c.method !== "GET")
-    return { ...api, store, saved, writes, folderStore, filed }
+    return { ...api, store, saved, writes, folderStore, filed, folder }
   }
   const put = (ref: string, folderId: number | null) => ({ url: "/api/folders/items", method: "PUT", body: { screen: "checks", itemRefs: [ref], folderId } })
   const addNew = (store: ReturnType<typeof createEditorStore>, node = "host4") => {
@@ -367,6 +367,15 @@ describe("the folder of a check", () => {
     await store.save()
     expect(writes().map((c) => c.url)).toEqual(["/api/config/probes"])
   })
+  it("places into folders that loaded after the editor opened", async () => {
+    const { f, folder, writes } = placing(rows[0], null)
+    let loaded: typeof folder | null = null
+    const store = createEditorStore(f, rows[0], rows, noop, undefined, () => loaded)
+    loaded = folder
+    store.changeFolder(3)
+    await store.save()
+    expect(writes()[1]).toEqual(put("host1/web", 3))
+  })
   it("a renamed check is placed under its new ref", async () => {
     const { store, writes, saved } = placing(rows[0], 3)
     store.change("id", "status")
@@ -397,13 +406,13 @@ describe("the folder of a check", () => {
   it("shows the orb until the placement answered", async () => {
     let answer = (_ok: boolean) => {}
     const api = server()
-    const store = createEditorStore(api.f, rows[0], rows, noop, undefined, {
+    const store = createEditorStore(api.f, rows[0], rows, noop, undefined, () => ({
       folders,
       start: null,
       placementOf: () => null,
       place: () => new Promise<boolean>((done) => (answer = done)),
       takeError: () => null,
-    })
+    }))
     store.changeFolder(3)
     const done = store.save()
     await vi.waitFor(() => expect(api.calls).toHaveLength(1))
