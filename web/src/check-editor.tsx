@@ -2,19 +2,33 @@ import { useState, useSyncExternalStore, type FormEvent } from "react"
 import { removeRow } from "@/check-refused"
 import { ConfirmPanel } from "@/components/confirm-panel"
 import { FieldControl } from "@/components/list-editor"
+import { FolderPicker } from "@/components/outline/folder-picker"
 import { ReadOnlyProvider } from "@/components/read-only"
 import { SignInAgain } from "@/components/sign-in-again"
+import { ThinkingOrb } from "@/components/thinking-orb"
 import { Button } from "@/components/ui/button"
 import { dayText, testCheck, type CheckRow, type TestOutcome } from "@/lib/checks"
 import type { ConfigDoc, ListItem, Raw } from "@/lib/config"
 import { SignedOut, useJSON } from "@/lib/data"
+import type { Folder, FolderStoreState, createFolderStore } from "@/lib/folders"
 import { LIST_SPECS, applies, checkRow, rowOf, saveList, storedItems, valuesOf, type ListSave } from "@/lib/lists"
+import { folderPath } from "@/lib/outline"
 import { useCanWrite } from "@/lib/role"
 
 const spec = LIST_SPECS["probes.checks"]
 
+export type EditorFolder = {
+  folders: Folder[]
+  current: number | null // where the check is, or where a new one starts
+  place: (refs: string[], id: number | null) => Promise<boolean>
+  takeError: () => string | null // why place failed, said once
+}
+
 export type EditorState = {
   values: Record<string, Raw>
+  folder: number | null
+  unmoved: string | null // why a saved check was not moved
+  savedNew: boolean // a new check is stored and the editor is still open
   fieldError: { field: string; message: string } | null
   testing: boolean
   outcome: TestOutcome | null // of the draft as it is now
@@ -31,10 +45,15 @@ export type EditorState = {
 // initial is the row being edited, null for a new check; rows is the whole
 // probes.checks list as GET /api/config answers it. The draft starts from the
 // config row, never from GET /api/checks, which masks passwords in targets.
-export function createEditorStore(f: typeof fetch, initial: ListItem | null, rows: ListItem[], onSaved: (ref: string) => void, onDeleted: () => void = () => {}) {
-  const base = initial?.config ?? {}
-  const start = valuesOf(spec, base)
-  let state: EditorState = { values: start, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false, confirming: false, deleting: false, deleteFailure: null }
+// onSaved gets unmoved when the check is saved but not in the chosen folder.
+export function createEditorStore(f: typeof fetch, initial: ListItem | null, rows: ListItem[], onSaved: (ref: string, unmoved?: boolean) => void, onDeleted: () => void = () => {}, folder: EditorFolder | null = null) {
+  // The row as it is stored and the list that holds it. Both move on when a
+  // save leaves the editor open.
+  let stored = initial
+  let list = rows
+  let base = initial?.config ?? {}
+  let start = valuesOf(spec, base)
+  let state: EditorState = { values: start, folder: folder?.current ?? null, unmoved: null, savedNew: false, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false, confirming: false, deleting: false, deleteFailure: null }
   const listeners = new Set<() => void>()
   const set = (part: Partial<EditorState>) => {
     state = { ...state, ...part }
@@ -44,7 +63,7 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
   let asked = 0
 
   // draft is the row to send; a row nobody changed goes back as stored.
-  const draft = () => (initial && JSON.stringify(state.values) === JSON.stringify(start) ? base : rowOf(spec, base, state.values))
+  const draft = () => (stored && JSON.stringify(state.values) === JSON.stringify(start) ? base : rowOf(spec, base, state.values))
 
   function invalid(): boolean {
     const bad = checkRow(spec, state.values)
@@ -64,6 +83,7 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
       asked++
       set({ values: { ...state.values, [name]: value }, fieldError: null, testing: false, outcome: null, testError: null })
     },
+    changeFolder: (id: number | null) => set({ folder: id }),
     async test() {
       if (state.testing || invalid()) return
       const mine = ++asked
@@ -79,30 +99,45 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
     },
     async save() {
       if (state.saving || state.deleting || invalid()) return
-      const ref = initial?.id ?? spec.idOf(state.values)
-      if (!initial && rows.some((r) => r.id === ref)) {
+      const ref = spec.idOf(state.values)
+      if (!stored && list.some((r) => r.id === ref)) {
         set({ fieldError: { field: "id", message: `a check ${ref} already exists` } })
         return
       }
-      const list = storedItems(rows).map((i) => (i.id === initial?.id ? draft() : (i.config ?? {})))
-      if (!initial) list.push(draft())
-      set({ saving: true, result: null })
-      const res = await saveList(f, "probes", spec.path, list)
-      if (res.kind === "saved") {
-        set({ saving: false })
-        onSaved(ref)
+      const row = draft()
+      const values = state.values
+      const chosen = state.folder
+      const send = storedItems(list).map((i) => (i.id === stored?.id ? row : (i.config ?? {})))
+      if (!stored) send.push(row)
+      set({ saving: true, result: null, unmoved: null })
+      const res = await saveList(f, "probes", spec.path, send)
+      if (res.kind !== "saved") {
+        const field = res.kind === "invalid" && res.item === ref && spec.fields.some((x) => x.name === res.field) ? res.field : undefined
+        set({ saving: false, result: res, fieldError: field ? { field, message: res.message } : null })
         return
       }
-      const field = res.kind === "invalid" && res.item === ref && spec.fields.some((x) => x.name === res.field) ? res.field : undefined
-      set({ saving: false, result: res, fieldError: field ? { field, message: res.message } : null })
+      // A ref the check did not have before is in no folder.
+      const was = initial && ref === initial.id ? (folder?.current ?? null) : null
+      if (folder && chosen !== was && !(await folder.place([ref], chosen))) {
+        const next: ListItem = { id: ref, source: "db", hidden: false, config: row }
+        list = stored ? list.map((r) => (r === stored ? next : r)) : [...list, next]
+        stored = next
+        base = row
+        start = values
+        set({ saving: false, savedNew: !initial, unmoved: folder.takeError() ?? "another folder change is running" })
+        onSaved(ref, true)
+        return
+      }
+      set({ saving: false })
+      onSaved(ref)
     },
     askDelete: () => set({ confirming: true, deleteFailure: null }),
     cancelDelete: () => set({ confirming: false }),
     // remove takes the stored row out of the list.
     async remove() {
-      if (!initial || initial.source !== "db" || state.saving || state.deleting) return
+      if (!stored || stored.source !== "db" || state.saving || state.deleting) return
       set({ deleting: true, deleteFailure: null })
-      const res = await removeRow(f, initial.id)
+      const res = await removeRow(f, stored.id)
       if (res.kind === "saved") {
         set({ deleting: false, confirming: false })
         onDeleted()
@@ -123,11 +158,13 @@ export type EditorViewProps = {
   onAskDelete?: () => void
   onCancelDelete?: () => void
   onDelete?: () => void
+  folders?: Folder[] | null // no Folder field without them
+  onFolder?: (id: number | null) => void
 }
 
 const heading = "min-w-0 flex-1 break-words font-mono text-[0.9375rem] font-bold"
 
-export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCancel, onAskDelete, onCancelDelete = () => {}, onDelete = () => {} }: EditorViewProps) {
+export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCancel, onAskDelete, onCancelDelete = () => {}, onDelete = () => {}, folders, onFolder = () => {} }: EditorViewProps) {
   const canWrite = useCanWrite()
   const readOnly = initial?.source === "env"
   const { result, outcome, deleteFailure } = state
@@ -154,12 +191,34 @@ export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCa
               f={f}
               value={state.values[f.name] ?? ""}
               error={state.fieldError?.field === f.name ? state.fieldError.message : undefined}
-              disabled={!readOnly && f.idPart && initial !== null}
+              disabled={!readOnly && f.idPart && (initial !== null || state.savedNew)}
               onChange={(v) => onChange(f.name, v)}
             />
           ))}
         </div>
       </ReadOnlyProvider>
+      {folders && (
+        <div className="text-sm sm:max-w-[50%]">
+          {canWrite && !readOnly ? (
+            <>
+              <label htmlFor="check-folder" className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
+                Folder
+              </label>
+              <FolderPicker id="check-folder" folders={folders} value={state.folder} onChange={onFolder} disabled={state.saving} />
+            </>
+          ) : (
+            <>
+              <p className="mb-1 text-[0.75rem] font-semibold text-ink-2">Folder</p>
+              <p className="break-words">{folderPath(folders, state.folder).join(" \u203a ") || "Not in a folder"}</p>
+            </>
+          )}
+        </div>
+      )}
+      {state.unmoved && (
+        <p role="alert" className="text-sm font-semibold text-blaze">
+          Saved, but not moved to the folder: {state.unmoved}
+        </p>
+      )}
       {result && (
         <div role="alert" className="border border-blaze bg-blaze-wash p-3 text-sm">
           <p className="font-semibold text-blaze">Not saved</p>
@@ -181,6 +240,7 @@ export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCa
           <Button type="button" variant="outline" size="sm" disabled={state.testing} onClick={onTest}>
             {state.testing ? "Testing" : "Test"}
           </Button>
+          {state.saving && <ThinkingOrb state="thinking" size={16} label="Saving" />}
         </div>
       )}
       {deleteFailure && (
@@ -260,22 +320,51 @@ function Outcome({ o }: { o: TestOutcome }) {
   )
 }
 
-// CheckEditor edits one row of the probes.checks list. initial and rows are
-// read once: a reload of the page's data does not touch the draft.
-export function CheckEditor({ initial, rows, onSaved, onCancel, onDeleted }: { initial: ListItem | null; rows: ListItem[]; onSaved: (ref: string) => void; onCancel: () => void; onDeleted?: () => void }) {
-  const [store] = useState(() => createEditorStore((input, init) => fetch(input, init), initial, rows, onSaved, onDeleted))
+type Saved = (ref: string, unmoved?: boolean) => void
+
+// CheckEditor edits one row of the probes.checks list. initial, rows and the
+// check's folder are read once: a reload of the page's data does not touch the
+// draft. The folders offered are the current ones.
+export function CheckEditor({ initial, rows, folder, onSaved, onCancel, onDeleted }: { initial: ListItem | null; rows: ListItem[]; folder?: EditorFolder | null; onSaved: Saved; onCancel: () => void; onDeleted?: () => void }) {
+  const [store] = useState(() => createEditorStore((input, init) => fetch(input, init), initial, rows, onSaved, onDeleted, folder ?? null))
   const state = useSyncExternalStore(store.subscribe, store.get, store.get)
-  return <CheckEditorView state={state} initial={initial} onChange={store.change} onTest={store.test} onSave={store.save} onCancel={onCancel} onAskDelete={store.askDelete} onCancelDelete={store.cancelDelete} onDelete={store.remove} />
+  return <CheckEditorView state={state} initial={initial} folders={folder?.folders} onFolder={store.changeFolder} onChange={store.change} onTest={store.test} onSave={store.save} onCancel={onCancel} onAskDelete={store.askDelete} onCancelDelete={store.cancelDelete} onDelete={store.remove} />
+}
+
+// The checks folders of the screen and the one the check is in.
+export type PaneFolders = {
+  store: Pick<ReturnType<typeof createFolderStore>, "get" | "place" | "clearError">
+  state: FolderStoreState
+  current: number | null
 }
 
 // CheckEditorPane loads the config list and opens the editor on the check
 // refId, or on a new one for null.
-export function CheckEditorPane({ refId, onSaved, onCancel, onDeleted }: { refId: string | null; onSaved: (ref: string) => void; onCancel: () => void; onDeleted?: () => void }) {
+export function CheckEditorPane({ refId, folders, onSaved, onCancel, onDeleted }: { refId: string | null; folders?: PaneFolders; onSaved: Saved; onCancel: () => void; onDeleted?: () => void }) {
   const config = useJSON<ConfigDoc>("/api/config", 0)
   const rows = config.data?.lists[spec.path] ?? []
   // A row of the environment hides a stored one of the same id.
   const initial = refId === null ? null : (rows.find((r) => r.id === refId && r.source === "env") ?? rows.find((r) => r.id === refId))
-  if (config.data && initial !== undefined) return <CheckEditor initial={initial} rows={rows} onSaved={onSaved} onCancel={onCancel} onDeleted={onDeleted} />
+  // The draft starts with the check's folder, so the editor waits for the
+  // folders. When they cannot be read it opens without the field.
+  const data = folders?.state.data
+  const waiting = folders !== undefined && !data && !folders.state.loadError
+  if (config.data && initial !== undefined && !waiting) {
+    const folder: EditorFolder | null =
+      folders && data
+        ? {
+            folders: data.folders,
+            current: folders.current,
+            place: folders.store.place,
+            takeError: () => {
+              const words = folders.store.get().error
+              folders.store.clearError()
+              return words
+            },
+          }
+        : null
+    return <CheckEditor initial={initial} rows={rows} folder={folder} onSaved={onSaved} onCancel={onCancel} onDeleted={onDeleted} />
+  }
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-3">
@@ -290,7 +379,7 @@ export function CheckEditorPane({ refId, onSaved, onCancel, onDeleted }: { refId
         <p role="alert" className="text-sm font-semibold text-blaze">
           Could not load the settings. {config.error}
         </p>
-      ) : config.data ? (
+      ) : config.data && initial === undefined ? (
         <p className="text-sm text-ink-2">This check is no longer in the list</p>
       ) : (
         <span aria-busy="true" className="skeleton w-48" />
