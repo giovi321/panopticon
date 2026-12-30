@@ -12,21 +12,22 @@ import type { ConfigDoc, ListItem, Raw } from "@/lib/config"
 import { SignedOut, useJSON } from "@/lib/data"
 import type { Folder, FolderStoreState, createFolderStore } from "@/lib/folders"
 import { LIST_SPECS, applies, checkRow, rowOf, saveList, storedItems, valuesOf, type ListSave } from "@/lib/lists"
-import { folderPath } from "@/lib/outline"
+import { folderChanged, folderPath, placedIn } from "@/lib/outline"
 import { useCanWrite } from "@/lib/role"
 
 const spec = LIST_SPECS["probes.checks"]
 
 export type EditorFolder = {
   folders: Folder[]
-  current: number | null // where the check is, or where a new one starts
+  start: number | null // where a new check starts
+  placementOf: (ref: string) => number | null // the stored placement, as it is now
   place: (refs: string[], id: number | null) => Promise<boolean>
   takeError: () => string | null // why place failed, said once
 }
 
 export type EditorState = {
   values: Record<string, Raw>
-  folder: number | null
+  folder: number | null | undefined // undefined until picked: the field follows the stored one
   unmoved: string | null // why a saved check was not moved
   savedNew: boolean // a new check is stored and the editor is still open
   fieldError: { field: string; message: string } | null
@@ -53,7 +54,7 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
   let list = rows
   let base = initial?.config ?? {}
   let start = valuesOf(spec, base)
-  let state: EditorState = { values: start, folder: folder?.current ?? null, unmoved: null, savedNew: false, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false, confirming: false, deleting: false, deleteFailure: null }
+  let state: EditorState = { values: start, folder: initial ? undefined : (folder?.start ?? null), unmoved: null, savedNew: false, fieldError: null, testing: false, outcome: null, testError: null, saving: false, result: null, signedOut: false, confirming: false, deleting: false, deleteFailure: null }
   const listeners = new Set<() => void>()
   const set = (part: Partial<EditorState>) => {
     state = { ...state, ...part }
@@ -106,7 +107,9 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
       }
       const row = draft()
       const values = state.values
-      const chosen = state.folder
+      // What the field shows: the picked folder, else where the check is now.
+      const picked = state.folder
+      const chosen = picked !== undefined ? picked : stored ? (folder?.placementOf(stored.id) ?? null) : null
       const send = storedItems(list).map((i) => (i.id === stored?.id ? row : (i.config ?? {})))
       if (!stored) send.push(row)
       set({ saving: true, result: null, unmoved: null })
@@ -116,15 +119,14 @@ export function createEditorStore(f: typeof fetch, initial: ListItem | null, row
         set({ saving: false, result: res, fieldError: field ? { field, message: res.message } : null })
         return
       }
-      // A ref the check did not have before is in no folder.
-      const was = initial && ref === initial.id ? (folder?.current ?? null) : null
-      if (folder && chosen !== was && !(await folder.place([ref], chosen))) {
+      // A new or renamed ref can hold the placement a deleted check left.
+      if (folder && folderChanged(chosen, folder.placementOf(ref)) && !(await folder.place([ref], chosen))) {
         const next: ListItem = { id: ref, source: "db", hidden: false, config: row }
         list = stored ? list.map((r) => (r === stored ? next : r)) : [...list, next]
         stored = next
         base = row
         start = values
-        set({ saving: false, savedNew: !initial, unmoved: folder.takeError() ?? "another folder change is running" })
+        set({ saving: false, savedNew: !initial, folder: chosen, unmoved: folder.takeError() ?? "another folder change is running" })
         onSaved(ref, true)
         return
       }
@@ -159,16 +161,33 @@ export type EditorViewProps = {
   onCancelDelete?: () => void
   onDelete?: () => void
   folders?: Folder[] | null // no Folder field without them
+  placed?: number | null // the stored placement of the open check
   onFolder?: (id: number | null) => void
 }
 
 const heading = "min-w-0 flex-1 break-words font-mono text-[0.9375rem] font-bold"
 
-export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCancel, onAskDelete, onCancelDelete = () => {}, onDelete = () => {}, folders, onFolder = () => {} }: EditorViewProps) {
+export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCancel, onAskDelete, onCancelDelete = () => {}, onDelete = () => {}, folders, placed = null, onFolder = () => {} }: EditorViewProps) {
   const canWrite = useCanWrite()
   const readOnly = initial?.source === "env"
   const { result, outcome, deleteFailure } = state
   const deletable = canWrite && initial?.source === "db"
+  const chosen = state.folder === undefined ? placed : state.folder
+  const fields = spec.fields.filter((f) => applies(f, state.values))
+  const grid = (list: typeof fields) => (
+    <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+      {list.map((f) => (
+        <FieldControl
+          key={f.name}
+          f={f}
+          value={state.values[f.name] ?? ""}
+          error={state.fieldError?.field === f.name ? state.fieldError.message : undefined}
+          disabled={!readOnly && f.idPart && (initial !== null || state.savedNew)}
+          onChange={(v) => onChange(f.name, v)}
+        />
+      ))}
+    </div>
+  )
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!readOnly) onSave()
@@ -183,20 +202,7 @@ export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCa
       </div>
       {state.signedOut && <SignInAgain />}
       {readOnly && <p className="text-[0.8125rem] text-ink-2">Set in the environment (probes.checks). Change it there</p>}
-      <ReadOnlyProvider value={readOnly}>
-        <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-          {spec.fields.filter((f) => applies(f, state.values)).map((f) => (
-            <FieldControl
-              key={f.name}
-              f={f}
-              value={state.values[f.name] ?? ""}
-              error={state.fieldError?.field === f.name ? state.fieldError.message : undefined}
-              disabled={!readOnly && f.idPart && (initial !== null || state.savedNew)}
-              onChange={(v) => onChange(f.name, v)}
-            />
-          ))}
-        </div>
-      </ReadOnlyProvider>
+      <ReadOnlyProvider value={readOnly}>{grid(fields.filter((f) => f.idPart))}</ReadOnlyProvider>
       {folders && (
         <div className="text-sm sm:max-w-[50%]">
           {canWrite && !readOnly ? (
@@ -204,16 +210,17 @@ export function CheckEditorView({ state, initial, onChange, onTest, onSave, onCa
               <label htmlFor="check-folder" className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
                 Folder
               </label>
-              <FolderPicker id="check-folder" folders={folders} value={state.folder} onChange={onFolder} disabled={state.saving} />
+              <FolderPicker id="check-folder" folders={folders} value={chosen} onChange={onFolder} disabled={state.saving} />
             </>
           ) : (
             <>
               <p className="mb-1 text-[0.75rem] font-semibold text-ink-2">Folder</p>
-              <p className="break-words">{folderPath(folders, state.folder).join(" \u203a ") || "Not in a folder"}</p>
+              <p className="break-words">{folderPath(folders, chosen).join(" \u203a ") || "Not in a folder"}</p>
             </>
           )}
         </div>
       )}
+      <ReadOnlyProvider value={readOnly}>{grid(fields.filter((f) => !f.idPart))}</ReadOnlyProvider>
       {state.unmoved && (
         <p role="alert" className="text-sm font-semibold text-blaze">
           Saved, but not moved to the folder: {state.unmoved}
@@ -323,19 +330,20 @@ function Outcome({ o }: { o: TestOutcome }) {
 type Saved = (ref: string, unmoved?: boolean) => void
 
 // CheckEditor edits one row of the probes.checks list. initial, rows and the
-// check's folder are read once: a reload of the page's data does not touch the
-// draft. The folders offered are the current ones.
+// folder a new check starts in are read once: a reload of the page's data does
+// not touch the draft. The folders offered are the current ones, and an
+// untouched Folder field follows the stored placement.
 export function CheckEditor({ initial, rows, folder, onSaved, onCancel, onDeleted }: { initial: ListItem | null; rows: ListItem[]; folder?: EditorFolder | null; onSaved: Saved; onCancel: () => void; onDeleted?: () => void }) {
   const [store] = useState(() => createEditorStore((input, init) => fetch(input, init), initial, rows, onSaved, onDeleted, folder ?? null))
   const state = useSyncExternalStore(store.subscribe, store.get, store.get)
-  return <CheckEditorView state={state} initial={initial} folders={folder?.folders} onFolder={store.changeFolder} onChange={store.change} onTest={store.test} onSave={store.save} onCancel={onCancel} onAskDelete={store.askDelete} onCancelDelete={store.cancelDelete} onDelete={store.remove} />
+  return <CheckEditorView state={state} initial={initial} folders={folder?.folders} placed={initial && folder ? folder.placementOf(initial.id) : null} onFolder={store.changeFolder} onChange={store.change} onTest={store.test} onSave={store.save} onCancel={onCancel} onAskDelete={store.askDelete} onCancelDelete={store.cancelDelete} onDelete={store.remove} />
 }
 
-// The checks folders of the screen and the one the check is in.
+// The checks folders of the screen and where a new check starts.
 export type PaneFolders = {
   store: Pick<ReturnType<typeof createFolderStore>, "get" | "place" | "clearError">
   state: FolderStoreState
-  current: number | null
+  start: number | null
 }
 
 // CheckEditorPane loads the config list and opens the editor on the check
@@ -354,7 +362,8 @@ export function CheckEditorPane({ refId, folders, onSaved, onCancel, onDeleted }
       folders && data
         ? {
             folders: data.folders,
-            current: folders.current,
+            start: folders.start,
+            placementOf: (ref) => placedIn(folders.store.get().data, ref),
             place: folders.store.place,
             takeError: () => {
               const words = folders.store.get().error

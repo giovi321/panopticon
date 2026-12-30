@@ -22,7 +22,10 @@ import {
   EMPTY_FILTER,
   filterActive,
   filterQuery,
+  folderChanged,
   folderPath,
+  placedIn,
+  startFolder,
   knownFilter,
   parseFilterHash,
   toneOf,
@@ -324,10 +327,7 @@ export function RulesScreen({ tick }: { tick: number }) {
   useEffect(() => {
     if (unmoved && editing !== unmoved.id) setUnmoved(null)
   }, [editing])
-  // A new rule starts in the folder the list is narrowed to, when it is one.
-  const narrowed = knownFilter(filters, folders.data).folder
-  const placed = editing === "new" ? narrowed : folders.data?.items[String(editing)]
-  const editorFolder = folders.data?.folders.some((f) => f.id === placed) ? (placed as number) : null
+  const editorFolder = editing === "new" ? startFolder(filters, folders.data) : placedIn(folders.data, String(editing))
 
   // setMute mutes a rule until a time, or unmutes it with null. It resolves
   // false with the server's message in the notice when the change is refused.
@@ -1179,7 +1179,11 @@ export function RuleEditor({
   const [general, setGeneral] = useState(unmoved?.message ?? "")
   // undefined until a folder is picked, so the field follows the stored one.
   const [picked, setPicked] = useState<number | null | undefined>(unmoved?.chosen)
-  const chosen = picked === undefined ? folder : picked
+  // A new rule keeps the folder it started with, once the folders are read.
+  const start = useRef<number | null | undefined>(undefined)
+  if (rule === null && folders && start.current === undefined) start.current = folder
+  const shown = rule === null ? (start.current ?? null) : folder
+  const chosen = picked === undefined ? shown : picked
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
@@ -1203,7 +1207,7 @@ export function RuleEditor({
     setErrors({})
     setGeneral("")
     // A new rule is in no folder yet.
-    const changed = !!folders && !!onPlace && chosen !== (isNew ? null : folder)
+    const changed = !!folders && !!onPlace && folderChanged(chosen, isNew ? null : folder)
     let res!: Result
     const outcome = await saveThenPlace(
       async () => {

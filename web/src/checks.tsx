@@ -28,6 +28,7 @@ import {
   filterQuery,
   folderPath,
   knownFilter,
+  startFolder,
   parseFilterHash,
   toneOf,
   worstTone,
@@ -192,17 +193,13 @@ export function ChecksScreen() {
     setVersion((v) => v + 1)
     location.hash = "#/checks"
   }
-  // A new check starts in the folder the list is narrowed to, when it is one.
-  const narrowed = knownFilter(filters, folders.data).folder
-  const placed = editing?.ref == null ? narrowed : folders.data?.items[editing.ref]
-  const current = folders.data?.folders.some((f) => f.id === placed) ? (placed as number) : null
   const fromMap = editing?.stored ? undefined : rows?.find((r) => r.ref === editing?.ref && r.origin === "map")
   return (
     <ChecksView
       notices={<RefusedChecks version={version} onEdit={(ref) => setEditing({ ref, stored: true })} onRemoved={() => setVersion((v) => v + 1)} />}
       editor={
         editing &&
-        (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} folders={{ store: folderStore, state: folders, current }} onSaved={saved} onCancel={close} onDeleted={deleted} />)
+        (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} folders={{ store: folderStore, state: folders, start: startFolder(filters, folders.data) }} onSaved={saved} onCancel={close} onDeleted={deleted} />)
       }
       onEdit={() => setEditing({ ref: selected })}
       rows={rows}

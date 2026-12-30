@@ -137,10 +137,14 @@ export function folderOptions(folders: Folder[]): { value: number; label: string
   return walk(null, 0)
 }
 
-// The folder an item sits in, or null: also for a placement in a folder that is gone.
-function folderOf<T>(model: ScreenModel<T>, t: T, data: FolderData | null): number | null {
-  const id = data?.items[model.ref(t)]
+// The folder a ref is placed in, or null: also for a placement in a folder that is gone.
+export function placedIn(data: FolderData | null, ref: string): number | null {
+  const id = data?.items[ref]
   return data?.folders.some((f) => f.id === id) ? (id as number) : null
+}
+
+function folderOf<T>(model: ScreenModel<T>, t: T, data: FolderData | null): number | null {
+  return placedIn(data, model.ref(t))
 }
 
 // A folder filter counts only once the folders are read and, for an id, hold it.
@@ -148,6 +152,17 @@ export function knownFilter(s: FilterState, data: FolderData | null): FilterStat
   if (s.folder === null) return s
   const there = data !== null && (s.folder === "none" || data.folders.some((f) => f.id === s.folder))
   return there ? s : { ...s, folder: null }
+}
+
+// The folder a new item starts in: the one the list is narrowed to, when it is one.
+export function startFolder(s: FilterState, data: FolderData | null): number | null {
+  const { folder } = knownFilter(s, data)
+  return typeof folder === "number" ? folder : null
+}
+
+// An editor places its item only when the folder it shows is not the stored one.
+export function folderChanged(chosen: number | null, stored: number | null): boolean {
+  return chosen !== stored
 }
 
 export function matches<T>(model: ScreenModel<T>, t: T, s: FilterState, data: FolderData | null): boolean {

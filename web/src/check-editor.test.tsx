@@ -293,13 +293,16 @@ describe("the folder of a check", () => {
     { id: 1, parentId: null, name: "Homes", position: 0 },
     { id: 3, parentId: 1, name: "Cellar", position: 0 },
   ]
-  const placing = (initial: ListItem | null, current: number | null, answers: Record<string, [number, unknown]> = {}) => {
+  // current is where the check is stored, or where a new one starts. filed is
+  // what the folders hold, by ref.
+  const placing = (initial: ListItem | null, current: number | null, answers: Record<string, [number, unknown]> = {}, filed: Record<string, number> = initial && current !== null ? { [initial.id]: current } : {}) => {
     const api = server({ "/api/folders?screen=checks": [200, { folders, items: {} }], ...answers })
     const saved = vi.fn()
     const folderStore = createFolderStore(api.f, "checks")
     const folder = {
       folders,
-      current,
+      start: initial ? null : current,
+      placementOf: (ref: string) => filed[ref] ?? null,
       place: folderStore.place,
       takeError: () => {
         const words = folderStore.get().error
@@ -309,7 +312,7 @@ describe("the folder of a check", () => {
     }
     const store = createEditorStore(api.f, initial, rows, saved, undefined, folder)
     const writes = () => api.calls.filter((c) => c.method !== "GET")
-    return { ...api, store, saved, writes, folderStore }
+    return { ...api, store, saved, writes, folderStore, filed }
   }
   const put = (ref: string, folderId: number | null) => ({ url: "/api/folders/items", method: "PUT", body: { screen: "checks", itemRefs: [ref], folderId } })
   const addNew = (store: ReturnType<typeof createEditorStore>, node = "host4") => {
@@ -345,6 +348,25 @@ describe("the folder of a check", () => {
       expect(saved).toHaveBeenCalledWith("host1/web")
     }
   })
+  it("unfiles the leftover placement of a deleted check of the same ref", async () => {
+    const { store, writes } = placing(null, null, {}, { "host4/ssh": 3 })
+    addNew(store)
+    await store.save()
+    expect(writes()[1]).toEqual(put("host4/ssh", null))
+  })
+  it("unfiles the leftover placement under the new ref of a renamed check", async () => {
+    const { store, writes } = placing(rows[0], null, {}, { "host1/status": 3 })
+    store.change("id", "status")
+    await store.save()
+    expect(writes()[1]).toEqual(put("host1/status", null))
+  })
+  it("leaves a check where another session moved it while the field was untouched", async () => {
+    const { store, writes, filed } = placing(rows[0], 3)
+    filed["host1/web"] = 1
+    store.change("interval", "5m")
+    await store.save()
+    expect(writes().map((c) => c.url)).toEqual(["/api/config/probes"])
+  })
   it("a renamed check is placed under its new ref", async () => {
     const { store, writes, saved } = placing(rows[0], 3)
     store.change("id", "status")
@@ -377,7 +399,8 @@ describe("the folder of a check", () => {
     const api = server()
     const store = createEditorStore(api.f, rows[0], rows, noop, undefined, {
       folders,
-      current: null,
+      start: null,
+      placementOf: () => null,
       place: () => new Promise<boolean>((done) => (answer = done)),
       takeError: () => null,
     })
@@ -392,8 +415,11 @@ describe("the folder of a check", () => {
   })
   it("draws the field with the folder tree, and none without folders", () => {
     const { store } = placing(rows[0], 3)
-    const out = html(store, { initial: rows[0], folders })
+    const out = html(store, { initial: rows[0], folders, placed: 3 })
     expect(out).toMatch(/<label[^>]*>Folder<\/label>/)
+    // Under the id fields, above the rest.
+    expect(out.indexOf(">Check id<")).toBeLessThan(out.indexOf(">Folder<"))
+    expect(out.indexOf(">Folder<")).toBeLessThan(out.indexOf(">Type<"))
     expect(out).toContain('<option value="3" selected="">\u00a0\u00a0Cellar</option>')
     expect(html(store, { initial: rows[0] })).not.toContain(">Folder<")
   })
@@ -401,7 +427,7 @@ describe("the folder of a check", () => {
     const view = (current: number | null) =>
       renderToStaticMarkup(
         <MeContext.Provider value={{ name: "alex", method: "local", role: "viewer" }}>
-          <CheckEditorView state={placing(rows[0], current).store.get()} initial={rows[0]} folders={folders} onChange={noop} onTest={noop} onSave={noop} onCancel={noop} />
+          <CheckEditorView state={placing(rows[0], current).store.get()} initial={rows[0]} folders={folders} placed={current} onChange={noop} onTest={noop} onSave={noop} onCancel={noop} />
         </MeContext.Provider>,
       )
     expect(view(3)).toContain("Homes › Cellar")
