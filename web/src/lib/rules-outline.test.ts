@@ -116,14 +116,16 @@ describe("ruleModel", () => {
       { id: 2, parentId: null, name: "B", position: 0 },
       { id: 3, parentId: null, name: "C", position: 0 },
     ],
-    items: { "1": 1, "2": 1, "3": 2, "4": 3 },
+    items: { "1": 1, "6": 1, "2": 2, "3": 2, "4": 3 },
   }
 
   it("rules rollup words", () => {
-    const rollups = buildOutline(model, rules, folders, EMPTY_FILTER).groups.map((g) => g.rollup)
+    // A second off rule beside the firing one; rule 2 is off beside the overridden one.
+    const all = [...rules, rule(6, { name: "spare", enabled: false })]
+    const rollups = buildOutline(model, all, folders, EMPTY_FILTER).groups.map((g) => g.rollup)
     expect(rollups.slice(0, 3)).toEqual([
       { word: "1 firing", tone: "blaze", total: 2 },
-      { word: "1 overridden", tone: "ink2", total: 1 },
+      { word: "1 overridden", tone: "ink2", total: 2 },
       { word: "all quiet", tone: "ink2", total: 1 },
     ])
     expect(model.rollup.map((r) => [r.state, r.tone, r.word(2)])).toEqual([

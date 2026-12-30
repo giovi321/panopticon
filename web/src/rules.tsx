@@ -263,7 +263,7 @@ export function RulesScreen({ tick }: { tick: number }) {
   const [local, setLocal] = useState(0)
   const refresh = useCallback(() => setLocal((n) => n + 1), [])
   const rules = useJSON<Rule[]>("/api/rules", tick + local)
-  const issues = useJSON<Issue[]>("/api/issues", tick + local)
+  const issues = useJSON<Issue[]>("/api/issues?informational=exclude", tick + local)
   const nodes = useJSON<RuleNode[]>("/api/nodes", tick)
   const items = useJSON<RuleItem[]>("/api/items", tick)
   const [deep, setDeep] = useState(() => deepRule(location.hash))
@@ -288,7 +288,8 @@ export function RulesScreen({ tick }: { tick: number }) {
     history.replaceState(null, "", want + (q && `?${q}`))
   }, [editing])
   const [notice, setNotice] = useState<Notice>(null)
-  const [busy, setBusy] = useState<number | null>(null)
+  const [busy, setBusy] = useState<number | null>(null) // the rule being switched
+  const [muting, setMuting] = useState<number | null>(null)
   const [muteError, setMuteError] = useState<string | null>(null)
 
   const list = useMemo(() => sortRules(Array.isArray(rules.data) ? rules.data : []), [rules.data])
@@ -301,9 +302,9 @@ export function RulesScreen({ tick }: { tick: number }) {
   // false with the server's message in the notice when the change is refused.
   async function setMute(r: Rule, until: Date | null): Promise<boolean> {
     setMuteError(null)
-    setBusy(r.id)
+    setMuting(r.id)
     const res = await call("PATCH", `/api/rules/${r.id}`, { mutedUntil: until ? rfc3339(until) : null })
-    setBusy(null)
+    setMuting(null)
     if (res.ok) setNotice({ kind: "ok", text: until ? `${r.name} is muted.` : `${r.name} is unmuted.` })
     else {
       setNotice({ kind: "error", text: `${r.name} was not changed: ${errorText(res)}` })
@@ -328,6 +329,7 @@ export function RulesScreen({ tick }: { tick: number }) {
       rules={rules.data && (issues.loaded || issues.error) ? list : null}
       issues={issueList}
       issuesError={issues.error}
+      issuesRead={!!issues.data}
       nodes={nodeList}
       items={itemList}
       matchesKnown={!!nodes.data && !!items.data}
@@ -350,6 +352,7 @@ export function RulesScreen({ tick }: { tick: number }) {
       notice={prefs.openError}
       message={notice}
       busy={busy}
+      muting={muting}
       muteError={muteError}
       onOpen={(id) => {
         setNotice(null)
@@ -395,6 +398,7 @@ export type RulesViewProps = {
   rules: Rule[] | null
   issues: Issue[]
   issuesError?: string | null
+  issuesRead?: boolean // the issues shown are those of an earlier read
   nodes: RuleNode[]
   items: RuleItem[]
   matchesKnown: boolean
@@ -416,7 +420,8 @@ export type RulesViewProps = {
   onOpenChange: (open: Record<string, boolean>) => void
   notice?: string | null // why the open folders were not saved
   message?: Notice // what became of the last write to a rule
-  busy: number | null // the rule with a write in flight
+  busy: number | null // the rule whose switch is in flight
+  muting?: number | null // the rule whose mute is in flight
   muteError: string | null
   onOpen: (id: number) => void
   onNew: () => void
@@ -430,6 +435,7 @@ export function RulesView({
   rules,
   issues,
   issuesError,
+  issuesRead,
   nodes,
   items,
   matchesKnown,
@@ -446,6 +452,7 @@ export function RulesView({
   notice,
   message,
   busy,
+  muting,
   muteError,
   onOpen,
   onNew,
@@ -506,7 +513,10 @@ export function RulesView({
     </>
   )
 
-  const alerts = [editing.error, notice, issuesError && `Open issues could not be loaded, so no rule shows as firing: ${issuesError}`].filter(Boolean)
+  const alerts = [editing.error, notice, issuesError &&
+    (issuesRead
+      ? `Open issues could not be read; firing shows the last good read: ${issuesError}`
+      : `Open issues could not be loaded, so no rule shows as firing: ${issuesError}`)].filter(Boolean)
 
   return (
     <>
@@ -612,6 +622,7 @@ export function RulesView({
                           matches: matchCount(r, nodes, items),
                           matchesKnown,
                           busy: busy === r.id,
+                          muting: muting === r.id,
                           canWrite,
                           onEdit: () => onOpen(r.id),
                           onToggle: (v) => onToggle(r, v),
@@ -662,12 +673,14 @@ function Opener({ onClick, label, selected, children }: { onClick: () => void; l
 // The lozenge of each state: blaze for firing, ochre for muted, flat grey for
 // off; the rest is the plain one.
 const LOZENGE: Record<string, string> = { firing: "down", muted: "warning", overridden: "up", off: "off", quiet: "up" }
+// What a screen reader hears, in the words of the chips and rollups.
+const STATE_WORD: Record<string, string> = { firing: "firing", muted: "muted", overridden: "has overrides", off: "off", quiet: "on" }
 
 function Mark({ state, enabled }: { state: string; enabled: boolean }) {
   return (
-    <span className="flex w-3 shrink-0 justify-center" title={state}>
+    <span className="flex w-3 shrink-0 justify-center">
       <span className="lozenge" data-state={!enabled && state === "overridden" ? "off" : LOZENGE[state]} aria-hidden />
-      <span className="sr-only">{state}</span>
+      <span className="sr-only">{STATE_WORD[state]}</span>
     </span>
   )
 }
@@ -696,6 +709,7 @@ function RuleRow({
   matches,
   matchesKnown,
   busy,
+  muting,
   canWrite,
   onEdit,
   onToggle,
@@ -710,6 +724,7 @@ function RuleRow({
   matches: number
   matchesKnown: boolean
   busy: boolean
+  muting: boolean
   canWrite: boolean
   onEdit: () => void
   onToggle: (v: boolean) => void
@@ -809,11 +824,12 @@ function RuleRow({
         // Stacked on a phone, so the name keeps its room.
         <TableCell className="w-12">
           <div className="flex flex-col items-end justify-end gap-1 sm:flex-row sm:items-center">
+            {muting && <ThinkingOrb state="thinking" size={16} label="Saving" />}
             <MuteUntil
               until={r.mutedUntil}
               subject={`rule ${r.name}`}
               iconOnly
-              busy={busy}
+              busy={muting}
               error={muteError}
               onMute={(at) => onMute(at)}
               onUnmute={() => onMute(null)}

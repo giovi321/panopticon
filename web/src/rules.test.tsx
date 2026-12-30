@@ -171,10 +171,26 @@ describe("rules outline", () => {
     expect(row).toContain('data-state="down"')
     expect(row).toContain("firing")
   })
-  it("shows the orb beside the switch of a rule write in flight", () => {
+  // The cells of a row: the last holds Mute and the row menu, the one before it the switch.
+  const cells = (row: string) => row.match(/<td[\s>].*?<\/td>/g) ?? []
+  it("shows the orb beside the switch of a switch write in flight", () => {
     const html = view({ busy: 1 })
-    expect(tr(html, "Disk usage")).toContain('aria-label="Saving"')
+    expect(cells(tr(html, "Disk usage")).at(-2)).toContain('aria-label="Saving"')
+    expect(cells(tr(html, "Disk usage")).at(-1)).not.toContain('aria-label="Saving"')
     expect(tr(html, "Check down")).not.toContain('aria-label="Saving"')
+  })
+  it("shows the orb beside Mute of a mute write in flight", () => {
+    const row = tr(view({ muting: 1 }), "Disk usage")
+    expect(cells(row).at(-1)).toContain('aria-label="Saving"')
+    expect(cells(row).at(-2)).not.toContain('aria-label="Saving"')
+  })
+  it("says each state in the words people see", () => {
+    const all = [...rules, rule(6, "Tuned", { overrides: [override] })]
+    const html = view({ rules: all, folders: store(tree), savedOpen: { none: true, f1: true, f2: true } })
+    const said = (name: string) => tr(html, `rule ${name}"`).match(/class="sr-only">([^<]*)</)?.[1]
+    expect(["Check down", "Memory usage", "Tuned", "Spare rule", "Disk usage"].map(said)).toEqual(["firing", "muted", "has overrides", "off", "on"])
+    expect(html).not.toContain('title="quiet"')
+    expect(html).not.toContain(">quiet<")
   })
   it("folders failing to load keep the list flat", () => {
     const html = view({ folders: store(null, { loadError: "answered 500" }) })
@@ -182,7 +198,12 @@ describe("rules outline", () => {
     expect(html).toContain("Folders could not be loaded. This page retries every 30 s.")
   })
   it("says why open issues could not be read", () => {
-    expect(view({ issuesError: "answered 500" })).toContain("Open issues could not be loaded")
+    expect(view({ issues: [], issuesError: "answered 500" })).toContain("Open issues could not be loaded, so no rule shows as firing: answered 500")
+  })
+  it("says the rows show the last good read when a later one fails", () => {
+    const html = view({ issuesError: "answered 500", issuesRead: true })
+    expect(html).toContain("Open issues could not be read; firing shows the last good read: answered 500")
+    expect(html).not.toContain("no rule shows as firing")
   })
   it("keeps the empty statement", () => {
     const html = view({ rules: [] })
@@ -199,14 +220,20 @@ describe("rules outline", () => {
     expect(html).toContain("No rule matches these filters")
     expect(html).toContain("Clear filters")
   })
-  it("has a row menu that moves only with somewhere to move", () => {
+  it("the row menu offers Move to folder", () => {
     expect(renderToStaticMarkup(<RuleRowMenu name="Load" onMove={() => {}} />)).toContain("Move to folder")
+  })
+  it("has no row menu without somewhere to move", () => {
+    const html = view({ folderActions: undefined })
+    expect(html).toContain("Mute rule Disk usage")
+    expect(html).not.toContain("Actions for rule")
   })
 })
 
 describe("the rules screen", () => {
   it("the deep link keeps the filter", () => {
-    answers.byUrl = { "/api/rules": rules, "/api/issues": issues, "/api/nodes": [], "/api/items": [] }
+    // Informational issues do not count as firing, so the server leaves them out.
+    answers.byUrl = { "/api/rules": rules, "/api/issues?informational=exclude": issues, "/api/nodes": [], "/api/items": [] }
     vi.stubGlobal("location", { hash: "#/rules/5?state=firing", pathname: "/" })
     const html = renderToStaticMarkup(<RulesScreen tick={0} />)
     answers.byUrl = {}
