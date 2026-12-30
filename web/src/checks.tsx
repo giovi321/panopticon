@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type Ref } from "react"
+import { useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react"
 import { MoreHorizontal, Plus } from "lucide-react"
 import { CheckDetail, PauseForm, submitPause } from "@/check-detail"
 import { CheckEditorPane, MapCheckView } from "@/check-editor"
@@ -7,42 +7,30 @@ import { BeatStrip } from "@/components/beat-strip"
 import { AttentionStrip } from "@/components/outline/attention-strip"
 import { BulkBar } from "@/components/outline/bulk-bar"
 import { FilterBar } from "@/components/outline/filter-bar"
-import { deleteFolderText, FolderMenu } from "@/components/outline/folder-menu"
-import { MoveDialog } from "@/components/outline/move-dialog"
+import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-editing"
 import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
 import { SavedViews } from "@/components/outline/saved-views"
+import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
 import { SignInAgain } from "@/components/sign-in-again"
 import { ThinkingOrb } from "@/components/thinking-orb"
 import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { SignedOut, liveMonitor } from "@/lib/data"
-import { dragEnabled } from "@/lib/drag"
-import { createFolderStore, type FolderActions, type FolderStoreState } from "@/lib/folders"
+import type { FolderActions, FolderStoreState } from "@/lib/folders"
 import {
   attention,
   buildOutline,
-  builtInViews,
   EMPTY_FILTER,
   filterActive,
   filterQuery,
   folderPath,
-  initialOpen,
   knownFilter,
-  levelOf,
-  matches,
-  MAX_DEPTH,
   parseFilterHash,
-  pruneOpen,
-  subtree,
-  viewCount,
   type FilterState,
-  type Group,
   type SavedView,
 } from "@/lib/outline"
-import { createScreenPrefs } from "@/lib/prefs"
 import { useCanWrite } from "@/lib/role"
 import { checkHref, checkRefFromHash, dayText, fetchChecks, resumeCheck, uptimeText, type CheckRow } from "@/lib/checks"
 import { checkModel, checkTime } from "@/lib/checks-outline"
@@ -168,64 +156,20 @@ export function RowMenu({ r, busy, onPause, onResume, onMove }: { r: CheckRow; b
   )
 }
 
-// writeHash puts the filter query on the address of the list or of an open
-// check, and leaves the address of any other screen alone.
-function writeHash(s: FilterState) {
-  if (!location.hash.startsWith("#/checks")) return
-  const q = filterQuery(s)
-  const next = location.hash.split("?")[0] + (q && `?${q}`)
-  if (next !== location.hash) history.replaceState(null, "", next)
-}
-
 export function ChecksScreen() {
   const [version, setVersion] = useState(0)
   const { rows, error, signedOut } = useChecks(version)
-  const [filters, setFilters] = useState(() => parseFilterHash(checkModel, location.hash))
-  const filtersRef = useRef(filters)
-  const applyFilters = (s: FilterState) => {
-    filtersRef.current = s
-    setFilters(s)
-  }
-  const changeFilters = (s: FilterState) => {
-    applyFilters(s)
-    writeHash(s)
-  }
-  const [folderStore] = useState(() => createFolderStore((input, init) => fetch(input, init), "checks"))
-  const folders = useSyncExternalStore(folderStore.subscribe, folderStore.get, folderStore.get)
-  const [prefsStore] = useState(() => createScreenPrefs((input, init) => fetch(input, init), "checks"))
-  const prefs = useSyncExternalStore(prefsStore.subscribe, prefsStore.get, prefsStore.get)
-  const canWrite = useCanWrite()
   const [selected, setSelected] = useState(() => checkRefFromHash(location.hash))
   // The open editor: ref is null for a new check. stored marks a config row
   // that does not run, whatever check the map has under the same ref.
   const [editing, setEditing] = useState<{ ref: string | null; stored?: boolean } | null>(null)
-
-  // Read with the first load and with each poll of the list.
-  useEffect(() => {
-    void folderStore.load()
-  }, [folderStore, rows])
-  useEffect(() => {
-    void prefsStore.load()
-    return prefsStore.flush
-  }, [prefsStore])
-  // A folder filter from the address drops once its folder is known to be gone.
-  useEffect(() => {
-    if (!folders.data) return
-    const known = knownFilter(filters, folders.data)
-    if (known !== filters) changeFilters(known)
+  const { store: folderStore, folders } = useScreenFolders("checks", rows)
+  const { store: prefsStore, prefs } = useScreenPrefs("checks")
+  const { filters, onFilters } = useFilterHash(checkModel, folders.data, () => {
+    setEditing(null)
+    setSelected(checkRefFromHash(location.hash))
   })
-  useEffect(() => {
-    const on = () => {
-      if (!location.hash.startsWith("#/checks")) return
-      setEditing(null)
-      setSelected(checkRefFromHash(location.hash))
-      // A link with a query sets the filter; one without keeps it.
-      if (location.hash.includes("?")) applyFilters(parseFilterHash(checkModel, location.hash))
-      else writeHash(filtersRef.current)
-    }
-    window.addEventListener("hashchange", on)
-    return () => window.removeEventListener("hashchange", on)
-  }, [])
+  const canWrite = useCanWrite()
 
   const close = () => setEditing(null)
   const saved = (ref: string) => {
@@ -254,7 +198,7 @@ export function ChecksScreen() {
       signedOut={signedOut}
       selected={selected}
       filters={filters}
-      onFilters={changeFilters}
+      onFilters={onFilters}
       folders={folders}
       folderActions={canWrite ? folderStore : undefined}
       views={{
@@ -312,12 +256,6 @@ const COLUMNS = [
   { label: "Latency", show: "hidden text-right @5xl:table-cell" },
 ] as const
 
-const orb = (label: string) => <ThinkingOrb state="thinking" size={16} label={label} />
-
-const media = (q: string) => globalThis.matchMedia?.(q).matches ?? false
-
-type Naming = { kind: "create"; parentId: number | null } | { kind: "rename"; id: number }
-
 export function ChecksView({
   rows,
   error,
@@ -338,155 +276,29 @@ export function ChecksView({
   notices,
 }: ChecksViewProps) {
   const canWrite = useCanWrite()
-  const actions = canWrite ? folderActions : undefined
   const all = useMemo(() => rows ?? [], [rows])
   const data = folders.data
   const known = knownFilter(filters, data)
   const filtered = filterActive(known)
   const query = filterQuery(filters)
   const outline = buildOutline(checkModel, all, data, filters)
-  const byFolder = filters.tree === "folder"
   const count = (state: CheckRow["state"]) => all.filter((r) => r.state === state).length
-  const busy = folders.busy !== null
 
   const [rowPause] = useState(() => createRowPauseStore((input, init) => fetch(input, init), () => onChanged?.()))
   const paused = useSyncExternalStore(rowPause.subscribe, rowPause.get, rowPause.get)
   const pausing = canWrite ? all.find((r) => r.ref === paused.pausing && !r.paused) : undefined
 
-  // What the user opened or closed here wins. Without that, a group that held a
-  // problem stays open when the problem clears, so it does not fold away under
-  // the reader. Toggles under a filter last only as long as that filter.
-  const [toggled, setToggled] = useState<Record<string, boolean>>({})
-  const [narrowed, setNarrowed] = useState<{ query: string; open: Record<string, boolean> }>({ query: "", open: {} })
-  const held = useRef(new Set<string>())
-  const first = initialOpen(outline, savedOpen, filtered)
-  const open = new Set<string>()
-  const openGroups = (g: Group<CheckRow>) => {
-    if (!filtered && g.problem) held.current.add(g.key)
-    const want = filtered
-      ? ((narrowed.query === query ? narrowed.open[g.key] : undefined) ?? first.has(g.key))
-      : (toggled[g.key] ?? (first.has(g.key) || held.current.has(g.key)))
-    if (want) open.add(g.key)
-    g.groups.forEach(openGroups)
-  }
-  outline.groups.forEach(openGroups)
-
-  // Every group of every tree, so that pruning keeps the ones not on screen.
-  const groupKeys = () => {
-    const keys = new Set<string>()
-    const add = (g: Group<CheckRow>) => {
-      keys.add(g.key)
-      g.groups.forEach(add)
-    }
-    for (const g of checkModel.groupings) buildOutline(checkModel, all, data, { ...EMPTY_FILTER, tree: g.id }).groups.forEach(add)
-    return keys
-  }
-  const setOpen = (key: string, on: boolean) => {
-    if (filtered) {
-      setNarrowed((n) => ({ query, open: { ...(n.query === query ? n.open : {}), [key]: on } }))
-      return
-    }
-    setToggled((t) => ({ ...t, [key]: on }))
-    const map = { ...savedOpen, ...toggled, [key]: on }
-    onOpenChange(data ? pruneOpen(map, groupKeys()) : map)
-  }
-
-  // Bulk selection, of the rows the filters keep.
-  const selectable = Boolean(actions && data && byFolder)
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
-  const chosen = new Set(selectable ? all.filter((r) => ticked.has(r.ref) && matches(checkModel, r, filters, data)).map((r) => r.ref) : [])
-  const nameOf = (ref: string) => {
-    const r = all.find((x) => x.ref === ref)
-    return r ? `${r.id} on ${r.nodeName}` : ref
-  }
-
-  // The move and delete dialogs. sent keeps an older write's error out of them.
-  const [moving, setMoving] = useState<{ kind: "items"; refs: string[] } | { kind: "folder"; id: number } | null>(null)
-  const [deleting, setDeleting] = useState<number | null>(null)
-  const [sent, setSent] = useState(false)
-  const openMove = (what: NonNullable<typeof moving>) => {
-    setSent(false)
-    setMoving(what)
-  }
-  const folderName = (id: number) => data?.folders.find((f) => f.id === id)?.name ?? ""
-  const doomed = data?.folders.find((f) => f.id === deleting)
-  const counts: Record<number, number> = {}
-  for (const f of data?.folders ?? []) {
-    const inside = subtree(data!.folders, f.id)
-    counts[f.id] = all.filter((r) => inside.has(data!.items[r.ref])).length
-  }
-  const moveTo = (target: number | null) => {
-    if (!actions || !moving) return
-    setSent(true)
-    const done = moving.kind === "items" ? actions.place(moving.refs, target) : actions.move(moving.id, target)
-    void done.then((ok) => {
-      if (!ok) return
-      setMoving(null)
-      if (moving.kind === "items") setTicked(new Set())
-    })
-  }
-
-  // The name field of a new or renamed folder.
-  const [naming, setNaming] = useState<Naming | null>(null)
-  const nameInput = useRef<HTMLInputElement>(null)
-  const focusName = useRef(false)
-  // The field takes the focus the closing menu would give back to its button.
-  const keepFocus = (e: Event) => {
-    if (!focusName.current) return
-    focusName.current = false
-    e.preventDefault()
-    nameInput.current?.focus()
-  }
-  const startNaming = (n: Naming) => {
-    focusName.current = true
-    setNaming(n)
-  }
-  const submitName = (name: string) => {
-    if (!actions || !naming) return
-    if (naming.kind === "rename") {
-      void actions.rename(naming.id, name).then((ok) => ok && setNaming(null))
-      return
-    }
-    const parent = naming.parentId
-    void actions.create(parent, name).then((made) => {
-      if (!made) return
-      setNaming(null)
-      if (parent !== null) setOpen(`f${parent}`, true)
-    })
-  }
-  const nameField = (initial: string, label: string) => (
-    <NameField
-      key={naming?.kind === "rename" ? `r${naming.id}` : `c${naming?.parentId}`}
-      initial={initial}
-      label={label}
-      busy={folders.busy?.kind === "create"}
-      inputRef={nameInput}
-      onSubmit={submitName}
-      onCancel={() => setNaming(null)}
-    />
-  )
-
-  const folderMenu = (g: Group<CheckRow>) => {
-    const id = g.folder!.id
-    return (
-      <>
-        <FolderMenu
-          name={g.label}
-          canNest={levelOf(data!.folders, id) < MAX_DEPTH}
-          onRename={() => startNaming({ kind: "rename", id })}
-          onNewInside={() => startNaming({ kind: "create", parentId: id })}
-          onMove={() => openMove({ kind: "folder", id })}
-          onDelete={() => {
-            setSent(false)
-            setDeleting(id)
-          }}
-          onCloseAutoFocus={keepFocus}
-        />
-        {naming?.kind === "rename" && naming.id === id && nameField(g.label, "Folder name")}
-        {naming?.kind === "create" && naming.parentId === id && nameField("", `New folder inside ${g.label}`)}
-      </>
-    )
-  }
+  const { open, setOpen } = useOutlineOpen(checkModel, all, data, filters, outline, savedOpen, onOpenChange)
+  const editing = useFolderEditing({
+    model: checkModel,
+    items: all,
+    filters,
+    folders,
+    actions: folderActions,
+    setOpen,
+    nameOf: (r) => `${r.id} on ${r.nodeName}`,
+  })
+  const { moveItems, chosen } = editing
 
   const link = (r: CheckRow) => (
     <a
@@ -548,7 +360,7 @@ export function ChecksView({
               busy={paused.busy}
               onPause={() => rowPause.open(r.ref)}
               onResume={() => rowPause.resume(r.ref)}
-              onMove={actions && data ? () => openMove({ kind: "items", refs: [r.ref] }) : undefined}
+              onMove={moveItems && (() => moveItems([r.ref]))}
             />
           </TableCell>
         )}
@@ -572,14 +384,7 @@ export function ChecksView({
     </>
   )
 
-  const builtIn = builtInViews("checks").map((v) => ({
-    // A built-in view keeps the tree the reader is on.
-    view: { name: v.name, query: filterQuery({ ...parseFilterHash(checkModel, `?${v.query}`), tree: filters.tree }) },
-    count: viewCount(checkModel, all, data, v.query),
-    builtIn: true,
-  }))
-  const saved = views.list.map((view) => ({ view, count: viewCount(checkModel, all, data, view.query), builtIn: false }))
-  const alerts = [folders.error, notice].filter(Boolean)
+  const alerts = [editing.error, notice].filter(Boolean)
 
   return (
     <>
@@ -597,13 +402,7 @@ export function ChecksView({
           )}
           {canWrite && (
             <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-              {naming?.kind === "create" && naming.parentId === null ? (
-                nameField("", "New folder name")
-              ) : (
-                <Button type="button" variant="outline" size="sm" disabled={!actions || !data || busy} onClick={() => startNaming({ kind: "create", parentId: null })}>
-                  <Plus aria-hidden /> New folder
-                </Button>
-              )}
+              {editing.newFolder}
               <Button type="button" variant="outline" size="sm" onClick={onNew}>
                 <Plus aria-hidden /> New check
               </Button>
@@ -627,7 +426,7 @@ export function ChecksView({
                 <FilterBar model={checkModel} items={all} folders={data?.folders ?? []} state={filters} onChange={onFilters} placeholder="Search name, target, node or folder" />
                 {!data && folders.loadError && <p className="text-sm text-ink-2">Folders could not be loaded. This page retries every 10 s.</p>}
                 <SavedViews
-                  views={[...builtIn, ...saved]}
+                  views={viewEntries(checkModel, all, data, filters.tree, views.list)}
                   current={query}
                   saving={views.saving}
                   error={views.error}
@@ -664,7 +463,7 @@ export function ChecksView({
                       pathOf={(r) => folderPath(data?.folders ?? [], data?.items[r.ref])}
                       timeOf={(r) => checkTime(r, new Date())}
                     />
-                    {chosen.size > 0 && <BulkBar count={chosen.size} onMove={() => openMove({ kind: "items", refs: [...chosen] })} onClear={() => setTicked(new Set())} />}
+                    {chosen.size > 0 && <BulkBar count={chosen.size} onMove={() => moveItems?.([...chosen])} onClear={editing.clearChosen} />}
                     <OutlineTable
                       model={checkModel}
                       outline={outline}
@@ -673,32 +472,10 @@ export function ChecksView({
                       head={head}
                       columns={COLUMNS.length + (canWrite ? 2 : 1)}
                       renderItem={renderItem}
-                      folderMenu={actions && data && byFolder ? folderMenu : undefined}
-                      busyKey={folders.busy?.target ?? paused.busyRef}
-                      selection={
-                        selectable
-                          ? {
-                              selected: chosen,
-                              onSelect: (ref, on) => {
-                                const next = new Set(chosen)
-                                if (on) next.add(ref)
-                                else next.delete(ref)
-                                setTicked(next)
-                              },
-                              labelOf: nameOf,
-                            }
-                          : undefined
-                      }
-                      drag={
-                        // A draggable row would take the mouse from text selection in the name field.
-                        actions && data && naming === null && dragEnabled(canWrite, filters.tree, media)
-                          ? {
-                              folders: data.folders,
-                              onDropItems: (refs, to) => void actions.place(refs, to).then((ok) => ok && setTicked(new Set())),
-                              onDropFolder: (id, to) => void actions.move(id, to),
-                            }
-                          : undefined
-                      }
+                      folderMenu={editing.folderMenu}
+                      busyKey={editing.busyKey ?? paused.busyRef}
+                      selection={editing.selection}
+                      drag={editing.drag}
                       emptyText="No check matches these filters"
                       filtered={filtered}
                       onClearFilters={() => onFilters({ ...EMPTY_FILTER, tree: filters.tree })}
@@ -715,63 +492,12 @@ export function ChecksView({
           </>
         )}
 
-        {actions && data && (
-          <MoveDialog
-            open={moving !== null}
-            title={
-              moving?.kind === "folder" ? `Move ${folderName(moving.id)}` : moving?.refs.length === 1 ? `Move ${nameOf(moving.refs[0])}` : `Move ${moving?.refs.length} checks`
-            }
-            folders={data.folders}
-            counts={counts}
-            moving={moving ?? { kind: "items", refs: [] }}
-            busy={busy}
-            error={sent ? folders.error : null}
-            onMove={moveTo}
-            onCreate={(parentId, name) => {
-              setSent(true)
-              void actions.create(parentId, name)
-            }}
-            onClose={() => setMoving(null)}
-          />
-        )}
-        {actions && data && doomed && (
-          <Dialog
-            open
-            onClose={() => setDeleting(null)}
-            title="Delete folder"
-            footer={
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    setSent(true)
-                    void actions.remove(doomed.id).then((ok) => ok && setDeleting(null))
-                  }}
-                >
-                  Delete
-                </Button>
-                <Button type="button" variant="ghost" size="sm" data-autofocus onClick={() => setDeleting(null)}>
-                  Cancel
-                </Button>
-                {folders.busy?.kind === "delete" && orb("Deleting")}
-                {sent && folders.error && (
-                  <p role="alert" className="w-full text-[0.8125rem] font-semibold text-blaze">
-                    {folders.error}
-                  </p>
-                )}
-              </>
-            }
-          >
-            <p className="w-[26rem] max-w-full px-4 py-3 text-sm">{deleteFolderText(doomed, data.folders)}</p>
-          </Dialog>
-        )}
+        <FolderDialogs editing={editing} />
         {pausing && (
           <Dialog open onClose={rowPause.close} title={`Pause ${pausing.id} on ${pausing.nodeName}`}>
             <div className="w-[26rem] max-w-full space-y-2 px-4 py-3">
               <PauseForm id={`row-pause-${pausing.ref}`} node={pausing.node} busy={paused.busy} onPause={rowPause.pause} onCancel={rowPause.close} />
-              {paused.busy && orb("Pausing")}
+              {paused.busy && <ThinkingOrb state="thinking" size={16} label="Pausing" />}
               {paused.error?.ref === pausing.ref && (
                 <p role="alert" className="text-sm font-semibold text-blaze">
                   {paused.error.message}
@@ -782,55 +508,5 @@ export function ChecksView({
         )}
       </main>
     </>
-  )
-}
-
-// NameField names a new folder or renames one. Escape and Cancel leave it.
-function NameField({
-  initial,
-  label,
-  busy,
-  inputRef,
-  onSubmit,
-  onCancel,
-}: {
-  initial: string
-  label: string
-  busy: boolean
-  inputRef: Ref<HTMLInputElement>
-  onSubmit: (name: string) => void
-  onCancel: () => void
-}) {
-  const [name, setName] = useState(initial)
-  return (
-    <form
-      className="flex flex-wrap items-center gap-2 font-normal"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (name.trim() && !busy) onSubmit(name.trim())
-      }}
-    >
-      <Input
-        ref={inputRef}
-        autoFocus
-        mono={false}
-        className="h-7 w-48"
-        aria-label={label}
-        placeholder={label}
-        maxLength={80}
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onCancel()
-        }}
-      />
-      <Button type="submit" size="sm" className="h-7" disabled={busy || !name.trim()}>
-        Save
-      </Button>
-      <Button type="button" variant="ghost" size="sm" className="h-7" onClick={onCancel}>
-        Cancel
-      </Button>
-      {busy && orb("Creating")}
-    </form>
   )
 }
