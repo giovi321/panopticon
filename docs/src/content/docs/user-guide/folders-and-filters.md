@@ -5,6 +5,8 @@ description: How to find what is wrong on the Checks and Rules screens, narrow t
 
 The Checks screen (`#/checks`) and the Rules screen (`#/rules`) work the same way. From top to bottom: the title with its counts, the filter bar, the saved views, the attention strip and the list. Each screen has its own folders.
 
+The title counts all items: checks, down, unknown and paused on Checks; rules, on, firing and muted on Rules.
+
 ## Attention strip
 
 The "Needs attention" panel above the list shows the items to look at, wherever they are filed, so a closed folder hides nothing. The items stay in the list too. When there is nothing to show it reads "Nothing needs attention". The filter bar narrows the strip as well.
@@ -77,13 +79,13 @@ A folder or group row shows the worst state of everything inside and the total c
 
 A folder that holds a down or unknown check, or a firing or muted rule, is open when the page loads. Off rules and per-node limits do not open a folder. Which other folders you opened or closed is remembered for your user on each screen. Folders you open or close while a filter is set are not remembered.
 
-Folders are ordered by name. "Not in a folder" is always last. With no folders at all the list is flat.
+Folders are ordered by name. An empty folder reads "empty" in place of the count, and shows the line "Empty folder" when open. "Not in a folder" is always last and cannot be renamed, moved or deleted. With no folders at all the list is flat.
 
 ## Folders
 
 An administrator creates folders with "New folder", or with "New folder inside" from a folder's menu. A name is 1 to 80 characters and is unique within its parent, ignoring case. Folders nest at most 6 levels deep. An item is in one folder or none, and a new item does not need one.
 
-The folder menu has Rename, New folder inside, Move and Delete.
+The folder menu has Rename, New folder inside, Move and Delete. A folder at level 6 has no New folder inside.
 
 ### Deleting a folder
 
@@ -97,10 +99,12 @@ A check is filed by its node and id. A check given another node or id in the con
 
 ## Moving things
 
-- Row menu: "Move to folder" on an item, "Move" on a folder. The dialog lists the folders with their counts, and can create a folder inside the one you pick. Folders that cannot take the move are greyed out with the reason
-- Several items: with "Tree by" on Folder, tick the boxes, then "Move to folder" in the bar above the list
-- Drag and drop: with a mouse, drag an item or folder onto a folder, or onto "Not in a folder". Dragging a ticked item moves every ticked item
-- Editor: the check and rule editors have a Folder field. A new item starts in the folder the list is narrowed to. Checks made from the map have no editor, so move them from the list
+| Way | How |
+|---|---|
+| Row menu | "Move to folder" on an item, "Move" on a folder. The dialog lists the folders with their counts, and can create a folder inside the one you pick. Folders that cannot take the move are greyed out with the reason |
+| Several items | With "Tree by" on Folder, tick the boxes, then "Move to folder" in the bar above the list |
+| Drag and drop | With a mouse, drag an item or folder onto a folder, or onto "Not in a folder". A folder dropped on "Not in a folder" moves to the top level. Dragging a ticked item moves every ticked item |
+| Editor | The check and rule editors have a Folder field. A new item starts in the folder the list is narrowed to. Checks made from the map have no editor, so move them from the list |
 
 A move or rename shows at once. If the server refuses it, the list goes back and the reason is shown.
 
