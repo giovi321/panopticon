@@ -285,6 +285,11 @@ func TestReferenceRunners(t *testing.T) {
 			if a := run("ok", `{"v":1,"kind":"panopticon.triage","bundle":"b","deadline_s":5}`); a.Status != StatusRefused {
 				t.Errorf("short deadline: %+v", a)
 			}
+			// "Test connection" sends the probe with deadline_s 15, under the
+			// minimum of a run; the probe is answered all the same.
+			if a := run("ok", `{"v":1,"kind":"panopticon.probe","deadline_s":15}`); a.Status != StatusOK || len(a.Kinds) == 0 {
+				t.Errorf("probe at deadline_s 15: %+v", a)
+			}
 			if a := run("ok", `not json`); a.Status != StatusFailed {
 				t.Errorf("bad payload: %+v", a)
 			}
