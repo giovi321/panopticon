@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { beatTitle, checkRefFromHash, fetchChanges, fetchCheck, fetchChecks, filterChecks, pauseCheck, resumeCheck, sortChecks, uptimeText, type CheckRow } from "@/lib/checks"
+import { beatTitle, checkHref, checkRefFromHash, fetchChanges, fetchCheck, fetchChecks, filterChecks, pauseCheck, resumeCheck, sortChecks, uptimeText, type CheckRow } from "@/lib/checks"
 
 const row = (node: string, id: string, over: Partial<CheckRow> = {}): CheckRow => ({
   ref: `${node}/${id}`,
@@ -80,6 +80,17 @@ describe("checkRefFromHash", () => {
   it("is null for the list and anything else", () => {
     for (const h of ["", "#/checks", "#/checks?node=host1", "#/checks/new", "#/checks/host1/", "#/issues/L1", "#/checks/%E0%A4%A/web"])
       expect(checkRefFromHash(h)).toBeNull()
+  })
+  it("checkRefFromHash ignores the query", () => {
+    expect(checkRefFromHash("#/checks/host1/web?state=down")).toBe("host1/web")
+    expect(checkRefFromHash("#/checks/host1/web?")).toBe("host1/web")
+  })
+})
+
+describe("checkHref", () => {
+  it("checkHref keeps the filter query", () => {
+    expect(checkHref({ node: "host1", id: "web ui" })).toBe("#/checks/host1/web%20ui")
+    expect(checkHref({ node: "host1", id: "web" }, "state=down")).toBe("#/checks/host1/web?state=down")
   })
 })
 

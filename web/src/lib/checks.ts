@@ -16,6 +16,7 @@ export type CheckRow = {
   expectFailure?: boolean // healthy only while the target does not answer
   // until is "" for a pause that lasts until the check is resumed.
   paused?: { until: string; note: string; setBy: string }
+  since?: string // when the check entered its state; missing when the server does not know
   last?: Beat
   beats: Beat[] // oldest first
   uptime: Record<"24h" | "30d" | "1y", Uptime>
@@ -32,8 +33,12 @@ export type CheckFilter = "all" | "down" | "up" | "paused" | "explicit" | "map"
 
 const ORDER: Record<CheckRow["state"], number> = { down: 0, unknown: 1, up: 2, paused: 3 }
 
+export function compareChecks(a: CheckRow, b: CheckRow): number {
+  return ORDER[a.state] - ORDER[b.state] || a.node.localeCompare(b.node) || a.id.localeCompare(b.id)
+}
+
 export function sortChecks(rows: CheckRow[]): CheckRow[] {
-  return [...rows].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.node.localeCompare(b.node) || a.id.localeCompare(b.id))
+  return [...rows].sort(compareChecks)
 }
 
 // node, when set, keeps the checks of exactly that node id.
@@ -54,8 +59,9 @@ export function uptimeText(u: Uptime | undefined): string {
   return u === undefined || u.ratio === null ? "no data" : `${Math.floor(u.ratio * 10000 + 1e-6) / 100}%`
 }
 
+// A detail hash can carry the list's filter query, which is not part of the ref.
 export function checkRefFromHash(hash: string): string | null {
-  const m = /^#\/checks\/([^/?]+)\/([^/?]+)$/.exec(hash)
+  const m = /^#\/checks\/([^/?]+)\/([^/?]+)(?:\?.*)?$/.exec(hash)
   if (!m) return null
   try {
     return `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`
@@ -64,8 +70,8 @@ export function checkRefFromHash(hash: string): string | null {
   }
 }
 
-export function checkHref(r: Pick<CheckRow, "node" | "id">): string {
-  return `#/checks/${encodeURIComponent(r.node)}/${encodeURIComponent(r.id)}`
+export function checkHref(r: Pick<CheckRow, "node" | "id">, query = ""): string {
+  return `#/checks/${encodeURIComponent(r.node)}/${encodeURIComponent(r.id)}${query && `?${query}`}`
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
