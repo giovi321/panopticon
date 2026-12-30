@@ -44,7 +44,7 @@ panopticon record | replay | compare | vault-plan | runner-test
 
 | Flag | Meaning |
 |---|---|
-| `-addr` | Listen address, overrides `PANOPTICON_LISTEN` |
+| `-addr` | Listen address. `PANOPTICON_LISTEN`, when set, wins over it |
 | `-demo` | Serve fixed sample hosts, issues and checks; probes do not run. Needs no database and no file |
 | `-import-map` | Import an `outage-dependencies.json` into the map at start, then serve. Safe to repeat |
 | `-config` | An old config file, read only for the one-time import; the default is `PANOPTICON_CONFIG`. A path that does not exist is not an error: Panopticon logs that there is nothing to import and starts. `-demo` never reads it |
@@ -271,8 +271,6 @@ AI targets are where AI tasks (triage, smart review, notification gate) run. The
 | `ai.tasks.notify-gate.cap_share` | `0.2` | Share of a target's daily cost cap (0 to 1) that the notification gate may spend |
 | `ai.tasks.notify-gate.model` | `sonnet` | Model hint sent to a runner with each gate request. API targets use their own model |
 | `ai.tasks.notify-gate.max_bundle_bytes` | `40000` | Cap of what the gate reads for a batch, at least `4000` |
-| `gate.bundle.related_max` | `20` | Related issues in the gate's bundle, 0 to 100. 0 shows none |
-| `gate.bundle.related_max_bytes` | `16384` | Byte limit of the related issues section of the gate's bundle, 1024 to 65536 |
 
 A `*_env` field holds a reference (`env:NAME`, `file:NAME`, or `secret:NAME` for a key stored in the database), never a value. Targets saved in Settings may only use `env:` names that start with `PANOPTICON_INT_`. A paid target (`anthropic`, `openai`, `openrouter`, `openai-compatible` with prices) needs `daily_cap_usd` above 0, `tokens_per_run` above 0 and prices unless the provider reports cost or the model has a built-in price (`claude-opus-5-5`: USD 4 in, 20 out per million tokens). `ollama`, `openai-compatible` without prices, `ssh-agent`, `webhook` and `mqtt` are unmetered: no cap is needed. A cap set on one is enforced only for a runner that reports its cost (an `ssh-agent` runner with `total_cost_usd`); for the others it is not. A stored API key stays with the endpoint it was stored for: changing scheme, host or port clears it. The order each task tries its targets in is saved in Settings > AI tasks; without a saved list, triage uses the other enabled targets in the order they were added.
 
@@ -298,6 +296,8 @@ The notification gate. All keys are hot and are edited in Settings > AI tasks. S
 | `gate.hold_alarm_per_hour` | `10` | Holds in a rolling hour that start an alarm, at least 1 |
 | `gate.instructions` | empty | The owner's words for the gate, appended to its prompt |
 | `gate.feedback_examples` | `20` | Past verdicts the gate sees, 0 to 100 |
+| `gate.bundle.related_max` | `20` | Related issues in the gate's bundle, 0 to 100. 0 shows none |
+| `gate.bundle.related_max_bytes` | `16384` | Byte limit of the related issues section of the gate's bundle, 1024 to 65536 |
 | `gate.late_review.at` | `07:30` | Daily late review, `HH:MM` in `digest.timezone` |
 | `gate.late_review.critical_every` | `1h` | Late review of critical holds; `0` is off |
 | `gate.summary.day` | `15` | Day of the month of the summary, 1 to 31 |

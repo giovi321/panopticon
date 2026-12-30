@@ -7,17 +7,17 @@ The web UI is built on the same HTTP API you can call from scripts. All bodies a
 
 ## Authentication
 
-Every endpoint under `/api/` except `/api/health` and `/api/ingest` needs a signed-in user: a session cookie from a local account or OIDC, or HTTP basic credentials of an environment user. Without credentials the answer is `401 {"error": "sign in required"}`.
+Every endpoint under `/api/` except `/api/health`, `/api/ingest` and the integration [push](../integrations/#post-apiintegrationsidpush) and [webhook](../integrations/#post-apiintegrationsidwebhook) routes needs a signed-in user: a session cookie from a local account or OIDC, or HTTP basic credentials of an environment user. Without credentials the answer is `401 {"error": "sign in required"}`.
 
 ```sh
 curl -u admin:password https://panopticon.example.com/api/hosts
 ```
 
-`/api/ingest` takes a bearer token per sender. See [Ingest and health](../ingest-health/).
+`/api/ingest` takes a bearer token per sender. See [Ingest and health](../ingest-health/). A signed-in user is an `admin` or a `viewer`: a viewer reads, apart from the administrator-only routes, and manages their own password, sessions and preferences. See [API.md, Roles](https://github.com/giovi321/panopticon/blob/main/docs/API.md#roles-cross-site-check-and-content-type).
 
 ## Errors
 
-Every error is JSON with one field. The message names the field at fault:
+Errors are JSON with an `error` field. The message names the field at fault:
 
 ```json
 {"error": "invalid: kind \"router\": must be one of site, host, vm, container, service, device, network"}
@@ -27,10 +27,13 @@ Every error is JSON with one field. The message names the field at fault:
 |---|---|
 | `400` | Validation failed, an unknown field was sent, the body is not JSON, or an id in the path is not valid |
 | `401` | No session and no valid credentials |
+| `403` | A viewer sent a write or asked for an administrator-only route, or a browser marked the request as cross-site |
 | `404` | No such resource, or an unknown path under `/api/` |
 | `409` | The resource exists already, or the request conflicts with its state (for example a decision on a resolved issue) |
+| `415` | A `POST`, `PUT` or `PATCH` with a body and no `Content-Type: application/json` |
+| `429` | A rate or concurrency limit |
 | `502` | A channel test failed |
-| `503` | `GET /api/health` when the service is degraded |
+| `503` | `GET /api/health` when the service is degraded, or a feature that is switched off |
 
 ## Live updates
 
@@ -58,6 +61,8 @@ Every error is JSON with one field. The message names the field at fault:
 | `GET`, `POST /api/rules` | List and create rules | [Rules and issues](../rules-issues/) |
 | `GET /api/rules/{id}` | One rule | [Rules and issues](../rules-issues/#get-apirulesid) |
 | `PATCH`, `DELETE /api/rules/{id}` | Change and delete a rule | [Rules and issues](../rules-issues/) |
+| `PUT`, `DELETE /api/rules/{id}/overrides/{node}` | Per-node limits of a rule | [Rules and issues](../rules-issues/#per-node-limits) |
+| `POST /api/rules/{id}/check` | Say what a draft means for the matched items now | [Rules and issues](../rules-issues/#post-apirulesidcheck) |
 | `POST /api/rules/test`, `POST /api/rules/{id}/test` | Replay a rule against past data | [Rules and issues](../rules-issues/#post-apirulesidtest-and-post-apirulestest) |
 | `GET /api/history/sources`, `GET /api/history/series` | History sources and item series | [Rules and issues](../rules-issues/) |
 | `GET /api/issues` | Open and snoozed issues; `?all=1` for all, `?number=` for a vault number | [Rules and issues](../rules-issues/) |
@@ -67,6 +72,7 @@ Every error is JSON with one field. The message names the field at fault:
 | `POST /api/issues/{ref}/triage`, `POST /api/issues/{ref}/notes`, `GET /api/triage` | Ask the agent, add an agent note, triage state | [API.md, Triage](https://github.com/giovi321/panopticon/blob/main/docs/API.md#triage) |
 | `POST /api/issue-numbers` | Reserve the next vault number | [Rules and issues](../rules-issues/) |
 | `GET /api/issues/{ref}/deliveries` | Deliveries of an issue | [Channels and deliveries](../channels/) |
+| `GET /api/gate/decisions`, `GET /api/gate/decisions/{id}`, `POST /api/gate/decisions/{id}/feedback` | Notification gate decisions and your verdict on them | [API.md, Notification gate](https://github.com/giovi321/panopticon/blob/main/docs/API.md#notification-gate) |
 | `GET /api/events` | Server-sent events | |
 | `GET /api/map` | Nodes and links | [Map](../map/) |
 | `POST /api/map/nodes`, `PATCH`, `DELETE /api/map/nodes/{id}` | Edit map nodes | [Map](../map/) |
@@ -75,11 +81,14 @@ Every error is JSON with one field. The message names the field at fault:
 | `GET`, `PUT /api/map/nodes/{id}/bindings`, `POST .../bindings/accept`, `POST .../bindings/dismiss`, `GET /api/bindings/entities`, `GET /api/bindings/suggestions` | Map node bindings | [API.md, Map node bindings](https://github.com/giovi321/panopticon/blob/main/docs/API.md#map-node-bindings) |
 | `GET /api/holds`, `PUT`, `DELETE /api/holds/{node}` | Node holds | [Node holds](../holds/) |
 | `GET /api/checks`, `GET /api/checks/{node}/{id}`, `.../changes`, `.../beats`, `POST /api/checks/test`, `POST`, `DELETE /api/checks/{node}/{id}/pause` | Probe checks | [Checks](../checks/) |
+| `GET`, `POST /api/folders`, `PATCH`, `DELETE /api/folders/{id}`, `PUT /api/folders/items` | Folders of the Checks and Rules screens | [Folders](../folders/) |
 | `GET /api/containers` | Docker containers and stacks | [Containers](../containers/) |
 | `GET /api/disks` | Physical disks with health scores | [Disks](../disks/) |
+| `POST /api/disks/{component}/retire`, `GET /api/disks/retired` | Mark a disk removed, and list the removed disks | [Disks](../disks/#post-apidiskscomponentretire) |
 | `GET /api/storage`, `GET /api/storage/{node}` | Disk layout of each host | [Storage](../storage/) |
 | `GET /api/smart/hosts`, `GET /api/smart/tests`, `GET`, `POST /api/smart/reviews`, `POST /api/smart/hosts/{node}/run` | SMART self-tests and reviews | [API.md, SMART diagnostics](https://github.com/giovi321/panopticon/blob/main/docs/API.md#smart-diagnostics) |
 | `GET /api/channels` | Configured channels, without secrets | [Channels and deliveries](../channels/) |
+| `GET /api/channels/events` | The event names a channel's `events` list accepts | [API.md, Channel events](https://github.com/giovi321/panopticon/blob/main/docs/API.md#get-apichannelsevents) |
 | `POST /api/channels/{id}/test` | Send a test message | [Channels and deliveries](../channels/) |
 | `GET /api/channels/{id}/deliveries` | A channel's outbox counts and newest messages | [Channels and deliveries](../channels/) |
 | `GET`, `POST /api/maintenance`, `GET`, `PATCH`, `DELETE /api/maintenance/{id}`, `POST /api/maintenance/switch` | Maintenance windows | [Maintenance windows](../../admin-guide/maintenance/) |

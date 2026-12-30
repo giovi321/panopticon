@@ -32,7 +32,7 @@ A lamp state is `off`, `on` or `blink`. Red and yellow blink while an open issue
 }
 ```
 
-`lamps` has 3, 4 or 5 entries, as many as the tower has. `why` and `detail` are set on lit lamps only; `detail` names at most three issues or nodes and says how many more. The tower appears as `light` on every issue from `GET /api/issues`, `GET /api/issues/{ref}`, the decision and ask-the-agent answers, and on every host from `GET /api/hosts` while `hostRows` is on.
+`lamps` has 3, 4 or 5 entries, as many as the tower has. `why`, `detail` and `items` are set on lit lamps only; `detail` names at most three issues or nodes and says how many more. `items` lists up to five of them as `{"issue", "ref", "title"}`, where `issue` and `ref` are left out for a node. The tower appears as `light` on every issue from `GET /api/issues`, `GET /api/issues/{ref}`, the decision and ask-the-agent answers, and on every host from `GET /api/hosts` while `hostRows` is on.
 
 ## Acknowledgement
 

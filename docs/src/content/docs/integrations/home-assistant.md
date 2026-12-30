@@ -11,7 +11,7 @@ Panopticon uses a dedicated Home Assistant user that is not an administrator, wi
 
 1. In Home Assistant, Settings > People > Users > Add user. Name it `panopticon`, leave "Administrator" off, and allow it to sign in only from the local network if you use that option
 2. Sign in as that user (a private browser window is enough), open its profile, Security, and create a long-lived access token. Copy it; Home Assistant shows it once
-3. On the Panopticon host, put the token in the environment of the container, under a name that starts with `PANOPTICON_INT_`, for example `PANOPTICON_INT_HA_TOKEN` in `.env`. Or write it to a file in `secrets_dir/integrations/`, for example `ha_token` Or open the integration form and use "Paste key" next to the field, which stores the key in `secrets_dir/integrations/` for you
+3. On the Panopticon host, put the token in the environment of the container, under a name that starts with `PANOPTICON_INT_`, for example `PANOPTICON_INT_HA_TOKEN` in `.env`. Or write it to a file in `secrets_dir/integrations/`, for example `ha_token`. Or open the integration form and use "Paste key" next to the field, which stores the key in `secrets_dir/integrations/` for you
 4. Restart Panopticon so it reads the new variable (a file is read on every start of the instance; Reload is enough)
 
 A non-administrator user is enough. Home Assistant lets it list the area, device and entity registries, read every state, follow state changes and registry updates, and read the recorder's history; only the commands that change the registries need an administrator. Home Assistant has no read-only role: the user can still call services, so the token stays on the Panopticon host only. It never appears in a log line, an error or an API answer.
@@ -23,7 +23,7 @@ If a future Home Assistant refused the registry lists to this user, Panopticon w
 Settings > Integrations > Add integration > Home Assistant. Four steps:
 
 1. Choose: Home Assistant
-2. Connect: the address Panopticon reaches Home Assistant at (`http://198.51.100.20:8123`, not the one your browser uses), and the token reference (`env:PANOPTICON_INT_HA_TOKEN` or `file:ha_token`). Test connection says what answered: the version, how many entities in how many domains, and how many belong to the server-status agent. When Home Assistant runs on the Panopticon host or on loopback, add its address under "How Panopticon uses it" > "Also allow networks"
+2. Connect: the address Panopticon reaches Home Assistant at (`http://198.51.100.20:8123`, not the one your browser uses), and the token reference (`env:PANOPTICON_INT_HA_TOKEN` or `file:ha_token`). Test connection says what answered: the version, how many entities in how many domains, and how many belong to the server-status agent. When Home Assistant runs on the Panopticon host or on loopback, add its address under "How Panopticon uses it" > "Also allow networks". For HTTPS with an internal or self-signed certificate, the advanced TLS fields take a CA certificate, a pinned certificate SHA-256 or "Do not verify TLS"
 3. Choose what to ingest: the entity picker, described below
 4. Review: how many entities come in, on which nodes, and which devices wait in the inbox
 

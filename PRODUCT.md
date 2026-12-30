@@ -15,7 +15,8 @@ One technical user: the lab owner. They read the console at a desk, and sometime
 - see at a glance which hosts are up, down or stale
 - see the open issues and their threads
 - decide per issue: snooze, ignore, or ask the agent
-- later: read and edit the map of hardware and software with its dependencies, the rules with their limits and hysteresis, and the notification channels
+- read and edit the map of hardware and software with its dependencies, the checks, the rules with their limits and hysteresis, and the notification channels
+- read each host's disk layout and each drive's SMART reviews and tests
 
 ## Product Purpose
 
@@ -30,14 +31,14 @@ A monitoring core built for one estate and one operator. Issues are threads with
 - Reached through a reverse proxy, from a VPN or the local network only
 - Sign-in by local accounts, OIDC or both, with administrator and viewer roles; break-glass users (`PANOPTICON_BASIC_USER_<NAME>`, basic auth) work for scripts and as the way in when everything else fails. `GET /api/me` says who and which role
 - Live: the browser holds an EventSource on `/api/events` and refetches on "change" events, at most once a second, plus every 30 s
-- Issues are mirrored as issues in a tracker thread; alerts go to Telegram
+- Issues are written as Markdown issue notes in the owner's vault; alerts go to Telegram, MQTT or a webhook, through the notification gate
 - Host names come from the agents; casing is not meaningful
 
 ## Capabilities and Constraints
 
-- Built: Status screen (hosts table, open issues linking to their page), Issues screen and issue page (thread, decisions, folded nodes, deliveries), Rules screen, Map screen (node graph with dependencies, editable)
-- Not built yet: Channels, Maintenance. The UI must not fake their content
-- No rules exist yet in production, so the issue list is often empty
+- Built: Status screen (a dashboard of cards on several pages), Map screen (node graph with dependencies, editable), Checks screen (own probes with folders, filters and saved views), Storage screen (disk layout and SMART reviews per drive), Rules screen (with the same folders, filters and saved views), Issues screen and issue page (thread, decisions, folded nodes, deliveries), Maintenance screen, and Settings (channels, integrations, accounts, AI targets and tasks, MCP and the rest)
+- A feature that is not built is not faked in the UI
+- On a quiet estate the issue list is often empty
 - Front end: React, Vite, TypeScript, Tailwind CSS 4, shadcn/ui components copied into the repo, embedded in the Go binary. No network access at runtime: fonts and assets are bundled
 - Terminology: host, node, item, rule, issue, root, children ("folded in"), thread, triage, snooze, ignore, channel
 

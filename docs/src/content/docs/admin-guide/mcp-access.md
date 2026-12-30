@@ -19,9 +19,10 @@ The tools that only read are `list_issues` (`all`), `get_issue` (`issue`, such a
 
 These read tools show what the matching API endpoints show, with the same limits:
 
-- `get_history` (`node` and `key`, or `item` as `node/key`; `from` and `to`, or `for` such as `6h`; `points` up to 500): the series of one item, as `GET /api/history/series`
+- `get_history` (`node` and `key`, or `item` as `node/key`; `from` and `to`, or `for` such as `6h`; `points` 2 to 500, default 240; `source`, `auto` by default): the series of one item over at most 14 days, as `GET /api/history/series`
 - `list_issue_deliveries` (`issue`): the deliveries of an issue's events to the channels
 - `list_channels`: the channels, without secrets
+- `list_gate_decisions` (`decision`, `source`, `since`, `rule`, `issue`, `open`, `before`, `limit` up to 500, default 25): the [notification gate](../notification-gate/) decisions, newest first
 - `list_maintenance_windows` (`id`, `active`)
 - `get_integration_inbox` (`id`): the objects an instance knows and their state
 - `get_stack_light`
@@ -31,7 +32,7 @@ These read tools show what the matching API endpoints show, with the same limits
 - `list_folders` (`screen` of `checks` or `rules`): the [folders](../../api-reference/folders/) of that screen and which folder each item is in
 - `get_about`: the build and the health status
 
-The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, issues, maintenance windows, the map, the integration inbox, SMART, holds, bindings, issue numbers and probe checks.
+The [write tools](../mcp-write-tools/) add the dashboard, rules, mutes, issues, maintenance windows, the map, the integration inbox, SMART, holds, bindings, issue numbers, probe checks and gate feedback.
 
 ## Register Claude Code
 

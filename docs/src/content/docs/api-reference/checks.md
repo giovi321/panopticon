@@ -26,7 +26,7 @@ A `target` that is a URL is shown with its password and query values replaced by
 
 ## GET /api/checks
 
-Every check: down first, then unknown, up and paused, by node and id within a state.
+Every check: down first, then unknown, up and paused, by node and id within a state. A `state` or `node` that matches nothing answers `[]`.
 
 | Parameter | Meaning |
 |---|---|
@@ -46,6 +46,7 @@ Every check: down first, then unknown, up and paused, by node and id within a st
     "state": "up",
     "since": "2026-12-07T08:12:00Z",
     "affectsNode": false,
+    "expectFailure": false,
     "last": { "t": "2026-12-07T10:00:00Z", "s": "up", "latencyMs": 42 },
     "beats": [{ "t": "2026-12-07T10:00:00Z", "s": "up", "latencyMs": 42 }],
     "uptime": {
@@ -69,7 +70,7 @@ Every check: down first, then unknown, up and paused, by node and id within a st
 | `last` | the newest result; left out before the first one |
 | `beats` | the newest 60 results, oldest first. `s` is `up`, `down`, `unknown` (no result), `paused` or `maint` (under a maintenance window or a node hold) |
 | `uptime` | share of successful results over 24 h, 30 days and 1 year. `maint` results are not counted. `ratio` is `null` without data |
-| `rule` | `item` when an enabled threshold rule watches `probe/<id>/up` of the node, `availability` when the check affects the node and an enabled availability rule selects it, else `none` |
+| `rule` | `item` when an enabled threshold rule watches one of the check's items, `availability` when the check affects the node and an enabled availability rule selects it, else `none`. The items are looked at in this order, and the first one a rule covers decides: `probe/<id>/up`, `latency_ms`, `cert_days` (`tls`), `json_value` (`http` with a `json_path`) |
 | `ruleName` | the name of that rule, the one with the lowest id when several apply |
 
 ## GET /api/checks/{node}/{id}

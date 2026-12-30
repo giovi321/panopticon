@@ -21,7 +21,11 @@ description: The rules endpoints, the issue list and detail, and decisions.
   "enabled": true,
   "routes": {"raised": ["telegram", "mqtt"], "recovered": ["mqtt"]},
   "track": "lasting",
-  "gate": "ai"
+  "triage": "on_request",
+  "informational": false,
+  "gate": "ai",
+  "mutedUntil": null,
+  "overrides": []
 }
 ```
 
@@ -43,6 +47,9 @@ description: The rules endpoints, the issue list and detail, and decisions.
 | `enabled` | Boolean |
 | `routes` | Event kind to channel ids. Left out or `null`: channel defaults. An unknown kind or channel id is a `400` |
 | `track` | `lasting` (default), `always` or `never` |
+| `digest` | `daily HH:MM` collects the rule's events for the paging channels into one message a day; empty or left out sends each event |
+| `triage` | When the rule's issues go to the triage targets: `on_open`, `on_request` (default) or `off` |
+| `informational` | Boolean, default `false`. The rule's issues wait for you without being an incident: they stay listed, light no lamp of the node and estate towers and count in no open figure |
 | `gate` | The notification gate's mode for this rule: `ai` (default; an empty or missing value reads as `ai`), `always` (page without asking) or `never` (hold without asking). Any other value is a `400`. It applies to judged event kinds only. The triage actor cannot set it |
 | `mutedUntil` | RFC 3339 time or `null`. While it lies in the future the paging channels get none of the rule's events; the rule still evaluates. Must be in the future and within 366 days when set. Unmute with `null` |
 | `mutedBy` | Read only: the signed-in user who set the mute |
@@ -50,7 +57,7 @@ description: The rules endpoints, the issue list and detail, and decisions.
 
 The server normalises what it stores: `300s` comes back as `5m`.
 
-See [Rules and hysteresis](../../user-guide/rules/) for what the fields do.
+See [Rules and hysteresis](../../user-guide/rules/) for what the fields do. A rule has no folder field: its folder on the Rules screen is set with [`PUT /api/folders/items`](../folders/#put-apifoldersitems), with the rule id as the item ref.
 
 ### GET /api/rules
 
@@ -117,20 +124,20 @@ Replays a rule over the last days of history of the items it matches now, with t
  "days": 7, "source": "auto"}
 ```
 
-- `rule`: fields laid over the stored rule, as in the check, so the editor can test an edited rule before saving it; a full rule body works too, and fields left out stay. `overrides` inside it is ignored. It is validated like a saved rule, except that a missing name is allowed
-- `override`, `removeOverrides`: as in the check; a draft override replaces the stored one of its node and key whole
+- `rule`: fields laid over the stored rule, as in the check, so the editor can test an edited rule before saving it; a full rule body works too, and fields left out stay. `overrides` inside it is ignored. It is validated like a saved rule, except that a missing name is allowed. A draft that breaks a stored override that is in force is a `400`, as on save
+- `override`, `removeOverrides`: as in the check: a draft override replaces the stored one of its node and key whole, and `removeOverrides` drops stored ones
 - `days`: 1 to 14, default 7
-- `source`: `auto` (default) asks the sources in the configured order (`history.sources`); `home_assistant`, `openobserve` or `own` forces that one source. A source that is not configured is a `400`
+- `source`: `auto` (default) asks the sources in the configured order (`history.sources`); an integration instance id, or `own`, forces that one source. A source that is not available (no such instance, switched off, or one that does not serve history) is a `400`. The type names `home_assistant` and `openobserve` are still accepted when the configured list uses them
 
 `POST /api/rules/test` tests a rule that is not saved yet; the body must carry `rule`, the whole rule.
 
 The rule is tested as if it were switched on. Each item's history comes from the first source in the order that is reachable and covers it:
 
-- `home_assistant`: the recorder, through `/api/history/period` with `minimal_response` and `no_attributes`. The source is served by every running `home_assistant` integration instance (by id), then by `history.home_assistant` when its `url` is set; per item the first that covers it wins, and the source is listed only while one of them exists. An instance covers the items it imports under its own key prefix (`ha/<entity>`, or `ha/<instance id>/<entity>` for a later instance) and agent items through its entity registry: the MQTT discovery `unique_id` the ingest saw, else `server-status-<node>-<key with / as ->`, MQTT platform only. `history.home_assistant` maps an item to its entity by the MQTT discovery config Panopticon ingests: the `unique_id` looked up in Home Assistant's entity registry (websocket `config/entity_registry/list`, cached for `registry_refresh`), else the config's `default_entity_id` or `<component>.<object_id>`. A value holds until the next recorded state; `unavailable` and `unknown` have no value, so they neither raise nor clear
-- `openobserve`: the PromQL `query_range` endpoint, with the query from `history.openobserve.map`. An item whose key matches no entry is not covered. A value counts as reporting for two steps
+- A `home_assistant` instance: the recorder, through `/api/history/period` with `minimal_response` and `no_attributes`. Its address and token are the instance's. An instance covers the items it imports under its own key prefix (`ha/<entity>`, or `ha/<instance id>/<entity>` for a later instance) and agent items found in the entity registry by their MQTT discovery `unique_id`. The source is named by the instance id
+- An `openobserve` instance: the PromQL `query_range` endpoint, with the query from the instance's key map. An item whose key matches no entry is not covered. A value counts as reporting for two steps. The source is named by the instance id
 - `own`: Panopticon's own rolling history. A value counts as reporting for `history.sample_every` after its row, so an item that stopped reporting goes stale as it would have live
 
-An item no source covers is listed with `source: "none"` and a note. Answer, `200`:
+An item no source covers is listed with `source: "none"` and a note. The answer also carries `labels`, a map from each source name in it to its label. Answer, `200`:
 
 ```json
 {
@@ -159,11 +166,33 @@ An item no source covers is listed with `source: "none"` and a note. Answer, `20
 - `notes`: a source that could not be read (its error, never a credential), or more matched items than one test replays (60; narrow the selector)
 - Evaluation follows the live engine's 15 s tick, so times are exact to 15 s. Root-cause folding, the settle window and the boot grace are not replayed: each item is judged on its own values. Item freshness uses the global `stale_after` unless the rule sets its own
 
-Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is available (none configured, or the Home Assistant source has no running instance); `504` after 2 minutes.
+Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is available (none configured, or the Home Assistant source has no running instance); `504` after 2 minutes. The `429`, `503` and `504` answers are plain text.
 
 ### GET /api/history/sources
 
-The configured sources in the order they are asked, for the source picker: `{"enabled": true, "order": ["home_assistant", "own"]}`. `enabled` is false when there is none.
+The configured sources, for the source pickers and Settings > History sources. Viewers can read it.
+
+```json
+{
+  "enabled": true,
+  "order": ["ha-main", "own"],
+  "labels": {"ha-main": "Home Assistant (ha-main)", "own": "own history"},
+  "configured": ["ha-main", "o2", "own"],
+  "missing": [{"id": "o2", "why": "is switched off"}],
+  "candidates": [
+    {"id": "ha-main", "name": "Home Assistant", "type": "home_assistant", "typeName": "Home Assistant", "enabled": true}
+  ],
+  "legacyKeys": [{"key": "history.home_assistant.url", "source": "env"}],
+  "notice": ""
+}
+```
+
+- `enabled` is false when there is no source
+- `order`: the available sources in the order they are asked. An entry is an instance id or `own`
+- `labels`: the words for each source name in `order` and in answers, so a client never has to guess
+- `configured`: the effective `history.sources`. `missing`: entries of it that were skipped, with `why` in words, for example "is not an integration", "is switched off", "does not serve history", "is not running; see Settings > Integrations", "is switched off (retention 0s)" for `own`, or "has no enabled integration that serves history" for a type name. Labels read `<name> (<id>)`. The arrays are always present
+- `candidates`: every integration instance whose type serves history, enabled or not. The own history is not listed; clients add it
+- `legacyKeys`: old `history.home_assistant.*`, `history.openobserve.*` or `history.sources` keys still set, with where they are set (`env` or `db`), as for `GET /api/brokers`. `legacyKeys` lists deprecated history keys, except the `history.home_assistant.*` keys while Home Assistant still runs from them and the `history.openobserve.*` keys while OpenObserve does (without `PANOPTICON_SECRETS_KEY`: they still drive history), plus `history.sources` when it still names a type and an instance of that type exists. `notice` is a sentence for the user, for example when the old keys could not be moved because `PANOPTICON_SECRETS_KEY` is unset; empty otherwise
 
 ### GET /api/history/series
 
@@ -175,7 +204,7 @@ The values of items over a span, downsampled on the server, for the dashboard's 
 - `range`: a duration back from `to`, such as `1h`, `24h` or `7d` (default 24 h); or `from` as an RFC 3339 time. The span is at most 14 days
 - `to`: an RFC 3339 time, default now
 - `points`: buckets per series, 2 to 500, default 240
-- `source`: `auto` (default), or `home_assistant`, `openobserve` or `own` for that one source
+- `source`: `auto` (default), or an integration instance id, or `own`, for that one source
 
 Each series is cut into `points` equal buckets. A bucket holds the mean of the values in it as `v`, with `min` and `max`. A bucket without values carries the last value before it while that value still holds (for Home Assistant, which records changes only, until the next change; for the own history, `history.sample_every`; for OpenObserve, two steps); after that `v` is null, so a silent item draws a gap. `t` is the start of the bucket.
 
@@ -193,7 +222,7 @@ Each series is cut into `points` equal buckets. A bucket holds the mean of the v
 }
 ```
 
-`source` is the source each series came from, or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
+`labels` maps every source name in the answer to its label. `source` is the source each series came from (an instance id or `own`), or `none` with a `note` and no points; `ref` names the Home Assistant entity or OpenObserve query when one was read; `name` and `unit` come from the live item. `notes` lists sources that could not be read.
 
 Errors: `400` for a missing node or key, more than 32 items, a bad time, range or point count, a span over 14 days, or an unknown or unconfigured source; `503` when no history source is configured. Behind sign-in like every `/api` path.
 
@@ -218,6 +247,8 @@ Errors: `400` for a missing node or key, more than 32 items, a bad time, range o
   "ruleId": 5,
   "node": "host1",
   "itemKey": "",
+  "informational": false,
+  "light": {"lamps": [{"color": "red", "state": "blink"}], "rateHz": 1},
   "events": [
     {"at": "2026-12-07T10:02:00Z", "kind": "raised", "who": "core", "text": "host1 is down"},
     {"at": "2026-12-07T10:05:00Z", "kind": "folded", "who": "core", "text": "folded in: vm1"}
@@ -240,13 +271,17 @@ Errors: `400` for a missing node or key, more than 32 items, a bad time, range o
 | `children` | Names of the nodes folded into this issue |
 | `snoozedUntil` | Set while snoozed |
 | `resolved` | Set once resolved |
+| `informational` | `true` when the issue's rule is informational |
+| `acknowledgedAt` | When the issue was last seen, see [Stack light](../stack-light/#acknowledgement); left out until set |
+| `heldUntil` | Set while the issue's node is [held](../holds/) |
+| `light` | The issue's [stack light tower](../stack-light/#tower); left out when the stack light is off. The example shows one lamp of it |
 | `triage` | Triage state: `idle`, `thinking`, `answered` or `failed`, from the latest triage event. See the Triage section of `docs/API.md` |
 | `gate` | `GET /api/issues/{ref}` only, and only once the notification gate has decided on the issue: the newest applied decision, `{"decisionId", "decision", "reason", "source", "confidence", "at", "feedback"}` (`feedback` lists the verdict names and is left out when there are none). See the Notification gate section of `docs/API.md` |
 | `events` | The thread, oldest first. `who` is `core`, `me`, `vault` or `gate`. The kind `gate_hold` is the gate's "Held: <reason>" line and never pages |
 
 ### GET /api/issues
 
-Open and snoozed issues. `?all=1` adds ignored and resolved ones. `?number=<n>` returns every row with that vault number.
+Open and snoozed issues, newest first. `?all=1` adds ignored and resolved ones. `?informational=exclude` drops informational issues and `only` keeps just those. `?number=<n>` returns every row with that vault number, resolved ones included.
 
 ### POST /api/issue-numbers
 

@@ -93,6 +93,10 @@ Every node with its current state, and every link.
 | `lastSeen` | Last report; left out when never seen |
 | `issues` | The node's open and snoozed issues |
 | `foldedInto` | Id of the issue this node's failure is folded into, or `null` |
+| `bindings`, `bindingsMissing`, `unbound` | Bound entities, see [Map node bindings](#map-node-bindings) |
+| `detail` | Short state phrase of a container or stack (`restarting`, `exited (137)`, `3 of 4 running`); left out otherwise |
+| `goneSince` | When a container or stack left its host's list; left out otherwise |
+| `heldUntil`, `snoozedUntil` | End of the node's [hold](../holds/), and the latest snooze end when every counted issue of the node is snoozed; left out otherwise |
 
 | Link field | Meaning |
 |---|---|
@@ -101,7 +105,7 @@ Every node with its current state, and every link.
 | `type` | See the table above |
 | `failurePasses` | Whether a failure of `to` folds the issues of `from` |
 | `note` | Free text, up to 1000 characters |
-| `origin` | `manual`, or `import`. Editing an imported link keeps `import` |
+| `origin` | `manual`, `import` when the import created it, `agent` when an agent manifest drew it, `docker` for the links of containers and stacks. Editing a link keeps its origin |
 
 Nodes are sorted by name, links by id.
 

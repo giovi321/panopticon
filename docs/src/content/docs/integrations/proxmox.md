@@ -13,7 +13,7 @@ Panopticon reads a Proxmox cluster through its API and puts the PVE nodes, the v
 
 The role is needed on the token. With privilege separation on, giving it to the user alone leaves the token with no rights: the cluster list then comes back empty, and Test connection says so. `PVEAuditor` is read-only.
 
-4. On the Panopticon host, put the secret in the environment under a name that starts with `PANOPTICON_INT_`, for example `PANOPTICON_INT_PVE_TOKEN`, or in a file in `secrets_dir/integrations/`, for example `pve_token` Or open the integration form and use "Paste key" next to the field, which stores the key in `secrets_dir/integrations/` for you
+4. On the Panopticon host, put the secret in the environment under a name that starts with `PANOPTICON_INT_`, for example `PANOPTICON_INT_PVE_TOKEN`, or in a file in `secrets_dir/integrations/`, for example `pve_token`. Or open the integration form and use "Paste key" next to the field, which stores the key in `secrets_dir/integrations/` for you
 
 ## Add the integration
 

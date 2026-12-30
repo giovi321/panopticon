@@ -27,7 +27,7 @@ Panopticon is one Go service with an embedded web UI and a SQLite database. It r
 
 ### Issues are threads
 
-Each issue has its events, your decisions, the folded child nodes, the deliveries to channels, and its vault note. Ask the triage agent a question from the page: it reads the issue, the map and the notes the map points to, and changes nothing. Triage targets are Claude Code, the Claude API, a webhook or an MQTT consumer.
+Each issue has its events, your decisions, the folded child nodes, the deliveries to channels, and its vault note. Ask the triage agent a question from the page: it reads the issue, the map and the notes the map points to, and changes nothing. Triage targets are a coding agent reached over SSH (such as Claude Code), the Anthropic, OpenAI, OpenRouter or Ollama APIs, an OpenAI-compatible endpoint, a webhook or an MQTT consumer.
 
 <img src="docs/public/screenshots/issue.png" alt="An issue page: the thread with a triage answer, mute and ignore buttons, and the vault note" width="900">
 
@@ -68,8 +68,7 @@ The console works at 390 px wide.
 - Channels: Telegram, MQTT, a signed webhook, and Markdown issue notes in a vault, through an outbox that retries and keeps each thread in order
 - Integrations: Home Assistant, Proxmox VE, UniFi Network, Syncthing and NUT UPS (read-only), OpenObserve, REST JSON and MQTT JSON sources, a webhook that takes the JSON of your own scripts, MQTT brokers, a push contract
 - AI notification gate (off until switched on): an AI step decides whether a page goes out or is held, fail-open, with Telegram buttons for your own account only; a burst cap per rule and node and an hourly flood guard per channel apply with the gate off too
-- SMART review retry: Review now retries a failed review of the newest long test
-- Viewers see no integration secret references
+- SMART reviews: an AI target reads each drive's self-test result and SMART counters and gives a verdict, shown on the Storage screen as a signal matrix with 30-day trend charts
 - Own probes: TCP, HTTP, TLS certificate and DNS checks
 - Checks and Rules lists with nested folders, search and filters, saved views and a "Needs attention" strip
 - MCP server with named bearer tokens, read and write tools, and an activity log
@@ -82,6 +81,9 @@ The console works at 390 px wide.
 - v1.3.0 for the container inventory
 - v1.4.0 for SMART self-test results
 - v1.5.0 for the storage layout view (v1.5.1 also drops pseudo mounts)
+- v1.6.0 for the agent config on Settings > Agents
+- v1.7.0 for the SMART self-test schedule and Run now
+- v1.8.0 for the kernel log disk rules
 
 Any other sender can use `POST /api/ingest`.
 

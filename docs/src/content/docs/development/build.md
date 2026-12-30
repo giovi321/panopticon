@@ -45,7 +45,7 @@ To run against real data, set the environment (`PANOPTICON_DATABASE=./panopticon
 
 `web/` is React with Vite, TypeScript, Tailwind CSS 4 and shadcn/ui components copied into `web/src/components/ui`. Fonts are bundled through Fontsource; nothing is loaded from the network at runtime. The design system is in `DESIGN.md` at the repository root; the screens and components in `docs/UI.md`.
 
-Navigation is a small hash switch (`#/`, `#/issues`, `#/issues/<ref>`, `#/map`, `#/rules`). The Map screen and its graph libraries (xyflow, elkjs) are loaded only when the tab opens.
+Navigation is a small hash switch with no router library: `#/`, `#/status/<id>`, `#/map`, `#/checks`, `#/storage`, `#/rules`, `#/issues`, `#/maintenance`, `#/gate` and `#/settings/...`, with the detail addresses listed in `docs/UI.md`. The Map screen and its graph libraries (xyflow, elkjs) are loaded only when the tab opens.
 
 ## Documentation site
 

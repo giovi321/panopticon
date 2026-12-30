@@ -8,7 +8,7 @@ Panopticon reads a UniFi OS console (a UDM-Pro, for example) through the officia
 ## Create the API key
 
 1. In UniFi Network, open Settings > Control Plane > Integrations and create an API key. Copy it; the console shows it once
-2. On the Panopticon host, put the key in the environment under a name that starts with `PANOPTICON_INT_`, for example `PANOPTICON_INT_UNIFI_KEY`, or in a file in `secrets_dir/integrations/`, for example `unifi_key`. A new environment variable needs a restart of Panopticon Or open the integration form and use "Paste key" next to the field, which stores the key in `secrets_dir/integrations/` for you
+2. On the Panopticon host, put the key in the environment under a name that starts with `PANOPTICON_INT_`, for example `PANOPTICON_INT_UNIFI_KEY`, or in a file in `secrets_dir/integrations/`, for example `unifi_key`. A new environment variable needs a restart of Panopticon. Or open the integration form and use "Paste key" next to the field, which stores the key in `secrets_dir/integrations/` for you
 
 ## Read the certificate pin
 

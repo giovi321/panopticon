@@ -11,7 +11,7 @@ Runs on every pull request, on pushes to `main`, on `v*` tags, and on demand. It
 
 | Job | Runs on | Permissions | Steps |
 |---|---|---|---|
-| `build` | every trigger | `contents: read` | `go vet` and `go test` in a `golang:1` container, then the image build (`docker build`, front end included) |
+| `build` | every trigger | `contents: read` | `go vet` and `go test`, then `go test -race`, in a `golang:1` container, then the image build (`docker build`, front end included) |
 | `publish` | pushes to `main` and `v*` tags, after `build` passes | `contents: read`, `packages: write` | Build the image again, push `ghcr.io/giovi321/panopticon` as `sha-<short>` and `main` (or the release tag), write the image digest to the run summary |
 
 Pull requests never reach `publish`, so code from a fork never runs with write access. The workflows do not use `pull_request_target`. A branch protection or ruleset should require the status check `build`.

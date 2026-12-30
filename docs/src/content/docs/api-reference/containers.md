@@ -3,7 +3,7 @@ title: Containers
 description: Docker containers and compose stacks, with their nodes, ids, items, default rules and GET /api/containers.
 ---
 
-Docker containers and compose stacks. They come from each host's container list: the `panopticon/containers` topic above when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
+Docker containers and compose stacks. They come from each host's container list: the `panopticon/containers` topic when the agent sends it, otherwise the attributes of the `docker/docker_containers` item that every server-status agent with Docker publishes (`{"containers": [{"name", "image", "state", "health", "project", "update"}], "omitted": n}`). While a host's topic has arrived within the last 30 min its attributes list is ignored, so an agent that is downgraded falls back on its own.
 
 ## Nodes and links
 
@@ -70,7 +70,7 @@ Per host with containers, its stacks with their containers, then the containers 
 
 `state` is the node state; `docker` the engine's word; `health` is `healthy`, `unhealthy` or `""` without a healthcheck; `restartCount`, `exitCode`, `restartPolicy` and `started` are null or left out without the topic; `goneSince` is set on a gone container or stack. `detail` is the phrase the screens show (also on `GET /api/map` nodes): `restarting`, `unhealthy`, `exited (137)`, `gone`, or for a stack `3 of 4 running, 1 unhealthy`.
 
-`suggestions` lists hand-made or imported map nodes whose id or name equals a container name, a compose service or a project, ignoring case: they look like the same thing. Nothing is merged and no duplicate is created silently: the container node exists on its own and the suggestion waits for the owner (bindings: see C8). Suggestions are held in memory and found again on the next list.
+`suggestions` lists hand-made or imported map nodes whose id or name equals a container name, a compose service or a project, ignoring case: they look like the same thing. Nothing is merged and no duplicate is created silently: the container node exists on its own and the suggestion waits for the owner (see [Map node bindings](https://github.com/giovi321/panopticon/blob/main/docs/API.md#map-node-bindings)). Suggestions are held in memory and found again on the next list.
 
 `GET /api/hosts` rows carry `containers` (`total`, `running`, `unhealthy`, `restarting`, `updates`) from the host's `docker/*` items; left out on a host without Docker.
 
