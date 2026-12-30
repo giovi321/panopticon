@@ -156,20 +156,30 @@ func (s *Server) folderDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// folderPlace files items into a folder; a null folderId unfiles them.
+// folderPlace files items into a folder; a null folderId unfiles them and an
+// absent one is refused.
 func (s *Server) folderPlace(w http.ResponseWriter, r *http.Request) {
 	if s.noFolders(w) {
 		return
 	}
 	var in struct {
-		Screen   string   `json:"screen"`
-		ItemRefs []string `json:"itemRefs"`
-		FolderID *int64   `json:"folderId"`
+		Screen   string          `json:"screen"`
+		ItemRefs []string        `json:"itemRefs"`
+		FolderID json.RawMessage `json:"folderId"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	if err := s.Folders.PlaceItems(in.Screen, in.ItemRefs, in.FolderID); err != nil {
+	if in.FolderID == nil {
+		writeJSONCode(w, http.StatusBadRequest, map[string]string{"error": "folderId is required; null unfiles"})
+		return
+	}
+	var folder *int64
+	if err := json.Unmarshal(in.FolderID, &folder); err != nil {
+		badRequest(w, "body: folderId must be a folder id or null")
+		return
+	}
+	if err := s.Folders.PlaceItems(in.Screen, in.ItemRefs, folder); err != nil {
 		folderErr(w, err)
 		return
 	}

@@ -155,6 +155,15 @@ func TestFoldersAPIErrorsInWords(t *testing.T) {
 			t.Errorf("unknown field %s %s = %d %s", c[0], c[1], w.Code, w.Body)
 		}
 	}
+	for _, c := range []struct{ body, words string }{
+		{`{"screen":"checks","itemRefs":["host1/ssh"]}`, "folderId is required; null unfiles"},
+		{`{"screen":"checks","itemRefs":["host1/ssh"],"folderId":"top"}`, "body: folderId must be a folder id or null"},
+	} {
+		w := r.do("PUT", "/api/folders/items", c.body)
+		if w.Code != 400 || !strings.HasSuffix(decode[map[string]string](t, w)["error"], c.words) {
+			t.Errorf("PUT %s = %d %s", c.body, w.Code, w.Body)
+		}
+	}
 	for _, body := range []string{`{"parentId":"top"}`, `{"parentId":1.5}`} {
 		if w := r.do("PATCH", at(1), body); w.Code != 400 {
 			t.Errorf("PATCH %s = %d %s", body, w.Code, w.Body)

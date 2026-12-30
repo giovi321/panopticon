@@ -1818,7 +1818,7 @@ The Checks and Rules screens file their items in nested folders, one tree per sc
 | `POST /api/folders` | `{screen, parentId, name}` | The folder |
 | `PATCH /api/folders/{id}` | `{name?, parentId?, position?}` | The folder |
 | `DELETE /api/folders/{id}` | | `204`; child folders and items move to the parent |
-| `PUT /api/folders/items` | `{screen, itemRefs: [...], folderId \| null}` | `204`; `null` unfiles |
+| `PUT /api/folders/items` | `{screen, itemRefs: [...], folderId \| null}` | `204`; `folderId` is required and `null` unfiles |
 
 `parentId` is `null` at the top level. In a `PATCH`, a `parentId` left out keeps the parent and `null` moves the folder to the top level. Folders are listed by name, ignoring case. A name is 1 to 80 characters, folders nest at most 6 levels deep, and one `PUT` takes 1 to 500 item refs. Deleting a folder deletes no item: items of a top-level folder become unfiled, and a child folder whose name is already taken in the parent merges into that folder.
 
