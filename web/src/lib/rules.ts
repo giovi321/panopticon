@@ -64,6 +64,19 @@ export type Rule = {
   overrides?: Override[]
 }
 
+// Order of attention: switched-on rules first, critical before warning, then by name.
+export function compareRules(a: Rule, b: Rule): number {
+  return (
+    Number(b.enabled) - Number(a.enabled) ||
+    Number(b.severity === "critical") - Number(a.severity === "critical") ||
+    a.name.localeCompare(b.name)
+  )
+}
+
+export function sortRules(rs: Rule[]): Rule[] {
+  return [...rs].sort(compareRules)
+}
+
 export type RuleNode = { id: string; name: string; kind: string; tags?: string[] | null }
 export type RuleItem = {
   id: string

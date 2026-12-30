@@ -31,6 +31,7 @@ import {
   tagChoices,
   toggle,
   selectorWords,
+  sortRules,
   type GateMode,
   type Override,
   type Rule,
@@ -147,16 +148,6 @@ function errorText(res: Result): string {
   return typeof b === "string" && b ? b.trim() : `The server answered ${res.status}`
 }
 
-// Order of attention: switched-on rules first, critical before warning, then by name.
-function sorted(rs: Rule[]): Rule[] {
-  return [...rs].sort(
-    (a, b) =>
-      Number(b.enabled) - Number(a.enabled) ||
-      Number(b.severity === "critical") - Number(a.severity === "critical") ||
-      a.name.localeCompare(b.name),
-  )
-}
-
 const FIELD_ID: Record<string, string> = {
   name: "f-name",
   type: "f-type",
@@ -257,7 +248,7 @@ export function RulesScreen({ tick }: { tick: number }) {
   const [busy, setBusy] = useState<number | null>(null)
   const [muteError, setMuteError] = useState<string | null>(null)
 
-  const list = useMemo(() => sorted(Array.isArray(rules.data) ? rules.data : []), [rules.data])
+  const list = useMemo(() => sortRules(Array.isArray(rules.data) ? rules.data : []), [rules.data])
   const nodeList = useMemo(() => (Array.isArray(nodes.data) ? nodes.data : []), [nodes.data])
   const itemList = useMemo(() => (Array.isArray(items.data) ? items.data : []), [items.data])
   const current = typeof editing === "number" ? (list.find((r) => r.id === editing) ?? null) : null
