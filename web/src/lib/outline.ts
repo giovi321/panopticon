@@ -195,6 +195,17 @@ export function rollupOf<T>(model: ScreenModel<T>, items: T[]): Rollup {
   return { word: model.quiet, tone: "ink2", total }
 }
 
+// toneOf is how bad one item is: the tone of its rollup state, ink2 for the rest.
+export function toneOf<T>(model: ScreenModel<T>, t: T): Tone {
+  return model.rollup.find((r) => r.state === model.state(t))?.tone ?? "ink2"
+}
+
+// worstTone is the tone the attention strip takes from its rows.
+export function worstTone<T>(model: ScreenModel<T>, items: T[]): Tone {
+  const tones = new Set(items.map((t) => toneOf(model, t)))
+  return tones.has("blaze") ? "blaze" : tones.has("ochre") ? "ochre" : "ink2"
+}
+
 export function buildOutline<T>(model: ScreenModel<T>, items: T[], data: FolderData | null, s: FilterState): Outline<T> {
   const filtered = filterActive(knownFilter(s, data))
   const sorted = [...items].sort(model.compare)

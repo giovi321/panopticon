@@ -24,6 +24,8 @@ import {
   folderPath,
   knownFilter,
   parseFilterHash,
+  toneOf,
+  worstTone,
   type FilterState,
   type SavedView,
 } from "@/lib/outline"
@@ -510,6 +512,7 @@ export function RulesView({
   const filtered = filterActive(known)
   const query = filterQuery(filters)
   const outline = buildOutline(model, all, data, filters)
+  const strip = attention(model, all, data, filters)
 
   const { open, setOpen } = useOutlineOpen(model, all, data, filters, outline, savedOpen, onOpenChange)
   const editing = useFolderEditing({ model, items: all, filters, folders, actions: folderActions, setOpen, nameOf: (r) => r.name })
@@ -636,7 +639,9 @@ export function RulesView({
                 ) : (
                   <>
                     <AttentionStrip
-                      rows={attention(model, all, data, filters)}
+                      rows={strip}
+                      tone={worstTone(model, strip)}
+                      rowTone={(r) => toneOf(model, r)}
                       refOf={model.ref}
                       renderItem={compact}
                       pathOf={(r) => folderPath(data?.folders ?? [], data?.items[model.ref(r)])}

@@ -28,6 +28,8 @@ import {
   folderPath,
   knownFilter,
   parseFilterHash,
+  toneOf,
+  worstTone,
   type FilterState,
   type SavedView,
 } from "@/lib/outline"
@@ -291,6 +293,7 @@ export function ChecksView({
   const filtered = filterActive(known)
   const query = filterQuery(filters)
   const outline = buildOutline(checkModel, all, data, filters)
+  const strip = attention(checkModel, all, data, filters)
   const count = (state: CheckRow["state"]) => all.filter((r) => r.state === state).length
 
   const [rowPause] = useState(() => createRowPauseStore((input, init) => fetch(input, init), () => onChanged?.()))
@@ -466,7 +469,9 @@ export function ChecksView({
                 ) : (
                   <>
                     <AttentionStrip
-                      rows={attention(checkModel, all, data, filters)}
+                      rows={strip}
+                      tone={worstTone(checkModel, strip)}
+                      rowTone={(r) => toneOf(checkModel, r)}
                       refOf={checkModel.ref}
                       renderItem={link}
                       pathOf={(r) => folderPath(data?.folders ?? [], data?.items[r.ref])}

@@ -22,7 +22,9 @@ import {
   rollupOf,
   saveView,
   subtree,
+  toneOf,
   viewCount,
+  worstTone,
   type FilterState,
   type Group,
   type Outline,
@@ -82,6 +84,19 @@ function all(o: Outline<Item>): Group<Item>[] {
 const byKey = (o: Outline<Item>, key: string) => all(o).find((g) => g.key === key)
 const refs = (ts: Item[]) => ts.map((t) => t.ref)
 const build = (s: FilterState = EMPTY_FILTER, d: FolderData | null = placed, ts = items) => buildOutline(model, ts, d, s)
+
+describe("strip tone", () => {
+  it("is the tone of one item's state", () => {
+    expect((["down", "unknown", "paused", "up"] as const).map((k) => toneOf(model, item("a/1", k)))).toEqual(["blaze", "ochre", "ink2", "ink2"])
+  })
+
+  it("is the worst tone of the rows, whatever their order", () => {
+    expect(worstTone(model, [item("a/1", "unknown"), item("a/2", "down")])).toBe("blaze")
+    expect(worstTone(model, [item("a/1"), item("a/2", "unknown")])).toBe("ochre")
+    expect(worstTone(model, [item("a/1", "paused")])).toBe("ink2")
+    expect(worstTone(model, [])).toBe("ink2")
+  })
+})
 
 describe("rollup", () => {
   it("rollup names the worst state through nested folders", () => {

@@ -4,7 +4,7 @@ import { AttentionStrip } from "@/components/outline/attention-strip"
 import { OutlineTable } from "@/components/outline/outline-table"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import type { FolderData } from "@/lib/folders"
-import { buildOutline, EMPTY_FILTER, type FilterState, type ScreenModel } from "@/lib/outline"
+import { buildOutline, EMPTY_FILTER, type FilterState, type ScreenModel, type Tone } from "@/lib/outline"
 
 type Item = { node: string; down: boolean }
 
@@ -129,10 +129,12 @@ describe("outline table", () => {
   })
 })
 
-const strip = (list: Item[]) =>
+const strip = (list: Item[], tone: Tone = "blaze") =>
   renderToStaticMarkup(
     <AttentionStrip<Item>
       rows={list}
+      tone={tone}
+      rowTone={(t) => (t.down ? "blaze" : "ink2")}
       refOf={(t) => t.node}
       renderItem={(t) => t.node}
       pathOf={(t) => (t.node === "host1" ? ["Infrastructure", "Remote access"] : [])}
@@ -148,7 +150,21 @@ describe("attention strip", () => {
     expect(html).toContain("Infrastructure › Remote access")
     expect(html).toContain("Not in a folder")
     expect(html).toContain("for 3 h")
-    expect(html).toContain("border-l-blaze")
+    expect(html).toMatch(/<section[^>]*border border-blaze/)
+    expect(html).not.toContain("border-l-")
+  })
+  it("the border follows the tone it is given", () => {
+    const quiet = [{ node: "host2", down: false }]
+    expect(strip(quiet, "ochre")).toMatch(/<section[^>]*border border-ochre/)
+    expect(strip(quiet, "ink2")).toMatch(/<section[^>]*border border-rule-strong/)
+    expect(strip(quiet, "ochre")).not.toContain("blaze")
+  })
+  it("a blaze row takes the blaze wash and the time leads in ink", () => {
+    const html = strip([...items, { node: "host2", down: false }])
+    const li = html.match(/<li[^>]*>/g)!
+    expect(li[0]).toContain("bg-blaze-wash")
+    expect(li[1]).not.toContain("bg-blaze-wash")
+    expect(html).toMatch(/font-mono font-semibold text-ink"[^>]*>for 3 h</)
   })
   it("empty strip is one quiet line", () => {
     const html = strip([])
