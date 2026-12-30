@@ -20,7 +20,8 @@ REVIEW=no
 # Runner contract v1: one JSON object on stdin, one JSON object as the last
 # line of stdout. Once the script ran it exits 0; the status says how it went.
 # Requires jq and coreutils timeout. Without deadline_s the runner allows
-# itself 300 s; a deadline_s under 20 is refused as too short for a run.
+# itself 300 s; a deadline_s under 20 is refused as too short for a run. A probe
+# runs no model and is answered at any deadline.
 set -u
 START=$(date +%s)
 TEXTKIND=no
@@ -87,11 +88,9 @@ jq -e '(.deadline_s == null) or ((.deadline_s | type) == "number" and .deadline_
 	emit refused "deadline_s must be a number of at least 0"
 deadline=$(jq -r '(.deadline_s // 300) | floor' "$dir/in" 2>/dev/null)
 case $deadline in '' | *[!0-9]*) deadline=300 ;; esac
-[ "$deadline" -ge 20 ] || emit refused "deadline_s $deadline is too short for a run"
-budget=$((deadline - 10))
-
-case $kind in
-panopticon.probe)
+# The probe comes before the minimum of a run: "Test connection" sends it with
+# deadline_s 15.
+if [ "$kind" = panopticon.probe ]; then
 	if command -v timeout >/dev/null 2>&1; then
 		version=$(timeout -k 2 10 "$CLI" --version 2>/dev/null | head -n 1)
 	else
@@ -99,7 +98,11 @@ panopticon.probe)
 	fi
 	EXTRA=$(jq -cn --argjson kinds "$KINDS" --arg v "$version" '{kinds: $kinds, agent_version: $v}')
 	emit ok ""
-	;;
+fi
+[ "$deadline" -ge 20 ] || emit refused "deadline_s $deadline is too short for a run"
+budget=$((deadline - 10))
+
+case $kind in
 panopticon.triage) ;;
 panopticon.smart-review | panopticon.notify-gate)
 	[ "$REVIEW" = yes ] || emit refused "this runner cannot run a review or a gate decision without tools"

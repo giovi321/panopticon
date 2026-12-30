@@ -24,7 +24,7 @@ stdin is one JSON object, UTF-8. A runner may refuse a payload over 1 MiB with `
 | `kind` | `panopticon.triage`, `panopticon.smart-review`, `panopticon.notify-gate` or `panopticon.probe` |
 | `session` | the session id, the same as in the command |
 | `model` | a model hint, omitted when the target sets none; the runner may ignore it |
-| `deadline_s` | whole seconds the runner has, omitted when there is no deadline. The reference runners allow themselves 300 s without one and refuse a deadline under 20 s |
+| `deadline_s` | whole seconds the runner has, omitted when there is no deadline. The reference runners allow themselves 300 s without one and refuse a run with a deadline under 20 s; they answer a probe at any deadline |
 
 Fields by kind:
 

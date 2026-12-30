@@ -42,20 +42,20 @@ func (t *Toolset) maintenanceTools() []triage.Tool {
 	return []triage.Tool{
 		{
 			Name: "create_maintenance_window", Write: true,
-			Description: "Open a maintenance window: for its scope and time, the paging channels (Telegram, webhook) get none of the alert events, as the Maintenance screen does. Refused for the triage agent. " +
+			Description: "Open a maintenance window: for its scope and time, the paging channels (Telegram, webhook) get none of the alert events, as the Maintenance screen does. " +
 				"The window starts at from (default now) and ends at until or after duration.",
 			Properties: props(false),
 			Run:        t.createMaintenance,
 		},
 		{
 			Name: "update_maintenance_window", Write: true, Idempotent: true,
-			Description: "Change a maintenance window: give only the fields to change. Refused for the triage agent.",
+			Description: "Change a maintenance window: give only the fields to change.",
 			Properties:  props(true), Required: []string{"id"},
 			Run: t.updateMaintenance,
 		},
 		{
 			Name: "end_maintenance_window", Write: true, Idempotent: true,
-			Description: "End a maintenance window now (what End now does in the web UI, DELETE /api/maintenance/{id}); the window stays in the list as ended. Refused for the triage agent.",
+			Description: "End a maintenance window now (what End now does in the web UI, DELETE /api/maintenance/{id}); the window stays in the list as ended.",
 			Properties:  map[string]any{"id": map[string]any{"type": "integer", "description": "Window id, from list_maintenance_windows"}}, Required: []string{"id"},
 			Run: t.endMaintenance,
 		},
