@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
+import { type ReactNode } from "react"
+import { RuleRowMenu, RulesScreen, RulesView, type RulesViewProps } from "@/rules"
+import { MeContext, type Me } from "@/lib/role"
+import type { FolderActions, FolderData, FolderStoreState } from "@/lib/folders"
+import type { Issue } from "@/lib/issues"
+import { EMPTY_FILTER, type FilterState } from "@/lib/outline"
+import type { Rule } from "@/lib/rules"
+
+// The screen reads through useJSON, which fetches in an effect the server
+// renderer never runs. The deep link test gives it its answers here.
+const answers = vi.hoisted(() => ({ byUrl: {} as Record<string, unknown> }))
+vi.mock("@/lib/data", async (actual) => ({
+  ...(await actual<typeof import("@/lib/data")>()),
+  useJSON: (url: string) => ({ data: answers.byUrl[url] ?? null, error: null, signedOut: false, loaded: url in answers.byUrl }),
+}))
+
+// The server renders no menu content, so the menus render open here.
+vi.mock("@/components/ui/dropdown-menu", () => {
+  type P = { children?: ReactNode; asChild?: boolean }
+  return {
+    DropdownMenu: ({ children }: P) => <>{children}</>,
+    DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
+    DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
+  }
+})
+
+beforeAll(() => {
+  vi.stubGlobal("location", { hash: "", pathname: "/" })
+})
+afterAll(() => vi.unstubAllGlobals())
+
+const rule = (id: number, name: string, over: Partial<Rule> = {}): Rule => ({
+  id,
+  name,
+  type: "threshold",
+  selector: { node: "*", key: "fs_usage/*" },
+  raise: "[VALUE] > 90",
+  raiseFor: "5m",
+  clear: "[VALUE] < 80",
+  clearFor: "5m",
+  severity: "warning",
+  enabled: true,
+  ...over,
+})
+
+const override = { node: "host1", raise: "[VALUE] > 95", selected: true }
+const later = new Date(Date.now() + 3600_000).toISOString()
+
+const rules: Rule[] = [
+  rule(1, "Disk usage"),
+  rule(2, "Memory usage", { selector: { node: "*", key: "memory_used_percent" }, mutedUntil: later }),
+  rule(3, "Load", { selector: { node: "*", key: "load_1m" }, enabled: false, overrides: [override] }),
+  rule(4, "Spare rule", { selector: { node: "*", key: "uptime" }, enabled: false }),
+  rule(5, "Check down", { selector: { node: "*", key: "probe/*/up" }, severity: "critical" }),
+]
+
+const issues = [{ id: 7, ruleId: 5, state: "open", opened: new Date(Date.now() - 7200_000).toISOString() }] as unknown as Issue[]
+
+const store = (data: FolderData | null = { folders: [], items: {} }, over: Partial<FolderStoreState> = {}): FolderStoreState => ({
+  data,
+  loadError: null,
+  busy: null,
+  error: null,
+  ...over,
+})
+const actions = {} as FolderActions // server rendering calls none of them
+const views = { list: [], saving: false, error: null, onSave: () => {}, onRemove: () => {} }
+const filters = (over: Partial<FilterState> = {}): FilterState => ({ ...EMPTY_FILTER, ...over })
+
+const view = (over: Partial<RulesViewProps> = {}, role: "admin" | "viewer" = "admin") => {
+  const me: Me = { name: "alex", method: "local", role }
+  return renderToStaticMarkup(
+    <MeContext.Provider value={me}>
+      <RulesView
+        rules={rules}
+        issues={issues}
+        nodes={[]}
+        items={[]}
+        matchesKnown
+        selected={null}
+        filters={filters()}
+        onFilters={() => {}}
+        folders={store()}
+        folderActions={role === "admin" ? actions : undefined}
+        views={views}
+        savedOpen={null}
+        onOpenChange={() => {}}
+        busy={null}
+        muteError={null}
+        onOpen={() => {}}
+        onNew={() => {}}
+        onToggle={() => {}}
+        onMute={async () => true}
+        {...over}
+      />
+    </MeContext.Provider>,
+  )
+}
+
+const table = (html: string) => html.slice(html.indexOf("<table"), html.indexOf("</table>"))
+const trs = (html: string) => table(html).match(/<tr[\s>].*?<\/tr>/g) ?? []
+const tr = (html: string, text: string) => trs(html).find((r) => r.includes(text)) ?? ""
+const strip = (html: string) => html.slice(html.indexOf('<section aria-label="Needs attention"'), html.indexOf("<table"))
+const text = (html: string) => html.replace(/<[^>]+>/g, "")
+
+const tree: FolderData = {
+  folders: [
+    { id: 1, parentId: null, name: "Probes", position: 0 },
+    { id: 2, parentId: null, name: "Tuning", position: 0 },
+  ],
+  items: { "5": 1, "3": 2 },
+}
+
+describe("rules outline", () => {
+  it("header counts total, on, firing and muted", () => {
+    expect(text(view())).toContain("5 rules, 3 on, 1 firing, 1 muted")
+  })
+  it("the strip lists firing, muted and overridden rules, on or off", () => {
+    const s = strip(view({ folders: store(tree) }))
+    expect(s).toContain("Check down")
+    expect(s).toContain("for 2 h")
+    expect(s).toContain("Probes")
+    expect(s).toContain("Memory usage")
+    expect(s).toContain("muted until")
+    expect(s).toContain("Load")
+    expect(s).toContain("1 override")
+    expect(s).not.toContain("Spare rule")
+    expect(s).not.toContain("Disk usage")
+  })
+  it("problem folders render open", () => {
+    const html = view({ folders: store(tree) })
+    expect(tr(html, "Close Probes")).toContain('aria-expanded="true"')
+    const tuning = tr(html, "Open Tuning")
+    expect(tuning).toContain('aria-expanded="false"')
+    expect(text(tuning)).toContain("1 overridden")
+  })
+  it("Tree by Watches groups by family", () => {
+    const defaults = [
+      rule(1, "Disk usage"),
+      rule(2, "RAID failed devices", { selector: { node: "*", key: "*/raid_failed_devices" } }),
+      rule(3, "Memory usage", { selector: { node: "*", key: "memory_used_percent" } }),
+      rule(4, "Machine unreachable", { type: "availability", selector: { node: "*", key: "" } }),
+      rule(5, "Check down", { selector: { node: "*", key: "probe/*/up" } }),
+    ]
+    const html = view({ rules: defaults, issues: [], filters: filters({ tree: "watches" }) })
+    const groups = [...table(html).matchAll(/aria-label="(?:Open|Close) ([^"]+)"/g)].map((m) => m[1])
+    expect(groups).toEqual(["Checks", "Disks and RAID", "Machines"])
+  })
+  it("viewer sees no write controls", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }))
+    const admin = view({ folders: store(tree) })
+    const viewer = view({ folders: store(tree) }, "viewer")
+    vi.unstubAllGlobals()
+    vi.stubGlobal("location", { hash: "", pathname: "/" })
+    for (const control of ["New folder", "New rule", 'type="checkbox"', 'draggable="true"', "Actions for", "Move to folder", 'role="switch"', "Mute rule Check down", "Edit rule"]) {
+      expect(admin).toContain(control)
+      expect(viewer).not.toContain(control)
+    }
+    expect(viewer).toContain("Save this view")
+    expect(viewer).toContain("Open rule Check down")
+  })
+  it("names a checkbox after its rule", () => {
+    expect(view({ folders: store(tree) })).toContain('aria-label="Select Check down"')
+  })
+  it("marks a firing rule in its row", () => {
+    const html = view({ folders: store(tree) })
+    const row = tr(html, "Check down")
+    expect(row).toContain('data-state="down"')
+    expect(row).toContain("firing")
+  })
+  it("shows the orb beside the switch of a rule write in flight", () => {
+    const html = view({ busy: 1 })
+    expect(tr(html, "Disk usage")).toContain('aria-label="Saving"')
+    expect(tr(html, "Check down")).not.toContain('aria-label="Saving"')
+  })
+  it("folders failing to load keep the list flat", () => {
+    const html = view({ folders: store(null, { loadError: "answered 500" }) })
+    expect(html).not.toContain('aria-expanded="true"')
+    expect(html).toContain("Folders could not be loaded. This page retries every 30 s.")
+  })
+  it("says why open issues could not be read", () => {
+    expect(view({ issuesError: "answered 500" })).toContain("Open issues could not be loaded")
+  })
+  it("keeps the empty statement", () => {
+    const html = view({ rules: [] })
+    expect(html).toContain("No rules yet")
+    expect(html).toContain("Without a rule nothing can raise an issue.")
+  })
+  it("keeps the skeleton while loading", () => {
+    const html = view({ rules: null })
+    expect(html).toContain("skeleton")
+    expect(html).not.toContain("Needs attention")
+  })
+  it("no match offers Clear filters", () => {
+    const html = view({ filters: filters({ q: "zulu" }) })
+    expect(html).toContain("No rule matches these filters")
+    expect(html).toContain("Clear filters")
+  })
+  it("has a row menu that moves only with somewhere to move", () => {
+    expect(renderToStaticMarkup(<RuleRowMenu name="Load" onMove={() => {}} />)).toContain("Move to folder")
+  })
+})
+
+describe("the rules screen", () => {
+  it("the deep link keeps the filter", () => {
+    answers.byUrl = { "/api/rules": rules, "/api/issues": issues, "/api/nodes": [], "/api/items": [] }
+    vi.stubGlobal("location", { hash: "#/rules/5?state=firing", pathname: "/" })
+    const html = renderToStaticMarkup(<RulesScreen tick={0} />)
+    answers.byUrl = {}
+    expect(html).toContain("rule 5")
+    expect(html).toContain("Close editor")
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Firing</)
+    expect(table(html)).not.toContain("Disk usage")
+  })
+})
