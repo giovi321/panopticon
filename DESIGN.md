@@ -258,6 +258,8 @@ There are no shadows. Depth comes from three tonal steps (sunk, ground, surface)
 ### Named Rules
 **The Flat Sheet Rule.** Surfaces sit flat on the ground and are separated by hairlines. Hover darkens a surface to `sunk`; nothing lifts.
 
+**The Selection Edge Rule.** A 3px ink left edge on a row's first cell means one thing: this row is the one open or selected (the open rule, the selected maintenance window, the marked disk and SMART rows in Storage). It is a selection marker, never decoration. Panels, strips and state rows do not take a coloured side stripe; their tone goes on the full border or the wash.
+
 ## Shapes
 
 Every rectangle has a 2px radius (`--radius: 0.125rem`), close enough to square to read as a printed sign. The sign shapes come from clipping: the finger sign is a rectangle clipped to a pointed right end (a 1.1rem point), its border drawn by a 1px (2px when selected) edge layer under the clipped face. Its tip carries a horizontal trail blaze: white, band colour, white, in thirds. The host state marker is a square rotated 45 degrees into a lozenge (8px, 9.6px when down). The thinking orb and the live dot are the only circles.
@@ -409,6 +411,7 @@ Loading shows 0.6rem hairline-coloured skeleton bars in place of rows and finger
 - **Don't** use sign yellow for a state, a severity, a badge or a highlight inside the work area
 - **Don't** use alpine blue for links, primary actions or anything that is not the triage agent; the thinking orb on other work in progress is the one exception
 - **Don't** add shadows or lift surfaces on hover; darken to `sunk` instead
+- **Don't** put a side stripe on a panel, strip or card to show its tone; the 3px ink left edge is kept for the selected row only
 - **Don't** round corners beyond 2px (4px at most for `lg`); the orb and the live dot are the only circles
 - **Don't** colour a healthy host or add a state word to it
 - **Don't** set prose or labels in the Mono cut
