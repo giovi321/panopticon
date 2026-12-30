@@ -35,6 +35,7 @@ type Views interface {
 	Disks(host string) any
 	CheckList(node, state string) any
 	CheckDetail(ref string) (any, error)
+	FolderList(screen string) (any, error)
 	About() any
 	Health(ctx context.Context) any
 	GateDecisions(q api.GateQuery) ([]api.GateDecisionView, error)
@@ -173,6 +174,15 @@ func (t *Toolset) Tools() []triage.Tool {
 			Properties:  map[string]any{"ref": str("Check ref, node/id, as list_checks gives it")},
 			Required:    []string{"ref"},
 			Run:         t.getCheck,
+		},
+		{
+			Name:        "list_folders",
+			Description: "The folders of the Checks or Rules screen (id, parentId, name) and which folder each item is in (item ref to folder id). Read only.",
+			Properties: map[string]any{
+				"screen": map[string]any{"type": "string", "enum": []string{"checks", "rules"}, "description": "Which screen's folders"},
+			},
+			Required: []string{"screen"},
+			Run:      t.listFolders,
 		},
 	}
 }
@@ -394,4 +404,21 @@ func (t *Toolset) getCheck(_ context.Context, in json.RawMessage) (string, error
 		checks.Row
 		Changes []store.CheckChange `json:"changes"`
 	}{d.Row, d.Changes[:min(len(d.Changes), checkRows)]})
+}
+
+func (t *Toolset) listFolders(_ context.Context, in json.RawMessage) (string, error) {
+	var a struct {
+		Screen string `json:"screen"`
+	}
+	if err := decode(in, &a); err != nil {
+		return "", err
+	}
+	if a.Screen != "checks" && a.Screen != "rules" {
+		return "", errors.New("screen must be checks or rules")
+	}
+	v, err := t.Views.FolderList(a.Screen)
+	if err != nil {
+		return "", err
+	}
+	return asJSON(v)
 }

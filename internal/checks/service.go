@@ -32,7 +32,9 @@ type Row struct {
 	Target   string `json:"target"`
 	Origin   string `json:"origin"` // "config" or "map"
 	State    string `json:"state"`
-	Affects  bool   `json:"affectsNode"`
+	// Since is when the check entered State; nil when no recorded change says.
+	Since   *time.Time `json:"since,omitempty"`
+	Affects bool       `json:"affectsNode"`
 	// ExpectFailure: healthy only while the target does not answer.
 	ExpectFailure bool              `json:"expectFailure"`
 	Paused        *store.CheckPause `json:"paused,omitempty"`
@@ -359,6 +361,7 @@ func (s *Service) row(c probe.CheckStatus, pauses map[string]*store.CheckPause, 
 		return r, err
 	}
 	r.Beats = BeatsOf(recent, changes, sp.Interval, stripBeats)
+	r.Since = sinceOf(changes, r.State)
 
 	// 24 h comes from the raw results; the longer ranges from the rollups of
 	// the full hours and the raw results of the current one.
@@ -378,6 +381,22 @@ func (s *Service) row(c probe.CheckStatus, pauses map[string]*store.CheckPause, 
 	r.Uptime["30d"] = UptimeOf(month, current)
 	r.Uptime["1y"] = UptimeOf(rollups, current)
 	return r, nil
+}
+
+// sinceOf is the time of the newest change into state, changes newest first;
+// a resume also counts for "up". A resumed check comes back as unknown with no
+// change recorded, so for "unknown" a resume counts when it is the newest
+// change. It is nil when there is none.
+func sinceOf(changes []store.CheckChange, state string) *time.Time {
+	if state == "unknown" && len(changes) > 0 && changes[0].State == "resumed" {
+		return &changes[0].At
+	}
+	for _, c := range changes {
+		if c.State == state || state == "up" && c.State == "resumed" {
+			return &c.At
+		}
+	}
+	return nil
 }
 
 // firstFrom is the index of the first element of s, sorted by time, that is

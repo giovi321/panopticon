@@ -133,6 +133,9 @@ type Server struct {
 	Dashboards DashboardStore
 	// Prefs keeps per-user preferences; nil switches /api/prefs off.
 	Prefs PrefsStore
+	// Folders keeps the folders of the Checks and Rules screens; nil answers
+	// 503 under /api/folders.
+	Folders FolderStore
 	// MCPAudit lists the audit rows of the MCP write tools
 	// (GET /api/mcp/audit); nil answers 503.
 	MCPAudit MCPAuditStore
@@ -303,6 +306,7 @@ func (s *Server) Handler() http.Handler {
 	s.aiRoutes(mux)
 	s.dataRoutes(mux)
 	s.checkRoutes(mux)
+	s.folderRoutes(mux)
 	if s.MCP != nil {
 		mux.Handle("/mcp", s.MCP)
 	}
