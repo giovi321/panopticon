@@ -3,7 +3,7 @@ title: Status dashboard
 description: The dashboard layout, card CSS, the Content-Security-Policy and the dashboard endpoints.
 ---
 
-The Status screen is a dashboard of cards on a 12-column grid, and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) and the issues on the right (5), as the Status screen first shipped. Any other page that was never saved or was reset answers with no cards.
+The Status screen is a dashboard of cards on a 12-column grid, and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) with the container table under it, and the issues on the right (5). Any other page that was never saved or was reset answers with no cards.
 
 ## Layout
 
@@ -41,7 +41,7 @@ The order of `cards` is the phone order: below 1024 px the cards stack in that o
 | `figures` | Figures strip: the figures among `issues.open`, `issues.critical`, `hosts.down` and `hosts.stale` (setting `metrics`, default all four) that are not zero, side by side, and one quiet line when all are zero. Settings: `title`, `metrics` | 3 to 12 | 1 to 3 |
 | `estate-light` | Stack light: the estate tower, or one host's. Settings: `title`, `words` (bool, default true), `node` (a fleet host's id; empty is the estate) | 2 to 12 | 2 to 12 |
 | `gauge` | Gauges: values of any nodes on dials against their levels, as many as the card's size fits (about 120 px per dial). Settings: `title`, `gauges`: objects `{node, key, label, unit, min, max, warn, crit}`, unique by node and key, no count limit; a gauge with no `node` takes the card-level `node` of an older layout (read only, a save writes `node` on every gauge and drops the card-level one). `title` defaults to the node's name when every gauge is on one node, else "Gauges". Empty or null fields follow the item (name, unit) and the enabled threshold rules that select it (the lowest warning and critical raise levels; a percentage no rule watches is marked at 90). The dial runs from `min` (0) to `max` (100 for a percentage, else a round number above the value and levels). The card draws as many dials as fit and says "N not shown" for the rest | 2 to 12 | 2 to 8 |
-| `timeseries` | Time series: one item of up to six nodes over a range ([series](/api-reference/rules-issues/#get-apihistoryseries)). Settings: `title`, `key`, `nodes` (up to 6), `ink` (the node drawn in ink, default the first), `range`: `1h`, `6h`, `24h` (default), `7d`; `source`: `auto` (default), `own`, `home_assistant`, `openobserve`; `limit` (bool, default true: the warning level of the rules that select the item as a dashed line, drawn while it lies inside the value axis; a level outside it is written as "limit 90 above" and does not stretch the axis); `yMin`, `yMax` (numbers: fix the lowest and highest value of the axis; missing scales to the data; ignored as a pair when `yMin` is not below `yMax`) | 3 to 12 | 3 to 12 |
+| `timeseries` | Time series: one item of up to six nodes over a range ([series](../rules-issues/#get-apihistoryseries)). Settings: `title`, `key`, `nodes` (up to 6), `ink` (the node drawn in ink, default the first), `range`: `1h`, `6h`, `24h` (default), `7d`; `source`: `auto` (default), `own`, `home_assistant`, `openobserve`; `limit` (bool, default true: the warning level of the rules that select the item as a dashed line, drawn while it lies inside the value axis; a level outside it is written as "limit 90 above" and does not stretch the axis); `yMin`, `yMax` (numbers: fix the lowest and highest value of the axis; missing scales to the data; ignored as a pair when `yMin` is not below `yMax`) | 3 to 12 | 3 to 12 |
 | `minimap` | Mini map: a read-only, cropped map with compose stacks folded; a sign opens the full map at that node. Settings: `title`, `root` (a map node: it and everything that runs on it, is powered by it or reaches the network through it; empty is the whole estate), `hl` (a highlight in the map hash form, such as `issues` or `down,chain`) | 4 to 12 | 3 to 16 |
 
 ## Card CSS
@@ -81,7 +81,7 @@ Body `{"name": "Rack"}` (1 to 60 characters; unknown fields answer 400). Adds an
 {"id": "home", "name": "Home", "layout": {"version": 1, "cards": [], "css": ""}, "isDefault": false, "updatedAt": "2026-12-08T18:40:00Z", "advanced": false}
 ```
 
-`isDefault` is true while the page shows its default layout: Home's built-in one (fleet table and issues), no cards for any other page. `advanced` repeats the Settings switch. An unknown id answers 404, as for every endpoint with an `{id}`.
+`isDefault` is true while the page shows its default layout: Home's built-in one (fleet table, containers and issues), no cards for any other page. `advanced` repeats the Settings switch. An unknown id answers 404, as for every endpoint with an `{id}`.
 
 ## PUT /api/dashboards/{id}
 

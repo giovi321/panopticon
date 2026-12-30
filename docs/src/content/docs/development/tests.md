@@ -29,7 +29,10 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
 | `internal/ingest` | server-status topic mapping, discovery configs, the webhook body and tokens |
 | `internal/engine` | Conditions, raise and clear with durations, hysteresis, worse, staleness, reminders, decisions, folding and the settle window |
 | `internal/topo` | Link validation, loop detection, the dependency import with a fixture file |
-| `internal/probe` | Check types, thresholds, scheduling, map probes, groups |
+| `internal/probe` | Check types (TCP, HTTP with a JSON field, TLS, DNS), `expect_failure`, thresholds, scheduling, map probes, groups |
+| `internal/checks` | Check results, uptime, pauses, state changes |
+| `internal/smartreview` | SMART review requests, verdicts and derived items |
+| `internal/gate` | The notification gate's decisions, holds and burst cap |
 | `internal/channels` | Adapters, routing, outbox ordering and backoff |
 | `internal/tracker` | Note creation and numbering, appending, read-back of decisions, a note edited between two writes, renames |
 | `internal/auth` | Sign-in form and setup, local accounts, lockouts, HTTP basic, OIDC flow, sessions |
@@ -41,4 +44,4 @@ Anything that waits (raise and clear durations, the settle window, reminders, sn
 
 ## Front end
 
-`npm run build` in `web/` type-checks and builds, and `npm test` runs the vitest tests of the front end's logic (`web/src/lib` and the dashboard cards). There are no browser tests; UI work is checked in demo mode.
+`npm run build` in `web/` type-checks and builds, and `npm test` runs the vitest tests of the front end: the logic in `web/src/lib` and the screens and components rendered to markup. There are no browser tests; UI work is checked in demo mode.

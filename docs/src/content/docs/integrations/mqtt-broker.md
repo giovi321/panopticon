@@ -11,7 +11,7 @@ Settings > Integrations > Add integration > MQTT broker.
 
 | Field | Meaning |
 |---|---|
-| Address | `tcp://host1:1883` or `ssl://host1:8883`. Other schemes and an address without a port are refused. TLS is verified |
+| Broker address | `tcp://host1:1883` or `ssl://host1:8883`. Other schemes and an address without a port are refused. TLS is verified |
 | User name | The broker user. Leave empty for an anonymous broker |
 | Password | A secret field: "Enter password" stores it sealed in the database when `PANOPTICON_SECRETS_KEY` is set. You can also point at an `env:PANOPTICON_INT_<NAME>` variable or a `file:<name>` secret. A password needs a user name |
 | Client id | Empty means `panopticon-<instance id>`. It must be unique across MQTT broker instances; the error names the other instance |
@@ -21,11 +21,11 @@ The broker user needs read access to `<base_topic>/#` and `<discovery_prefix>/+/
 
 ### Server-status agents
 
-A group of four fields that the "Server-status agents" switch turns on or off. The fields stay visible and dimmed when it is off.
+A group of four fields; the "Listen to server-status agents" switch turns the other three on or off. The fields stay visible and dimmed when it is off.
 
 | Field | Default | Meaning |
 |---|---|---|
-| Server-status agents | on | Subscribe to the agents' topics on this broker |
+| Listen to server-status agents | on | Subscribe to the agents' topics on this broker |
 | Base topic | `server-status` | Where the agents publish |
 | Home Assistant discovery prefix | `homeassistant` | Prefix of the retained discovery configs, which give item names, units and kinds |
 | Shutdown grace | `10m` | An offline that follows an agent's shutdown event reads unknown, not down, for this long. `0s` switches it off |

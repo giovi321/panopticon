@@ -50,8 +50,8 @@ The clocks live in memory. After a restart every condition has to hold again for
 - One active issue per fingerprint. An ignored or snoozed issue still holds its fingerprint
 - A snooze ends at its time with a `decision` event "Snooze ended"
 - An open issue gets a `reminder` event every 24 h with its age
-- An issue whose rule is deleted or switched off closes with a `closed` event
-- A node forgotten through `DELETE /api/nodes/{id}` closes its issues
+- An issue whose rule is deleted or switched off, or no longer selects its node or item, resolves with a `recovered` event that gives the reason ("rule deleted", "rule disabled"). See [Rules](../../user-guide/rules/#when-a-rule-changes)
+- A node forgotten through `DELETE /api/nodes/{id}` closes its issues with a `closed` event
 
 ## Notifying
 
@@ -59,7 +59,7 @@ After an evaluation that changed something, the engine notifies its subscribers:
 
 ## Seeded rules
 
-On first start, with an empty rules table, six rules are inserted: Disk usage, Memory usage, Failed systemd units, RAID failed devices, Machine unreachable and Check down, the last one switched off. A database that was seeded earlier keeps its "Host unreachable" rule as it is. They are seeded once; deleting them is permanent. See [First sign-in](../../getting-started/first-sign-in/).
+On first start, with an empty rules table, six base rules are inserted: Disk usage, Memory usage, Failed systemd units, RAID failed devices, Machine unreachable and Check down, the last one switched off. Each further rule set (containers, integrations, webhooks, UniFi, disk health, the storage layout, SMART reviews, the kernel log) is seeded once per database under its own meta key, also into a database seeded before the set existed, without touching other rules. Deleting a seeded rule is permanent. See [First sign-in](../../getting-started/first-sign-in/).
 
 ## Testing approach
 

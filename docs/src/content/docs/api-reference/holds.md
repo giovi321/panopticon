@@ -18,7 +18,7 @@ Table `node_holds` (migration 0025):
 
 ## GET /api/holds
 
-The active holds, ended soonest first, as `[{"node": "sw-attic", "until": "2026-12-12T09:00:00Z", "note": "moving the cable", "setBy": "alex", "setAt": "2026-12-10T08:00:00Z", "source": "web"}]`. An empty list is `[]`. `503` when there is no engine.
+The active holds, the one that ends soonest first, as `[{"node": "sw-attic", "until": "2026-12-12T09:00:00Z", "note": "moving the cable", "setBy": "alex", "setAt": "2026-12-10T08:00:00Z", "source": "web"}]`. An empty list is `[]`. `503` when there is no engine.
 
 ## PUT /api/holds/{node}
 

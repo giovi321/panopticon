@@ -26,11 +26,9 @@ Panopticon puts the limits, the dependencies and the decisions in one place:
 | Rule engine | Raise, clear and worse conditions with hold durations; one open issue per rule, node and item |
 | Map | Nodes and typed links; failure-passing links decide which issues fold into which |
 | Channels | Telegram, MQTT, webhook and vault issue notes, fed by a delivery outbox |
-| Web UI | Status, Issues, Rules and Map screens, embedded in the binary |
+| Web UI | Status, Map, Checks, Storage, Rules, Issues, Maintenance and Settings screens, embedded in the binary |
 
 ## server-status, the agent
-
-Formerly server-status-go; GitHub redirects the old URLs.
 
 [server-status](https://giovi321.github.io/server-status/) is the agent that feeds Panopticon. It runs on each host and publishes status, a manifest (what the host is and what it runs on), containers, disks and the storage layout over MQTT. Panopticon reads them from the broker directly; nothing sits in between. Documentation, installation and the list of sensors are on the [server-status site](https://giovi321.github.io/server-status/) and in its [repository](https://github.com/giovi321/server-status).
 
@@ -41,12 +39,15 @@ Minimum versions:
 | Container inventory | v1.3.0 |
 | SMART self-test results in disk health | v1.4.0 |
 | Storage layout view (the Storage screen) | v1.5.0 (v1.5.1 drops pseudo mounts) |
+| Agent config on Settings > Agents | v1.6.0 |
+| SMART self-test schedule and Run now | v1.7.0 |
+| Kernel log disk rules | v1.8.0 |
 
 Any other sender can use [`POST /api/ingest`](../../api-reference/ingest-health/) instead.
 
 ## What it does not do
 
-- It keeps no metric history. Each item holds only its last value. Keep history in Home Assistant, Prometheus or whatever you use today
+- It keeps no long-term metric history. Its own history holds item values for 7 days by default (`history.retention`), for rule tests and charts. Keep long-term history in Home Assistant, Prometheus or whatever you use today
 - It does not collect logs
 - It does not install agents. Use [server-status](https://giovi321.github.io/server-status/) or any MQTT or HTTP sender
 
@@ -75,4 +76,4 @@ The map shows why a node is marked, and lets you put it on hold.
 
 ## What is built
 
-Built and in use: ingest, state, rules, the map with root-cause folding and node holds, own probes, channels, vault issue notes with numbers, the Issues screen, agent triage with the homelab docs as context, maintenance windows, a nightly database snapshot, metrics about Panopticon itself, integrations, Docker containers, the Status dashboard with several pages, disk health scores, the Storage screen and an MCP server.
+Built and in use: ingest, state, rules, the map with root-cause folding and node holds, own probes (TCP, HTTP with a JSON field assertion, TLS and DNS) on the Checks screen, folders, filters and saved views on the Checks and Rules screens, channels, the notification gate, vault issue notes with numbers, the Issues screen, agent triage with the homelab docs as context, SMART reviews and self-tests, maintenance windows, a nightly database snapshot, metrics about Panopticon itself, integrations, Docker containers, the Status dashboard with several pages, disk health scores, the Storage screen and an MCP server.

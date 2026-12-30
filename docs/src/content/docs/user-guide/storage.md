@@ -39,9 +39,25 @@ A VM's disks as the guest sees them (QEMU, virtio, VMware, VirtualBox, Hyper-V, 
 
 ### Physical drives only
 
-The switch next to the filter lists only real hardware, one flat list per machine with the columns Drive, Model, Serial, Size, Health, Temp and Holds. A VM's virtual disks are left out (they are always shown under "Virtual disks" in the normal view), and a passed-through disk shows once, under its VM. A machine with no physical drives is one line, such as "name: no physical drives, 3 virtual disks". The switch is remembered per browser.
+The switch next to the filter lists only real hardware, one flat list per machine. The default columns are Drive, Model, Serial, Size, % used, Free, Health and Temp on a wide screen, and Drive, Health and Temp on a phone. The Columns button beside the switch picks which columns show and in what order, from Drive, Drive (name only), Model, Serial, Size, % used, Free, Health, Temp, Array, Mount point, Encryption or LVM, Holds and Partitions; "Reset to default" puts the default back. The choice is saved on the server for your user, with one choice for wide screens and one for phones. The Drive column shows what the drive holds as chips: its array or pool and its mount point. % used and Free belong to the filesystems on the drive, one line per array and mount. A VM's virtual disks are left out (they are always shown under "Virtual disks" in the normal view), and a passed-through disk shows once, under its VM. A machine with no physical drives is one line, such as "name: no physical drives, 3 virtual disks". The switch is remembered per browser.
 
 A drive is named by its serial first, with the device in brackets: `ZR5XYZ90 (sdf)`. Device names move between disks when one is swapped, the serial does not. A drive that has gone silent while its machine still reports reads `ZR5ABC12 (was sdf)`. The filter still finds a drive by its device name.
+
+### SMART tests
+
+In the physical drives list, and in the flat list of a machine whose agent sends no layout, the arrow in front of a drive's name opens its SMART tests block. `#/storage/<node>/<component>/smart` opens the block of one drive and switches to the physical drives list. The block loads only while it is open. From top to bottom:
+
+- Agent review: the verdict of the latest finished review (healthy, watch, replace soon or replace now), and "was <verdict> on <day>" when the review before said something else. Under it the confidence, the array risk when there is any, what started the review (after a test, after a score drop, or asked), its time and age, and its cost when the target reports one. A review that is waiting, deferred or failed after that verdict gets its own line above it. With no review, the block says "No review yet"
+- Readings, last 30 days: small charts of the temperature, the health score, the pending sectors and the reallocated sectors, each with its newest value. A value at its limit turns ochre: 55 °C, a health score of 80 or less, any pending or reallocated sector. Ticks under each chart mark the reviews, the tests and the failed tests. A counter with no stored history has no chart
+- Agent: the review's summary and its next steps
+- Signal matrix: one row per signal the agent weighed, with up to four reviews as columns, oldest to newest, and the full evidence of the newest one. A value that changed since the review before is in bold with a small lozenge in front. When some signals weigh more than others, the rows are split into "Decides the verdict" and "Other readings"
+- Tests: the newest 12 self-tests with their type, result and duration, the one the latest review judged marked as such. Where the host's agent runs scheduled tests, a short or long test can be started here with Test now
+- Earlier reviews: the older reviews with their time, verdict, trigger and summary
+- Disk removed, described below
+
+Review now asks the agent for a new review; the answer becomes the newest column. Review now and Test now are for administrators; a viewer reads the block without them. Which target runs the reviews, and the schedule of the tests, are set in Settings > AI tasks and Settings > SMART diagnostics.
+
+An issue on a disk's `smart_verdict` or `disk_health_score` item has a SMART panel on its issue page: the latest review against the one before, the test it judged, the test controls and "Open the drive in Storage". It has no charts, test table or earlier reviews.
 
 ### Disk removed
 

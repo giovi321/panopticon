@@ -7,11 +7,11 @@ description: What to back up, how to copy the SQLite database safely, and how to
 
 | Path | Contents | Back up |
 |---|---|---|
-| `data/panopticon.db` (and `-wal`, `-shm` while running) | Rules, issues and their events, the map, deliveries, item last values | Yes |
-| `.env` | Secrets | Yes, encrypted, separately from the rest |
+| `data/panopticon.db` (and `-wal`, `-shm` while running) | Settings, accounts and sealed secrets, rules, issues and their events, the map, deliveries, folders, item values, their recent history and check results | Yes |
+| `.env` | Secrets, including `PANOPTICON_SECRETS_KEY`, without which the sealed secrets cannot be read | Yes, encrypted, separately from the rest |
 | `vault/` | Copy of your notes | No, the notes live in your vault |
 
-Panopticon keeps no metric history, so the database stays small.
+The history of item values is short (`history.retention`, 7 days by default), so the database stays small. Back up the secrets key as described in [Configuration](../configuration/#back-up-the-secrets-key).
 
 ## Copying the database
 
@@ -51,7 +51,7 @@ A snapshot on the same disk does not protect against losing the disk. Let your b
 
 The same daily run deletes resolved issues that resolved more than `storage.retention.resolved_days` ago (default `400`), together with their events, deliveries and delivery attempts, folded children, tracking rows and note links. Open, snoozed and acknowledged issues are never deleted. `resolved_days: 0` keeps everything. The snapshot is taken before the deletion.
 
-Items keep only their last value, overwritten in place, so they do not grow with time and need no retention. The vault notes in your vault are not deleted.
+The other stores, such as check results, SMART payloads and sign-in events, have their own keys under `storage.retention`, see [Configuration](../configuration/#storage). The history of item values is pruned by `history.retention`. The vault notes in your vault are not deleted.
 
 ## Before an upgrade
 

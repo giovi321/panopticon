@@ -1,6 +1,6 @@
 ---
 title: Disks
-description: The disk health score item, its formula, the default rule and GET /api/disks.
+description: The disk health score item, its formula, the default rule, GET /api/disks and the retirement endpoints.
 ---
 
 Every physical disk that a server-status agent reports (component `disk-<serial slug>` on the host node) gets a health score. The agent's items are `disk-<slug>/<leaf>` with the leaves `disk_health` (bool, true means the SMART overall status failed), `disk_temperature` (°C), `disk_power_on_hours`, `disk_power_cycles`, `disk_reallocated_sectors`, `disk_pending_sectors`, `disk_offline_uncorrectable`, `disk_crc_errors`, `disk_percentage_used`, `disk_available_spare`, `disk_media_errors`, `disk_unsafe_shutdowns`, `disk_data_written`, `disk_model`, `disk_serial`, `disk_firmware`, `disk_capacity`, `disk_rotation` (`SSD` or `<n> rpm`) and, from agent 1.4.0, `disk_self_test_status` (`passed`, `failed`, `aborted`, `in progress`, `none`), `disk_self_test_type`, `disk_self_test_power_on_hours` and `disk_self_test_age_hours`. Items an agent or a disk does not have are absent.
@@ -46,8 +46,44 @@ The physical disks of every host, worst score first, then by host and name; `?ho
   "failed": false, "temperature": 53, "powerOnHours": 70400, "wearPercent": null, "spare": null,
   "capacityBytes": 8000000000000,
   "selfTest": {"status": "failed", "type": "extended", "ageHours": 40, "powerOnHours": 70360},
-  "seen": "2026-12-09T10:00:00Z", "scoreItem": "disk-zr5def34/disk_health_score"
+  "seen": "2026-12-09T10:00:00Z", "scoreItem": "disk-zr5def34/disk_health_score",
+  "smartTests": true, "label": "ZR5DEF34 (sdc)"
 }]
 ```
 
 `name` is the agent's name for the disk. `failed`, the temperature, wear, spare and capacity fields are null when the agent does not report them, and `selfTest` is null for an agent without the self-test items. `hostState` is the node state of the host (`up`, `down`, `stale`, `unknown`). `seen` is the newest time an item of the disk arrived.
+
+A row also carries `smartTests` (boolean, camelCase): true when the host's agent reports the `smart-tests` feature, so a client knows whether it can ask for a test without reading `GET /api/smart/hosts`. With SMART diagnostics on, a row also carries `verdict` (the verdict of the newest finished review: `healthy`, `watch`, `replace_soon` or `replace_now`), `verdict_at` (when that review finished) and `last_test` (`{"type", "result", "at"}`, the newest self-test whatever its result). Each is left out when there is none, for example `"verdict": "watch", "verdict_at": "2026-12-12T03:10:00Z", "last_test": {"type": "long", "result": "passed", "at": "2026-12-12T02:58:00Z"}`.
+
+`label` names the disk serial first, `"ZR5DEF34 (sdc)"`, or the device alone without a serial. `silent` is true when the host is up but the disk has sent nothing for longer than the host's stale time; `label` then reads `"ZR5DEF34 (was sdc)"`, since the device name may already belong to another disk. `replaces` lists the retired disks this one was named as the replacement of, newest first: `[{"component": "disk-zr5abc12", "serial": "ZR5ABC12", "device": "sdf", "retiredAt": "2026-12-20T09:00:00Z"}]`; it is left out when there are none.
+
+With a storage layout, a row also carries `holds` and `chains`, see [Holds on GET /api/disks](../storage/#holds-on-get-apidisks).
+
+## POST /api/disks/{component}/retire
+
+Marks a disk removed. Admin only. The body is optional: `{"replacedBy": "disk-zr5xyz90", "note": "swapped in bay 3"}`; `replacedBy` is the component of another disk of the same host, and `note` is at most 500 characters. A component that is on more than one host also needs `"host": "<node id>"`.
+
+What it does:
+
+- the disk's items, the agent's and the derived ones (score, SMART verdict, test overdue, storage layout items), leave the state and the database at once, as the 48 h silence rule would retire them
+- each of its issues that is open, snoozed or ignored gets the comment "Disk removed by alex; replaced by ZR5XYZ90" (plus the note) by the caller and then recovers ("Recovered: disk removed"), so the channels route it as any other recovery
+- the retirement is stored: component, serial, device and model, host, when, who, the replacement (component, serial and device as they were) and the note
+
+The answer is `{"retirement": {...}, "resolvedIssues": [12], "removedItems": 18}`. `404` for a component no host reports; `409` when the disk already has a retirement in force; `400` for a bad body, a `replacedBy` that is the disk itself or not a disk of the host, or a component on several hosts without `host`; `503` when the service is off.
+
+The broker may replay retained values of the removed disk after a reconnect or a restart. Those values (they carry no time) are dropped again, every minute, and so are derived items written again for the disk; an issue raised on them in between resolves with the same note, by `core`. A disk that really reports again, with an agent value newer than its last report before the retirement (`lastSeen` in the record), ends the retirement: the record gets `returnedAt` and the disk comes back as a normal disk, its items starting from the new values (its SMART verdict comes back from its latest stored review).
+
+## GET /api/disks/retired
+
+The retirements, newest first; `?host=<node id>` lists one host's. Each row is the stored record plus `label`, the retired disk serial first with its old device: `"ZR5ABC12 (was sdf)"`.
+
+```json
+[{
+  "id": 3, "node": "nimbus", "component": "disk-zr5abc12", "serial": "ZR5ABC12", "device": "sdf", "model": "ST8000VN004-2M2101",
+  "retiredAt": "2026-12-20T09:00:00Z", "retiredBy": "alex",
+  "replacedBy": "disk-zr5xyz90", "replacedBySerial": "ZR5XYZ90", "replacedByDevice": "sdf",
+  "note": "swapped in bay 3", "label": "ZR5ABC12 (was sdf)"
+}]
+```
+
+`lastSeen` is the time of the disk's newest report before it was retired. `device` is empty when the agent named the disk in its config rather than "Disk sdX". A retirement that ended is left out of the `replaces` of `GET /api/disks`. `returnedAt` is set, and `label` reads `"ZR5ABC12 (sdf)"`, for a disk that reported again after it was retired. Without the service the list is empty.

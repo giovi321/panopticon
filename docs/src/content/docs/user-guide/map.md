@@ -66,7 +66,7 @@ To edit:
 
 ## Acting from the map
 
-The side panel of a node is where you decide. At the top it lists the node's open and snoozed issues, worst first, each with its reference, title, severity, age, the newest delivery per channel ("sent: telegram 3 min ago", or "not sent yet") and the actions "On hold until..." (snooze), "Ignore" and "Open thread". A node folded into another shows "Folded into #N" with that issue's actions. A Storage line under it, such as "Storage: 6 disks, 4 stacks, worst disk 35", links to the node's sheet on the [Storage screen](../storage/) when the node reports a layout. The node editor sits below, in a fold.
+The side panel of a node is where you decide. At the top it lists the node's open and snoozed issues, worst first, each with its reference, title, severity, age, the newest delivery per channel ("sent: telegram 3 min ago", or "not sent yet") and the actions "On hold until..." (snooze), "Ignore" and "Open thread". A node folded into another shows "Folded into #N" with that issue's actions. A Storage line under it, such as "Storage: 6 disks, 4 stacks, worst disk 35", links to the node's sheet on the [Storage screen](../storage/) when the node reports a layout. A node with probe checks has a Checks section: each check with its state, a beat strip of the last 30 results and its uptime over 24 h, linked to the check on the [Checks screen](../../admin-guide/probes/#checks-screen), and a Checks link that opens that screen filtered to the node. The node editor sits below, in a fold.
 
 ### Node holds
 

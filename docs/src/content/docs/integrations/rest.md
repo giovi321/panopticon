@@ -11,6 +11,8 @@ Settings > Integrations > Add integration > REST JSON. Fill in the address, an o
 
 The token is a secret reference and goes in one header: `Authorization: Bearer <token>` by default; set the header and the prefix for `X-Api-Key` style keys. Other headers go in "Other headers" as a JSON object and must not be secrets. A secret is tied to the host of the address it was saved with.
 
+The method is `GET` (default) or `POST`, with an optional request body. The timeout is `10s` by default, from 1 s to 30 s, and the poll interval 60 s. For an internal or self-signed certificate, the advanced TLS fields take a CA certificate, a pinned certificate SHA-256 or "Do not verify TLS".
+
 ## The mapping
 
 The mapping is a list of node blocks:

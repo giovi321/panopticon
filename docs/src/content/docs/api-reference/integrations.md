@@ -3,7 +3,7 @@ title: Integrations
 description: Integration types, instances, connection tests, secret references and the discovery inbox.
 ---
 
-An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Instances made in Settings > Integrations are stored in the database; every instance is stored in the database (see [Configuration](../../admin-guide/configuration/#integrations)). Every endpoint sits behind the sign-in.
+An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Every instance is stored in the database (see [Configuration](../../admin-guide/configuration/#integrations)). Every endpoint sits behind the sign-in.
 
 Errors are `{"error": "..."}`: `400` for a refused body or config (one line per field, `config.<key>: <why>`), `404` for an unknown id, `409` for an id that exists, `429` for a second connection test within 5 s.
 
@@ -130,7 +130,7 @@ Stores a pasted key, as the file `<secrets_dir>/integrations/<name>` (store `fil
 
 ## GET /api/integration-secrets/{name}
 
-Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`; a name that does not start with `int.` is a `400`. Never the key. Like the file check, it is open to a viewer.
+Says whether the file exists and holds a key: `{"ref": "file:<name>", "stored": true}`. With `?store=sealed` it asks about the sealed secret instead and answers `{"ref": "secret:<name>", "stored": true}`; a name that does not start with `int.` is a `400`. Never the key. Admin only: a viewer gets `403`.
 
 ## GET /api/integrations/secret-refs
 
@@ -257,6 +257,23 @@ Scripts post their own JSON to an instance of type `webhook`; the instance's map
 - `unmapped` lists values the mapping's `map` does not know, as `<item key>=<value>`. The item keeps its last value, the answer stays `202` (a `400` would make the script retry something it cannot fix), and the instance's health turns degraded with the first of them until a post maps cleanly
 - Receipts: every post to a webhook instance is recorded in the instance's receipts (`GET /api/integrations/{id}/receipts`), accepted or refused, except a `413` and a body that could not be read, which leave no receipt, as for push. A post to an unknown id or to an instance that is not a webhook leaves none either. On an accepted receipt `error` is a note, `unmapped: <entries>` or `held: node <id> is in maintenance or held, paging channels not notified`, not a failure. The preview is redacted: the value of any JSON key whose name contains `secret`, `token`, `password`, `auth` or `key` is replaced by `<redacted>`. No header is stored or logged
 
+## GET /api/integrations/{id}/receipts
+
+The last pushes a push instance received, newest first, accepted or not (the push inbox on the instance page). Behind the API sign-in; a sender token does not read it. At most 50 per instance are kept in SQLite (migration 0021, table `push_receipts`); older ones are deleted as new ones arrive and all of them with the instance. `404` for an unknown instance, `400` for one that is not a push instance. A body over 4 MiB is refused with `413` before it is read and leaves no receipt.
+
+```json
+[{"id": 12, "instance": "nas", "at": "2026-12-08T09:50:00Z", "sender": "nas-reporter", "size": 212,
+  "preview": "{\"v\":1,...}", "accepted": true, "nodes": 1, "links": 1, "items": 3,
+  "complete": false, "waiting": ["ghost"], "waitingCount": 1},
+ {"id": 11, "instance": "nas", "at": "2026-12-08T09:40:00Z", "sender": "nas-reporter", "size": 7,
+  "preview": "{\"v\":2}", "accepted": false, "error": "invalid: v must be 1", "nodes": 0, "links": 0, "items": 0, "waitingCount": 0}]
+```
+
+- `sender` is the name of the sender whose token was used, not the token; no header is stored
+- `preview` is the first 2048 bytes of the body (cut on a character boundary); `size` is the full size and `truncated` is true when the preview is cut
+- `error` is the text of the refusal, as the push answered it. A push with the wrong sender's token, or to a disabled instance, is recorded as rejected too
+- `waiting` lists at most 20 ext ids; `waitingCount` is how many there were
+
 ## Proxmox VE (`proxmox`)
 
 A poll type, every 60 s by default. Reads `GET /api2/json/cluster/resources` on each poll, and `GET /api2/json/cluster/status` on the first poll and every 10 minutes (node addresses and quorum). Nothing is written to Proxmox.
@@ -268,7 +285,7 @@ A poll type, every 60 s by default. Reads `GET /api2/json/cluster/resources` on 
 | `token` | secret_ref, required | The token's secret |
 | `storage` | bool, `true` | Storage as items on its PVE node |
 | `include_templates` | bool, `false` | Templates become nodes too |
-| `ignore_guests` | list of text, empty | Guest names or vmids to skip entirely, with wildcards (`debian-*`, `9*`); write a vmid as text |
+| `ignore_guests` | list of text, empty | Guest names or vmids to skip entirely, with `path.Match` wildcards (`debian-*`, `9*`, `31?`), case-insensitive. Write a vmid as text. An ignored guest has no object, node or items; one that was known goes through the normal gone path. An invalid pattern is a `400` |
 | `tls_ca`, `tls_pin_sha256`, `tls_insecure` | | An extra CA (secret file), a pinned leaf certificate, or no verification |
 
 `auto_add` defaults to `all` and `merge` to `auto`; a name or address match with a node drawn by hand is still proposed in the inbox.
@@ -446,6 +463,8 @@ Seeded rules, once per database, also into a database seeded before they existed
 
 The selector `webhook/*/failing` matches both `webhook/<x>/failing` and `webhook/<id>/<x>/failing`, since a `*` spans `/`.
 
+Both rules set their own `staleAfter` of 87600h (10 years). A script posts only when its state changes, so its last post stays the current value until the next post. A rule on webhook items made by hand needs the same `staleAfter`: without it the value goes stale after the global stale time and the rule sees no current value, so it never raises. A failure from a script retired without ever posting ok stays open until you close it by hand.
+
 Forward mode: each accepted post becomes one notice of kind `webhook_forward` per channel (the notice mechanism of `maintenance_started`: stored, retried, sent once per channel and ref). Title is the instance name, body the rendered text, ref `<instance id>:<post time in ns>.<n>`; posts are not merged, so a script that retries a post the core already accepted sends a duplicate notice. In forward mode `nodes` is optional and ignored. With a `forward_node` that names a node in an active maintenance window or under a node hold, the notice is not queued for the paging channels (as held issue events are) and the receipt note reads `held: node <id> is in maintenance or held, paging channels not notified`; a listed channel that is not a paging channel still gets it. With no node the notice always goes out. Snooze does not apply, since there is no issue. A channel id in `forward_channels` that does not exist, or that is a vault channel, fails the whole post with `500` and `{"error": "channel \"<id>\" does not exist"}` (a vault channel: `channel \"<id>\" is a vault channel, which cannot take forwarded notices`), queues nothing, and the receipt records the error. On the webhook channel the notice arrives as `{"kind": "webhook_forward", "event": {"text": <body>}, ...}`, like the other notices.
 
 ## OpenObserve (`openobserve`)
@@ -510,7 +529,7 @@ Administrators only. Body `{"id": "<instance id>"}` makes that instance the defa
 
 ## Migration from the old keys
 
-In the one-time import of an old config file, when the old `mqtt.broker` is set and no `mqtt` instance exists, Panopticon creates the instance `mqtt` ("MQTT broker") from `mqtt.broker`, `mqtt.username`, `mqtt.client_id` (kept, so the broker session identity does not change) and `mqtt.server_status.*`.
+At start, when the old `mqtt.broker` is set (file, environment or database) and no `mqtt` instance exists, Panopticon creates the instance `mqtt` ("MQTT broker") from `mqtt.broker`, `mqtt.username`, `mqtt.client_id` (kept, so the broker session identity does not change) and `mqtt.server_status.*`.
 
 - With `PANOPTICON_SECRETS_KEY` set, the password (the variable `mqtt.password_env` names) is stored sealed as `int.mqtt.password` and the instance's `password` is `secret:int.mqtt.password`. It is never logged or returned. A broker without a password moves without the key
 - Without the key, no instance is created. The old keys keep driving one connection, served as the default broker under id `mqtt` (with `"legacy": true`), and `notice` says to set `PANOPTICON_SECRETS_KEY`, restart, or add the broker in Settings > Integrations by hand. That legacy connection is not checked against `network.allow`, as before. As soon as an `mqtt` instance exists (added by hand), the legacy connection stops without a restart, `notice` is cleared and `legacyKeys` lists the old keys as ignored

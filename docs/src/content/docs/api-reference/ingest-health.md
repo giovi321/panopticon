@@ -112,6 +112,10 @@ panopticon_outbox_pending 0
 panopticon_outbox_oldest_pending_age_seconds 0
 panopticon_last_snapshot_timestamp_seconds 1796608803
 panopticon_open_issues 2
+panopticon_informational_issues 1
+panopticon_gate_fail_open 0
+panopticon_gate_gated 0
+panopticon_gate_held_open 1
 panopticon_triage_target_up{target="claudecode"} 1
 panopticon_mqtt_connected 1
 panopticon_mqtt_broker_connected{broker="mqtt"} 1
@@ -119,7 +123,7 @@ panopticon_database_up 1
 panopticon_build_info{version="sha-4c0dca9"} 1
 ```
 
-A metric whose value is unknown (no snapshot yet, a path that never reported, MQTT off) is left out rather than set to 0. `panopticon_triage_target_up` is 0 only after a failed run; a target that never ran counts as 1.
+A metric whose value is unknown (no snapshot yet, a path that never reported, MQTT off) is left out rather than set to 0. `panopticon_open_issues` leaves out issues of informational rules, which `panopticon_informational_issues` counts. The three `panopticon_gate_*` gauges count decisions that paged because the gate failed or ran out of time or budget, deliveries waiting for the gate, and unresolved issues whose newest gate decision is a hold. `panopticon_triage_target_up` is 0 only after a failed run; a target that never ran counts as 1.
 
 Scrape config:
 
@@ -146,7 +150,7 @@ The Status screen's host list: nodes of kind `host` that a source reports, or th
 ]
 ```
 
-`cpu`, `mem`, `disk` and `tempC` are `null` when the host does not report them. `state` is `up`, `down`, `stale` or `unknown`.
+`cpu`, `mem`, `disk` and `tempC` are `null` when the host does not report them. A row also carries `parent` (the hypervisor, when known), `containers` (`total`, `running`, `unhealthy`, `restarting`, `updates`, on a host with Docker) and `light` (the host's [stack light tower](../stack-light/#tower), while the `hostRows` setting is on). `state` is `up`, `down`, `stale` or `unknown`.
 
 ### GET /api/nodes
 
@@ -180,7 +184,7 @@ Every item with its last value. `?node=<id>` limits it to one node.
 ]
 ```
 
-`kind` is `number`, `bool` or `text`. `num` is set for numbers and yes/no values (1 or 0). `seen` is left out when the value came from a retained MQTT message and its time is unknown.
+`kind` is `number`, `bool` or `text`. `num` is set for numbers and yes/no values (1 or 0). `seen` is left out when the value came from a retained MQTT message and its time is unknown. An item can also carry `attributes` (an object the source publishes next to the value, held in memory), `class` and `nodes` (the nodes an alert names besides its own).
 
 ### DELETE /api/nodes/{id}
 

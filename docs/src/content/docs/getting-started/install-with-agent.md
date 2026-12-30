@@ -109,7 +109,7 @@ Ask all of them in one message and wait for the answers.
 ## First steps for the user
 
 - Map: hosts that publish a manifest appear on their own. Hand-made nodes and dependencies can be added on the Map screen, or loaded from a map file
-- Rules: the default rules are seeded at first start (CPU, memory, filesystem, disk health and others). Review them on the Rules screen before adding channels
+- Rules: the default rules are seeded at first start (filesystem, memory, RAID, unreachable machines, disk health, containers and others). Review them on the Rules screen before adding channels
 - MQTT broker: Settings > Integrations > Add integration > MQTT broker. Enter the address, user name and password; the password is stored sealed when `PANOPTICON_SECRETS_KEY` is set. Without that key, put the password in an `env:PANOPTICON_INT_MQTT_PASSWORD` variable in `.env` (restart once) and reference it in the field
 - Channels (MQTT, webhook, Telegram) and the other integrations (Home Assistant, Proxmox, UniFi) are added in Settings once the base install works
 

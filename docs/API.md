@@ -106,6 +106,8 @@ The whole map: every node with its current state, and every link.
 | `foldedInto` | The id of the issue this node's failure is folded into (`GET /api/issues/{ref}`; the id is the local number, the reference is `L<id>`), or `null` |
 | `detail` | Containers and stacks only: the short state phrase, as in [Containers](#containers) |
 | `goneSince` | Containers and stacks only: when the node left its host's list; left out while present |
+| `bindings`, `bindingsMissing`, `unbound` | Bound entities, see [Map node bindings](#map-node-bindings) |
+| `heldUntil`, `snoozedUntil` | End of the node's hold, and the latest snooze end when every counted issue of the node is snoozed; left out otherwise |
 
 | Link field | Meaning |
 |---|---|
@@ -400,8 +402,6 @@ The issue JSON carries these fields beside `id`:
 | `rule` | Only on `GET /api/issues/{ref}`: what the issue page reads about the issue's rule, see Per-node limits. For a deleted rule it is `{"id": 5, "deleted": true}` |
 | `nodeFacts` | Only on `GET /api/issues/{ref}`: what a hold on the issue's node would touch, see Per-node limits |
 
-The old `thread` field is gone.
-
 ### GET /api/issues
 
 Open and snoozed issues, newest first; `?all=1` adds ignored and resolved ones. Each carries `informational` (true when its rule is informational, see Rules) and its `light`. Query `informational`: `exclude` drops informational issues, `only` keeps just those, anything else (default) keeps all. Query `number=<n>` returns every issue row that holds that vault number, newest first, resolved ones included (it implies `all`). The Issues screen filter "Updates available" is kept in the hash, `#/issues?show=updates`.
@@ -674,7 +674,7 @@ Per host with containers, its stacks with their containers, then the containers 
 
 `state` is the node state; `docker` the engine's word; `health` is `healthy`, `unhealthy` or `""` without a healthcheck; `restartCount`, `exitCode`, `restartPolicy` and `started` are null or left out without the topic; `goneSince` is set on a gone container or stack. `detail` is the phrase the screens show (also on `GET /api/map` nodes): `restarting`, `unhealthy`, `exited (137)`, `gone`, or for a stack `3 of 4 running, 1 unhealthy`.
 
-`suggestions` lists hand-made or imported map nodes whose id or name equals a container name, a compose service or a project, ignoring case: they look like the same thing. Nothing is merged and no duplicate is created silently: the container node exists on its own and the suggestion waits for the owner (bindings: see C8). Suggestions are held in memory and found again on the next list.
+`suggestions` lists hand-made or imported map nodes whose id or name equals a container name, a compose service or a project, ignoring case: they look like the same thing. Nothing is merged and no duplicate is created silently: the container node exists on its own and the suggestion waits for the owner (see [Map node bindings](#map-node-bindings)). Suggestions are held in memory and found again on the next list.
 
 `GET /api/hosts` rows carry `containers` (`total`, `running`, `unhealthy`, `restarting`, `updates`) from the host's `docker/*` items; left out on a host without Docker.
 
@@ -970,7 +970,7 @@ The signed-in user's saved preference under `key`, as JSON. `GET` answers the st
 
 ### Roles, cross-site check and content type
 
-A signed-in request runs as an `admin` or a `viewer`. Break-glass users (`PANOPTICON_BASIC_USER_<NAME>`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
+A signed-in request runs as an `admin` or a `viewer`. Break-glass users (`PANOPTICON_BASIC_USER_<NAME>`) are always administrators. OIDC users who pass `allowed_groups` are administrators too, unless `auth.oidc.admin_groups` is set: then only members of those groups are, and the rest are viewers. A viewer may `GET` every route outside the administrator-only ones, change their own password, end their own sessions, save their own preferences (`PUT /api/prefs/{key}`) and sign out. Everything else answers `403 {"error": "..."}`: every other `POST`, `PUT`, `PATCH` and `DELETE`, including the dry-run and test endpoints (rule test and check, stack light preview, channel and integration tests, issue numbers) and `/mcp`. Administrator-only for every method, `GET` included: `/api/users`, `/api/auth/*`, `/api/config` and below, `/api/ai/*`, `/api/data/*`, `/api/mcp/tokens`, `/api/integration-secrets/*` and `GET /api/integrations/secret-refs`. `/api/me` and `/api/me/*` are open to every signed-in user. An MCP token reaches `/mcp` only and an ingest sender token only its three routes; both get `401` elsewhere.
 
 Every mutating request is checked against cross-site use: one that a browser marks as cross-site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is not the request's host or the origin of `public_url`) answers `403`. A request with neither header passes. A `POST`, `PUT` or `PATCH` under `/api/` that has a body must send `Content-Type: application/json`, else `415`. No content type is needed without a body. Exempt: requests with an `Authorization: Bearer` header, `POST /api/ingest`, `POST /api/integrations/{id}/push` and `POST /api/integrations/{id}/webhook`. HTTP basic is not exempt.
 
@@ -1482,7 +1482,7 @@ An item no source covers is listed with `source: "none"` and a note. The answer 
 - `notes`: a source that could not be read (its error, never a credential), or more matched items than one test replays (60; narrow the selector)
 - Evaluation follows the live engine's 15 s tick, so times are exact to 15 s. Root-cause folding, the settle window and the boot grace are not replayed: each item is judged on its own values. Item freshness uses the global `stale_after` unless the rule sets its own
 
-Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is available (none configured, or the Home Assistant source has no running instance); `504` after 2 minutes.
+Errors: `400` for an invalid rule, an availability rule (node state has no history), `days` out of range or an unknown source; `404` for an unknown id; `429` when two tests already run; `503` when no history source is available (none configured, or the Home Assistant source has no running instance); `504` after 2 minutes. The `429`, `503` and `504` answers are plain text.
 
 ### GET /api/history/sources
 
@@ -1804,9 +1804,19 @@ The gate is paused through the setting `gate.paused_until` (an RFC 3339 time; em
 
 ## Checks
 
-The routes of the probe checks are `GET /api/checks`, `GET /api/checks/{node}/{id}`, `.../changes`, `.../beats`, `POST /api/checks/test` and `POST`, `DELETE /api/checks/{node}/{id}/pause`. See the [API reference](src/content/docs/api-reference/checks.md).
+A check is one probe of a node, referred to as `<node>/<id>`. Field meanings and examples are in the [API reference](src/content/docs/api-reference/checks.md).
 
-Each row of `GET /api/checks` carries `since` (RFC 3339): when the check entered its current state. It is left out when no recorded state change says so.
+| Method and path | Parameters or body | Answer |
+|---|---|---|
+| `GET /api/checks` | `node`, `state` (`down`, `unknown`, `up` or `paused`) | Every check, down first |
+| `GET /api/checks/{node}/{id}` | `range`: `24h` (default), `7d`, `30d` or `1y` | The row plus `range`, `buckets` (at most 168) and `changes` (newest 20) |
+| `GET /api/checks/{node}/{id}/changes` | `before` (RFC 3339), `limit` (default and at most 50) | State changes, newest first: `[{t, state, err}]` |
+| `GET /api/checks/{node}/{id}/beats` | `from` (included), `to` (excluded), both RFC 3339 | Beats, oldest first, at most the newest 2000: `[{t, s, latencyMs, err}]` |
+| `POST /api/checks/test` | One `probes.checks` row | `{ok, err, latencyMs, certDays, detail, raw}`; nothing is stored |
+| `POST /api/checks/{node}/{id}/pause` | `{until, note}` | The pause `{until, note, setBy, source, setAt}` |
+| `DELETE /api/checks/{node}/{id}/pause` | | `204`; `404` when not paused |
+
+Each row of `GET /api/checks` carries `since` (RFC 3339): when the check entered its current state. It is left out when no recorded state change says so. `err` is left out when empty. Viewers may send the `GET` requests; `POST` and `DELETE` need an admin. Errors: `400` invalid parameter or body, `404` no such check, `429` a test of yours is running or more than 10 in a minute, `503` checks are off.
 
 ## Folders
 
@@ -1855,7 +1865,7 @@ A lamp state is `off`, `on` or `blink`. Red and yellow blink while an open issue
 }
 ```
 
-`lamps` has 3, 4 or 5 entries, as many as the tower has. `why` and `detail` are set on lit lamps only; `detail` names at most three issues or nodes and says how many more. The tower appears as `light` on every issue from `GET /api/issues`, `GET /api/issues/{ref}`, the decision and ask-the-agent answers, and on every host from `GET /api/hosts` while `hostRows` is on.
+`lamps` has 3, 4 or 5 entries, as many as the tower has. `why`, `detail` and `items` are set on lit lamps only; `detail` names at most three issues or nodes and says how many more. `items` lists up to five of them as `{"issue", "ref", "title"}`, where `issue` and `ref` are left out for a node. The tower appears as `light` on every issue from `GET /api/issues`, `GET /api/issues/{ref}`, the decision and ask-the-agent answers, and on every host from `GET /api/hosts` while `hostRows` is on.
 
 ### Acknowledgement
 
@@ -2078,7 +2088,7 @@ For the headless triage runs on the triage host the same server goes into `/etc/
 
 ## Integrations
 
-An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Instances made in Settings > Integrations are stored in the database; every instance is stored in the database. Every endpoint sits behind the sign-in.
+An integration instance is one configured connection to an external source (a Home Assistant, a Proxmox cluster). Every instance is stored in the database. Every endpoint sits behind the sign-in.
 
 Errors are `{"error": "..."}`: `400` for a refused body or config (one line per field, `config.<key>: <why>`), `404` for an unknown id, `409` for an id that exists, `429` for a second connection test within 5 s.
 
@@ -2539,6 +2549,24 @@ Both rules set their own `staleAfter` of 87600h (10 years). A script posts only 
 
 Forward mode: each accepted post becomes one notice of kind `webhook_forward` per channel (the notice mechanism of `maintenance_started`: stored, retried, sent once per channel and ref). Title is the instance name, body the rendered text, ref `<instance id>:<post time in ns>.<n>`; posts are not merged, so a script that retries a post the core already accepted sends a duplicate notice. In forward mode `nodes` is optional and ignored. With a `forward_node` that names a node in an active maintenance window or under a node hold, the notice is not queued for the paging channels (as held issue events are) and the receipt note reads `held: node <id> is in maintenance or held, paging channels not notified`; a listed channel that is not a paging channel still gets it. With no node the notice always goes out. Snooze does not apply, since there is no issue. A channel id in `forward_channels` that does not exist, or that is a vault channel, fails the whole post with `500` and `{"error": "channel \"<id>\" does not exist"}` (a vault channel: `channel \"<id>\" is a vault channel, which cannot take forwarded notices`), queues nothing, and the receipt records the error. On the webhook channel the notice arrives as `{"kind": "webhook_forward", "event": {"text": <body>}, ...}`, like the other notices.
 
+### OpenObserve (`openobserve`)
+
+A poll type with the capability `history`, shown as "OpenObserve". It serves the history of the items its key map covers and reports no objects, so `auto_add`, `merge` and `forget_after` are not part of its schema. See the [OpenObserve page](src/content/docs/integrations/openobserve.md).
+
+| Key | Type | Meaning |
+|---|---|---|
+| `url` | url, required | `http(s)://host:port` |
+| `org` | string, default `default` | Organization in `/api/<org>/prometheus/api/v1/query_range` |
+| `stream` | string | Fills `{stream}` in the queries |
+| `user` | string | With `password` |
+| `password` | secret_ref | `secret:<name>`, `env:PANOPTICON_INT_<NAME>` or `file:<name>` |
+| `token` | secret_ref | The value after `Basic `. Set either the token, or user and password |
+| `step` | duration, default `1m` | At least `1s` |
+| `timeout` | duration, default `15s` | At least `1s` |
+| `map` | list, required, widget `openobserve-map` | `[{"key": "<glob over the item key>", "query": "<PromQL>"}]`, first match wins; in a query `{node}`, `{key}`, `{match}` and `{stream}` are replaced. At least one entry; key and query are required. Errors name the entry, for example `config.map[2].query: is required` |
+
+Test connection (`POST /api/integrations/test`, unsaved values) runs one small query over the last minute and says in words whether OpenObserve answered, refused the login (HTTP 401 or 403) or is not in `network.allow`. Credentials never appear in an answer, a log line or an error. Health: `connected` is true after a good check (every 5 minutes), `lastError` is the last failed check.
+
 ### MQTT broker (`mqtt`)
 
 A push type, shown as "MQTT broker". Several instances are allowed; each owns one connection, opened when the instance is enabled, reconnected when it is saved and closed when it is disabled or deleted. Consumers (the `mqtt` channel, the stack light, `mqtt_json` instances, the MQTT AI target and the server-status agent ingest) name a broker by instance id, empty meaning the default broker. The instance reports no objects, so `auto_add`, `merge` and `forget_after` are not part of its schema. See the [MQTT broker page](../../integrations/mqtt-broker/).
@@ -2604,7 +2632,7 @@ Every connection an instance makes goes through one guarded dialer:
 
 ## Status dashboard
 
-The Status screen is a dashboard of cards on a 12-column grid, and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) and the issues on the right (5), as the Status screen first shipped. Any other page that was never saved or was reset answers with no cards.
+The Status screen is a dashboard of cards on a 12-column grid, and it holds several pages, shown as tabs and ordered by `position`; the first page opens at `#/status`. Home (`home`) always exists and cannot be deleted; at most 20 pages exist. The layout is stored on the server, so every browser shows the same one. Home, when never saved or reset, answers with the default layout: the fleet table on the left (7 columns) with the container table under it, and the issues on the right (5). Any other page that was never saved or was reset answers with no cards.
 
 ### Layout
 
@@ -2682,7 +2710,7 @@ Body `{"name": "Rack"}` (1 to 60 characters; unknown fields answer 400). Adds an
 {"id": "home", "name": "Home", "layout": {"version": 1, "cards": [], "css": ""}, "isDefault": false, "updatedAt": "2026-12-08T18:40:00Z", "advanced": false}
 ```
 
-`isDefault` is true while the page shows its default layout: Home's built-in one (fleet table and issues), no cards for any other page. `advanced` repeats the Settings switch. An unknown id answers 404, as for every endpoint with an `{id}`.
+`isDefault` is true while the page shows its default layout: Home's built-in one (fleet table, containers and issues), no cards for any other page. `advanced` repeats the Settings switch. An unknown id answers 404, as for every endpoint with an `{id}`.
 
 ### PUT /api/dashboards/{id}
 

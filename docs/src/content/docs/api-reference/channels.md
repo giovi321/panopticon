@@ -11,14 +11,22 @@ The configured channels. Settings ending in `_env` are left out. The value of a 
 
 ```json
 [
-  {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false,
+  {"id": "telegram", "type": "telegram", "enabled": false, "events": ["raised", "worse"], "trackedOnly": false, "source": "db",
    "settings": {"chat_id": "-1001234567890"}},
-  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "settings": {"prefix": "homelab", "broker": ""}},
-  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "settings": {}, "status": "ok"}
+  {"id": "mqtt", "type": "mqtt", "enabled": true, "events": ["all"], "trackedOnly": false, "source": "db", "settings": {"prefix": "homelab", "broker": ""}},
+  {"id": "vault", "type": "vault", "enabled": true, "events": ["all"], "trackedOnly": true, "source": "db", "settings": {}, "status": "ok"}
 ]
 ```
 
-`trackedOnly` is true for the vault, which gets only tracked issues. `status` is set only for the vault: `ok` or `unavailable`.
+`source` is always `db`. `trackedOnly` is true for the vault, which gets only tracked issues. `status` is set only for the vault: `ok` or `unavailable`.
+
+## GET /api/channels/events
+
+The event names a channel's `events` list accepts, each as `{"name", "label"}`. `all` comes first, then every routable kind and the kinds only the vault and MQTT channels get. Viewers can read it.
+
+```json
+[{"name": "all", "label": "Every event"}, {"name": "raised", "label": "Raised"}, {"name": "worse", "label": "Got worse"}]
+```
 
 ## POST /api/channels/{id}/test
 
@@ -82,6 +90,9 @@ Every delivery of an issue, with its attempts.
 | `kind` | The event kind, or `tracked` for the delivery that starts a vault note |
 | `nextAt` | Next attempt, while pending |
 | `done` | When it was sent or gave up |
+| `lastError` | The last attempt's error, left out when there is none |
+| `gateUntil` | On a `gated` row, when the outbox pages it if the gate has not decided |
+| `gateDecisionId`, `gateReason`, `gateSource` | On a row the [notification gate](https://github.com/giovi321/panopticon/blob/main/docs/API.md#notification-gate) decided |
 | `attempts` | Every attempt with its time, result and error |
 
 `404` when the issue does not exist.

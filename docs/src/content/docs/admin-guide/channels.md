@@ -41,7 +41,7 @@ A rule can override this per kind with `routes`:
 
 A kind listed in `routes` goes to exactly the channels named there. A kind left out uses each channel's `events`. A disabled channel gets nothing.
 
-Event kinds: `raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`. A channel's `events` may also name `noted`, `rule_changed` and `reported`; `GET /api/channels/events` returns the full list with a label for each. An unknown name is refused on save.
+Event kinds: `raised`, `worse`, `better`, `reminder`, `decision`, `recovered`, `closed`, `comment`, `folded`, `unfolded`, `triage_requested`, `triage_started`, `agent_note`, `triage_failed`. A channel's `events` may also name `noted`, `rule_changed`, `reported` and `gate_hold`, which Telegram and the webhook never receive; `GET /api/channels/events` returns the full list with a label for each. An unknown name is refused on save.
 
 Two more rules apply:
 
@@ -121,7 +121,7 @@ Verify the signature over the raw body before parsing it. Any non-2xx answer is 
 
 Writes a Markdown issue note per tracked issue and reads replies back. There is at most one vault channel; it has no settings of its own.
 
-Settings in the editor: id `vault`, type Vault, events `all`. The vault values (`issues_dir`, `poll_every`, `timezone`, `grace`, `note_link`) are in Settings > Vault.
+Settings in the editor: id `vault`, type Vault, events `all`. The vault values (`issues_dir`, `poll_every`, `timezone`, `grace`, `note_link`) are in Settings > Vault and outbox.
 
 `issues_dir` is the folder as mounted in the container, and must be writable by uid 65532. See [Vault sync](../vault-sync/) for keeping it in step with your notes, and [Issue notes in the vault](../../user-guide/issue-notes/) for the note format and replies. `grace` is how long an issue is active before it gets a note; `note_link` is the template for the link to the note (`{file}` is the file name without `.md`). All are described in [Configuration](../configuration/#vault). The channel needs the issues folder to read the numbers already used, so a note always takes a free number.
 

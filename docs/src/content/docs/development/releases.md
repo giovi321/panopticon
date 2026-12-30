@@ -8,7 +8,7 @@ Every merge to `main` produces an image, and a deployment pins that image by dig
 ## From merge to running
 
 1. Merge a pull request to `main`
-2. CI builds and pushes `ghcr.io/giovi321/panopticon:sha-<short>` and `:main`. The version inside the binary, shown by `GET /api/health`, is `sha-<short>`; the full commit and the build time are passed as build arguments and shown in Settings, About (`GET /api/about`)
+2. CI builds and pushes `ghcr.io/giovi321/panopticon:sha-<short>` and `:main`. The version inside the binary, shown by `GET /api/health`, is the output of `git describe --tags` (see Version tags below), or `sha-<short>` when the repository has no tag; the full commit and the build time are passed as build arguments and shown in Settings, About (`GET /api/about`)
 3. The run log and summary print the digest: `ghcr.io/giovi321/panopticon@sha256:...`
 4. Put that digest in the deployment's `compose.yaml` (`image: ghcr.io/giovi321/panopticon@sha256:...`) and apply it on the host
 5. Check `GET /api/health` for the new version

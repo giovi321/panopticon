@@ -30,7 +30,21 @@ The score starts at 100. Pending and offline uncorrectable sectors cost the most
 
 "Disk health low" is seeded on. It raises a warning when a disk's score is below 60 for 5 minutes, turns critical below 30, and closes at 60 or more. It is seeded once; you can edit, mute or delete it on the Rules screen, and a deleted rule is not created again.
 
-Issue titles name a disk by its serial first, "host1 Disk ZR5XYZ90 (sdf) health score at 42", so a title still points at the right disk after a swap gives its device name to another one. Issues opened before keep their title until they get worse, when the title is built again in the new form.
+Issue titles name a disk by its serial first, "host1 Disk ZR5XYZ90 (sdf) health score at 42", so a title still points at the right disk after a swap gives its device name to another one. An open issue keeps the title it was raised with until it gets worse, when the title is built again.
+
+## SMART review rules
+
+The agent's SMART reviews (see [SMART tests on the Storage screen](../storage/#smart-tests)) write items on the host: `disk-<slug>/smart_verdict` (0 healthy, 1 watch, 2 replace soon, 3 replace now, -1 when the review failed), `disk-<slug>/smart_test_overdue`, `smart-tests/runner_failed` and, on an array, `smart_group_at_risk`. Five rules are seeded on them, all on and with triage off, because the review is already the analysis:
+
+| Rule | Opens when |
+|---|---|
+| SMART replace verdict | The verdict is replace soon (warning) or replace now (critical); closes when a later review gives a lower verdict |
+| SMART review failed | The latest review failed |
+| SMART test overdue | The drive's scheduled self-test is overdue for 1 hour |
+| SMART test runner failed | The agent's test runner failed for 5 minutes |
+| SMART redundancy at risk | Critical: as many members of an md array (raid1, raid5, raid6) or ZFS vdev (mirror, raidz1 to raidz3) as it can lose have a verdict of replace soon or worse, or are failing |
+
+The exact selectors are in [API.md](https://github.com/giovi321/panopticon/blob/main/docs/API.md#default-rule).
 
 ## A removed disk
 
