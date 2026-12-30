@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { beatTitle, checkHref, checkRefFromHash, fetchChanges, fetchCheck, fetchChecks, filterChecks, pauseCheck, resumeCheck, sortChecks, uptimeText, type CheckRow } from "@/lib/checks"
+import { beatTitle, checkHref, checkRefFromHash, fetchChanges, fetchCheck, fetchChecks, pauseCheck, resumeCheck, sortChecks, uptimeText, type CheckRow } from "@/lib/checks"
 
 const row = (node: string, id: string, over: Partial<CheckRow> = {}): CheckRow => ({
   ref: `${node}/${id}`,
@@ -28,30 +28,6 @@ describe("sortChecks", () => {
     const rows = [row("host2", "a"), row("host1", "web"), row("host1", "db")]
     expect(refs(sortChecks(rows))).toEqual(["host1/db", "host1/web", "host2/a"])
     expect(refs(rows)).toEqual(["host2/a", "host1/web", "host1/db"])
-  })
-})
-
-describe("filterChecks", () => {
-  const rows = [
-    row("host1", "web", { state: "down", target: "https://Files.example.org/status" }),
-    row("host2", "db", { state: "up", origin: "map", nodeName: "Heron" }),
-    row("host3", "tls", { state: "paused" }),
-    row("host4", "new", { state: "unknown" }),
-  ]
-  it("keeps the checks of each filter", () => {
-    expect(refs(filterChecks(rows, "all", ""))).toEqual(refs(rows))
-    expect(refs(filterChecks(rows, "down", ""))).toEqual(["host1/web"])
-    expect(refs(filterChecks(rows, "up", ""))).toEqual(["host2/db"])
-    expect(refs(filterChecks(rows, "paused", ""))).toEqual(["host3/tls"])
-    expect(refs(filterChecks(rows, "explicit", ""))).toEqual(["host1/web", "host3/tls", "host4/new"])
-    expect(refs(filterChecks(rows, "map", ""))).toEqual(["host2/db"])
-  })
-  it("searches node, node name, id and target, ignoring case", () => {
-    expect(refs(filterChecks(rows, "all", "files.EXAMPLE"))).toEqual(["host1/web"])
-    expect(refs(filterChecks(rows, "all", "heron"))).toEqual(["host2/db"])
-    expect(refs(filterChecks(rows, "all", "HOST3"))).toEqual(["host3/tls"])
-    expect(refs(filterChecks(rows, "all", " new "))).toEqual(["host4/new"])
-    expect(refs(filterChecks(rows, "up", "web"))).toEqual([])
   })
 })
 
@@ -114,19 +90,6 @@ describe("fetchChecks", () => {
   })
   it("passes on the server's message", async () => {
     await expect(fetchChecks(answer(503, { error: "checks are off" }))).rejects.toThrow("checks are off")
-  })
-})
-
-describe("filterChecks with a node", () => {
-  const rows = [row("host1", "web"), row("host10", "web"), row("host2", "db", { target: "host1.example.org:5432" })]
-
-  it("keeps only the checks of exactly that node", () => {
-    expect(refs(filterChecks(rows, "all", "", "host1"))).toEqual(["host1/web"])
-  })
-  it("still applies the search and the filter", () => {
-    expect(refs(filterChecks(rows, "all", "db", "host1"))).toEqual([])
-    expect(refs(filterChecks(rows, "down", "", "host1"))).toEqual([])
-    expect(refs(filterChecks(rows, "all", "host1", null))).toEqual(["host1/web", "host10/web", "host2/db"])
   })
 })
 

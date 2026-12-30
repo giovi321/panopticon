@@ -29,7 +29,6 @@ export const RANGES: Range[] = ["24h", "7d", "30d", "1y"]
 export type Bucket = { at: string; minMs: number | null; avgMs: number | null; maxMs: number | null; uptime: Uptime }
 export type CheckChange = { t: string; state: "unknown" | "up" | "down" | "paused" | "resumed"; err?: string }
 export type CheckDetail = CheckRow & { range: Range; buckets: Bucket[]; changes: CheckChange[] }
-export type CheckFilter = "all" | "down" | "up" | "paused" | "explicit" | "map"
 
 const ORDER: Record<CheckRow["state"], number> = { down: 0, unknown: 1, up: 2, paused: 3 }
 
@@ -39,18 +38,6 @@ export function compareChecks(a: CheckRow, b: CheckRow): number {
 
 export function sortChecks(rows: CheckRow[]): CheckRow[] {
   return [...rows].sort(compareChecks)
-}
-
-// node, when set, keeps the checks of exactly that node id.
-export function filterChecks(rows: CheckRow[], f: CheckFilter, q: string, node?: string | null): CheckRow[] {
-  const needle = q.trim().toLowerCase()
-  return rows.filter((r) => {
-    if (node && r.node !== node) return false
-    if (f === "explicit" && r.origin !== "config") return false
-    if (f === "map" && r.origin !== "map") return false
-    if ((f === "down" || f === "up" || f === "paused") && r.state !== f) return false
-    return needle === "" || [r.node, r.nodeName, r.id, r.target].some((v) => v.toLowerCase().includes(needle))
-  })
 }
 
 // uptimeText cuts to two decimals and never rounds up, so one failed result
