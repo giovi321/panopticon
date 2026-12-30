@@ -406,6 +406,9 @@ func run(cfgPath, addr string, demoMode bool, importMap string, log *slog.Logger
 		if err := demo.SeedOverrides(db, now()); err != nil {
 			return fmt.Errorf("demo overrides: %w", err)
 		}
+		if err := demo.SeedFolders(db, now()); err != nil {
+			return fmt.Errorf("demo folders: %w", err)
+		}
 	}
 	if demoMode {
 		if err := demo.SeedMCP(db, now()); err != nil {

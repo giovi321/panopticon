@@ -101,11 +101,11 @@ Add, test, edit and delete checks on the [Checks screen](#checks-screen). Settin
 
 ## Checks screen
 
-The Checks tab (`#/checks`) lists every check, the explicit ones and those made from the map. It reads the list again every 10 s. Viewers see everything; only administrators add, edit, delete, test, pause and resume.
+The Checks tab (`#/checks`) lists every check, the explicit ones and those made from the map; [Folders and filters](../../user-guide/folders-and-filters/) describes how to group and narrow the list. It reads the list again every 10 s. Viewers see everything; only administrators add, edit, delete, test, pause and resume.
 
 ### List
 
-Each row shows the state, id, node, type, beat strip, uptime over 24 h and 30 d, and the latency of the last result. Down checks come first, then unknown, up and paused. Search matches the node, node name, check id and target. The filter shows all checks, only down, up or paused ones, or only explicit or map checks.
+Each row shows the state, id and node name in one cell, then type, target, beat strip, uptime over 24 h and 30 d, and the latency of the last result; a narrow list drops columns. Down checks come first, then unknown, up and paused. Search, the state and origin chips, and the Node, Type and Folder pickers are described in [Folders and filters](../../user-guide/folders-and-filters/).
 
 A row opens the check at `#/checks/<node>/<id>`. An issue on a node with checks, and the Checks section of the map's node panel, link there too.
 

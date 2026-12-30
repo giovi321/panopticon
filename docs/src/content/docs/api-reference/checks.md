@@ -44,6 +44,7 @@ Every check: down first, then unknown, up and paused, by node and id within a st
     "target": "https://files.example.org/status",
     "origin": "config",
     "state": "up",
+    "since": "2026-12-07T08:12:00Z",
     "affectsNode": false,
     "last": { "t": "2026-12-07T10:00:00Z", "s": "up", "latencyMs": 42 },
     "beats": [{ "t": "2026-12-07T10:00:00Z", "s": "up", "latencyMs": 42 }],
@@ -61,6 +62,7 @@ Every check: down first, then unknown, up and paused, by node and id within a st
 | Field | Meaning |
 |---|---|
 | `origin` | `config` for a check of the list, `map` for one made from the map |
+| `since` | when the check entered its current state, RFC 3339: the newest recorded change into that state. For `up`, a resume counts too, and so does a resume that is the newest change of an `unknown` check. Left out when no such change is found among the recent ones |
 | `affectsNode` | whether the check decides the node's availability |
 | `expectFailure` | `true` for a check that is healthy only while the target does not answer |
 | `paused` | present while paused: `until` (`""` until resumed), `note`, `setBy`, `source`, `setAt` |
