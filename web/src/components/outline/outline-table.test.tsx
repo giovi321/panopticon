@@ -80,6 +80,28 @@ describe("outline table", () => {
     expect(table([])).not.toContain("Empty folder")
     expect(table(["f3"]).match(/Empty folder/g)).toHaveLength(1)
   })
+  it("an empty folder says empty in place of a count", () => {
+    const html = table([])
+    expect(row(html, "Open Spare")).toMatch(/<span class="text-ink-3">empty<\/span>/)
+    expect(row(html, "Open Spare")).not.toMatch(/>0</)
+    expect(row(html, "Open Infrastructure")).not.toContain(">empty<")
+  })
+  it("Not in a folder is quieter than a folder, and a long name truncates below sm", () => {
+    const html = table([])
+    expect(row(html, "Open Not in a folder")).toContain("font-semibold text-ink-2")
+    expect(row(html, "Open Not in a folder")).not.toContain("font-bold")
+    expect(row(html, "Open Infrastructure")).toContain("font-bold")
+    expect(row(html, "Open Infrastructure")).toMatch(/class="max-sm:truncate sm:break-words" title="Infrastructure"/)
+  })
+  it("the checkbox is a drawn square with a check when ticked", () => {
+    const selection = { selected: new Set(["host1"]), onSelect: () => {} }
+    const ticked = row(table(["f1", "f2"], { selection }), ">host1<")
+    expect(ticked).toContain("appearance-none")
+    expect(ticked).toContain("border-rule-strong")
+    expect(ticked).toContain("checked:bg-ink")
+    expect(ticked).toContain("lucide-check")
+    expect(row(table(["f1", "f2"], { selection: { ...selection, selected: new Set() } }), ">host1<")).not.toContain("lucide-check")
+  })
   it("no match shows the clear button", () => {
     const html = table([], {}, { q: "nothing" })
     expect(html).toContain("No check matches these filters")

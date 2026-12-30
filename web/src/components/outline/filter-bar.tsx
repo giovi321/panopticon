@@ -60,9 +60,9 @@ export function FilterBar<T>({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-y-2">
+        <div className="flex flex-wrap items-center gap-y-2 max-sm:gap-x-2">
           {families.map((family, i) => (
-            <div key={family} role="group" aria-label={family} className={cn("flex flex-wrap gap-1", i > 0 && "ml-2 border-l border-rule-strong pl-2")}>
+            <div key={family} role="group" aria-label={family} className={cn("flex flex-wrap gap-1", i > 0 && "border-rule-strong sm:ml-2 sm:border-l sm:pl-2")}>
               {model.chips
                 .filter((c) => c.family === family)
                 .map((c) => (

@@ -76,6 +76,12 @@ describe("filter bar", () => {
     expect(button(html, "Down")).toContain('aria-pressed="true"')
     expect(button(html, "Up")).toContain('aria-pressed="false"')
   })
+  it("the chip divider shows from sm up, below it only the gap", () => {
+    const html = bar({})
+    expect(html).toMatch(/aria-label="origin" class="[^"]*sm:ml-2 sm:border-l [^"]*sm:pl-2/)
+    expect(html).not.toMatch(/aria-label="origin" class="(?:[^"]* )?(?:ml-2|border-l|pl-2)[ "]/)
+    expect(html).toContain("max-sm:gap-x-2")
+  })
   it("phone disclosure shows the active picker count", () => {
     expect(bar({ node: "host1", folder: 2 })).toMatch(/>Filters <span[^>]*>2<\/span>/)
     expect(bar({})).toMatch(/>Filters<\/button>/)
