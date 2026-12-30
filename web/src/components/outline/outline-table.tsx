@@ -160,7 +160,7 @@ export function OutlineTable<T>({
               )}
             >
               <Caret aria-hidden className="size-4 shrink-0 text-ink-2" />
-              <span className="max-sm:truncate sm:break-words" title={g.label}>
+              <span className="min-w-0 max-sm:line-clamp-2 max-sm:[overflow-wrap:anywhere] sm:break-words" title={g.label}>
                 {g.label}
               </span>
             </button>

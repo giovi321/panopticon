@@ -193,6 +193,13 @@ describe("saved views", () => {
     expect(html).toMatch(/class="[^"]*max-sm:flex-nowrap max-sm:overflow-x-auto[^"]*max-sm:\*:shrink-0/)
     expect(html.lastIndexOf("<button")).toBe(html.lastIndexOf("<button", html.indexOf(">Save this view<")))
   })
+  it("the phone line hides its scrollbar and fades at the right edge", () => {
+    const html = views()
+    expect(html).toContain("max-sm:[scrollbar-width:none]")
+    expect(html).toContain("max-sm:[&amp;::-webkit-scrollbar]:hidden")
+    expect(html).toContain("max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]")
+    expect(html).toContain("max-sm:pr-8") // the last chip scrolls clear of the fade
+  })
   it("saving shows the thinking orb", () => {
     expect(views()).not.toContain('data-state="thinking"')
     expect(views({ saving: true })).toContain('data-state="thinking"')

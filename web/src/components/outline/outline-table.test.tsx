@@ -86,12 +86,12 @@ describe("outline table", () => {
     expect(row(html, "Open Spare")).not.toMatch(/>0</)
     expect(row(html, "Open Infrastructure")).not.toContain(">empty<")
   })
-  it("Not in a folder is quieter than a folder, and a long name truncates below sm", () => {
+  it("Not in a folder is quieter than a folder, and a long name takes two lines below sm", () => {
     const html = table([])
     expect(row(html, "Open Not in a folder")).toContain("font-semibold text-ink-2")
     expect(row(html, "Open Not in a folder")).not.toContain("font-bold")
     expect(row(html, "Open Infrastructure")).toContain("font-bold")
-    expect(row(html, "Open Infrastructure")).toMatch(/class="max-sm:truncate sm:break-words" title="Infrastructure"/)
+    expect(row(html, "Open Infrastructure")).toMatch(/class="min-w-0 max-sm:line-clamp-2 max-sm:\[overflow-wrap:anywhere\] sm:break-words" title="Infrastructure"/)
   })
   it("the checkbox is a drawn square with a check when ticked", () => {
     const selection = { selected: new Set(["host1"]), onSelect: () => {} }
@@ -187,6 +187,9 @@ describe("attention strip", () => {
     expect(li[0]).toContain("bg-blaze-wash")
     expect(li[1]).not.toContain("bg-blaze-wash")
     expect(html).toMatch(/font-mono font-semibold text-ink"[^>]*>for 3 h</)
+  })
+  it("on a phone the item is clipped to its column, so it never runs into the time", () => {
+    expect(strip(items)).toMatch(/<div class="min-w-0 max-sm:-m-1 max-sm:overflow-hidden max-sm:p-1">/)
   })
   it("empty strip is one quiet line", () => {
     const html = strip([])

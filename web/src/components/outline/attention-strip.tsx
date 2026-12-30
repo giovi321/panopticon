@@ -51,7 +51,8 @@ export function AttentionStrip<T>({
                 rowTone(t) === "blaze" && "bg-blaze-wash",
               )}
             >
-              <div className="min-w-0">{renderItem(t)}</div>
+              {/* Clipped on a phone, so a long name never runs into the time. The padding keeps the focus ring whole. */}
+              <div className="min-w-0 max-sm:-m-1 max-sm:overflow-hidden max-sm:p-1">{renderItem(t)}</div>
               <span className="text-xs text-ink-3 max-sm:col-span-2 max-sm:row-start-2 max-sm:truncate" title={[path, key, ...more].filter(Boolean).join(" · ")}>
                 {path}
                 {key && (
