@@ -171,6 +171,10 @@ func TestRunConformanceNamesKind(t *testing.T) {
 func TestRunnersAreShellcheckClean(t *testing.T) {
 	sc, err := exec.LookPath("shellcheck")
 	if err != nil {
+		// CI must run this; a skip there would pass unnoticed.
+		if os.Getenv("CI") != "" {
+			t.Fatal("shellcheck is not on PATH")
+		}
 		t.Skip("shellcheck is not on PATH")
 	}
 	scripts, _ := filepath.Glob("../../contrib/runners/*.sh")

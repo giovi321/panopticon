@@ -34,10 +34,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      # golang:1 has no jq, which the reference runner tests need.
+      # golang:1 has no jq or shellcheck, which the reference runner tests need.
       - name: Test image
         run: |
-          printf 'FROM golang:1\nRUN apt-get update && apt-get install -y --no-install-recommends jq\n' |
+          printf 'FROM golang:1\nRUN apt-get update && apt-get install -y --no-install-recommends jq shellcheck\n' |
             docker build --pull -t panopticon-test -
 
       - name: Vet and test
@@ -45,7 +45,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
             -e HOME=/tmp -e GOCACHE=/tmp/cache -e GOMODCACHE=/tmp/mod -e GOFLAGS=-buildvcs=false \
             -e CI \
-            panopticon-test sh -c 'mkdir -p internal/webui/dist && go vet ./... && go test -count=1 -run TestReferenceRunners -v ./internal/ai && go test -count=1 ./...'
+            panopticon-test sh -c 'mkdir -p internal/webui/dist && go vet ./... && go test -count=1 -run "TestReferenceRunners|TestRunnersAreShellcheckClean" -v ./internal/ai && go test -count=1 ./...'
 
       - name: Race test
         run: |
