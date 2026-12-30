@@ -9,11 +9,12 @@ import { AttentionStrip } from "@/components/outline/attention-strip"
 import { BulkBar } from "@/components/outline/bulk-bar"
 import { FilterBar } from "@/components/outline/filter-bar"
 import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-editing"
+import { FolderPicker } from "@/components/outline/folder-picker"
 import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
 import { SavedViews } from "@/components/outline/saved-views"
 import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
 import { ThinkingOrb } from "@/components/thinking-orb"
-import type { FolderActions, FolderStoreState } from "@/lib/folders"
+import type { Folder, FolderActions, FolderStoreState } from "@/lib/folders"
 import {
   attention,
   buildOutline,
@@ -246,6 +247,23 @@ function ChipPicker({
 
 type Notice = { kind: "ok" | "error"; text: string } | null
 
+// What the editor of a saved rule still has to say and retry: the rule is not
+// in the folder that was chosen.
+type Unmoved = { message: string; chosen: number | null }
+
+// saveThenPlace saves a rule and then, when its folder was changed, places it
+// by the id the save answers.
+export async function saveThenPlace(
+  save: () => Promise<{ ok: boolean; id?: number }>,
+  place: (ref: string) => Promise<boolean>,
+  changed: boolean,
+): Promise<"saved" | "saved-not-placed" | "failed"> {
+  const res = await save()
+  if (!res.ok) return "failed"
+  if (!changed || res.id === undefined) return "saved"
+  return (await place(String(res.id))) ? "saved" : "saved-not-placed"
+}
+
 // The filters are read from the address with the chips, pickers and groupings
 // only, which no rule or issue changes. One object, so that the hooks of the
 // screen do not run again on every render.
@@ -297,6 +315,16 @@ export function RulesScreen({ tick }: { tick: number }) {
   const nodeList = useMemo(() => (Array.isArray(nodes.data) ? nodes.data : []), [nodes.data])
   const itemList = useMemo(() => (Array.isArray(items.data) ? items.data : []), [items.data])
   const current = typeof editing === "number" ? (list.find((r) => r.id === editing) ?? null) : null
+  // The editor of a new rule is mounted again once the rule is created, so what
+  // it could not move is kept here until another editor opens.
+  const [unmoved, setUnmoved] = useState<(Unmoved & { id: number }) | null>(null)
+  useEffect(() => {
+    if (unmoved && editing !== unmoved.id) setUnmoved(null)
+  }, [editing])
+  // A new rule starts in the folder the list is narrowed to, when it is one.
+  const narrowed = knownFilter(filters, folders.data).folder
+  const placed = editing === "new" ? narrowed : folders.data?.items[String(editing)]
+  const editorFolder = folders.data?.folders.some((f) => f.id === placed) ? (placed as number) : null
 
   // setMute mutes a rule until a time, or unmutes it with null. It resolves
   // false with the server's message in the notice when the change is refused.
@@ -378,8 +406,18 @@ export function RulesScreen({ tick }: { tick: number }) {
             onClose={() => setEditing(null)}
             onMute={(until) => (current ? setMute(current, until) : Promise.resolve(false))}
             muteError={muteError}
+            folders={folders.data?.folders}
+            folder={editorFolder}
+            unmoved={unmoved && unmoved.id === editing ? unmoved : undefined}
+            onPlace={(ref, id) => folderStore.place([ref], id)}
+            takeError={() => {
+              const words = folderStore.get().error
+              folderStore.clearError()
+              return words
+            }}
             onNotice={setNotice}
-            onSaved={(r) => {
+            onSaved={(r, left) => {
+              setUnmoved(left ? { ...left, id: r.id } : null)
               setEditing(r.id)
               refresh()
             }}
@@ -1040,6 +1078,11 @@ export function RuleEditor({
   onNotice,
   onSaved,
   onDeleted,
+  folders,
+  folder = null,
+  onPlace,
+  takeError,
+  unmoved,
 }: {
   rule: Rule | null
   // initialKey fills the item key of a new rule.
@@ -1051,14 +1094,22 @@ export function RuleEditor({
   onMute: (until: Date | null) => Promise<boolean>
   muteError: string | null
   onNotice: (n: Notice) => void
-  onSaved: (r: Rule) => void
+  onSaved: (r: Rule, unmoved?: Unmoved) => void
   onDeleted: () => void
+  folders?: Folder[] // no Folder field without them
+  folder?: number | null // where the rule is, or where a new one starts
+  onPlace?: (ref: string, id: number | null) => Promise<boolean>
+  takeError?: () => string | null // why onPlace failed, said once
+  unmoved?: Unmoved
 }) {
   // A viewer reads the whole rule as text and nothing saves.
   const ro = !useCanWrite()
   const [d, setD] = useState<Draft>(rule ? toDraft(rule) : { ...BLANK, key: initialKey })
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [general, setGeneral] = useState("")
+  const [general, setGeneral] = useState(unmoved?.message ?? "")
+  // undefined until a folder is picked, so the field follows the stored one.
+  const [picked, setPicked] = useState<number | null | undefined>(unmoved?.chosen)
+  const chosen = picked === undefined ? folder : picked
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
@@ -1081,13 +1132,31 @@ export function RuleEditor({
     setSaving(true)
     setErrors({})
     setGeneral("")
-    const res = isNew ? await call("POST", "/api/rules", toBody(d)) : await call("PATCH", `/api/rules/${rule.id}`, toBody(d))
+    // A new rule is in no folder yet.
+    const changed = !!folders && !!onPlace && chosen !== (isNew ? null : folder)
+    let res!: Result
+    const outcome = await saveThenPlace(
+      async () => {
+        res = isNew ? await call("POST", "/api/rules", toBody(d)) : await call("PATCH", `/api/rules/${rule.id}`, toBody(d))
+        return { ok: res.ok, id: res.ok ? (res.body as Rule).id : undefined }
+      },
+      (ref) => onPlace!(ref, chosen),
+      changed,
+    )
     setSaving(false)
-    if (res.ok) {
+    if (outcome !== "failed") {
       const saved = res.body as Rule
       onNotice({ kind: "ok", text: `${saved.name} saved${isNew ? " and created" : ""}.` })
       setD(toDraft(saved))
-      onSaved(saved)
+      if (outcome === "saved") {
+        setPicked(undefined)
+        onSaved(saved)
+        return
+      }
+      const message = `Saved, but not moved to the folder: ${takeError?.() ?? "another folder change is running"}`
+      setPicked(chosen)
+      setGeneral(message)
+      onSaved(saved, { message, chosen })
       return
     }
     const msg = errorText(res)
@@ -1162,6 +1231,24 @@ export function RuleEditor({
               )}
             </Field>
           </div>
+
+          {folders && (
+            <div className="text-sm sm:max-w-[50%]">
+              {ro ? (
+                <>
+                  <p className="mb-1 text-[0.75rem] font-semibold text-ink-2">Folder</p>
+                  <p className="break-words">{folderPath(folders, chosen).join(" \u203a ") || "Not in a folder"}</p>
+                </>
+              ) : (
+                <>
+                  <label htmlFor="rule-folder" className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
+                    Folder
+                  </label>
+                  <FolderPicker id="rule-folder" folders={folders} value={chosen} onChange={setPicked} disabled={saving} />
+                </>
+              )}
+            </div>
+          )}
 
           <fieldset>
             <legend className={sectionH}>Watches</legend>
