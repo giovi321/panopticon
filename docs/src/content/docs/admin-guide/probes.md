@@ -101,7 +101,7 @@ Add, test, edit and delete checks on the [Checks screen](#checks-screen). Settin
 
 ## Checks screen
 
-The Checks tab (`#/checks`) lists every check, the explicit ones and those made from the map. It reads the list again every 10 s. Viewers see everything; only administrators add, edit, delete, test, pause and resume.
+The Checks tab (`#/checks`) lists every check, the explicit ones and those made from the map; [Folders and filters](../../user-guide/folders-and-filters/) describes how to group and narrow the list. It reads the list again every 10 s. Viewers see everything; only administrators add, edit, delete, test, pause and resume.
 
 ### List
 

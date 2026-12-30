@@ -82,7 +82,7 @@ Every item has a time after which it counts as stale. The default is the global 
 
 ## On the screen
 
-The Rules list orders enabled rules first, critical before warning, then by name. Each row says what the rule watches, its raise and clear levels with their durations, its severity, how many items it matches now, and its switch. Selecting a row opens the editor beside it. Field errors from the server appear under the field they name. Delete asks for confirmation in the editor footer.
+The Rules list orders enabled rules first, critical before warning, then by name. Each row says what the rule watches, its raise and clear levels with their durations, its severity, how many items it matches now, and its switch. Selecting a row opens the editor beside it. See [Folders and filters](../folders-and-filters/) for the folders, search, saved views and attention strip. Field errors from the server appear under the field they name. Delete asks for confirmation in the editor footer.
 
 Not built yet: exclusions.
 
