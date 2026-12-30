@@ -1,39 +1,42 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
-import { MoreHorizontal, Plus, X } from "lucide-react"
+import { useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react"
+import { MoreHorizontal, Plus } from "lucide-react"
 import { CheckDetail, PauseForm, submitPause } from "@/check-detail"
 import { CheckEditorPane, MapCheckView } from "@/check-editor"
 import { RefusedChecks } from "@/check-refused"
 import { BeatStrip } from "@/components/beat-strip"
+import { AttentionStrip } from "@/components/outline/attention-strip"
+import { BulkBar } from "@/components/outline/bulk-bar"
+import { FilterBar } from "@/components/outline/filter-bar"
+import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-editing"
+import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
+import { SavedViews } from "@/components/outline/saved-views"
+import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
 import { SignInAgain } from "@/components/sign-in-again"
+import { ThinkingOrb } from "@/components/thinking-orb"
 import { Button } from "@/components/ui/button"
+import { Dialog } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Input, Select } from "@/components/ui/input"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { SignedOut, liveMonitor } from "@/lib/data"
-import { useCanWrite } from "@/lib/role"
+import type { FolderActions, FolderStoreState } from "@/lib/folders"
 import {
-  checkHref,
-  checkRefFromHash,
-  dayText,
-  fetchChecks,
-  filterChecks,
-  resumeCheck,
-  sortChecks,
-  uptimeText,
-  type CheckFilter,
-  type CheckRow,
-} from "@/lib/checks"
+  attention,
+  buildOutline,
+  EMPTY_FILTER,
+  filterActive,
+  filterQuery,
+  folderPath,
+  knownFilter,
+  parseFilterHash,
+  type FilterState,
+  type SavedView,
+} from "@/lib/outline"
+import { useCanWrite } from "@/lib/role"
+import { checkHref, checkRefFromHash, dayText, fetchChecks, resumeCheck, uptimeText, type CheckRow } from "@/lib/checks"
+import { checkModel, checkTime } from "@/lib/checks-outline"
 import { cn } from "@/lib/utils"
 
 const POLL_MS = 10000
-
-const FILTERS: [CheckFilter, string][] = [
-  ["all", "All"],
-  ["down", "Down"],
-  ["up", "Up"],
-  ["paused", "Paused"],
-  ["explicit", "Explicit"],
-  ["map", "Map"],
-]
 
 // The lozenge of each state; up is the plain one, paused the flat grey "off".
 const LOZENGE: Record<CheckRow["state"], string> = { up: "up", down: "down", unknown: "unknown", paused: "off" }
@@ -84,6 +87,7 @@ function useChecks(version: number): { rows: CheckRow[] | null; error: string | 
 type RowPause = {
   pausing: string | null // the ref whose pause form is open
   busy: boolean
+  busyRef: string | null // the ref with a write in flight
   error: { ref: string; message: string } | null
 }
 
@@ -91,7 +95,7 @@ type RowPause = {
 // detail. onChanged runs after each, also after an error: the server can hold
 // the pause and still answer with one.
 export function createRowPauseStore(f: typeof fetch, onChanged: () => void) {
-  let state: RowPause = { pausing: null, busy: false, error: null }
+  let state: RowPause = { pausing: null, busy: false, busyRef: null, error: null }
   const listeners = new Set<() => void>()
   const set = (part: Partial<RowPause>) => {
     state = { ...state, ...part }
@@ -99,14 +103,14 @@ export function createRowPauseStore(f: typeof fetch, onChanged: () => void) {
   }
   async function act(ref: string, what: string, run: () => Promise<void>) {
     if (state.busy) return
-    set({ busy: true, error: null })
+    set({ busy: true, busyRef: ref, error: null })
     try {
       await run()
       set({ pausing: null })
     } catch (e) {
       set({ error: { ref, message: `${what}: ${e instanceof SignedOut ? "you are signed out" : (e as Error).message}` } })
     }
-    set({ busy: false })
+    set({ busy: false, busyRef: null })
     onChanged()
   }
   return {
@@ -127,12 +131,12 @@ export function createRowPauseStore(f: typeof fetch, onChanged: () => void) {
   }
 }
 
-export function RowMenu({ r, busy, onPause, onResume }: { r: CheckRow; busy: boolean; onPause: () => void; onResume: () => void }) {
+export function RowMenu({ r, busy, onPause, onResume, onMove }: { r: CheckRow; busy: boolean; onPause: () => void; onResume: () => void; onMove?: () => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Actions for ${r.id} on ${r.nodeName}`}
-        className="mr-1 mt-1 grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-11"
+        className="grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-10"
       >
         <MoreHorizontal className="size-4" aria-hidden />
       </DropdownMenuTrigger>
@@ -146,40 +150,33 @@ export function RowMenu({ r, busy, onPause, onResume }: { r: CheckRow; busy: boo
             Pause
           </DropdownMenuItem>
         )}
+        {onMove && <DropdownMenuItem onSelect={onMove}>Move to folder</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   )
 }
 
-const nodeFromHash = (hash: string) => new URLSearchParams(hash.split("?")[1] ?? "").get("node")
-
 export function ChecksScreen() {
   const [version, setVersion] = useState(0)
   const { rows, error, signedOut } = useChecks(version)
-  const [filter, setFilter] = useState<CheckFilter>("all")
-  const [query, setQuery] = useState("")
-  // #/checks?node=<id> keeps only that node's checks.
-  const [node, setNode] = useState(() => nodeFromHash(location.hash))
   const [selected, setSelected] = useState(() => checkRefFromHash(location.hash))
   // The open editor: ref is null for a new check. stored marks a config row
   // that does not run, whatever check the map has under the same ref.
   const [editing, setEditing] = useState<{ ref: string | null; stored?: boolean } | null>(null)
-  useEffect(() => {
-    const on = () => {
-      setEditing(null)
-      setSelected(checkRefFromHash(location.hash))
-      const next = nodeFromHash(location.hash)
-      if (next !== null) setNode(next)
-    }
-    window.addEventListener("hashchange", on)
-    return () => window.removeEventListener("hashchange", on)
-  }, [])
+  const { store: folderStore, folders } = useScreenFolders("checks", rows)
+  const { store: prefsStore, prefs } = useScreenPrefs("checks")
+  const { filters, onFilters } = useFilterHash(checkModel, folders.data, () => {
+    setEditing(null)
+    setSelected(checkRefFromHash(location.hash))
+  })
+  const canWrite = useCanWrite()
+
   const close = () => setEditing(null)
   const saved = (ref: string) => {
     close()
     setVersion((v) => v + 1)
     const cut = ref.lastIndexOf("/")
-    location.hash = checkHref({ node: ref.slice(0, cut), id: ref.slice(cut + 1) })
+    location.hash = checkHref({ node: ref.slice(0, cut), id: ref.slice(cut + 1) }, filterQuery(filters))
   }
   const deleted = () => {
     close()
@@ -199,16 +196,21 @@ export function ChecksScreen() {
       rows={rows}
       error={error}
       signedOut={signedOut}
-      filter={filter}
-      query={query}
       selected={selected}
-      onFilter={setFilter}
-      onQuery={setQuery}
-      node={node}
-      onClearNode={() => {
-        setNode(null)
-        if (nodeFromHash(location.hash) !== null) history.replaceState(null, "", location.hash.split("?")[0])
+      filters={filters}
+      onFilters={onFilters}
+      folders={folders}
+      folderActions={canWrite ? folderStore : undefined}
+      views={{
+        list: prefs.views,
+        saving: prefs.saving,
+        error: prefs.error,
+        onSave: (name) => void prefsStore.save(name, filterQuery(filters)),
+        onRemove: (name) => void prefsStore.remove(name),
       }}
+      savedOpen={prefs.savedOpen}
+      onOpenChange={prefsStore.setOpen}
+      notice={prefs.openError}
       onChanged={() => setVersion((v) => v + 1)}
       onNew={() => setEditing({ ref: null })}
     />
@@ -219,14 +221,22 @@ export type ChecksViewProps = {
   rows: CheckRow[] | null
   error?: string | null
   signedOut?: boolean
-  filter: CheckFilter
-  query: string
   selected: string | null
-  onFilter: (f: CheckFilter) => void
-  onQuery: (q: string) => void
+  filters: FilterState
+  onFilters: (s: FilterState) => void
+  folders: FolderStoreState
+  folderActions?: FolderActions // undefined for a viewer
+  views: {
+    list: SavedView[]
+    saving: boolean
+    error: string | null
+    onSave: (name: string) => void
+    onRemove: (name: string) => void
+  }
+  savedOpen: Record<string, boolean> | null
+  onOpenChange: (open: Record<string, boolean>) => void
+  notice?: string | null // why the open folders were not saved
   onNew: () => void
-  node?: string | null
-  onClearNode?: () => void
   onChanged?: () => void
   // The editor takes the place of the detail while it is open.
   editor?: ReactNode
@@ -235,12 +245,147 @@ export type ChecksViewProps = {
   notices?: ReactNode
 }
 
-export function ChecksView({ rows, error, signedOut, filter, query, selected, onFilter, onQuery, onNew, node, onClearNode, onChanged, editor, onEdit, notices }: ChecksViewProps) {
+// The columns after the name. Each drops out as the list gets narrower, on a
+// phone and beside the detail alike.
+const COLUMNS = [
+  { label: "Type", show: "hidden @2xl:table-cell" },
+  { label: "Target", show: "hidden @4xl:table-cell" },
+  { label: "Last results", show: "hidden @xl:table-cell" },
+  { label: "Uptime 24 h", show: "hidden text-right @3xl:table-cell" },
+  { label: "Uptime 30 d", show: "hidden text-right @2xl:table-cell" },
+  { label: "Latency", show: "hidden text-right @5xl:table-cell" },
+] as const
+
+export function ChecksView({
+  rows,
+  error,
+  signedOut,
+  selected,
+  filters,
+  onFilters,
+  folders,
+  folderActions,
+  views,
+  savedOpen,
+  onOpenChange,
+  notice,
+  onNew,
+  onChanged,
+  editor,
+  onEdit,
+  notices,
+}: ChecksViewProps) {
   const canWrite = useCanWrite()
-  const list = useMemo(() => filterChecks(sortChecks(rows ?? []), filter, query, node), [rows, filter, query, node])
-  const down = (rows ?? []).filter((r) => r.state === "down").length
+  const all = useMemo(() => rows ?? [], [rows])
+  const data = folders.data
+  const known = knownFilter(filters, data)
+  const filtered = filterActive(known)
+  const query = filterQuery(filters)
+  const outline = buildOutline(checkModel, all, data, filters)
+  const count = (state: CheckRow["state"]) => all.filter((r) => r.state === state).length
+
   const [rowPause] = useState(() => createRowPauseStore((input, init) => fetch(input, init), () => onChanged?.()))
   const paused = useSyncExternalStore(rowPause.subscribe, rowPause.get, rowPause.get)
+  const pausing = canWrite ? all.find((r) => r.ref === paused.pausing && !r.paused) : undefined
+
+  const { open, setOpen } = useOutlineOpen(checkModel, all, data, filters, outline, savedOpen, onOpenChange)
+  const editing = useFolderEditing({
+    model: checkModel,
+    items: all,
+    filters,
+    folders,
+    actions: folderActions,
+    setOpen,
+    nameOf: (r) => `${r.id} on ${r.nodeName}`,
+  })
+  const { moveItems, chosen } = editing
+
+  const link = (r: CheckRow) => (
+    <a
+      href={checkHref(r, query)}
+      draggable={false}
+      aria-current={r.ref === selected ? "true" : undefined}
+      className="flex min-w-0 items-center gap-2"
+    >
+      <span className="flex w-3 shrink-0 justify-center" title={r.state}>
+        <span className="lozenge" data-state={LOZENGE[r.state]} aria-hidden />
+        <span className="sr-only">{r.state}</span>
+      </span>
+      <span className={cn("min-w-0 break-all font-mono text-[0.875rem]", r.state === "down" ? "font-bold text-blaze" : "font-semibold")}>{r.id}</span>
+      <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2">{r.nodeName}</span>
+    </a>
+  )
+
+  const renderItem = (r: CheckRow, ctx: OutlineCtx) => {
+    const latency = r.state !== "paused" && r.last?.latencyMs !== undefined ? `${Math.round(r.last.latencyMs)} ms` : "-"
+    const figure = "tabular whitespace-nowrap font-mono text-[0.8125rem] text-ink-2"
+    // A click anywhere on the row opens the check; its controls keep their own.
+    const openRow = (e: MouseEvent) => {
+      const at = e.target as Element
+      if (e.currentTarget.contains(at) && !at.closest("a, button, input")) location.hash = checkHref(r, query)
+    }
+    return (
+      <TableRow onClick={openRow} className={cn("cursor-pointer", r.state === "down" && "bg-blaze-wash", r.ref === selected && "bg-sunk")}>
+        <TableCell className="h-10 py-1" style={{ paddingLeft: ctx.indent }}>
+          <div className="flex flex-wrap items-center gap-x-2">
+            {link(r)}
+            {r.expectFailure && <span className="whitespace-nowrap border border-rule-strong px-1 text-[0.6875rem] text-ink-2">must not answer</span>}
+            {r.state === "paused" && <span className="text-xs text-ink-2">{r.paused?.until ? `paused until ${dayText(r.paused.until)}` : "paused"}</span>}
+            {paused.error?.ref === r.ref && paused.pausing !== r.ref && (
+              <p role="alert" className="w-full text-[0.8125rem] font-semibold text-blaze">
+                {paused.error.message}
+              </p>
+            )}
+          </div>
+        </TableCell>
+        <TableCell className={cn("h-10 py-1 font-mono text-[0.75rem] text-ink-3", COLUMNS[0].show)}>{r.type}</TableCell>
+        <TableCell className={cn("h-10 max-w-[18rem] truncate py-1 font-mono text-[0.8125rem] text-ink-2", COLUMNS[1].show)} title={r.target}>
+          {r.target}
+        </TableCell>
+        <TableCell className={cn("h-10 py-1", COLUMNS[2].show)}>
+          <span className="@6xl:hidden">
+            <BeatStrip beats={r.beats} max={30} />
+          </span>
+          <span className="hidden @6xl:block">
+            <BeatStrip beats={r.beats} max={60} />
+          </span>
+        </TableCell>
+        <TableCell className={cn("h-10 py-1", figure, COLUMNS[3].show)}>{uptimeText(r.uptime["24h"])}</TableCell>
+        <TableCell className={cn("h-10 py-1", figure, COLUMNS[4].show)}>{uptimeText(r.uptime["30d"])}</TableCell>
+        <TableCell className={cn("h-10 py-1", figure, COLUMNS[5].show)}>{latency}</TableCell>
+        {canWrite && (
+          <TableCell className="h-10 w-12 py-0 text-right">
+            <RowMenu
+              r={r}
+              busy={paused.busy}
+              onPause={() => rowPause.open(r.ref)}
+              onResume={() => rowPause.resume(r.ref)}
+              onMove={moveItems && (() => moveItems([r.ref]))}
+            />
+          </TableCell>
+        )}
+      </TableRow>
+    )
+  }
+
+  const head = (
+    <>
+      <TableHead>Name</TableHead>
+      {COLUMNS.map((c) => (
+        <TableHead key={c.label} className={cn("whitespace-nowrap", c.show)}>
+          {c.label}
+        </TableHead>
+      ))}
+      {canWrite && (
+        <TableHead className="w-12">
+          <span className="sr-only">Actions</span>
+        </TableHead>
+      )}
+    </>
+  )
+
+  const alerts = [editing.error, notice].filter(Boolean)
+
   return (
     <>
       <h1 className="sr-only">Checks</h1>
@@ -250,36 +395,19 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
           {rows && rows.length > 0 && (
             <p className="text-sm text-ink-2" aria-live="polite">
               <span className="tabular font-semibold text-ink">{rows.length}</span> {rows.length === 1 ? "check" : "checks"},{" "}
-              <span className="tabular font-semibold text-ink">{down}</span> down
+              <span className={cn("tabular font-semibold", count("down") > 0 ? "text-blaze" : "text-ink")}>{count("down")}</span> down,{" "}
+              <span className="tabular font-semibold text-ink">{count("unknown")}</span> unknown,{" "}
+              <span className="tabular font-semibold text-ink">{count("paused")}</span> paused
             </p>
           )}
-          {node && (
-            <span className="inline-flex items-center gap-1 rounded-sm border border-rule-strong bg-surface py-0.5 pl-2 pr-0.5 text-[0.8125rem]">
-              <span className="break-all">Node: {rows?.find((r) => r.node === node)?.nodeName ?? node}</span>
-              <Button type="button" variant="ghost" size="icon" className="size-6" aria-label="Remove the node filter" onClick={onClearNode}>
-                <X aria-hidden />
-              </Button>
-            </span>
-          )}
-          <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-            <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
-              <Input type="search" aria-label="Search checks" placeholder="Node, id or target" value={query} onChange={(e) => onQuery(e.target.value)} />
-            </div>
-            <div className="w-28">
-              <Select aria-label="Filter checks" value={filter} onChange={(e) => onFilter(e.target.value as CheckFilter)}>
-                {FILTERS.map(([v, label]) => (
-                  <option key={v} value={v}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            {canWrite && (
+          {canWrite && (
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+              {editing.newFolder}
               <Button type="button" variant="outline" size="sm" onClick={onNew}>
                 <Plus aria-hidden /> New check
               </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {!signedOut && notices}
@@ -292,87 +420,93 @@ export function ChecksView({ rows, error, signedOut, filter, query, selected, on
             <p className="mt-1 text-ink-2">{error}. This page retries every 10 s.</p>
           </div>
         ) : (
-          <div className={cn("grid items-start gap-4", (selected || editor) && "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
-            <div className="min-w-0 border border-rule-strong bg-surface">
-              {!rows ? (
-                <div aria-busy="true" className="space-y-4 p-4">
-                  <span className="skeleton w-48" />
-                  <span className="skeleton w-64" />
-                  <span className="skeleton w-40" />
-                </div>
-              ) : list.length === 0 ? (
-                <div className="px-4 py-8">
-                  <p className="font-semibold">{rows.length === 0 ? "No checks yet" : "No checks match"}</p>
-                  <p className="mt-1 text-sm text-ink-2">
-                    {rows.length === 0 ? "Probe checks from the settings and the map appear here" : "Change the search or the filter"}
-                  </p>
-                </div>
-              ) : (
-                <ul className="divide-y divide-rule">
-                  {list.map((r) => (
-                    <li key={r.ref}>
-                      <div className="flex items-start">
-                        <div className="min-w-0 flex-1">
-                          <Row r={r} selected={r.ref === selected} />
-                        </div>
-                        {canWrite && <RowMenu r={r} busy={paused.busy} onPause={() => rowPause.open(r.ref)} onResume={() => rowPause.resume(r.ref)} />}
-                      </div>
-                      {paused.error?.ref === r.ref && (
-                        <p role="alert" className="px-3 pb-2 text-sm font-semibold text-blaze">
-                          {paused.error.message}
-                        </p>
-                      )}
-                      {canWrite && paused.pausing === r.ref && !r.paused && (
-                        <div className="px-3 pb-3">
-                          <PauseForm id={`row-pause-${r.ref}`} node={r.node} busy={paused.busy} onPause={rowPause.pause} onCancel={rowPause.close} />
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+          <>
+            {all.length > 0 && (
+              <div className="mb-3 space-y-2">
+                <FilterBar model={checkModel} items={all} folders={data?.folders ?? []} state={filters} onChange={onFilters} placeholder="Search name, target, node or folder" />
+                {!data && folders.loadError && <p className="text-sm text-ink-2">Folders could not be loaded. This page retries every 10 s.</p>}
+                <SavedViews
+                  views={viewEntries(checkModel, all, data, filters.tree, views.list)}
+                  current={query}
+                  saving={views.saving}
+                  error={views.error}
+                  onPick={(q) => onFilters(parseFilterHash(checkModel, `?${q}`))}
+                  onSave={views.onSave}
+                  onRemove={views.onRemove}
+                />
+              </div>
+            )}
+            {alerts.map((a) => (
+              <p key={a} role="alert" className="mb-3 text-sm font-semibold text-blaze">
+                {a}
+              </p>
+            ))}
+            <div className={cn("grid items-start gap-4", (selected || editor) && "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
+              <div className="@container min-w-0 space-y-3">
+                {!rows ? (
+                  <div aria-busy="true" className="space-y-4 border border-rule-strong bg-surface p-4">
+                    <span className="skeleton w-48" />
+                    <span className="skeleton w-64" />
+                    <span className="skeleton w-40" />
+                  </div>
+                ) : rows.length === 0 ? (
+                  <div className="border border-rule-strong bg-surface px-4 py-8">
+                    <p className="font-semibold">No checks yet</p>
+                    <p className="mt-1 text-sm text-ink-2">Probe checks from the settings and the map appear here</p>
+                  </div>
+                ) : (
+                  <>
+                    <AttentionStrip
+                      rows={attention(checkModel, all, data, filters)}
+                      refOf={checkModel.ref}
+                      renderItem={link}
+                      pathOf={(r) => folderPath(data?.folders ?? [], data?.items[r.ref])}
+                      timeOf={(r) => checkTime(r, new Date())}
+                    />
+                    {chosen.size > 0 && <BulkBar count={chosen.size} onMove={() => moveItems?.([...chosen])} onClear={editing.clearChosen} />}
+                    <OutlineTable
+                      model={checkModel}
+                      outline={outline}
+                      open={open}
+                      onToggle={(key) => setOpen(key, !open.has(key))}
+                      head={head}
+                      columns={COLUMNS.length + (canWrite ? 2 : 1)}
+                      renderItem={renderItem}
+                      folderMenu={editing.folderMenu}
+                      busyKey={editing.busyKey ?? paused.busyRef}
+                      selection={editing.selection}
+                      drag={editing.drag}
+                      emptyText="No check matches these filters"
+                      filtered={filtered}
+                      onClearFilters={() => onFilters({ ...EMPTY_FILTER, tree: filters.tree })}
+                    />
+                  </>
+                )}
+              </div>
+              {(selected || editor) && (
+                <section aria-label={selected ? `Check ${selected}` : "New check"} className="order-first min-w-0 border border-rule-strong bg-surface p-4 lg:order-none">
+                  {editor || <CheckDetail key={selected} refId={selected!} onChanged={onChanged} onEdit={onEdit} />}
+                </section>
               )}
             </div>
-            {(selected || editor) && (
-              <section aria-label={selected ? `Check ${selected}` : "New check"} className="order-first min-w-0 border border-rule-strong bg-surface p-4 lg:order-none">
-                {editor || <CheckDetail key={selected} refId={selected!} onChanged={onChanged} onEdit={onEdit} />}
-              </section>
-            )}
-          </div>
+          </>
+        )}
+
+        <FolderDialogs editing={editing} />
+        {pausing && (
+          <Dialog open onClose={rowPause.close} title={`Pause ${pausing.id} on ${pausing.nodeName}`}>
+            <div className="w-[26rem] max-w-full space-y-2 px-4 py-3">
+              <PauseForm id={`row-pause-${pausing.ref}`} node={pausing.node} busy={paused.busy} onPause={rowPause.pause} onCancel={rowPause.close} />
+              {paused.busy && <ThinkingOrb state="thinking" size={16} label="Pausing" />}
+              {paused.error?.ref === pausing.ref && (
+                <p role="alert" className="text-sm font-semibold text-blaze">
+                  {paused.error.message}
+                </p>
+              )}
+            </div>
+          </Dialog>
         )}
       </main>
     </>
-  )
-}
-
-function Row({ r, selected }: { r: CheckRow; selected: boolean }) {
-  const latency = r.state !== "paused" && r.last?.latencyMs !== undefined ? `${Math.round(r.last.latencyMs)} ms` : "-"
-  return (
-    <a href={checkHref(r)} aria-current={selected ? "true" : undefined} className={cn("block px-3 py-2 hover:bg-sunk", selected && "bg-sunk")}>
-      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="flex w-3 justify-center" title={r.state}>
-          <span className="lozenge" data-state={LOZENGE[r.state]} aria-hidden />
-          <span className="sr-only">{r.state}</span>
-        </span>
-        <span className="min-w-0 break-all font-mono text-[0.875rem] font-bold">{r.id}</span>
-        <span className="min-w-0 break-all text-[0.8125rem] text-ink-2">{r.nodeName}</span>
-        <span className="font-mono text-[0.75rem] text-ink-3">{r.type}</span>
-        {r.expectFailure && <span className="border border-rule-strong px-1 text-[0.6875rem] text-ink-2">must not answer</span>}
-        <span className="ml-auto md:hidden">
-          <BeatStrip beats={r.beats} max={30} />
-        </span>
-        <span className="ml-auto hidden md:block">
-          <BeatStrip beats={r.beats} max={60} />
-        </span>
-      </span>
-      <span className="tabular mt-1 flex flex-wrap gap-x-4 pl-6 font-mono text-[0.75rem] text-ink-2">
-        <span>{uptimeText(r.uptime["24h"])} 24h</span>
-        <span>{uptimeText(r.uptime["30d"])} 30d</span>
-        <span>
-          <span className="sr-only">Last latency </span>
-          {latency}
-        </span>
-        {r.state === "paused" && <span>{r.paused?.until ? `paused until ${dayText(r.paused.until)}` : "paused"}</span>}
-      </span>
-    </a>
   )
 }

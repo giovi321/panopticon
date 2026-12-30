@@ -6,6 +6,21 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from "rea
 import { RowMenu, createRowPauseStore } from "@/checks"
 import { rfc3339 } from "@/lib/maintenance"
 import type { CheckRow } from "@/lib/checks"
+import type { FolderActions, FolderData, FolderStoreState } from "@/lib/folders"
+import { EMPTY_FILTER, parseFilterHash, type FilterState } from "@/lib/outline"
+import { checkModel } from "@/lib/checks-outline"
+
+// The server renders no menu content, so the menus render open here: a test can
+// then see which items a role gets.
+vi.mock("@/components/ui/dropdown-menu", () => {
+  type P = { children?: ReactNode; asChild?: boolean; onSelect?: () => void }
+  return {
+    DropdownMenu: ({ children }: P) => <>{children}</>,
+    DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
+    DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
+  }
+})
 
 beforeAll(() => {
   // The screen reads the address at its first render.
@@ -34,11 +49,35 @@ const rows = [
   row("charlie", { state: "down" }),
 ]
 
+const store = (data: FolderData | null = { folders: [], items: {} }, over: Partial<FolderStoreState> = {}): FolderStoreState => ({
+  data,
+  loadError: null,
+  busy: null,
+  error: null,
+  ...over,
+})
+const actions = {} as FolderActions // server rendering calls none of them
+const views = { list: [], saving: false, error: null, onSave: () => {}, onRemove: () => {} }
+
+const filters = (over: Partial<FilterState> = {}): FilterState => ({ ...EMPTY_FILTER, ...over })
+
 const view = (over: Partial<ChecksViewProps> = {}, role: "admin" | "viewer" = "admin") => {
   const me: Me = { name: "alex", method: "local", role }
   return renderToStaticMarkup(
     <MeContext.Provider value={me}>
-      <ChecksView rows={rows} filter="all" query="" selected={null} onFilter={() => {}} onQuery={() => {}} onNew={() => {}} {...over} />
+      <ChecksView
+        rows={rows}
+        filters={filters()}
+        onFilters={() => {}}
+        folders={store()}
+        folderActions={role === "admin" ? actions : undefined}
+        views={views}
+        savedOpen={null}
+        onOpenChange={() => {}}
+        selected={null}
+        onNew={() => {}}
+        {...over}
+      />
     </MeContext.Provider>,
   )
 }
@@ -53,23 +92,29 @@ describe("the editor pane", () => {
   })
 })
 
-const links = (html: string) => [...html.matchAll(/href="#\/checks\/([^"]+)"/g)].map((m) => m[1])
+// The list is the table; the attention strip above it links the same checks.
+const table = (html: string) => html.slice(html.indexOf("<table"), html.indexOf("</table>"))
+const links = (html: string) => [...table(html).matchAll(/href="#\/checks\/([^"?]+)/g)].map((m) => m[1])
+const trs = (html: string) => table(html).match(/<tr[\s>].*?<\/tr>/g) ?? []
+const tr = (html: string, text: string) => trs(html).find((r) => r.includes(text)) ?? ""
 
 describe("checks list", () => {
   it("renders the down check first and links each row to its check", () => {
     expect(links(view())).toEqual(["host1/charlie", "host1/alpha", "host1/bravo"])
   })
+  it("keeps the filter query on the link to a check", () => {
+    expect(view({ filters: filters({ q: "alpha" }) })).toContain('href="#/checks/host1/alpha?q=alpha"')
+  })
   it("shows uptime and the last latency of a row", () => {
-    const html = view({ query: "alpha" })
+    const html = view({ filters: filters({ q: "alpha" }) })
     expect(html).toContain("99.95%")
     expect(html).toContain("no data")
     expect(html).toContain("142 ms")
   })
-  it("leaves one row with the filter paused", () => {
-    expect(links(view({ filter: "paused" }))).toEqual(["host1/bravo"])
+  it("leaves one row with the chip Paused", () => {
+    expect(links(view({ filters: filters({ chips: ["paused"] }) }))).toEqual(["host1/bravo"])
   })
-  it("says when nothing matches and when there are no checks", () => {
-    expect(view({ query: "zulu" })).toContain("No checks match")
+  it("says when there are no checks", () => {
     expect(view({ rows: [] })).toContain("No checks yet")
   })
   it("shows the detail of a selected check", () => {
@@ -78,13 +123,83 @@ describe("checks list", () => {
     expect(html).toContain('href="#/checks"')
     expect(view()).not.toContain('aria-label="Check ')
   })
-  it("filters on exactly one node and offers to remove that filter", () => {
+})
+
+const tree: FolderData = {
+  folders: [
+    { id: 1, parentId: null, name: "Infrastructure", position: 0 },
+    { id: 2, parentId: 1, name: "Remote access", position: 0 },
+    { id: 3, parentId: null, name: "Spare", position: 0 },
+  ],
+  items: { "host1/charlie": 2, "host1/alpha": 3 },
+}
+
+describe("checks outline", () => {
+  it("header counts total, down, unknown and paused", () => {
+    const html = view({ rows: [...rows, row("delta", { state: "unknown" })] })
+    const text = html.replace(/<[^>]+>/g, "")
+    expect(text).toContain("4 checks, 1 down, 1 unknown, 1 paused")
+  })
+  it("the strip lists down and unknown checks with their folder path", () => {
+    const html = view({ folders: store(tree) })
+    const strip = html.slice(html.indexOf('<section aria-label="Needs attention"'), html.indexOf("<table"))
+    expect(strip).toContain("Needs attention")
+    expect(strip).toContain("Infrastructure › Remote access")
+    expect(strip).toContain("charlie")
+    expect(strip).not.toContain("alpha")
+  })
+  it("problem folders render open on first load", () => {
+    const html = view({ folders: store(tree) })
+    expect(tr(html, "Close Infrastructure")).toContain('aria-expanded="true"')
+    expect(tr(html, "Close Remote access")).toContain('aria-expanded="true"')
+    expect(tr(html, "Open Spare")).toContain('aria-expanded="false"')
+  })
+  it("opens a problem folder over a saved closed value, and follows it elsewhere", () => {
+    const html = view({ folders: store(tree), savedOpen: { f1: false, f3: true, none: false } })
+    expect(tr(html, "Infrastructure")).toContain('aria-expanded="true"')
+    expect(tr(html, "Close Spare")).toContain('aria-expanded="true"')
+    expect(tr(html, "Open Not in a folder")).toContain('aria-expanded="false"')
+  })
+  it("viewer sees no write controls", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }))
+    const admin = view({ folders: store(tree) })
+    const viewer = view({ folders: store(tree) }, "viewer")
+    vi.unstubAllGlobals()
+    vi.stubGlobal("location", { hash: "", pathname: "/" })
+    for (const control of ["New folder", "New check", 'type="checkbox"', 'draggable="true"', "Actions for", "Move to folder"]) {
+      expect(admin).toContain(control)
+      expect(viewer).not.toContain(control)
+    }
+    expect(viewer).toContain("Save this view")
+  })
+  it("admin sees the checkbox column only in the Folder tree", () => {
+    expect(view({ folders: store(tree) })).toContain('aria-label="Select charlie on host1"')
+    expect(view({ folders: store(tree), filters: filters({ tree: "node" }) })).not.toContain('type="checkbox"')
+  })
+  it("folders failing to load keep the list flat", () => {
+    const html = view({ folders: store(null, { loadError: "answered 500" }) })
+    expect(links(html)).toHaveLength(3)
+    expect(html).not.toContain("aria-expanded=\"true\"")
+    expect(html).toContain("Folders could not be loaded. This page retries every 10 s.")
+  })
+  it("says the server's words when a folder write fails", () => {
+    const html = view({ folders: store(tree, { error: "name taken" }) })
+    expect(html).toMatch(/role="alert"[^>]*>name taken</)
+  })
+  it("shows the orb beside the row of a write in flight", () => {
+    const html = view({ folders: store(tree, { busy: { kind: "rename", target: "f3" } }) })
+    expect(tr(html, "Spare")).toContain('aria-label="Working"')
+  })
+  it("no match offers Clear filters", () => {
+    const html = view({ filters: filters({ q: "zulu" }) })
+    expect(html).toContain("No check matches these filters")
+    expect(html).toContain("Clear filters")
+  })
+  it("the old node link still filters", () => {
     const two = [row("web"), row("db", { node: "host10", nodeName: "host10", ref: "host10/db" })]
-    const html = view({ rows: two, node: "host1" })
+    const html = view({ rows: two, filters: parseFilterHash(checkModel, "#/checks?node=host1") })
     expect(links(html)).toEqual(["host1/web"])
-    expect(html).toContain("Node: host1")
-    expect(html).toContain('aria-label="Remove the node filter"')
-    expect(view({ rows: two })).not.toContain("Node: ")
+    expect(html).toContain('<option value="host1" selected="">host1</option>')
   })
 })
 
@@ -113,10 +228,10 @@ describe("the row menu", () => {
     })
     return out
   }
-  const items = (r: CheckRow) => {
+  const items = (r: CheckRow, onMove?: () => void) => {
     const onPause = vi.fn()
     const onResume = vi.fn()
-    const tree = RowMenu({ r, busy: false, onPause, onResume })
+    const tree = RowMenu({ r, busy: false, onPause, onResume, onMove })
     return { onPause, onResume, found: find(tree, (e) => typeof e.props.onSelect === "function") }
   }
   it("is on every row for an administrator and on none for a viewer", () => {
@@ -133,6 +248,13 @@ describe("the row menu", () => {
     expect(paused.found.map((e) => e.props.children)).toEqual(["Resume"])
     ;(paused.found[0].props.onSelect as () => void)()
     expect(paused.onResume).toHaveBeenCalledOnce()
+  })
+  it("offers Move to folder only with somewhere to move", () => {
+    const onMove = vi.fn()
+    const found = items(rows[0], onMove).found
+    expect(found.map((e) => e.props.children)).toEqual(["Pause", "Move to folder"])
+    ;(found[1].props.onSelect as () => void)()
+    expect(onMove).toHaveBeenCalledOnce()
   })
   const server = (status = 200) => {
     const calls: { url: string; method: string; body?: unknown }[] = []

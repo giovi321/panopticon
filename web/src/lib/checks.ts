@@ -16,6 +16,7 @@ export type CheckRow = {
   expectFailure?: boolean // healthy only while the target does not answer
   // until is "" for a pause that lasts until the check is resumed.
   paused?: { until: string; note: string; setBy: string }
+  since?: string // when the check entered its state; missing when the server does not know
   last?: Beat
   beats: Beat[] // oldest first
   uptime: Record<"24h" | "30d" | "1y", Uptime>
@@ -28,24 +29,15 @@ export const RANGES: Range[] = ["24h", "7d", "30d", "1y"]
 export type Bucket = { at: string; minMs: number | null; avgMs: number | null; maxMs: number | null; uptime: Uptime }
 export type CheckChange = { t: string; state: "unknown" | "up" | "down" | "paused" | "resumed"; err?: string }
 export type CheckDetail = CheckRow & { range: Range; buckets: Bucket[]; changes: CheckChange[] }
-export type CheckFilter = "all" | "down" | "up" | "paused" | "explicit" | "map"
 
 const ORDER: Record<CheckRow["state"], number> = { down: 0, unknown: 1, up: 2, paused: 3 }
 
-export function sortChecks(rows: CheckRow[]): CheckRow[] {
-  return [...rows].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.node.localeCompare(b.node) || a.id.localeCompare(b.id))
+export function compareChecks(a: CheckRow, b: CheckRow): number {
+  return ORDER[a.state] - ORDER[b.state] || a.node.localeCompare(b.node) || a.id.localeCompare(b.id)
 }
 
-// node, when set, keeps the checks of exactly that node id.
-export function filterChecks(rows: CheckRow[], f: CheckFilter, q: string, node?: string | null): CheckRow[] {
-  const needle = q.trim().toLowerCase()
-  return rows.filter((r) => {
-    if (node && r.node !== node) return false
-    if (f === "explicit" && r.origin !== "config") return false
-    if (f === "map" && r.origin !== "map") return false
-    if ((f === "down" || f === "up" || f === "paused") && r.state !== f) return false
-    return needle === "" || [r.node, r.nodeName, r.id, r.target].some((v) => v.toLowerCase().includes(needle))
-  })
+export function sortChecks(rows: CheckRow[]): CheckRow[] {
+  return [...rows].sort(compareChecks)
 }
 
 // uptimeText cuts to two decimals and never rounds up, so one failed result
@@ -54,8 +46,9 @@ export function uptimeText(u: Uptime | undefined): string {
   return u === undefined || u.ratio === null ? "no data" : `${Math.floor(u.ratio * 10000 + 1e-6) / 100}%`
 }
 
+// A detail hash can carry the list's filter query, which is not part of the ref.
 export function checkRefFromHash(hash: string): string | null {
-  const m = /^#\/checks\/([^/?]+)\/([^/?]+)$/.exec(hash)
+  const m = /^#\/checks\/([^/?]+)\/([^/?]+)(?:\?.*)?$/.exec(hash)
   if (!m) return null
   try {
     return `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`
@@ -64,8 +57,8 @@ export function checkRefFromHash(hash: string): string | null {
   }
 }
 
-export function checkHref(r: Pick<CheckRow, "node" | "id">): string {
-  return `#/checks/${encodeURIComponent(r.node)}/${encodeURIComponent(r.id)}`
+export function checkHref(r: Pick<CheckRow, "node" | "id">, query = ""): string {
+  return `#/checks/${encodeURIComponent(r.node)}/${encodeURIComponent(r.id)}${query && `?${query}`}`
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]

@@ -236,6 +236,18 @@ describe("folder store", () => {
     expect(store.get().data).toEqual(data())
   })
 
+  it("drops the error of a failed write when asked, and on the next write", async () => {
+    let status = 409
+    const { store } = await loaded(() => (status === 409 ? json({ error: "name taken" }, 409) : none()))
+    await store.rename(1, "Remote access")
+    expect(store.get().error).toBe("name taken")
+    store.clearError()
+    expect(store.get().error).toBeNull()
+    await store.rename(1, "Remote access")
+    status = 204
+    await store.remove(1)
+    expect(store.get().error).toBeNull()
+  })
   it("tells listeners until they leave", async () => {
     const store = createFolderStore(fake(() => json(data())).f, "checks")
     let told = 0
