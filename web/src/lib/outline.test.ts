@@ -264,6 +264,10 @@ describe("hash", () => {
     expect(s).toEqual(filter({ chips: ["down"] }))
   })
 
+  it("orders chips as the model does, whatever the address says", () => {
+    expect(parseFilterHash(model, "#/checks?state=map,down").chips).toEqual(["down", "map"])
+  })
+
   it("reads the old node link and a detail hash", () => {
     expect(parseFilterHash(model, "#/checks?node=host1")).toEqual(filter({ node: "host1" }))
     expect(parseFilterHash(model, "#/checks/host1/web?state=down").chips).toEqual(["down"])

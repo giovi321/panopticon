@@ -50,6 +50,7 @@ const table = (open: string[], over: Partial<Props> = {}, state: Partial<FilterS
         </TableRow>
       )}
       emptyText="No check matches these filters"
+      filtered={Object.keys(state).length > 0}
       onClearFilters={() => {}}
       {...over}
     />,
@@ -84,6 +85,12 @@ describe("outline table", () => {
     expect(html).toContain("No check matches these filters")
     expect(html).toContain("Clear filters")
     expect(table([])).not.toContain("Clear filters")
+  })
+  it("an empty list with no filter shows no statement or clear button", () => {
+    const html = table([], { outline: buildOutline(model, [], null, EMPTY_FILTER) })
+    expect(html).not.toContain("No check matches these filters")
+    expect(html).not.toContain("Clear filters")
+    expect(rows(html)).toHaveLength(1) // the header
   })
   it("viewer gets no folder menu or checkboxes", () => {
     const html = table(["f1", "f2", "none"])

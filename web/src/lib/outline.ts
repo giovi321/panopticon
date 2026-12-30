@@ -53,9 +53,11 @@ export function parseFilterHash<T>(model: ScreenModel<T>, hash: string): FilterS
   const picked = (key: (typeof PICKER_KEYS)[number]) => (model.pickers.some((x) => x.key === key) ? p.get(key) || null : null)
   const folder = p.get("folder") ?? ""
   const tree = p.get("tree")
+  const wanted = new Set((p.get("state") ?? "").split(","))
   return {
     q: p.get("q") ?? "",
-    chips: [...new Set((p.get("state") ?? "").split(","))].filter((id) => model.chips.some((c) => c.id === id)),
+    // In the model's order, so that the query matches a saved view.
+    chips: model.chips.map((c) => c.id).filter((id) => wanted.has(id)),
     node: picked("node"),
     type: picked("type"),
     watches: picked("watches"),

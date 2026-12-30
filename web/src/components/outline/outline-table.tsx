@@ -34,6 +34,7 @@ export function OutlineTable<T>({
   selection,
   drag,
   emptyText,
+  filtered,
   onClearFilters,
 }: {
   model: ScreenModel<T>
@@ -55,6 +56,7 @@ export function OutlineTable<T>({
     onDropFolder: (id: number, parentId: number | null) => void
   }
   emptyText: string
+  filtered: boolean // a filter is set: only then does an empty body say emptyText
   onClearFilters: () => void
 }) {
   // The group the user last opened: only the rows under it animate in.
@@ -202,7 +204,7 @@ export function OutlineTable<T>({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {body.length > 0 ? (
+          {body.length > 0 || !filtered ? (
             body
           ) : (
             <TableRow>
