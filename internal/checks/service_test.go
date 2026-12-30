@@ -505,6 +505,8 @@ func TestSinceOf(t *testing.T) {
 		{"no changes", nil, "up", time.Time{}},
 		{"no change of the state", flips, "unknown", time.Time{}},
 		{"resumed does not count for down", []store.CheckChange{ch("resumed", 10, 0)}, "down", time.Time{}},
+		{"unknown after a resume", []store.CheckChange{ch("resumed", 10, 0), ch("paused", 9, 0)}, "unknown", at(10, 0)},
+		{"unknown with a newer change than the resume", []store.CheckChange{ch("down", 10, 0), ch("resumed", 9, 0)}, "unknown", time.Time{}},
 	} {
 		got := sinceOf(tc.changes, tc.state)
 		switch {

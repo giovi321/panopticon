@@ -384,8 +384,13 @@ func (s *Service) row(c probe.CheckStatus, pauses map[string]*store.CheckPause, 
 }
 
 // sinceOf is the time of the newest change into state, changes newest first;
-// a resume also counts for "up". It is nil when there is none.
+// a resume also counts for "up". A resumed check comes back as unknown with no
+// change recorded, so for "unknown" a resume counts when it is the newest
+// change. It is nil when there is none.
 func sinceOf(changes []store.CheckChange, state string) *time.Time {
+	if state == "unknown" && len(changes) > 0 && changes[0].State == "resumed" {
+		return &changes[0].At
+	}
 	for _, c := range changes {
 		if c.State == state || state == "up" && c.State == "resumed" {
 			return &c.At
