@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
+import { AttentionStrip } from "@/components/outline/attention-strip"
+import { OutlineTable } from "@/components/outline/outline-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import type { FolderData } from "@/lib/folders"
+import { buildOutline, EMPTY_FILTER, type FilterState, type ScreenModel } from "@/lib/outline"
+
+type Item = { node: string; down: boolean }
+
+const model: ScreenModel<Item> = {
+  screen: "checks",
+  ref: (t) => t.node,
+  state: (t) => (t.down ? "down" : "up"),
+  rollup: [{ state: "down", tone: "blaze", word: (n) => `${n} down` }],
+  quiet: "all up",
+  opensFolder: (t) => t.down,
+  needsAttention: (t) => t.down,
+  searchText: (t) => [t.node],
+  chips: [],
+  pickers: [],
+  groupings: [{ id: "folder", label: "Folder" }],
+  compare: (a, b) => a.node.localeCompare(b.node),
+}
+
+const data: FolderData = {
+  folders: [
+    { id: 1, parentId: null, name: "Infrastructure", position: 0 },
+    { id: 2, parentId: 1, name: "Remote access", position: 0 },
+    { id: 3, parentId: null, name: "Spare", position: 0 },
+  ],
+  items: { host1: 2 },
+}
+const items: Item[] = [{ node: "host1", down: true }]
+
+type Props = Parameters<typeof OutlineTable<Item>>[0]
+
+const table = (open: string[], over: Partial<Props> = {}, state: Partial<FilterState> = {}) =>
+  renderToStaticMarkup(
+    <OutlineTable<Item>
+      model={model}
+      outline={buildOutline(model, items, data, { ...EMPTY_FILTER, ...state })}
+      open={new Set(open)}
+      onToggle={() => {}}
+      head={<TableHead>Check</TableHead>}
+      columns={1}
+      renderItem={(t, ctx) => (
+        <TableRow>
+          <TableCell style={{ paddingLeft: ctx.indent }}>{t.node}</TableCell>
+        </TableRow>
+      )}
+      emptyText="No check matches these filters"
+      onClearFilters={() => {}}
+      {...over}
+    />,
+  )
+
+const rows = (html: string) => html.match(/<tr[\s>].*?<\/tr>/g) ?? []
+const row = (html: string, text: string) => rows(html).find((r) => r.includes(text)) ?? ""
+
+describe("outline table", () => {
+  it("closed folder row names its worst state", () => {
+    const html = table([])
+    const folder = row(html, "Infrastructure")
+    expect(html).toContain('role="treegrid"')
+    expect(folder).toContain('aria-expanded="false"')
+    expect(folder).toContain('aria-level="1"')
+    expect(folder).toContain('aria-label="Open Infrastructure"')
+    expect(folder).toMatch(/text-blaze[^>]*>1 down</)
+    expect(html).not.toContain("host1")
+  })
+  it("items are indented 24px per level", () => {
+    const html = table(["f1", "f2"])
+    expect(row(html, ">host1<")).toContain("padding-left:60px")
+    expect(row(html, ">host1<")).toContain('aria-level="3"')
+    expect(row(html, "Close Remote access")).toContain("padding-left:36px")
+  })
+  it("empty folder shows one quiet line", () => {
+    expect(table([])).not.toContain("Empty folder")
+    expect(table(["f3"]).match(/Empty folder/g)).toHaveLength(1)
+  })
+  it("no match shows the clear button", () => {
+    const html = table([], {}, { q: "nothing" })
+    expect(html).toContain("No check matches these filters")
+    expect(html).toContain("Clear filters")
+    expect(table([])).not.toContain("Clear filters")
+  })
+  it("viewer gets no folder menu or checkboxes", () => {
+    const html = table(["f1", "f2", "none"])
+    expect(html).not.toContain("Actions for folder")
+    expect(html).not.toContain('type="checkbox"')
+    expect(html).not.toContain('draggable="true"')
+  })
+  it("admin gets the menu, checkboxes and draggable rows", () => {
+    const html = table(["f1", "f2", "none"], {
+      folderMenu: (g) => <button aria-label={`Actions for folder ${g.label}`} />,
+      selection: { selected: new Set(["host1"]), onSelect: () => {} },
+      drag: { onDropItems: () => {}, onDropFolder: () => {} },
+    })
+    expect(row(html, "Close Infrastructure")).toContain('aria-label="Actions for folder Infrastructure"')
+    expect(html).not.toContain("Actions for folder Not in a folder")
+    expect(row(html, ">host1<")).toMatch(/type="checkbox"[^>]*checked=""/)
+    expect(row(html, ">host1<")).toContain('draggable="true"')
+    expect(row(html, "Close Infrastructure")).toContain('draggable="true"')
+    expect(row(html, "Close Not in a folder")).not.toContain('draggable="true"')
+  })
+  it("busy group shows the orb", () => {
+    const html = table(["f1"], { busyKey: "f2" })
+    expect(row(html, "Remote access")).toContain('data-state="thinking"')
+    expect(row(html, "Close Infrastructure")).not.toContain('data-state="thinking"')
+  })
+  it("busy item shows the orb", () => {
+    expect(row(table(["f1", "f2"], { busyKey: "host1" }), ">host1<")).toContain('data-state="thinking"')
+  })
+})
+
+const strip = (list: Item[]) =>
+  renderToStaticMarkup(
+    <AttentionStrip<Item>
+      rows={list}
+      refOf={(t) => t.node}
+      renderItem={(t) => t.node}
+      pathOf={(t) => (t.node === "host1" ? ["Infrastructure", "Remote access"] : [])}
+      timeOf={() => "for 3 h"}
+    />,
+  )
+
+describe("attention strip", () => {
+  it("strip lists rows with path and time", () => {
+    const html = strip([...items, { node: "host2", down: true }])
+    expect(html).toContain("Needs attention")
+    expect(html).toMatch(/font-mono[^>]*>2</)
+    expect(html).toContain("Infrastructure › Remote access")
+    expect(html).toContain("Not in a folder")
+    expect(html).toContain("for 3 h")
+    expect(html).toContain("border-l-blaze")
+  })
+  it("empty strip is one quiet line", () => {
+    const html = strip([])
+    expect(html).toContain("Nothing needs attention")
+    expect(html).not.toContain("blaze")
+  })
+})

@@ -845,3 +845,10 @@ button:hover > .finger .finger-face { background: var(--sunk); }
 @media (prefers-reduced-motion: reduce) {
   .setting-row[data-found] { animation: none; }
 }
+
+/* Outline rows of the folder just opened. A table row cannot shrink below its
+   text, so the height runs from there to the 40px row. */
+@keyframes outline-open { from { height: 0; padding-block: 0; opacity: 0; } to { height: 2.5rem; opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .outline-enter > td { animation: outline-open 150ms cubic-bezier(0.16, 1, 0.3, 1); }
+}
