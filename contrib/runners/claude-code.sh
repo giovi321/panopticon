@@ -178,7 +178,9 @@ if [ "$TEXTKIND" = yes ]; then
 	set -- "$@" --system-prompt "$(cat "$dir/instructions")" --tools "" \
 		--disallowedTools Read Grep Glob Bash Write Edit NotebookEdit WebFetch WebSearch Task Agent Skill \
 		--strict-mcp-config
-	mkdir "$dir/cwd" && cd "$dir/cwd" || emit error "cannot create a working directory"
+	if ! mkdir "$dir/cwd" || ! cd "$dir/cwd"; then
+		emit error "cannot create a working directory"
+	fi
 else
 	set -- "$@" --allowedTools Read Grep Glob \
 		--disallowedTools Write Edit NotebookEdit Bash WebFetch WebSearch --strict-mcp-config
