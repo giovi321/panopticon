@@ -146,7 +146,7 @@ export function OutlineTable<T>({
       >
         {selection && <TableCell className="w-10" />}
         <TableCell colSpan={columns} className="h-10" style={{ paddingLeft: indentOf(g.depth) }}>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-sm:[contain:inline-size]">
             <button
               type="button"
               aria-label={`${isOpen ? "Close" : "Open"} ${g.label}`}
@@ -154,10 +154,15 @@ export function OutlineTable<T>({
                 setOpened(isOpen ? null : g.key)
                 onToggle(g.key)
               }}
-              className="flex min-w-0 items-center gap-1.5 rounded-sm text-left font-bold"
+              className={cn(
+                "flex min-w-0 items-center gap-1.5 rounded-sm text-left",
+                g.key === "none" ? "font-semibold text-ink-2" : "font-bold",
+              )}
             >
               <Caret aria-hidden className="size-4 shrink-0 text-ink-2" />
-              <span className="break-words">{g.label}</span>
+              <span className="min-w-0 max-sm:line-clamp-2 max-sm:[overflow-wrap:anywhere] sm:break-words" title={g.label}>
+                {g.label}
+              </span>
             </button>
             {g.folder && folderMenu?.(g)}
             {busyKey === g.key && orb}
@@ -167,7 +172,7 @@ export function OutlineTable<T>({
                   <span className={TONE[g.rollup.tone]}>{g.rollup.word}</span> ·{" "}
                 </>
               )}
-              {g.rollup.total}
+              {g.folder && g.rollup.total === 0 ? <span className="text-ink-3">empty</span> : g.rollup.total}
             </span>
           </div>
         </TableCell>

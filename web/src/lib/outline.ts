@@ -137,9 +137,9 @@ export function folderOptions(folders: Folder[]): { value: number; label: string
   return walk(null, 0)
 }
 
-// The folder an item sits in, or null: also for a placement in a folder that is gone.
-function folderOf<T>(model: ScreenModel<T>, t: T, data: FolderData | null): number | null {
-  const id = data?.items[model.ref(t)]
+// The folder a ref is placed in, or null: also for a placement in a folder that is gone.
+export function placedIn(data: FolderData | null, ref: string): number | null {
+  const id = data?.items[ref]
   return data?.folders.some((f) => f.id === id) ? (id as number) : null
 }
 
@@ -150,6 +150,17 @@ export function knownFilter(s: FilterState, data: FolderData | null): FilterStat
   return there ? s : { ...s, folder: null }
 }
 
+// The folder a new item starts in: the one the list is narrowed to, when it is one.
+export function startFolder(s: FilterState, data: FolderData | null): number | null {
+  const { folder } = knownFilter(s, data)
+  return typeof folder === "number" ? folder : null
+}
+
+// An editor places its item only when the folder it shows is not the stored one.
+export function folderChanged(chosen: number | null, stored: number | null): boolean {
+  return chosen !== stored
+}
+
 export function matches<T>(model: ScreenModel<T>, t: T, s: FilterState, data: FolderData | null): boolean {
   // Chips of one family widen each other; every family with a chip must pass.
   const families = new Map<string, boolean>()
@@ -158,7 +169,7 @@ export function matches<T>(model: ScreenModel<T>, t: T, s: FilterState, data: Fo
 
   if (model.pickers.some((p) => s[p.key] !== null && !p.test(t, s[p.key] as string))) return false
 
-  const at = folderOf(model, t, data)
+  const at = placedIn(data, model.ref(t))
   const wanted = knownFilter(s, data).folder
   if (wanted === "none" && at !== null) return false
   if (typeof wanted === "number" && (at === null || !subtree(data!.folders, wanted).has(at))) return false
@@ -195,6 +206,17 @@ export function rollupOf<T>(model: ScreenModel<T>, items: T[]): Rollup {
   return { word: model.quiet, tone: "ink2", total }
 }
 
+// toneOf is how bad one item is: the tone of its rollup state, ink2 for the rest.
+export function toneOf<T>(model: ScreenModel<T>, t: T): Tone {
+  return model.rollup.find((r) => r.state === model.state(t))?.tone ?? "ink2"
+}
+
+// worstTone is the tone the attention strip takes from its rows.
+export function worstTone<T>(model: ScreenModel<T>, items: T[]): Tone {
+  const tones = new Set(items.map((t) => toneOf(model, t)))
+  return tones.has("blaze") ? "blaze" : tones.has("ochre") ? "ochre" : "ink2"
+}
+
 export function buildOutline<T>(model: ScreenModel<T>, items: T[], data: FolderData | null, s: FilterState): Outline<T> {
   const filtered = filterActive(knownFilter(s, data))
   const sorted = [...items].sort(model.compare)
@@ -228,7 +250,7 @@ export function buildOutline<T>(model: ScreenModel<T>, items: T[], data: FolderD
 
   const placed = new Map<number | null, T[]>()
   for (const t of sorted) {
-    const at = folderOf(model, t, data)
+    const at = placedIn(data, model.ref(t))
     placed.set(at, [...(placed.get(at) ?? []), t])
   }
   const under = (f: Folder): T[] => [...subtree(data.folders, f.id)].flatMap((id) => placed.get(id) ?? [])

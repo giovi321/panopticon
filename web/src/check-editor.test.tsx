@@ -4,6 +4,7 @@ import { CheckEditorView, MapCheckView, createEditorStore, type EditorViewProps 
 import { testCheck, type CheckRow } from "@/lib/checks"
 import type { ListItem } from "@/lib/config"
 import { SignedOut } from "@/lib/data"
+import { createFolderStore, type Folder } from "@/lib/folders"
 import { MeContext } from "@/lib/role"
 
 const item = (node: string, id: string, config: Record<string, unknown> = {}, over: Partial<ListItem> = {}): ListItem => ({
@@ -284,5 +285,163 @@ describe("test output of dns, JSON and inverted checks", () => {
     store.change("affects_node", "yes")
     await store.save()
     expect(html(store)).toContain("expect_failure cannot be combined with affects_node: true")
+  })
+})
+
+describe("the folder of a check", () => {
+  const folders: Folder[] = [
+    { id: 1, parentId: null, name: "Homes", position: 0 },
+    { id: 3, parentId: 1, name: "Cellar", position: 0 },
+  ]
+  // current is where the check is stored, or where a new one starts. filed is
+  // what the folders hold, by ref.
+  const placing = (initial: ListItem | null, current: number | null, answers: Record<string, [number, unknown]> = {}, filed: Record<string, number> = initial && current !== null ? { [initial.id]: current } : {}) => {
+    const api = server({ "/api/folders?screen=checks": [200, { folders, items: {} }], ...answers })
+    const saved = vi.fn()
+    const folderStore = createFolderStore(api.f, "checks")
+    const folder = {
+      folders,
+      start: initial ? null : current,
+      placementOf: (ref: string) => filed[ref] ?? null,
+      place: folderStore.place,
+      takeError: () => {
+        const words = folderStore.get().error
+        folderStore.clearError()
+        return words
+      },
+    }
+    const store = createEditorStore(api.f, initial, rows, saved, undefined, () => folder)
+    const writes = () => api.calls.filter((c) => c.method !== "GET")
+    return { ...api, store, saved, writes, folderStore, filed, folder }
+  }
+  const put = (ref: string, folderId: number | null) => ({ url: "/api/folders/items", method: "PUT", body: { screen: "checks", itemRefs: [ref], folderId } })
+  const addNew = (store: ReturnType<typeof createEditorStore>, node = "host4") => {
+    for (const [k, v] of [["node", node], ["id", "ssh"], ["type", "tcp"], ["target", "host4.example.org:22"]]) store.change(k, v)
+  }
+
+  it("save places the check in the chosen folder", async () => {
+    const { store, writes, saved } = placing(rows[0], null)
+    store.changeFolder(3)
+    await store.save()
+    expect(writes().map((c) => c.url)).toEqual(["/api/config/probes", "/api/folders/items"])
+    expect(writes()[1]).toEqual(put("host1/web", 3))
+    expect(saved).toHaveBeenCalledWith("host1/web")
+  })
+  it("unfiles a check with Not in a folder", async () => {
+    const { store, writes } = placing(rows[0], 3)
+    store.changeFolder(null)
+    await store.save()
+    expect(writes()[1]).toEqual(put("host1/web", null))
+  })
+  it("places a new check in the folder it starts with", async () => {
+    const { store, writes } = placing(null, 3)
+    addNew(store)
+    await store.save()
+    expect(writes()[1]).toEqual(put("host4/ssh", 3))
+  })
+  it("an unchanged folder sends no placement", async () => {
+    for (const [initial, current] of [[rows[0], 3], [rows[0], null]] as const) {
+      const { store, writes, saved } = placing(initial, current)
+      store.change("interval", "5m")
+      await store.save()
+      expect(writes().map((c) => c.url)).toEqual(["/api/config/probes"])
+      expect(saved).toHaveBeenCalledWith("host1/web")
+    }
+  })
+  it("unfiles the leftover placement of a deleted check of the same ref", async () => {
+    const { store, writes } = placing(null, null, {}, { "host4/ssh": 3 })
+    addNew(store)
+    await store.save()
+    expect(writes()[1]).toEqual(put("host4/ssh", null))
+  })
+  it("unfiles the leftover placement under the new ref of a renamed check", async () => {
+    const { store, writes } = placing(rows[0], null, {}, { "host1/status": 3 })
+    store.change("id", "status")
+    await store.save()
+    expect(writes()[1]).toEqual(put("host1/status", null))
+  })
+  it("leaves a check where another session moved it while the field was untouched", async () => {
+    const { store, writes, filed } = placing(rows[0], 3)
+    filed["host1/web"] = 1
+    store.change("interval", "5m")
+    await store.save()
+    expect(writes().map((c) => c.url)).toEqual(["/api/config/probes"])
+  })
+  it("places into folders that loaded after the editor opened", async () => {
+    const { f, folder, writes } = placing(rows[0], null)
+    let loaded: typeof folder | null = null
+    const store = createEditorStore(f, rows[0], rows, noop, undefined, () => loaded)
+    loaded = folder
+    store.changeFolder(3)
+    await store.save()
+    expect(writes()[1]).toEqual(put("host1/web", 3))
+  })
+  it("a renamed check is placed under its new ref", async () => {
+    const { store, writes, saved } = placing(rows[0], 3)
+    store.change("id", "status")
+    await store.save()
+    expect(writes()[1]).toEqual(put("host1/status", 3))
+    expect(saved).toHaveBeenCalledWith("host1/status")
+  })
+  it("a failed placement keeps the check saved", async () => {
+    const { store, saved, folderStore } = placing(rows[0], null, { "/api/folders/items": [400, { error: "no such folder" }] })
+    store.changeFolder(3)
+    await store.save()
+    expect(saved).toHaveBeenCalledWith("host1/web", true)
+    expect(html(store, { initial: rows[0], folders })).toContain("Saved, but not moved to the folder: no such folder")
+    // The editor says it, so the screen does not say it again.
+    expect(folderStore.get().error).toBeNull()
+  })
+  it("saving again after a failed placement keeps one row of the new check", async () => {
+    const { store, writes } = placing(null, 3, { "/api/folders/items": [400, { error: "no such folder" }] })
+    addNew(store)
+    await store.save()
+    expect(html(store, { folders }).match(/<input[^>]*disabled=""/g)).toHaveLength(2)
+    store.change("interval", "5m")
+    await store.save()
+    const sent = writes().filter((c) => c.url === "/api/config/probes")
+    expect(sent[1].body.rows).toEqual([rows[0].config, rows[1].config, { node: "host4", id: "ssh", type: "tcp", target: "host4.example.org:22", interval: "5m" }])
+    expect(writes()).toHaveLength(4)
+  })
+  it("shows the orb until the placement answered", async () => {
+    let answer = (_ok: boolean) => {}
+    const api = server()
+    const store = createEditorStore(api.f, rows[0], rows, noop, undefined, () => ({
+      folders,
+      start: null,
+      placementOf: () => null,
+      place: () => new Promise<boolean>((done) => (answer = done)),
+      takeError: () => null,
+    }))
+    store.changeFolder(3)
+    const done = store.save()
+    await vi.waitFor(() => expect(api.calls).toHaveLength(1))
+    await new Promise((r) => setTimeout(r))
+    expect(html(store, { initial: rows[0], folders })).toContain('class="orb')
+    answer(true)
+    await done
+    expect(html(store, { initial: rows[0], folders })).not.toContain('class="orb')
+  })
+  it("draws the field with the folder tree, and none without folders", () => {
+    const { store } = placing(rows[0], 3)
+    const out = html(store, { initial: rows[0], folders, placed: 3 })
+    expect(out).toMatch(/<label[^>]*>Folder<\/label>/)
+    // Under the id fields, above the rest.
+    expect(out.indexOf(">Check id<")).toBeLessThan(out.indexOf(">Folder<"))
+    expect(out.indexOf(">Folder<")).toBeLessThan(out.indexOf(">Type<"))
+    expect(out).toContain('<option value="3" selected="">\u00a0\u00a0Cellar</option>')
+    expect(html(store, { initial: rows[0] })).not.toContain(">Folder<")
+  })
+  it("viewer editor shows the folder as text", () => {
+    const view = (current: number | null) =>
+      renderToStaticMarkup(
+        <MeContext.Provider value={{ name: "alex", method: "local", role: "viewer" }}>
+          <CheckEditorView state={placing(rows[0], current).store.get()} initial={rows[0]} folders={folders} placed={current} onChange={noop} onTest={noop} onSave={noop} onCancel={noop} />
+        </MeContext.Provider>,
+      )
+    expect(view(3)).toContain("Homes › Cellar")
+    expect(view(3)).not.toContain("<option value=\"3\"")
+    expect(view(null)).toContain("Not in a folder")
+    expect(view(null)).not.toContain(">Not in a folder</option>")
   })
 })

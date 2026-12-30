@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { type ReactNode } from "react"
-import { RuleRowMenu, RulesScreen, RulesView, type RulesViewProps } from "@/rules"
+import { RuleEditor, RuleRowMenu, RulesScreen, RulesView, saveThenPlace, type RulesViewProps } from "@/rules"
 import { MeContext, type Me } from "@/lib/role"
 import type { FolderActions, FolderData, FolderStoreState } from "@/lib/folders"
 import type { Issue } from "@/lib/issues"
@@ -16,14 +16,34 @@ vi.mock("@/lib/data", async (actual) => ({
   useJSON: (url: string) => ({ data: answers.byUrl[url] ?? null, error: null, signedOut: false, loaded: url in answers.byUrl }),
 }))
 
+// The folders are read in an effect too. A test that needs them in the screen
+// puts them here.
+const read = vi.hoisted(() => ({ folders: null as FolderStoreState | null }))
+vi.mock("@/components/outline/use-outline", async (actual) => {
+  const real = await actual<typeof import("@/components/outline/use-outline")>()
+  return {
+    ...real,
+    useScreenFolders: (...args: Parameters<typeof real.useScreenFolders>) => {
+      const got = real.useScreenFolders(...args)
+      return read.folders ? { ...got, folders: read.folders } : got
+    },
+  }
+})
+
 // The server renders no menu content, so the menus render open here.
 vi.mock("@/components/ui/dropdown-menu", () => {
-  type P = { children?: ReactNode; asChild?: boolean }
+  type P = { children?: ReactNode; asChild?: boolean; className?: string }
   return {
     DropdownMenu: ({ children }: P) => <>{children}</>,
     DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
     DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
-    DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioGroup: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioItem: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuItem: ({ children, className }: P) => (
+      <div data-item className={className}>
+        {children}
+      </div>
+    ),
   }
 })
 
@@ -130,6 +150,17 @@ describe("rules outline", () => {
     expect(s).not.toContain("Spare rule")
     expect(s).not.toContain("Disk usage")
   })
+  it("a strip row is two lines on a phone: name and time, then path and key", () => {
+    const s = strip(view({ folders: store(tree) }))
+    const row = (s.match(/<li.*?<\/li>/g) ?? []).find((r) => r.includes("Memory usage")) ?? ""
+    expect(row).toContain('title="Memory usage"')
+    expect(row).toMatch(/max-sm:truncate[^"]*">Memory usage</)
+    // The key beside the name from sm up, on the second line below it.
+    expect(row).toMatch(/max-sm:hidden[^"]*">[^<]+<\/span><\/button>/)
+    expect(row).toMatch(/max-sm:row-start-2 max-sm:truncate/)
+    expect(row).toMatch(/<span class="sm:hidden"> · <span class="font-mono">/)
+    expect(row).toMatch(/max-sm:row-start-1[^"]*font-semibold text-ink/)
+  })
   it("problem folders render open", () => {
     const html = view({ folders: store(tree) })
     expect(tr(html, "Close Probes")).toContain('aria-expanded="true"')
@@ -184,6 +215,22 @@ describe("rules outline", () => {
     expect(cells(row).at(-1)).toContain('aria-label="Saving"')
     expect(cells(row).at(-2)).not.toContain('aria-label="Saving"')
   })
+  it("keeps Mute in the row menu on a phone, and its button from sm up", () => {
+    const html = view({ folders: store(tree), savedOpen: { none: true, f1: true, f2: true } })
+    const last = cells(tr(html, "Disk usage")).at(-1)!
+    expect(last).toMatch(/<button[^>]*max-sm:hidden[^>]*aria-label="Mute rule Disk usage until..."|<button[^>]*aria-label="Mute rule Disk usage until..."[^>]*max-sm:hidden/)
+    expect(last).toMatch(/<div data-item="true" class="sm:hidden">Mute until...<\/div>/)
+    expect(last).not.toContain("flex-col")
+    expect(cells(tr(html, "Memory usage")).at(-1)).toMatch(/class="sm:hidden">Change or end mute</)
+  })
+  it("clamps the watch sentence to one line on a phone", () => {
+    expect(tr(view(), "Disk usage")).toContain("max-sm:line-clamp-1")
+  })
+  it("keeps New folder and New rule on the title line of a phone, the counts under it", () => {
+    const html = view()
+    expect(html).toMatch(/<p class="[^"]*max-sm:order-last max-sm:w-full"/)
+    expect(html).toMatch(/<div class="ml-auto [^"]*"><button[^>]*>.*?New folder<\/button><button[^>]*>.*?New rule<\/button><\/div>/)
+  })
   it("says each state in the words people see", () => {
     const all = [...rules, rule(6, "Tuned", { overrides: [override] })]
     const html = view({ rules: all, folders: store(tree), savedOpen: { none: true, f1: true, f2: true } })
@@ -223,10 +270,11 @@ describe("rules outline", () => {
   it("the row menu offers Move to folder", () => {
     expect(renderToStaticMarkup(<RuleRowMenu name="Load" onMove={() => {}} />)).toContain("Move to folder")
   })
-  it("has no row menu without somewhere to move", () => {
+  it("has the row menu on a phone alone without somewhere to move", () => {
     const html = view({ folderActions: undefined })
     expect(html).toContain("Mute rule Disk usage")
-    expect(html).not.toContain("Actions for rule")
+    expect(html.match(/<button[^>]*aria-label="Actions for rule Disk usage"[^>]*>/)![0]).toContain("sm:hidden")
+    expect(html).not.toContain("Move to folder")
   })
 })
 
@@ -241,5 +289,97 @@ describe("the rules screen", () => {
     expect(html).toContain("Close editor")
     expect(html).toMatch(/aria-pressed="true"[^>]*>Firing</)
     expect(table(html)).not.toContain("Disk usage")
+  })
+})
+
+describe("the folder of a rule", () => {
+  const folders = [
+    { id: 1, parentId: null, name: "Homes", position: 0 },
+    { id: 3, parentId: 1, name: "Cellar", position: 0 },
+  ]
+  const editor = (over: Partial<Parameters<typeof RuleEditor>[0]> = {}, role: "admin" | "viewer" = "admin") =>
+    renderToStaticMarkup(
+      <MeContext.Provider value={{ name: "alex", method: "local", role }}>
+        <RuleEditor
+          rule={rules[0]}
+          autoTest={false}
+          nodes={[]}
+          items={[]}
+          folders={folders}
+          folder={3}
+          onClose={() => {}}
+          onMute={async () => true}
+          muteError={null}
+          onNotice={() => {}}
+          onSaved={() => {}}
+          onDeleted={() => {}}
+          {...over}
+        />
+      </MeContext.Provider>,
+    )
+  const picker = (html: string) => html.match(/<select[^>]*id="rule-folder".*?<\/select>/)?.[0] ?? ""
+
+  it("rule editor shows the folder picker for admins", () => {
+    const html = editor()
+    expect(html).toMatch(/<label for="rule-folder"[^>]*>Folder<\/label>/)
+    expect(picker(html)).toContain("Not in a folder")
+    expect(picker(html)).toMatch(/<option value="3" selected="">/)
+  })
+  it("has no Folder field until the folders are read", () => {
+    expect(editor({ folders: undefined })).not.toContain(">Folder<")
+  })
+  it("viewer rule editor shows the folder as text", () => {
+    const html = editor({}, "viewer")
+    expect(html).toContain("Homes \u203a Cellar")
+    expect(picker(html)).toBe("")
+    expect(editor({ folder: null }, "viewer")).toContain("Not in a folder")
+  })
+  it("says why the rule was not moved and keeps the chosen folder", () => {
+    const html = editor({ folder: null, unmoved: { message: "Saved, but not moved to the folder: no such folder", chosen: 1 } })
+    expect(html).toContain("Saved, but not moved to the folder: no such folder")
+    expect(picker(html)).toMatch(/<option value="1" selected="">/)
+  })
+  it("a new rule takes the filtered folder as default", () => {
+    answers.byUrl = { "/api/rules": rules, "/api/issues?informational=exclude": [], "/api/nodes": [], "/api/items": [] }
+    read.folders = store({ folders, items: { "1": 1 } })
+    vi.stubGlobal("location", { hash: "#/rules?new=1&key=load_5m&folder=3", pathname: "/" })
+    const html = renderToStaticMarkup(
+      <MeContext.Provider value={{ name: "alex", method: "local", role: "admin" }}>
+        <RulesScreen tick={0} />
+      </MeContext.Provider>,
+    )
+    vi.stubGlobal("location", { hash: "#/rules/1", pathname: "/" })
+    const existing = renderToStaticMarkup(
+      <MeContext.Provider value={{ name: "alex", method: "local", role: "admin" }}>
+        <RulesScreen tick={0} />
+      </MeContext.Provider>,
+    )
+    answers.byUrl = {}
+    read.folders = null
+    vi.stubGlobal("location", { hash: "", pathname: "/" })
+    expect(html).toContain("Create rule")
+    expect(picker(html)).toMatch(/<option value="3" selected="">/)
+    expect(picker(existing)).toMatch(/<option value="1" selected="">/)
+  })
+})
+
+describe("save then place", () => {
+  it("places the saved rule by the id the save answers", async () => {
+    const place = vi.fn(async () => true)
+    expect(await saveThenPlace(async () => ({ ok: true, id: 9 }), place, true)).toBe("saved")
+    expect(place).toHaveBeenCalledWith("9")
+  })
+  it("does not place when the folder did not change", async () => {
+    const place = vi.fn(async () => true)
+    expect(await saveThenPlace(async () => ({ ok: true, id: 9 }), place, false)).toBe("saved")
+    expect(place).not.toHaveBeenCalled()
+  })
+  it("says when the rule is saved and not placed", async () => {
+    expect(await saveThenPlace(async () => ({ ok: true, id: 9 }), async () => false, true)).toBe("saved-not-placed")
+  })
+  it("does not place a rule that was not saved", async () => {
+    const place = vi.fn(async () => true)
+    expect(await saveThenPlace(async () => ({ ok: false }), place, true)).toBe("failed")
+    expect(place).not.toHaveBeenCalled()
   })
 })

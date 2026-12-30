@@ -18,6 +18,8 @@ vi.mock("@/components/ui/dropdown-menu", () => {
     DropdownMenu: ({ children }: P) => <>{children}</>,
     DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
     DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioGroup: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuRadioItem: ({ children }: P) => <div>{children}</div>,
     DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
   }
 })
@@ -148,6 +150,14 @@ describe("checks outline", () => {
     expect(strip).toContain("charlie")
     expect(strip).not.toContain("alpha")
   })
+  it("a strip row truncates its item on a phone, with the full text in a title", () => {
+    const html = view({ folders: store(tree) })
+    const strip = html.slice(html.indexOf('<section aria-label="Needs attention"'), html.indexOf("<table"))
+    expect(strip).toContain('title="charlie on host1"')
+    expect(strip).toMatch(/max-sm:truncate[^"]*">charlie</)
+    expect(strip).toMatch(/max-sm:row-start-2 max-sm:truncate/)
+    expect(table(html)).not.toContain('title="charlie on host1"')
+  })
   it("problem folders render open on first load", () => {
     const html = view({ folders: store(tree) })
     expect(tr(html, "Close Infrastructure")).toContain('aria-expanded="true"')
@@ -199,7 +209,7 @@ describe("checks outline", () => {
     const two = [row("web"), row("db", { node: "host10", nodeName: "host10", ref: "host10/db" })]
     const html = view({ rows: two, filters: parseFilterHash(checkModel, "#/checks?node=host1") })
     expect(links(html)).toEqual(["host1/web"])
-    expect(html).toContain('<option value="host1" selected="">host1</option>')
+    expect(html).toMatch(/data-set="true"[^>]*><span class="truncate">Node: host1</)
   })
 })
 

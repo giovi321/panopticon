@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react"
 import { MoreHorizontal, Plus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Select } from "@/components/ui/input"
@@ -9,20 +9,27 @@ import { AttentionStrip } from "@/components/outline/attention-strip"
 import { BulkBar } from "@/components/outline/bulk-bar"
 import { FilterBar } from "@/components/outline/filter-bar"
 import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-editing"
+import { FolderPicker } from "@/components/outline/folder-picker"
 import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
 import { SavedViews } from "@/components/outline/saved-views"
+import { ScreenHeader } from "@/components/outline/screen-header"
 import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
 import { ThinkingOrb } from "@/components/thinking-orb"
-import type { FolderActions, FolderStoreState } from "@/lib/folders"
+import type { Folder, FolderActions, FolderStoreState } from "@/lib/folders"
 import {
   attention,
   buildOutline,
   EMPTY_FILTER,
   filterActive,
   filterQuery,
+  folderChanged,
   folderPath,
+  placedIn,
+  startFolder,
   knownFilter,
   parseFilterHash,
+  toneOf,
+  worstTone,
   type FilterState,
   type SavedView,
 } from "@/lib/outline"
@@ -246,6 +253,23 @@ function ChipPicker({
 
 type Notice = { kind: "ok" | "error"; text: string } | null
 
+// What the editor of a saved rule still has to say and retry: the rule is not
+// in the folder that was chosen.
+type Unmoved = { message: string; chosen: number | null }
+
+// saveThenPlace saves a rule and then, when its folder was changed, places it
+// by the id the save answers.
+export async function saveThenPlace(
+  save: () => Promise<{ ok: boolean; id?: number }>,
+  place: (ref: string) => Promise<boolean>,
+  changed: boolean,
+): Promise<"saved" | "saved-not-placed" | "failed"> {
+  const res = await save()
+  if (!res.ok) return "failed"
+  if (!changed || res.id === undefined) return "saved"
+  return (await place(String(res.id))) ? "saved" : "saved-not-placed"
+}
+
 // The filters are read from the address with the chips, pickers and groupings
 // only, which no rule or issue changes. One object, so that the hooks of the
 // screen do not run again on every render.
@@ -297,6 +321,13 @@ export function RulesScreen({ tick }: { tick: number }) {
   const nodeList = useMemo(() => (Array.isArray(nodes.data) ? nodes.data : []), [nodes.data])
   const itemList = useMemo(() => (Array.isArray(items.data) ? items.data : []), [items.data])
   const current = typeof editing === "number" ? (list.find((r) => r.id === editing) ?? null) : null
+  // The editor of a new rule is mounted again once the rule is created, so what
+  // it could not move is kept here until another editor opens.
+  const [unmoved, setUnmoved] = useState<(Unmoved & { id: number }) | null>(null)
+  useEffect(() => {
+    if (unmoved && editing !== unmoved.id) setUnmoved(null)
+  }, [editing])
+  const editorFolder = editing === "new" ? startFolder(filters, folders.data) : placedIn(folders.data, String(editing))
 
   // setMute mutes a rule until a time, or unmutes it with null. It resolves
   // false with the server's message in the notice when the change is refused.
@@ -378,8 +409,18 @@ export function RulesScreen({ tick }: { tick: number }) {
             onClose={() => setEditing(null)}
             onMute={(until) => (current ? setMute(current, until) : Promise.resolve(false))}
             muteError={muteError}
+            folders={folders.data?.folders}
+            folder={editorFolder}
+            unmoved={unmoved && unmoved.id === editing ? unmoved : undefined}
+            onPlace={(ref, id) => folderStore.place([ref], id)}
+            takeError={() => {
+              const words = folderStore.get().error
+              folderStore.clearError()
+              return words
+            }}
             onNotice={setNotice}
-            onSaved={(r) => {
+            onSaved={(r, left) => {
+              setUnmoved(left ? { ...left, id: r.id } : null)
               setEditing(r.id)
               refresh()
             }}
@@ -472,27 +513,29 @@ export function RulesView({
   const filtered = filterActive(known)
   const query = filterQuery(filters)
   const outline = buildOutline(model, all, data, filters)
+  const strip = attention(model, all, data, filters)
 
   const { open, setOpen } = useOutlineOpen(model, all, data, filters, outline, savedOpen, onOpenChange)
   const editing = useFolderEditing({ model, items: all, filters, folders, actions: folderActions, setOpen, nameOf: (r) => r.name })
   const { moveItems, chosen } = editing
 
   // The strip shows a rule by its lozenge, its name and what it watches.
-  const compact = (r: Rule) => {
+  const stripKey = (r: Rule) => {
     const w = selectorWords(r)
+    return r.type === "availability" ? (w.node ?? "every node") : w.what
+  }
+  const compact = (r: Rule) => {
     return (
       <button
         type="button"
         onClick={() => onOpen(r.id)}
         aria-label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`}
         aria-pressed={selected === r.id}
-        className="flex min-w-0 items-center gap-2 text-left hover:underline"
+        className="flex min-w-0 max-w-full items-center gap-2 text-left hover:underline"
       >
         <Mark state={model.state(r)} enabled={r.enabled} />
-        <span className={cn("min-w-0 break-words", byRule.has(r.id) ? "font-bold text-blaze" : "font-semibold")}>{r.name}</span>
-        <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2">
-          {r.type === "availability" ? (w.node ?? "every node") : w.what}
-        </span>
+        <span title={r.name} className={cn("min-w-0 break-words max-sm:truncate", byRule.has(r.id) ? "font-bold text-blaze" : "font-semibold")}>{r.name}</span>
+        <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2 max-sm:hidden">{stripKey(r)}</span>
       </button>
     )
   }
@@ -522,27 +565,32 @@ export function RulesView({
     <>
       <h1 className="sr-only">Rules</h1>
       <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
-        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 className="text-xl font-bold tracking-[-0.01em]">Rules</h2>
-          {rules && rules.length > 0 && (
-            <p className="text-sm text-ink-2" aria-live="polite">
-              <span className="tabular font-semibold text-ink">{rules.length}</span> {rules.length === 1 ? "rule" : "rules"},{" "}
-              <span className="tabular font-semibold text-ink">{rules.filter((r) => r.enabled).length}</span> on,{" "}
-              <span className={cn("tabular font-semibold", rules.some((r) => byRule.has(r.id)) ? "text-blaze" : "text-ink")}>
-                {rules.filter((r) => byRule.has(r.id)).length}
-              </span>{" "}
-              firing, <span className="tabular font-semibold text-ink">{rules.filter((r) => activeUntil(r.mutedUntil, now) !== null).length}</span> muted
-            </p>
-          )}
-          {canWrite && (
-            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-              {editing.newFolder}
-              <Button type="button" variant="outline" size="sm" onClick={onNew}>
-                <Plus aria-hidden /> New rule
-              </Button>
-            </div>
-          )}
-        </div>
+        <ScreenHeader
+          title="Rules"
+          counts={
+            rules &&
+            rules.length > 0 && (
+              <>
+                <span className="tabular font-semibold text-ink">{rules.length}</span> {rules.length === 1 ? "rule" : "rules"},{" "}
+                <span className="tabular font-semibold text-ink">{rules.filter((r) => r.enabled).length}</span> on,{" "}
+                <span className={cn("tabular font-semibold", rules.some((r) => byRule.has(r.id)) ? "text-blaze" : "text-ink")}>
+                  {rules.filter((r) => byRule.has(r.id)).length}
+                </span>{" "}
+                firing, <span className="tabular font-semibold text-ink">{rules.filter((r) => activeUntil(r.mutedUntil, now) !== null).length}</span> muted
+              </>
+            )
+          }
+          actions={
+            canWrite && (
+              <>
+                {editing.newFolder}
+                <Button type="button" variant="outline" size="sm" onClick={onNew}>
+                  <Plus aria-hidden /> New rule
+                </Button>
+              </>
+            )
+          }
+        />
 
         <p
           role={message?.kind === "error" ? "alert" : "status"}
@@ -598,9 +646,12 @@ export function RulesView({
                 ) : (
                   <>
                     <AttentionStrip
-                      rows={attention(model, all, data, filters)}
+                      rows={strip}
+                      tone={worstTone(model, strip)}
+                      rowTone={(r) => toneOf(model, r)}
                       refOf={model.ref}
                       renderItem={compact}
+                      keyOf={stripKey}
                       pathOf={(r) => folderPath(data?.folders ?? [], data?.items[model.ref(r)])}
                       timeOf={(r) => ruleTime(r, byRule.get(r.id) ?? [], now)}
                     />
@@ -685,19 +736,91 @@ function Mark({ state, enabled }: { state: string; enabled: boolean }) {
   )
 }
 
-export function RuleRowMenu({ name, onMove }: { name: string; onMove: () => void }) {
+export function RuleRowMenu({
+  name,
+  onMove,
+  onMute,
+  muted,
+  triggerRef,
+}: {
+  name: string
+  onMove?: () => void
+  // Mute is in this menu on a phone, where the row has no room for its button.
+  onMute?: () => void
+  muted?: boolean
+  triggerRef?: Ref<HTMLButtonElement>
+}) {
+  // Mute opens once the menu has closed: an open menu would pull the focus back.
+  const toMute = useRef(false)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        ref={triggerRef}
         aria-label={`Actions for rule ${name}`}
-        className="grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-10"
+        className={cn("grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-10", !onMove && "sm:hidden")}
       >
         <MoreHorizontal className="size-4" aria-hidden />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={onMove}>Move to folder</DropdownMenuItem>
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={(e) => {
+          if (!toMute.current) return
+          toMute.current = false
+          e.preventDefault()
+          onMute?.()
+        }}
+      >
+        {onMute && (
+          <DropdownMenuItem
+            className="sm:hidden"
+            onSelect={() => {
+              toMute.current = true
+            }}
+          >
+            {muted ? "Change or end mute" : "Mute until..."}
+          </DropdownMenuItem>
+        )}
+        {onMove && <DropdownMenuItem onSelect={onMove}>Move to folder</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+// The last cell of a writer's row: Mute and the row menu. On a phone only the
+// menu shows, and it opens Mute.
+function RuleActions({
+  r,
+  muting,
+  muteError,
+  onMute,
+  onMove,
+}: {
+  r: Rule
+  muting: boolean
+  muteError: string | null
+  onMute: (until: Date | null) => Promise<boolean>
+  onMove?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const menu = useRef<HTMLButtonElement>(null)
+  return (
+    <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+      {muting && <ThinkingOrb state="thinking" size={16} label="Saving" />}
+      <MuteUntil
+        until={r.mutedUntil}
+        subject={`rule ${r.name}`}
+        iconOnly
+        className="max-sm:hidden"
+        opened={open}
+        onOpenedChange={setOpen}
+        returnFocus={menu}
+        busy={muting}
+        error={muteError}
+        onMute={(at) => onMute(at)}
+        onUnmute={() => onMute(null)}
+      />
+      <RuleRowMenu name={r.name} onMove={onMove} onMute={() => setOpen(true)} muted={activeMuted(r)} triggerRef={menu} />
+    </div>
   )
 }
 
@@ -759,7 +882,7 @@ function RuleRow({
           <div className="min-w-0 flex-1">
             <Opener onClick={onEdit} label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`} selected={selected}>
               <span className={cn("block font-semibold", !r.enabled && "font-normal", firing && "font-bold text-blaze")}>{r.name}</span>
-              <span className="block text-[0.8125rem] text-ink-2 [overflow-wrap:anywhere]">
+              <span className="block text-[0.8125rem] text-ink-2 [overflow-wrap:anywhere] max-sm:line-clamp-1">
                 {avail ? "Reachability" : <span className="font-mono text-[0.75rem]">{w.what}</span>}
                 {" on "}
                 {w.node ? <span className="font-mono text-[0.75rem]">{w.node}</span> : "every node"}
@@ -821,21 +944,8 @@ function RuleRow({
         )}
       </TableCell>
       {canWrite && (
-        // Stacked on a phone, so the name keeps its room.
-        <TableCell className="w-12">
-          <div className="flex flex-col items-end justify-end gap-1 sm:flex-row sm:items-center">
-            {muting && <ThinkingOrb state="thinking" size={16} label="Saving" />}
-            <MuteUntil
-              until={r.mutedUntil}
-              subject={`rule ${r.name}`}
-              iconOnly
-              busy={muting}
-              error={muteError}
-              onMute={(at) => onMute(at)}
-              onUnmute={() => onMute(null)}
-            />
-            {onMove && <RuleRowMenu name={r.name} onMove={onMove} />}
-          </div>
+        <TableCell className="w-12 max-sm:pl-0">
+          <RuleActions r={r} muting={muting} muteError={muteError} onMute={onMute} onMove={onMove} />
         </TableCell>
       )}
     </TableRow>
@@ -1040,6 +1150,11 @@ export function RuleEditor({
   onNotice,
   onSaved,
   onDeleted,
+  folders,
+  folder = null,
+  onPlace,
+  takeError,
+  unmoved,
 }: {
   rule: Rule | null
   // initialKey fills the item key of a new rule.
@@ -1051,14 +1166,26 @@ export function RuleEditor({
   onMute: (until: Date | null) => Promise<boolean>
   muteError: string | null
   onNotice: (n: Notice) => void
-  onSaved: (r: Rule) => void
+  onSaved: (r: Rule, unmoved?: Unmoved) => void
   onDeleted: () => void
+  folders?: Folder[] // no Folder field without them
+  folder?: number | null // where the rule is, or where a new one starts
+  onPlace?: (ref: string, id: number | null) => Promise<boolean>
+  takeError?: () => string | null // why onPlace failed, said once
+  unmoved?: Unmoved
 }) {
   // A viewer reads the whole rule as text and nothing saves.
   const ro = !useCanWrite()
   const [d, setD] = useState<Draft>(rule ? toDraft(rule) : { ...BLANK, key: initialKey })
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [general, setGeneral] = useState("")
+  const [general, setGeneral] = useState(unmoved?.message ?? "")
+  // undefined until a folder is picked, so the field follows the stored one.
+  const [picked, setPicked] = useState<number | null | undefined>(unmoved?.chosen)
+  // A new rule keeps the folder it started with, once the folders are read.
+  const start = useRef<number | null | undefined>(undefined)
+  if (rule === null && folders && start.current === undefined) start.current = folder
+  const shown = rule === null ? (start.current ?? null) : folder
+  const chosen = picked === undefined ? shown : picked
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
@@ -1081,13 +1208,32 @@ export function RuleEditor({
     setSaving(true)
     setErrors({})
     setGeneral("")
-    const res = isNew ? await call("POST", "/api/rules", toBody(d)) : await call("PATCH", `/api/rules/${rule.id}`, toBody(d))
+    // Rule ids are new and deleting a rule removes its placement, so a new
+    // rule is in no folder.
+    const changed = !!folders && !!onPlace && folderChanged(chosen, isNew ? null : folder)
+    let res!: Result
+    const outcome = await saveThenPlace(
+      async () => {
+        res = isNew ? await call("POST", "/api/rules", toBody(d)) : await call("PATCH", `/api/rules/${rule.id}`, toBody(d))
+        return { ok: res.ok, id: res.ok ? (res.body as Rule).id : undefined }
+      },
+      (ref) => onPlace!(ref, chosen),
+      changed,
+    )
     setSaving(false)
-    if (res.ok) {
+    if (outcome !== "failed") {
       const saved = res.body as Rule
       onNotice({ kind: "ok", text: `${saved.name} saved${isNew ? " and created" : ""}.` })
       setD(toDraft(saved))
-      onSaved(saved)
+      if (outcome === "saved") {
+        setPicked(undefined)
+        onSaved(saved)
+        return
+      }
+      const message = `Saved, but not moved to the folder: ${takeError?.() ?? "another folder change is running"}`
+      setPicked(chosen)
+      setGeneral(message)
+      onSaved(saved, { message, chosen })
       return
     }
     const msg = errorText(res)
@@ -1162,6 +1308,24 @@ export function RuleEditor({
               )}
             </Field>
           </div>
+
+          {folders && (
+            <div className="text-sm sm:max-w-[50%]">
+              {ro ? (
+                <>
+                  <p className="mb-1 text-[0.75rem] font-semibold text-ink-2">Folder</p>
+                  <p className="break-words">{folderPath(folders, chosen).join(" \u203a ") || "Not in a folder"}</p>
+                </>
+              ) : (
+                <>
+                  <label htmlFor="rule-folder" className="mb-1 block text-[0.75rem] font-semibold text-ink-2">
+                    Folder
+                  </label>
+                  <FolderPicker id="rule-folder" folders={folders} value={chosen} onChange={setPicked} disabled={saving} />
+                </>
+              )}
+            </div>
+          )}
 
           <fieldset>
             <legend className={sectionH}>Watches</legend>

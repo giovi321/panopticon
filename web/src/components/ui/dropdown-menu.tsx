@@ -1,5 +1,6 @@
 import * as React from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
+import { Check } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 // shadcn/ui DropdownMenu, restyled to the flat sheet: surface, hairline
@@ -8,6 +9,7 @@ import { cn } from "@/lib/utils"
 const DropdownMenu = DropdownMenuPrimitive.Root
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
+const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
 
 function DropdownMenuContent({
   className,
@@ -28,15 +30,22 @@ function DropdownMenuContent({
   )
 }
 
+const ITEM =
+  "flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 whitespace-nowrap outline-none data-[highlighted]:bg-sunk data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-2"
+
 function DropdownMenuItem({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Item>) {
+  return <DropdownMenuPrimitive.Item className={cn(ITEM, className)} {...props} />
+}
+
+// One choice of a radio group; the chosen one carries a check at its end.
+function DropdownMenuRadioItem({ className, children, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
   return (
-    <DropdownMenuPrimitive.Item
-      className={cn(
-        "flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 whitespace-nowrap outline-none data-[highlighted]:bg-sunk data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-2",
-        className,
-      )}
-      {...props}
-    />
+    <DropdownMenuPrimitive.RadioItem className={cn(ITEM, "aria-checked:font-semibold", className)} {...props}>
+      {children}
+      <DropdownMenuPrimitive.ItemIndicator className="ml-auto pl-3">
+        <Check aria-hidden />
+      </DropdownMenuPrimitive.ItemIndicator>
+    </DropdownMenuPrimitive.RadioItem>
   )
 }
 
@@ -54,6 +63,8 @@ export {
   DropdownMenuGroup,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 }

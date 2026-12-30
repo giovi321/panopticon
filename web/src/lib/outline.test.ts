@@ -8,6 +8,7 @@ import {
   buildOutline,
   builtInViews,
   filterActive,
+  folderChanged,
   knownFilter,
   filterQuery,
   folderOptions,
@@ -18,11 +19,15 @@ import {
   matches,
   moveTargets,
   parseFilterHash,
+  placedIn,
   pruneOpen,
   rollupOf,
   saveView,
+  startFolder,
   subtree,
+  toneOf,
   viewCount,
+  worstTone,
   type FilterState,
   type Group,
   type Outline,
@@ -82,6 +87,19 @@ function all(o: Outline<Item>): Group<Item>[] {
 const byKey = (o: Outline<Item>, key: string) => all(o).find((g) => g.key === key)
 const refs = (ts: Item[]) => ts.map((t) => t.ref)
 const build = (s: FilterState = EMPTY_FILTER, d: FolderData | null = placed, ts = items) => buildOutline(model, ts, d, s)
+
+describe("strip tone", () => {
+  it("is the tone of one item's state", () => {
+    expect((["down", "unknown", "paused", "up"] as const).map((k) => toneOf(model, item("a/1", k)))).toEqual(["blaze", "ochre", "ink2", "ink2"])
+  })
+
+  it("is the worst tone of the rows, whatever their order", () => {
+    expect(worstTone(model, [item("a/1", "unknown"), item("a/2", "down")])).toBe("blaze")
+    expect(worstTone(model, [item("a/1"), item("a/2", "unknown")])).toBe("ochre")
+    expect(worstTone(model, [item("a/1", "paused")])).toBe("ink2")
+    expect(worstTone(model, [])).toBe("ink2")
+  })
+})
 
 describe("rollup", () => {
   it("rollup names the worst state through nested folders", () => {
@@ -352,5 +370,29 @@ describe("saved views", () => {
     expect(viewCount(model, items, placed, "")).toBe(4)
     expect(viewCount(model, items, placed, "state=down,unknown")).toBe(1)
     expect(viewCount(model, items, placed, "folder=3")).toBe(2)
+  })
+})
+
+describe("the folder field of an editor", () => {
+  const data: FolderData = { folders: [{ id: 3, parentId: null, name: "Cellar", position: 0 }], items: { "host1/web": 3, "host2/db": 8 } }
+
+  it("starts a new item in the folder of the filter, when it is one", () => {
+    expect(startFolder({ ...EMPTY_FILTER, folder: 3 }, data)).toBe(3)
+    expect(startFolder({ ...EMPTY_FILTER, folder: 8 }, data)).toBeNull()
+    expect(startFolder({ ...EMPTY_FILTER, folder: "none" }, data)).toBeNull()
+    expect(startFolder(EMPTY_FILTER, data)).toBeNull()
+    expect(startFolder({ ...EMPTY_FILTER, folder: 3 }, null)).toBeNull()
+  })
+  it("reads the placement of a ref, null for none or a gone folder", () => {
+    expect(placedIn(data, "host1/web")).toBe(3)
+    expect(placedIn(data, "host2/db")).toBeNull()
+    expect(placedIn(data, "host3/env")).toBeNull()
+    expect(placedIn(null, "host1/web")).toBeNull()
+  })
+  it("is changed when the choice differs from the stored placement", () => {
+    expect(folderChanged(3, 3)).toBe(false)
+    expect(folderChanged(null, null)).toBe(false)
+    expect(folderChanged(null, 3)).toBe(true)
+    expect(folderChanged(3, null)).toBe(true)
   })
 })

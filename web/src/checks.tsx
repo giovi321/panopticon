@@ -10,6 +10,7 @@ import { FilterBar } from "@/components/outline/filter-bar"
 import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-editing"
 import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
 import { SavedViews } from "@/components/outline/saved-views"
+import { ScreenHeader } from "@/components/outline/screen-header"
 import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
 import { SignInAgain } from "@/components/sign-in-again"
 import { ThinkingOrb } from "@/components/thinking-orb"
@@ -27,7 +28,10 @@ import {
   filterQuery,
   folderPath,
   knownFilter,
+  startFolder,
   parseFilterHash,
+  toneOf,
+  worstTone,
   type FilterState,
   type SavedView,
 } from "@/lib/outline"
@@ -172,7 +176,12 @@ export function ChecksScreen() {
   const canWrite = useCanWrite()
 
   const close = () => setEditing(null)
-  const saved = (ref: string) => {
+  const saved = (ref: string, unmoved?: boolean) => {
+    // The editor stays to say why the check is not in its folder.
+    if (unmoved) {
+      setVersion((v) => v + 1)
+      return
+    }
     close()
     setVersion((v) => v + 1)
     const cut = ref.lastIndexOf("/")
@@ -190,7 +199,7 @@ export function ChecksScreen() {
       notices={<RefusedChecks version={version} onEdit={(ref) => setEditing({ ref, stored: true })} onRemoved={() => setVersion((v) => v + 1)} />}
       editor={
         editing &&
-        (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} onSaved={saved} onCancel={close} onDeleted={deleted} />)
+        (fromMap ? <MapCheckView check={fromMap} onCancel={close} /> : <CheckEditorPane key={editing.ref ?? ""} refId={editing.ref} folders={{ store: folderStore, state: folders, start: startFolder(filters, folders.data) }} onSaved={saved} onCancel={close} onDeleted={deleted} />)
       }
       onEdit={() => setEditing({ ref: selected })}
       rows={rows}
@@ -282,6 +291,7 @@ export function ChecksView({
   const filtered = filterActive(known)
   const query = filterQuery(filters)
   const outline = buildOutline(checkModel, all, data, filters)
+  const strip = attention(checkModel, all, data, filters)
   const count = (state: CheckRow["state"]) => all.filter((r) => r.state === state).length
 
   const [rowPause] = useState(() => createRowPauseStore((input, init) => fetch(input, init), () => onChanged?.()))
@@ -300,8 +310,10 @@ export function ChecksView({
   })
   const { moveItems, chosen } = editing
 
-  const link = (r: CheckRow) => (
+  // In the attention strip a phone gives the item one line.
+  const link = (r: CheckRow, strip = false) => (
     <a
+      title={strip ? `${r.id} on ${r.nodeName}` : undefined}
       href={checkHref(r, query)}
       draggable={false}
       aria-current={r.ref === selected ? "true" : undefined}
@@ -311,8 +323,8 @@ export function ChecksView({
         <span className="lozenge" data-state={LOZENGE[r.state]} aria-hidden />
         <span className="sr-only">{r.state}</span>
       </span>
-      <span className={cn("min-w-0 break-all font-mono text-[0.875rem]", r.state === "down" ? "font-bold text-blaze" : "font-semibold")}>{r.id}</span>
-      <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2">{r.nodeName}</span>
+      <span className={cn("min-w-0 break-all font-mono text-[0.875rem]", strip && "max-sm:truncate", r.state === "down" ? "font-bold text-blaze" : "font-semibold")}>{r.id}</span>
+      <span className={cn("min-w-0 break-all font-mono text-[0.8125rem] text-ink-2", strip && "max-sm:truncate")}>{r.nodeName}</span>
     </a>
   )
 
@@ -390,25 +402,30 @@ export function ChecksView({
     <>
       <h1 className="sr-only">Checks</h1>
       <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
-        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 className="text-xl font-bold tracking-[-0.01em]">Checks</h2>
-          {rows && rows.length > 0 && (
-            <p className="text-sm text-ink-2" aria-live="polite">
-              <span className="tabular font-semibold text-ink">{rows.length}</span> {rows.length === 1 ? "check" : "checks"},{" "}
-              <span className={cn("tabular font-semibold", count("down") > 0 ? "text-blaze" : "text-ink")}>{count("down")}</span> down,{" "}
-              <span className="tabular font-semibold text-ink">{count("unknown")}</span> unknown,{" "}
-              <span className="tabular font-semibold text-ink">{count("paused")}</span> paused
-            </p>
-          )}
-          {canWrite && (
-            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-              {editing.newFolder}
-              <Button type="button" variant="outline" size="sm" onClick={onNew}>
-                <Plus aria-hidden /> New check
-              </Button>
-            </div>
-          )}
-        </div>
+        <ScreenHeader
+          title="Checks"
+          counts={
+            rows &&
+            rows.length > 0 && (
+              <>
+                <span className="tabular font-semibold text-ink">{rows.length}</span> {rows.length === 1 ? "check" : "checks"},{" "}
+                <span className={cn("tabular font-semibold", count("down") > 0 ? "text-blaze" : "text-ink")}>{count("down")}</span> down,{" "}
+                <span className="tabular font-semibold text-ink">{count("unknown")}</span> unknown,{" "}
+                <span className="tabular font-semibold text-ink">{count("paused")}</span> paused
+              </>
+            )
+          }
+          actions={
+            canWrite && (
+              <>
+                {editing.newFolder}
+                <Button type="button" variant="outline" size="sm" onClick={onNew}>
+                  <Plus aria-hidden /> New check
+                </Button>
+              </>
+            )
+          }
+        />
 
         {!signedOut && notices}
 
@@ -457,9 +474,11 @@ export function ChecksView({
                 ) : (
                   <>
                     <AttentionStrip
-                      rows={attention(checkModel, all, data, filters)}
+                      rows={strip}
+                      tone={worstTone(checkModel, strip)}
+                      rowTone={(r) => toneOf(checkModel, r)}
                       refOf={checkModel.ref}
-                      renderItem={link}
+                      renderItem={(r) => link(r, true)}
                       pathOf={(r) => folderPath(data?.folders ?? [], data?.items[r.ref])}
                       timeOf={(r) => checkTime(r, new Date())}
                     />

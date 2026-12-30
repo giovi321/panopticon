@@ -4,7 +4,7 @@ import { AttentionStrip } from "@/components/outline/attention-strip"
 import { OutlineTable } from "@/components/outline/outline-table"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import type { FolderData } from "@/lib/folders"
-import { buildOutline, EMPTY_FILTER, type FilterState, type ScreenModel } from "@/lib/outline"
+import { buildOutline, EMPTY_FILTER, type FilterState, type ScreenModel, type Tone } from "@/lib/outline"
 
 type Item = { node: string; down: boolean }
 
@@ -80,6 +80,28 @@ describe("outline table", () => {
     expect(table([])).not.toContain("Empty folder")
     expect(table(["f3"]).match(/Empty folder/g)).toHaveLength(1)
   })
+  it("an empty folder says empty in place of a count", () => {
+    const html = table([])
+    expect(row(html, "Open Spare")).toMatch(/<span class="text-ink-3">empty<\/span>/)
+    expect(row(html, "Open Spare")).not.toMatch(/>0</)
+    expect(row(html, "Open Infrastructure")).not.toContain(">empty<")
+  })
+  it("Not in a folder is quieter than a folder, and a long name takes two lines below sm", () => {
+    const html = table([])
+    expect(row(html, "Open Not in a folder")).toContain("font-semibold text-ink-2")
+    expect(row(html, "Open Not in a folder")).not.toContain("font-bold")
+    expect(row(html, "Open Infrastructure")).toContain("font-bold")
+    expect(row(html, "Open Infrastructure")).toMatch(/class="min-w-0 max-sm:line-clamp-2 max-sm:\[overflow-wrap:anywhere\] sm:break-words" title="Infrastructure"/)
+  })
+  it("the checkbox is a drawn square with a check when ticked", () => {
+    const selection = { selected: new Set(["host1"]), onSelect: () => {} }
+    const ticked = row(table(["f1", "f2"], { selection }), ">host1<")
+    expect(ticked).toContain("appearance-none")
+    expect(ticked).toContain("border-rule-strong")
+    expect(ticked).toContain("checked:bg-ink")
+    expect(ticked).toContain("lucide-check")
+    expect(row(table(["f1", "f2"], { selection: { ...selection, selected: new Set() } }), ">host1<")).not.toContain("lucide-check")
+  })
   it("no match shows the clear button", () => {
     const html = table([], {}, { q: "nothing" })
     expect(html).toContain("No check matches these filters")
@@ -129,10 +151,12 @@ describe("outline table", () => {
   })
 })
 
-const strip = (list: Item[]) =>
+const strip = (list: Item[], tone: Tone = "blaze") =>
   renderToStaticMarkup(
     <AttentionStrip<Item>
       rows={list}
+      tone={tone}
+      rowTone={(t) => (t.down ? "blaze" : "ink2")}
       refOf={(t) => t.node}
       renderItem={(t) => t.node}
       pathOf={(t) => (t.node === "host1" ? ["Infrastructure", "Remote access"] : [])}
@@ -148,7 +172,24 @@ describe("attention strip", () => {
     expect(html).toContain("Infrastructure › Remote access")
     expect(html).toContain("Not in a folder")
     expect(html).toContain("for 3 h")
-    expect(html).toContain("border-l-blaze")
+    expect(html).toMatch(/<section[^>]*border border-blaze/)
+    expect(html).not.toContain("border-l-")
+  })
+  it("the border follows the tone it is given", () => {
+    const quiet = [{ node: "host2", down: false }]
+    expect(strip(quiet, "ochre")).toMatch(/<section[^>]*border border-ochre/)
+    expect(strip(quiet, "ink2")).toMatch(/<section[^>]*border border-rule-strong/)
+    expect(strip(quiet, "ochre")).not.toContain("blaze")
+  })
+  it("a blaze row takes the blaze wash and the time leads in ink", () => {
+    const html = strip([...items, { node: "host2", down: false }])
+    const li = html.match(/<li[^>]*>/g)!
+    expect(li[0]).toContain("bg-blaze-wash")
+    expect(li[1]).not.toContain("bg-blaze-wash")
+    expect(html).toMatch(/font-mono font-semibold text-ink"[^>]*>for 3 h</)
+  })
+  it("on a phone the item is clipped to its column, so it never runs into the time", () => {
+    expect(strip(items)).toMatch(/<div class="min-w-0 max-sm:-m-1 max-sm:overflow-hidden max-sm:p-1">/)
   })
   it("empty strip is one quiet line", () => {
     const html = strip([])
