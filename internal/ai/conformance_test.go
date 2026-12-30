@@ -247,6 +247,10 @@ const (
 func TestReferenceRunners(t *testing.T) {
 	for _, bin := range []string{"sh", "jq"} {
 		if _, err := exec.LookPath(bin); err != nil {
+			// CI must run these; a skip there would pass unnoticed.
+			if os.Getenv("CI") != "" {
+				t.Fatal(bin + " is not on PATH")
+			}
 			t.Skip(bin + " is not on PATH")
 		}
 	}
