@@ -1,9 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { Plus, Trash2, X } from "lucide-react"
+import { MoreHorizontal, Plus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Select } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { AttentionStrip } from "@/components/outline/attention-strip"
+import { BulkBar } from "@/components/outline/bulk-bar"
+import { FilterBar } from "@/components/outline/filter-bar"
+import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-editing"
+import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
+import { SavedViews } from "@/components/outline/saved-views"
+import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
+import { ThinkingOrb } from "@/components/thinking-orb"
+import type { FolderActions, FolderStoreState } from "@/lib/folders"
+import {
+  attention,
+  buildOutline,
+  EMPTY_FILTER,
+  filterActive,
+  filterQuery,
+  folderPath,
+  knownFilter,
+  parseFilterHash,
+  type FilterState,
+  type SavedView,
+} from "@/lib/outline"
+import { openIssuesByRule, ruleModel, ruleTime } from "@/lib/rules-outline"
 import { Picker } from "@/components/picker"
 import { MuteUntil } from "@/components/mute-until"
 import { Hysteresis } from "@/components/hysteresis"
@@ -31,6 +54,7 @@ import {
   tagChoices,
   toggle,
   selectorWords,
+  sortRules,
   type GateMode,
   type Override,
   type Rule,
@@ -147,16 +171,6 @@ function errorText(res: Result): string {
   return typeof b === "string" && b ? b.trim() : `The server answered ${res.status}`
 }
 
-// Order of attention: switched-on rules first, critical before warning, then by name.
-function sorted(rs: Rule[]): Rule[] {
-  return [...rs].sort(
-    (a, b) =>
-      Number(b.enabled) - Number(a.enabled) ||
-      Number(b.severity === "critical") - Number(a.severity === "critical") ||
-      a.name.localeCompare(b.name),
-  )
-}
-
 const FIELD_ID: Record<string, string> = {
   name: "f-name",
   type: "f-type",
@@ -232,42 +246,65 @@ function ChipPicker({
 
 type Notice = { kind: "ok" | "error"; text: string } | null
 
+// The filters are read from the address with the chips, pickers and groupings
+// only, which no rule or issue changes. One object, so that the hooks of the
+// screen do not run again on every render.
+const HASH_MODEL = ruleModel([], new Date(0))
+
+// #/rules/<id> opens a rule's editor; #/rules/<id>/test also runs its test. The
+// filter query may follow either.
+function deepRule(hash: string): { id: number; test: boolean } | null {
+  const m = /^#\/rules\/(\d+)(\/test)?\/?(\?.*)?$/.exec(hash)
+  return m ? { id: Number(m[1]), test: !!m[2] } : null
+}
+
 export function RulesScreen({ tick }: { tick: number }) {
   const canWrite = useCanWrite()
   const [local, setLocal] = useState(0)
   const refresh = useCallback(() => setLocal((n) => n + 1), [])
   const rules = useJSON<Rule[]>("/api/rules", tick + local)
+  const issues = useJSON<Issue[]>("/api/issues?informational=exclude", tick + local)
   const nodes = useJSON<RuleNode[]>("/api/nodes", tick)
   const items = useJSON<RuleItem[]>("/api/items", tick)
-  // #/rules/<id> opens a rule's editor; #/rules/<id>/test also runs its test.
-  const [deep] = useState(() => {
-    const m = /^#\/rules\/(\d+)(\/test)?\/?$/.exec(location.hash)
-    return m ? { id: Number(m[1]), test: !!m[2] } : null
-  })
+  const [deep, setDeep] = useState(() => deepRule(location.hash))
   // #/rules?new=1&key=<key> opens a new rule with the item key filled.
   const [newKey, setNewKey] = useState(() => newRuleKeyFromHash(location.hash))
   const [editing, setEditing] = useState<number | "new" | null>(deep?.id ?? (newKey !== null ? "new" : null))
+  const { store: folderStore, folders } = useScreenFolders("rules", tick + local)
+  const { store: prefsStore, prefs } = useScreenPrefs("rules")
+  const { filters, onFilters } = useFilterHash(HASH_MODEL, folders.data, () => {
+    const to = deepRule(location.hash)
+    const key = newRuleKeyFromHash(location.hash)
+    setDeep(to)
+    setNewKey(key)
+    setEditing(to?.id ?? (key !== null ? "new" : null))
+  })
+  // The address names the open rule and keeps the filter query.
   useEffect(() => {
     const want = typeof editing === "number" ? `#/rules/${editing}` : "#/rules"
-    // Once the new rule's editor is closed, a reload must not open it again.
-    const stale = editing === null && newRuleKeyFromHash(location.hash) !== null
-    if (stale || !location.hash.startsWith(want)) history.replaceState(null, "", want)
+    const path = location.hash.split("?")[0]
+    if (path === want || (typeof editing === "number" && path.startsWith(`${want}/`))) return
+    const q = filterQuery(filters)
+    history.replaceState(null, "", want + (q && `?${q}`))
   }, [editing])
   const [notice, setNotice] = useState<Notice>(null)
-  const [busy, setBusy] = useState<number | null>(null)
+  const [busy, setBusy] = useState<number | null>(null) // the rule being switched
+  const [muting, setMuting] = useState<number | null>(null)
   const [muteError, setMuteError] = useState<string | null>(null)
 
-  const list = useMemo(() => sorted(Array.isArray(rules.data) ? rules.data : []), [rules.data])
+  const list = useMemo(() => sortRules(Array.isArray(rules.data) ? rules.data : []), [rules.data])
+  const issueList = useMemo(() => (Array.isArray(issues.data) ? issues.data : []), [issues.data])
   const nodeList = useMemo(() => (Array.isArray(nodes.data) ? nodes.data : []), [nodes.data])
   const itemList = useMemo(() => (Array.isArray(items.data) ? items.data : []), [items.data])
   const current = typeof editing === "number" ? (list.find((r) => r.id === editing) ?? null) : null
-  const on = list.filter((r) => r.enabled).length
 
   // setMute mutes a rule until a time, or unmutes it with null. It resolves
   // false with the server's message in the notice when the change is refused.
   async function setMute(r: Rule, until: Date | null): Promise<boolean> {
     setMuteError(null)
+    setMuting(r.id)
     const res = await call("PATCH", `/api/rules/${r.id}`, { mutedUntil: until ? rfc3339(until) : null })
+    setMuting(null)
     if (res.ok) setNotice({ kind: "ok", text: until ? `${r.name} is muted.` : `${r.name} is unmuted.` })
     else {
       setNotice({ kind: "error", text: `${r.name} was not changed: ${errorText(res)}` })
@@ -287,116 +324,50 @@ export function RulesScreen({ tick }: { tick: number }) {
   }
 
   return (
-    <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
-      <h1 className="sr-only">Rules</h1>
-      <div className={cn("grid gap-x-8 gap-y-6", editing !== null && "lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]")}>
-        <section aria-labelledby="rules-h" className={cn("min-w-0", editing !== null && "lg:col-start-1 lg:row-start-1")}>
-          <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-2">
-            <h2 id="rules-h" className="text-xl font-bold tracking-[-0.01em]">
-              Rules
-            </h2>
-            {rules.data && list.length > 0 && (
-              <p className="text-sm text-ink-2">
-                <span className="tabular font-semibold text-ink">{list.length}</span> {list.length === 1 ? "rule" : "rules"},{" "}
-                <span className="tabular font-semibold text-ink">{on}</span> on
-              </p>
-            )}
-            {canWrite && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="ml-auto"
-                onClick={() => {
-                  setNotice(null)
-                  setNewKey(null)
-                  setEditing("new")
-                }}
-              >
-                <Plus aria-hidden /> New rule
-              </Button>
-            )}
-          </div>
-
-          <p
-            role={notice?.kind === "error" ? "alert" : "status"}
-            className={cn("mb-3 text-sm", notice ? (notice.kind === "error" ? "font-semibold text-blaze" : "text-ink-2") : "sr-only")}
-          >
-            {notice?.text}
-          </p>
-
-          {rules.signedOut ? (
-            <SignInAgain />
-          ) : rules.error ? (
-            <div role="alert" className="border border-blaze bg-blaze-wash p-4 text-sm">
-              <p className="font-semibold text-blaze">Could not load rules</p>
-              <p className="mt-1 text-ink-2">{rules.error}. If the rule engine is off, start Panopticon with a database; this page retries every 30 s.</p>
-            </div>
-          ) : (
-            <div className="border border-rule-strong bg-surface">
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead>Rule</TableHead>
-                    <TableHead className="hidden sm:table-cell">Raises when</TableHead>
-                    <TableHead className="hidden sm:table-cell">Clears when</TableHead>
-                    <TableHead className="hidden md:table-cell">Severity</TableHead>
-                    <TableHead className="hidden text-right md:table-cell">Matches</TableHead>
-                    <TableHead className="w-12 text-right">
-                      <span className="sr-only">Mute</span>
-                    </TableHead>
-                    <TableHead className="text-right">On</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {!rules.data &&
-                    [0, 1, 2, 3].map((i) => (
-                      <TableRow key={i} aria-hidden className="hover:bg-transparent">
-                        <TableCell className="h-12">
-                          <span className="skeleton w-40" />
-                        </TableCell>
-                        <TableCell className="hidden sm:table-cell"><span className="skeleton w-16" /></TableCell>
-                        <TableCell className="hidden sm:table-cell"><span className="skeleton w-16" /></TableCell>
-                        <TableCell className="hidden md:table-cell"><span className="skeleton w-12" /></TableCell>
-                        <TableCell className="hidden md:table-cell"><span className="skeleton ml-auto w-6" /></TableCell>
-                        <TableCell><span className="skeleton ml-auto w-6" /></TableCell>
-                        <TableCell><span className="skeleton ml-auto w-8" /></TableCell>
-                      </TableRow>
-                    ))}
-                  {rules.data && list.length === 0 && (
-                    <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={7} className="py-8">
-                        <p className="font-semibold">No rules yet</p>
-                        <p className="mt-1 text-sm text-ink-2">
-                          Without a rule nothing can raise an issue. A rule picks items by node and key, raises at one level and clears at another.
-                        </p>
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {list.map((r) => (
-                    <RuleRow
-                      key={r.id}
-                      r={r}
-                      selected={editing === r.id}
-                      matches={matchCount(r, nodeList, itemList)}
-                      matchesKnown={!!nodes.data && !!items.data}
-                      busy={busy === r.id}
-                      canWrite={canWrite}
-                      onEdit={() => {
-                        setNotice(null)
-                        setEditing(r.id)
-                      }}
-                      onToggle={(v) => toggle(r, v)}
-                      onMute={(until) => setMute(r, until)}
-                      muteError={muteError}
-                    />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </section>
-
-        {editing !== null && (canWrite ? editing === "new" || current : current) && (
+    <RulesView
+      // Without the issues no rule can be marked firing, so the list waits for them.
+      rules={rules.data && (issues.loaded || issues.error) ? list : null}
+      issues={issueList}
+      issuesError={issues.error}
+      issuesRead={!!issues.data}
+      nodes={nodeList}
+      items={itemList}
+      matchesKnown={!!nodes.data && !!items.data}
+      error={rules.error}
+      signedOut={rules.signedOut}
+      selected={typeof editing === "number" ? editing : null}
+      filters={filters}
+      onFilters={onFilters}
+      folders={folders}
+      folderActions={canWrite ? folderStore : undefined}
+      views={{
+        list: prefs.views,
+        saving: prefs.saving,
+        error: prefs.error,
+        onSave: (name) => void prefsStore.save(name, filterQuery(filters)),
+        onRemove: (name) => void prefsStore.remove(name),
+      }}
+      savedOpen={prefs.savedOpen}
+      onOpenChange={prefsStore.setOpen}
+      notice={prefs.openError}
+      message={notice}
+      busy={busy}
+      muting={muting}
+      muteError={muteError}
+      onOpen={(id) => {
+        setNotice(null)
+        setEditing(id)
+      }}
+      onNew={() => {
+        setNotice(null)
+        setNewKey(null)
+        setEditing("new")
+      }}
+      onToggle={toggle}
+      onMute={setMute}
+      editor={
+        editing !== null &&
+        (canWrite ? editing === "new" || current : current) && (
           <RuleEditor
             key={editing === "new" ? "new" : current!.id}
             rule={current}
@@ -417,9 +388,268 @@ export function RulesScreen({ tick }: { tick: number }) {
               refresh()
             }}
           />
+        )
+      }
+    />
+  )
+}
+
+export type RulesViewProps = {
+  rules: Rule[] | null
+  issues: Issue[]
+  issuesError?: string | null
+  issuesRead?: boolean // the issues shown are those of an earlier read
+  nodes: RuleNode[]
+  items: RuleItem[]
+  matchesKnown: boolean
+  error?: string | null
+  signedOut?: boolean
+  selected: number | null
+  filters: FilterState
+  onFilters: (s: FilterState) => void
+  folders: FolderStoreState
+  folderActions?: FolderActions // undefined for a viewer
+  views: {
+    list: SavedView[]
+    saving: boolean
+    error: string | null
+    onSave: (name: string) => void
+    onRemove: (name: string) => void
+  }
+  savedOpen: Record<string, boolean> | null
+  onOpenChange: (open: Record<string, boolean>) => void
+  notice?: string | null // why the open folders were not saved
+  message?: Notice // what became of the last write to a rule
+  busy: number | null // the rule whose switch is in flight
+  muting?: number | null // the rule whose mute is in flight
+  muteError: string | null
+  onOpen: (id: number) => void
+  onNew: () => void
+  onToggle: (r: Rule, enabled: boolean) => void
+  onMute: (r: Rule, until: Date | null) => Promise<boolean>
+  // Beside the list while a rule is open.
+  editor?: ReactNode
+}
+
+export function RulesView({
+  rules,
+  issues,
+  issuesError,
+  issuesRead,
+  nodes,
+  items,
+  matchesKnown,
+  error,
+  signedOut,
+  selected,
+  filters,
+  onFilters,
+  folders,
+  folderActions,
+  views,
+  savedOpen,
+  onOpenChange,
+  notice,
+  message,
+  busy,
+  muting,
+  muteError,
+  onOpen,
+  onNew,
+  onToggle,
+  onMute,
+  editor,
+}: RulesViewProps) {
+  const canWrite = useCanWrite()
+  const all = useMemo(() => rules ?? [], [rules])
+  // The time of the model moves with what was read, not with every render.
+  const { model, now, byRule } = useMemo(() => {
+    const now = new Date()
+    return { model: ruleModel(issues, now), now, byRule: openIssuesByRule(issues) }
+  }, [issues, rules])
+  const data = folders.data
+  const known = knownFilter(filters, data)
+  const filtered = filterActive(known)
+  const query = filterQuery(filters)
+  const outline = buildOutline(model, all, data, filters)
+
+  const { open, setOpen } = useOutlineOpen(model, all, data, filters, outline, savedOpen, onOpenChange)
+  const editing = useFolderEditing({ model, items: all, filters, folders, actions: folderActions, setOpen, nameOf: (r) => r.name })
+  const { moveItems, chosen } = editing
+
+  // The strip shows a rule by its lozenge, its name and what it watches.
+  const compact = (r: Rule) => {
+    const w = selectorWords(r)
+    return (
+      <button
+        type="button"
+        onClick={() => onOpen(r.id)}
+        aria-label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`}
+        aria-pressed={selected === r.id}
+        className="flex min-w-0 items-center gap-2 text-left hover:underline"
+      >
+        <Mark state={model.state(r)} enabled={r.enabled} />
+        <span className={cn("min-w-0 break-words", byRule.has(r.id) ? "font-bold text-blaze" : "font-semibold")}>{r.name}</span>
+        <span className="min-w-0 break-all font-mono text-[0.8125rem] text-ink-2">
+          {r.type === "availability" ? (w.node ?? "every node") : w.what}
+        </span>
+      </button>
+    )
+  }
+
+  const head = (
+    <>
+      <TableHead>Rule</TableHead>
+      <TableHead className="hidden sm:table-cell">Raises when</TableHead>
+      <TableHead className="hidden sm:table-cell">Clears when</TableHead>
+      <TableHead className="hidden md:table-cell">Severity</TableHead>
+      <TableHead className="hidden text-right md:table-cell">Matches</TableHead>
+      <TableHead className="text-right">On</TableHead>
+      {canWrite && (
+        <TableHead className="w-12">
+          <span className="sr-only">Actions</span>
+        </TableHead>
+      )}
+    </>
+  )
+
+  const alerts = [editing.error, notice, issuesError &&
+    (issuesRead
+      ? `Open issues could not be read; firing shows the last good read: ${issuesError}`
+      : `Open issues could not be loaded, so no rule shows as firing: ${issuesError}`)].filter(Boolean)
+
+  return (
+    <>
+      <h1 className="sr-only">Rules</h1>
+      <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 className="text-xl font-bold tracking-[-0.01em]">Rules</h2>
+          {rules && rules.length > 0 && (
+            <p className="text-sm text-ink-2" aria-live="polite">
+              <span className="tabular font-semibold text-ink">{rules.length}</span> {rules.length === 1 ? "rule" : "rules"},{" "}
+              <span className="tabular font-semibold text-ink">{rules.filter((r) => r.enabled).length}</span> on,{" "}
+              <span className={cn("tabular font-semibold", rules.some((r) => byRule.has(r.id)) ? "text-blaze" : "text-ink")}>
+                {rules.filter((r) => byRule.has(r.id)).length}
+              </span>{" "}
+              firing, <span className="tabular font-semibold text-ink">{rules.filter((r) => activeUntil(r.mutedUntil, now) !== null).length}</span> muted
+            </p>
+          )}
+          {canWrite && (
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+              {editing.newFolder}
+              <Button type="button" variant="outline" size="sm" onClick={onNew}>
+                <Plus aria-hidden /> New rule
+              </Button>
+            </div>
+          )}
+        </div>
+
+        <p
+          role={message?.kind === "error" ? "alert" : "status"}
+          className={cn("mb-3 text-sm", message ? (message.kind === "error" ? "font-semibold text-blaze" : "text-ink-2") : "sr-only")}
+        >
+          {message?.text}
+        </p>
+
+        {signedOut ? (
+          <SignInAgain />
+        ) : (
+          <>
+            {!error && all.length > 0 && (
+              <div className="mb-3 space-y-2">
+                <FilterBar model={model} items={all} folders={data?.folders ?? []} state={filters} onChange={onFilters} placeholder="Search name, node, item key or folder" />
+                {!data && folders.loadError && <p className="text-sm text-ink-2">Folders could not be loaded. This page retries every 30 s.</p>}
+                <SavedViews
+                  views={viewEntries(model, all, data, filters.tree, views.list)}
+                  current={query}
+                  saving={views.saving}
+                  error={views.error}
+                  onPick={(q) => onFilters(parseFilterHash(model, `?${q}`))}
+                  onSave={views.onSave}
+                  onRemove={views.onRemove}
+                />
+              </div>
+            )}
+            {alerts.map((a) => (
+              <p key={String(a)} role="alert" className="mb-3 text-sm font-semibold text-blaze">
+                {a}
+              </p>
+            ))}
+            <div className={cn("grid items-start gap-x-8 gap-y-6", editor && "lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]")}>
+              <div className={cn("min-w-0 space-y-3", editor && "lg:col-start-1 lg:row-start-1")}>
+                {error ? (
+                  <div role="alert" className="border border-blaze bg-blaze-wash p-4 text-sm">
+                    <p className="font-semibold text-blaze">Could not load rules</p>
+                    <p className="mt-1 text-ink-2">{error}. If the rule engine is off, start Panopticon with a database; this page retries every 30 s.</p>
+                  </div>
+                ) : !rules ? (
+                  <div aria-busy="true" className="space-y-4 border border-rule-strong bg-surface p-4">
+                    <span className="skeleton w-48" />
+                    <span className="skeleton w-64" />
+                    <span className="skeleton w-40" />
+                  </div>
+                ) : rules.length === 0 ? (
+                  <div className="border border-rule-strong bg-surface px-4 py-8">
+                    <p className="font-semibold">No rules yet</p>
+                    <p className="mt-1 text-sm text-ink-2">
+                      Without a rule nothing can raise an issue. A rule picks items by node and key, raises at one level and clears at another.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <AttentionStrip
+                      rows={attention(model, all, data, filters)}
+                      refOf={model.ref}
+                      renderItem={compact}
+                      pathOf={(r) => folderPath(data?.folders ?? [], data?.items[model.ref(r)])}
+                      timeOf={(r) => ruleTime(r, byRule.get(r.id) ?? [], now)}
+                    />
+                    {chosen.size > 0 && <BulkBar count={chosen.size} onMove={() => moveItems?.([...chosen])} onClear={editing.clearChosen} />}
+                    <OutlineTable
+                      model={model}
+                      outline={outline}
+                      open={open}
+                      onToggle={(key) => setOpen(key, !open.has(key))}
+                      head={head}
+                      columns={canWrite ? 7 : 6}
+                      // Called, not mounted: the table adds its cells to the TableRow.
+                      renderItem={(r, ctx) =>
+                        RuleRow({
+                          r,
+                          ctx,
+                          state: model.state(r),
+                          selected: selected === r.id,
+                          matches: matchCount(r, nodes, items),
+                          matchesKnown,
+                          busy: busy === r.id,
+                          muting: muting === r.id,
+                          canWrite,
+                          onEdit: () => onOpen(r.id),
+                          onToggle: (v) => onToggle(r, v),
+                          onMute: (until) => onMute(r, until),
+                          onMove: moveItems && (() => moveItems([model.ref(r)])),
+                          muteError,
+                        })
+                      }
+                      folderMenu={editing.folderMenu}
+                      busyKey={editing.busyKey}
+                      selection={editing.selection}
+                      drag={editing.drag}
+                      emptyText="No rule matches these filters"
+                      filtered={filtered}
+                      onClearFilters={() => onFilters({ ...EMPTY_FILTER, tree: filters.tree })}
+                    />
+                  </>
+                )}
+              </div>
+              {editor}
+            </div>
+          </>
         )}
-      </div>
-    </main>
+
+        <FolderDialogs editing={editing} />
+      </main>
+    </>
   )
 }
 
@@ -440,30 +670,70 @@ function Opener({ onClick, label, selected, children }: { onClick: () => void; l
   )
 }
 
+// The lozenge of each state: blaze for firing, ochre for muted, flat grey for
+// off; the rest is the plain one.
+const LOZENGE: Record<string, string> = { firing: "down", muted: "warning", overridden: "up", off: "off", quiet: "up" }
+// What a screen reader hears, in the words of the chips and rollups.
+const STATE_WORD: Record<string, string> = { firing: "firing", muted: "muted", overridden: "has overrides", off: "off", quiet: "on" }
+
+function Mark({ state, enabled }: { state: string; enabled: boolean }) {
+  return (
+    <span className="flex w-3 shrink-0 justify-center">
+      <span className="lozenge" data-state={!enabled && state === "overridden" ? "off" : LOZENGE[state]} aria-hidden />
+      <span className="sr-only">{STATE_WORD[state]}</span>
+    </span>
+  )
+}
+
+export function RuleRowMenu({ name, onMove }: { name: string; onMove: () => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Actions for rule ${name}`}
+        className="grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-10"
+      >
+        <MoreHorizontal className="size-4" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={onMove}>Move to folder</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 function RuleRow({
   r,
+  ctx,
+  state,
   selected,
   matches,
   matchesKnown,
   busy,
+  muting,
   canWrite,
   onEdit,
   onToggle,
   onMute,
+  onMove,
   muteError,
 }: {
   r: Rule
+  ctx: OutlineCtx
+  state: string
   selected: boolean
   matches: number
   matchesKnown: boolean
   busy: boolean
+  muting: boolean
   canWrite: boolean
   onEdit: () => void
   onToggle: (v: boolean) => void
   onMute: (until: Date | null) => Promise<boolean>
+  onMove?: () => void
   muteError: string | null
 }) {
   const w = selectorWords(r)
+  const firing = state === "firing"
   const unit = r.type === "availability" ? (matches === 1 ? "host" : "hosts") : matches === 1 ? "item" : "items"
   const sev = (
     <span className={cn("font-semibold", r.severity === "critical" ? "text-blaze" : "text-ochre")}>{r.severity}</span>
@@ -478,48 +748,56 @@ function RuleRow({
   const avail = r.type === "availability"
   const raise = avail ? <For word="down" d={r.raiseFor} /> : <For cond={r.raise} d={r.raiseFor} />
   const clear = avail ? <For word="up" d={r.clearFor} /> : <For cond={r.clear} d={r.clearFor} />
+  const muted = activeUntil(r.mutedUntil, new Date())
   return (
-    <TableRow className={cn("min-h-12", selected && "bg-sunk", !r.enabled && "text-ink-3")}>
-      <TableCell className={cn("border-l-[3px]", selected ? "border-ink" : "border-transparent")}>
-        <Opener onClick={onEdit} label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`} selected={selected}>
-          <span className={cn("block font-semibold", !r.enabled && "font-normal")}>{r.name}</span>
-          <span className="block break-words text-[0.8125rem] text-ink-2">
-            {avail ? "Reachability" : <span className="font-mono text-[0.75rem]">{w.what}</span>}
-            {" on "}
-            {w.node ? <span className="font-mono text-[0.75rem]">{w.node}</span> : "every node"}
-            {w.kinds.length > 0 && (
-              <>
-                {" of kind "}
-                <span className="font-mono text-[0.75rem]">{w.kinds.join(" or ")}</span>
-              </>
-            )}
-            {w.tags.length > 0 && (
-              <>
-                {w.tags.length === 1 ? " tagged " : " tagged all of "}
-                <span className="font-mono text-[0.75rem]">{w.tags.join(", ")}</span>
-              </>
-            )}
+    <TableRow className={cn("min-h-12", firing && "bg-blaze-wash", selected && "bg-sunk", !r.enabled && "text-ink-3")}>
+      <TableCell className={cn("border-l-[3px]", selected ? "border-ink" : "border-transparent")} style={{ paddingLeft: ctx.indent }}>
+        <div className="flex items-start gap-2">
+          <span className="mt-1.5 flex">
+            <Mark state={state} enabled={r.enabled} />
           </span>
-        </Opener>
-        {overrideCount(r) && <span className="mt-0.5 block text-[0.75rem] text-ink-2">{overrideCount(r)}</span>}
-        {activeMuted(r) && (
-          <span className="mt-0.5 block text-[0.75rem] text-ink-2">
-            Muted until <span className="tabular font-mono">{untilText(new Date(r.mutedUntil!), new Date())}</span>
-          </span>
-        )}
-        <span className="mt-0.5 block text-[0.8125rem] sm:hidden">
-          {raise}
-          <span className="text-ink-3">, </span>
-          {clear}
-        </span>
-        <span className="mt-0.5 block text-[0.75rem] md:hidden">
-          {sev}
-          {matchesKnown && (
-            <span className="ml-2 text-ink-2">
-              <span className="font-mono tabular">{matches}</span> {unit}
+          <div className="min-w-0 flex-1">
+            <Opener onClick={onEdit} label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`} selected={selected}>
+              <span className={cn("block font-semibold", !r.enabled && "font-normal", firing && "font-bold text-blaze")}>{r.name}</span>
+              <span className="block text-[0.8125rem] text-ink-2 [overflow-wrap:anywhere]">
+                {avail ? "Reachability" : <span className="font-mono text-[0.75rem]">{w.what}</span>}
+                {" on "}
+                {w.node ? <span className="font-mono text-[0.75rem]">{w.node}</span> : "every node"}
+                {w.kinds.length > 0 && (
+                  <>
+                    {" of kind "}
+                    <span className="font-mono text-[0.75rem]">{w.kinds.join(" or ")}</span>
+                  </>
+                )}
+                {w.tags.length > 0 && (
+                  <>
+                    {w.tags.length === 1 ? " tagged " : " tagged all of "}
+                    <span className="font-mono text-[0.75rem]">{w.tags.join(", ")}</span>
+                  </>
+                )}
+              </span>
+            </Opener>
+            {overrideCount(r) && <span className="mt-0.5 block text-[0.75rem] text-ink-2">{overrideCount(r)}</span>}
+            {muted && (
+              <span className="mt-0.5 block text-[0.75rem] text-ink-2">
+                Muted until <span className="tabular font-mono">{untilText(muted, new Date())}</span>
+              </span>
+            )}
+            <span className="mt-0.5 block text-[0.8125rem] sm:hidden">
+              {raise}
+              <span className="text-ink-3">, </span>
+              {clear}
             </span>
-          )}
-        </span>
+            <span className="mt-0.5 block text-[0.75rem] md:hidden">
+              {sev}
+              {matchesKnown && (
+                <span className="ml-2 text-ink-2">
+                  <span className="font-mono tabular">{matches}</span> {unit}
+                </span>
+              )}
+            </span>
+          </div>
+        </div>
       </TableCell>
       <TableCell className="hidden whitespace-nowrap sm:table-cell">{raise}</TableCell>
       <TableCell className="hidden whitespace-nowrap sm:table-cell">{clear}</TableCell>
@@ -534,25 +812,32 @@ function RuleRow({
           <span className="text-ink-3">–</span>
         )}
       </TableCell>
-      <TableCell className="w-12 text-right">
-        {canWrite && (
-          <MuteUntil
-            until={r.mutedUntil}
-            subject={`rule ${r.name}`}
-            iconOnly
-            error={muteError}
-            onMute={(at) => onMute(at)}
-            onUnmute={() => onMute(null)}
-          />
-        )}
-      </TableCell>
-      <TableCell className="text-right">
+      <TableCell className="whitespace-nowrap text-right">
+        {busy && <ThinkingOrb state="thinking" size={16} className="mr-2 align-middle" label="Saving" />}
         {canWrite ? (
           <Switch checked={r.enabled} disabled={busy} onCheckedChange={onToggle} aria-label={`Enable ${r.name}`} />
         ) : (
           <span className="text-[0.8125rem] font-semibold">{r.enabled ? "on" : "off"}</span>
         )}
       </TableCell>
+      {canWrite && (
+        // Stacked on a phone, so the name keeps its room.
+        <TableCell className="w-12">
+          <div className="flex flex-col items-end justify-end gap-1 sm:flex-row sm:items-center">
+            {muting && <ThinkingOrb state="thinking" size={16} label="Saving" />}
+            <MuteUntil
+              until={r.mutedUntil}
+              subject={`rule ${r.name}`}
+              iconOnly
+              busy={muting}
+              error={muteError}
+              onMute={(at) => onMute(at)}
+              onUnmute={() => onMute(null)}
+            />
+            {onMove && <RuleRowMenu name={r.name} onMove={onMove} />}
+          </div>
+        </TableCell>
+      )}
     </TableRow>
   )
 }
@@ -694,6 +979,7 @@ function OverrideList({
                     <Button type="button" variant="outline" size="sm" onClick={() => setEditing(null)}>
                       Cancel
                     </Button>
+                    {busy && <ThinkingOrb state="thinking" size={16} label="Saving" />}
                   </div>
                 </form>
               ) : removing === id ? (
@@ -707,6 +993,7 @@ function OverrideList({
                   <Button type="button" variant="outline" size="sm" onClick={() => setRemoving(null)}>
                     Keep it
                   </Button>
+                  {busy && <ThinkingOrb state="thinking" size={16} label="Removing" />}
                 </div>
               ) : !canWrite ? null : (
                 <div className="mt-2 flex gap-2">
@@ -1075,6 +1362,7 @@ export function RuleEditor({
               <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(false)}>
                 Keep it
               </Button>
+              {saving && <ThinkingOrb state="thinking" size={16} label="Deleting" />}
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
@@ -1084,6 +1372,7 @@ export function RuleEditor({
               <Button type="button" variant="outline" size="sm" onClick={onClose}>
                 {isNew ? "Cancel" : "Close"}
               </Button>
+              {saving && <ThinkingOrb state="thinking" size={16} label="Saving" />}
               {!isNew && (
                 <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={() => setConfirming(true)}>
                   <Trash2 aria-hidden /> Delete
