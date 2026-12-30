@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { SignedOut } from "@/lib/data"
 import { createFolder, createFolderStore, deleteFolder, fetchFolders, placeItems, updateFolder, type FolderData } from "@/lib/folders"
@@ -82,11 +82,21 @@ describe("folder requests", () => {
 describe("folder store", () => {
   it("place applies at once and rolls back on failure", async () => {
     const answer = held()
-    const { store } = await loaded(() => answer.wait)
+    const reload = held()
+    let reads = 0
+    const { store } = await loaded(
+      () => answer.wait,
+      // the reload after the refusal waits, so only the rollback can restore
+      () => (++reads === 1 ? json(data()) : reload.wait),
+    )
     const done = store.place(["host1/web"], 2)
     expect(store.get().data?.items).toEqual({ "host1/web": 2 })
     expect(store.get().busy).toEqual({ kind: "place", target: "host1/web" })
     answer.give(json({ error: "folder not found" }, 400))
+    await vi.waitFor(() => expect(reads).toBe(2))
+    expect(store.get().data?.items).toEqual({ "host1/web": 1 })
+    expect(store.get().error).toBe("folder not found")
+    reload.give(json(data()))
     expect(await done).toBe(false)
     expect(store.get().data?.items).toEqual({ "host1/web": 1 })
     expect(store.get().error).toBe("folder not found")
@@ -112,11 +122,20 @@ describe("folder store", () => {
   it("rename and move roll back the same way", async () => {
     for (const kind of ["rename", "move"] as const) {
       const answer = held()
-      const { store } = await loaded(() => answer.wait)
+      const reload = held()
+      let reads = 0
+      const { store } = await loaded(
+        () => answer.wait,
+        () => (++reads === 1 ? json(data()) : reload.wait),
+      )
       const done = kind === "rename" ? store.rename(2, "VPN") : store.move(2, 1)
       expect(store.get().data?.folders[1]).toMatchObject(kind === "rename" ? { name: "VPN" } : { parentId: 1 })
       expect(store.get().busy).toEqual({ kind, target: "f2" })
       answer.give(json({ error: "a folder with that name is there" }, 409))
+      await vi.waitFor(() => expect(reads).toBe(2))
+      expect(store.get().data).toEqual(data())
+      expect(store.get().error).toBe("a folder with that name is there")
+      reload.give(json(data()))
       expect(await done).toBe(false)
       expect(store.get().data).toEqual(data())
       expect(store.get().error).toBe("a folder with that name is there")
