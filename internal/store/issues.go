@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/giovi321/panopticon/internal/engine"
@@ -171,15 +172,25 @@ func (s *Store) UpdateRule(r engine.Rule) error {
 	return nil
 }
 
+// DeleteRule removes a rule and its placement in the rules folders.
 func (s *Store) DeleteRule(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM rules WHERE id = ?`, id)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`DELETE FROM rules WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return engine.ErrNotFound
 	}
-	return nil
+	if _, err := tx.Exec(`DELETE FROM folder_items WHERE screen = 'rules' AND item_ref = ?`,
+		strconv.FormatInt(id, 10)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const seededKey = "rules_seeded"

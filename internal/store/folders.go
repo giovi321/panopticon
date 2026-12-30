@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ const (
 	FolderMaxDepth = 6
 	FolderNameMax  = 80
 	FolderRefsMax  = 500
+	folderRefMax   = 200 // characters of one item ref
 )
 
 // Folder is one folder of a screen; a nil ParentID is the top level.
@@ -262,6 +264,62 @@ func placeFolder(tx *sql.Tx, folders []Folder, c Folder, parentID *int64) error 
 	// The cascade would take anything still inside, so this comes last.
 	_, err := tx.Exec(`DELETE FROM folders WHERE id = ?`, c.ID)
 	return err
+}
+
+// PlaceItems puts the items of a screen into a folder, one folder per item; a
+// nil folderID unfiles them. All refs are placed or none. The store does not
+// check that an item exists.
+func (s *Store) PlaceItems(screen string, refs []string, folderID *int64) error {
+	if !ValidScreen(screen) {
+		return ErrFolderScreen
+	}
+	if len(refs) < 1 || len(refs) > FolderRefsMax {
+		return ErrFolderRef
+	}
+	for _, ref := range refs {
+		if !validRef(screen, ref) {
+			return ErrFolderRef
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if folderID != nil {
+		folders, err := screenFolders(tx, screen)
+		if err != nil {
+			return err
+		}
+		if _, ok := folderDepth(folders, *folderID); !ok {
+			return ErrFolderNotFound
+		}
+	}
+	for _, ref := range refs {
+		if folderID == nil {
+			_, err = tx.Exec(`DELETE FROM folder_items WHERE screen = ? AND item_ref = ?`, screen, ref)
+		} else {
+			_, err = tx.Exec(`INSERT INTO folder_items (screen, item_ref, folder_id) VALUES (?, ?, ?)
+				ON CONFLICT (screen, item_ref) DO UPDATE SET folder_id = excluded.folder_id`, screen, ref, *folderID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// validRef reports whether ref can name an item of screen: a check is node/id,
+// a rule its id written the way DeleteRule looks it up.
+func validRef(screen, ref string) bool {
+	if n := utf8.RuneCountInString(ref); n < 1 || n > folderRefMax {
+		return false
+	}
+	if screen == "checks" {
+		return strings.Contains(ref, "/")
+	}
+	id, err := strconv.ParseInt(ref, 10, 64)
+	return err == nil && id > 0 && strconv.FormatInt(id, 10) == ref
 }
 
 // folderName trims a name and checks its length in characters.

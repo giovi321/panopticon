@@ -4,9 +4,12 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/giovi321/panopticon/internal/engine"
 )
 
 func folderStore(t *testing.T) *Store {
@@ -388,5 +391,106 @@ func TestDeleteFolderIsOneTransaction(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s = %d", q, n)
 		}
+	}
+}
+
+func wantPlacements(t *testing.T, s *Store, screen string, want map[string]int64) {
+	t.Helper()
+	_, items, err := s.Folders(screen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(items, want) {
+		t.Errorf("%s placements = %v, want %v", screen, items, want)
+	}
+}
+
+func mustPlace(t *testing.T, s *Store, screen string, folder *int64, refs ...string) {
+	t.Helper()
+	if err := s.PlaceItems(screen, refs, folder); err != nil {
+		t.Fatalf("place %v: %v", refs, err)
+	}
+}
+
+func TestPlaceItems(t *testing.T) {
+	s := folderStore(t)
+	f := mkFolder(t, s, "checks", nil, "F")
+	g := mkFolder(t, s, "checks", nil, "G")
+	mustPlace(t, s, "checks", &f.ID, "host1/web", "host2/db")
+	wantPlacements(t, s, "checks", map[string]int64{"host1/web": f.ID, "host2/db": f.ID})
+	mustPlace(t, s, "checks", &g.ID, "host1/web")
+	wantPlacements(t, s, "checks", map[string]int64{"host1/web": g.ID, "host2/db": f.ID})
+	mustPlace(t, s, "checks", nil, "host1/web")
+	wantPlacements(t, s, "checks", map[string]int64{"host2/db": f.ID})
+}
+
+func TestPlaceItemsValidates(t *testing.T) {
+	s := folderStore(t)
+	checks := mkFolder(t, s, "checks", nil, "F")
+	rules := mkFolder(t, s, "rules", nil, "F")
+	many := func(n int) []string {
+		refs := make([]string, n)
+		for i := range refs {
+			refs[i] = "host1/c" + strconv.Itoa(i)
+		}
+		return refs
+	}
+	long := "host1/" + strings.Repeat("x", 195)
+	missing := int64(999)
+	for _, c := range []struct {
+		name   string
+		screen string
+		refs   []string
+		folder *int64
+		want   error
+	}{
+		{"no refs", "checks", nil, &checks.ID, ErrFolderRef},
+		{"501 refs", "checks", many(501), &checks.ID, ErrFolderRef},
+		{"empty ref", "checks", []string{""}, &checks.ID, ErrFolderRef},
+		{"check ref without slash", "checks", []string{"host1"}, &checks.ID, ErrFolderRef},
+		{"rule ref not a number", "rules", []string{"x"}, &rules.ID, ErrFolderRef},
+		{"rule ref zero", "rules", []string{"0"}, &rules.ID, ErrFolderRef},
+		{"rule ref negative", "rules", []string{"-1"}, &rules.ID, ErrFolderRef},
+		{"rule ref padded", "rules", []string{"05"}, &rules.ID, ErrFolderRef},
+		{"ref of 201 characters", "checks", []string{long}, &checks.ID, ErrFolderRef},
+		{"one bad ref of two", "checks", []string{"host1/web", "host2"}, &checks.ID, ErrFolderRef},
+		{"bad ref when unfiling", "checks", []string{""}, nil, ErrFolderRef},
+		{"folder of the other screen", "checks", []string{"host1/web"}, &rules.ID, ErrFolderNotFound},
+		{"missing folder", "checks", []string{"host1/web"}, &missing, ErrFolderNotFound},
+		{"unknown screen", "maps", []string{"host1/web"}, nil, ErrFolderScreen},
+	} {
+		if err := s.PlaceItems(c.screen, c.refs, c.folder); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+	}
+	wantPlacements(t, s, "checks", map[string]int64{})
+	wantPlacements(t, s, "rules", map[string]int64{})
+
+	// The limits themselves are allowed.
+	mustPlace(t, s, "checks", &checks.ID, many(500)...)
+	mustPlace(t, s, "checks", &checks.ID, long[:200])
+}
+
+func TestDeleteRuleRemovesPlacement(t *testing.T) {
+	s := folderStore(t)
+	r, err := s.InsertRule(engine.Rule{Name: "down", Type: engine.TypeAvailability, Severity: engine.SevCritical, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := strconv.FormatInt(r.ID, 10)
+	checks := mkFolder(t, s, "checks", nil, "F")
+	rules := mkFolder(t, s, "rules", nil, "F")
+	mustPlace(t, s, "rules", &rules.ID, ref)
+	// Only a row written past PlaceItems can give the checks screen this ref.
+	if _, err := s.db.Exec(`INSERT INTO folder_items (screen, item_ref, folder_id) VALUES ('checks', ?, ?)`, ref, checks.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteRule(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacements(t, s, "rules", map[string]int64{})
+	wantPlacements(t, s, "checks", map[string]int64{ref: checks.ID})
+	if err := s.DeleteRule(r.ID); !errors.Is(err, engine.ErrNotFound) {
+		t.Errorf("second delete = %v, want %v", err, engine.ErrNotFound)
 	}
 }
