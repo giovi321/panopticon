@@ -119,6 +119,76 @@ func (s *Store) CreateFolder(screen string, parentID *int64, name string, now ti
 	return Folder{ID: id, Screen: screen, ParentID: parentID, Name: name}, nil
 }
 
+// FolderChange is a PATCH: nil fields stay. With Move, ParentID is the new
+// parent and nil moves the folder to top level.
+type FolderChange struct {
+	Name     *string
+	Move     bool
+	ParentID *int64
+	Position *int
+}
+
+// UpdateFolder renames, moves and positions a folder, all of the change or none.
+func (s *Store) UpdateFolder(id int64, c FolderChange) (Folder, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Folder{}, err
+	}
+	defer tx.Rollback()
+	var screen string
+	err = tx.QueryRow(`SELECT screen FROM folders WHERE id = ?`, id).Scan(&screen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Folder{}, ErrFolderNotFound
+	}
+	if err != nil {
+		return Folder{}, err
+	}
+	folders, err := screenFolders(tx, screen)
+	if err != nil {
+		return Folder{}, err
+	}
+	i := slices.IndexFunc(folders, func(f Folder) bool { return f.ID == id })
+	f := folders[i]
+	if c.Name != nil {
+		if f.Name, err = folderName(*c.Name); err != nil {
+			return Folder{}, err
+		}
+	}
+	if c.Move {
+		if c.ParentID != nil {
+			level, ok := folderDepth(folders, *c.ParentID)
+			if !ok {
+				return Folder{}, ErrFolderNotFound
+			}
+			if folderWithin(folders, *c.ParentID, id) {
+				return Folder{}, ErrFolderIntoItself
+			}
+			if level+folderHeight(folders, id) > FolderMaxDepth {
+				return Folder{}, ErrFolderTooDeep
+			}
+		}
+		f.ParentID = c.ParentID
+	}
+	// The name has to be free where the folder ends up, itself aside.
+	if c.Name != nil || c.Move {
+		others := slices.Delete(slices.Clone(folders), i, i+1)
+		if _, taken := siblingNamed(others, f.ParentID, f.Name); taken {
+			return Folder{}, ErrFolderNameTaken
+		}
+	}
+	if c.Position != nil {
+		f.Position = *c.Position
+	}
+	if _, err := tx.Exec(`UPDATE folders SET name = ?, parent_id = ?, position = ? WHERE id = ?`,
+		f.Name, f.ParentID, f.Position, id); err != nil {
+		return Folder{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Folder{}, err
+	}
+	return f, nil
+}
+
 // folderName trims a name and checks its length in characters.
 func folderName(name string) (string, error) {
 	name = strings.TrimSpace(name)
@@ -164,6 +234,31 @@ func folderDepth(folders []Folder, id int64) (depth int, ok bool) {
 		next = parent
 	}
 	return depth, true
+}
+
+// folderWithin reports whether folder id is top or lies inside it.
+func folderWithin(folders []Folder, id, top int64) bool {
+	parents := make(map[int64]*int64, len(folders))
+	for _, f := range folders {
+		parents[f.ID] = f.ParentID
+	}
+	for next := &id; next != nil; next = parents[*next] {
+		if *next == top {
+			return true
+		}
+	}
+	return false
+}
+
+// folderHeight is the number of levels of the subtree at id, 1 without children.
+func folderHeight(folders []Folder, id int64) int {
+	height := 1
+	for _, f := range folders {
+		if f.ParentID != nil && *f.ParentID == id {
+			height = max(height, 1+folderHeight(folders, f.ID))
+		}
+	}
+	return height
 }
 
 // siblingNamed finds the folder under parentID whose name equals name

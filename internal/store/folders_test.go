@@ -128,3 +128,132 @@ func TestFoldersSortByName(t *testing.T) {
 		t.Errorf("order = %s", got)
 	}
 }
+
+func strp(v string) *string { return &v }
+
+func wantUpdateErr(t *testing.T, s *Store, id int64, c FolderChange, want error) {
+	t.Helper()
+	if _, err := s.UpdateFolder(id, c); !errors.Is(err, want) {
+		t.Errorf("update %d %+v = %v, want %v", id, c, err, want)
+	}
+}
+
+// getFolder reads a folder back through Folders.
+func getFolder(t *testing.T, s *Store, screen string, id int64) Folder {
+	t.Helper()
+	folders, _, err := s.Folders(screen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range folders {
+		if f.ID == id {
+			return f
+		}
+	}
+	t.Fatalf("folder %d not listed in %s", id, screen)
+	return Folder{}
+}
+
+// mkChain nests one folder per name under parent and returns them top down.
+func mkChain(t *testing.T, s *Store, parent *int64, names ...string) []Folder {
+	t.Helper()
+	var chain []Folder
+	for _, name := range names {
+		f := mkFolder(t, s, "checks", parent, name)
+		chain = append(chain, f)
+		parent = &f.ID
+	}
+	return chain
+}
+
+func TestRenameFolder(t *testing.T) {
+	s := folderStore(t)
+	f := mkFolder(t, s, "checks", nil, "Infrastructure")
+	mkFolder(t, s, "checks", nil, "Docs")
+	got, err := s.UpdateFolder(f.ID, FolderChange{Name: strp(" Edge ")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != f.ID || got.Name != "Edge" || got.ParentID != nil || got.Screen != "checks" {
+		t.Errorf("renamed = %+v", got)
+	}
+	if got := getFolder(t, s, "checks", f.ID); got.Name != "Edge" {
+		t.Errorf("stored = %+v", got)
+	}
+	wantUpdateErr(t, s, f.ID, FolderChange{Name: strp("docs")}, ErrFolderNameTaken)
+	if got, err := s.UpdateFolder(f.ID, FolderChange{Name: strp("EDGE")}); err != nil || got.Name != "EDGE" {
+		t.Errorf("recase = %+v, %v", got, err)
+	}
+	wantUpdateErr(t, s, f.ID, FolderChange{Name: strp("")}, ErrFolderName)
+	wantUpdateErr(t, s, 999, FolderChange{Name: strp("x")}, ErrFolderNotFound)
+}
+
+func TestMoveFolderIntoItself(t *testing.T) {
+	s := folderStore(t)
+	c := mkChain(t, s, nil, "A", "B", "C")
+	wantUpdateErr(t, s, c[0].ID, FolderChange{Move: true, ParentID: &c[0].ID}, ErrFolderIntoItself)
+	wantUpdateErr(t, s, c[0].ID, FolderChange{Move: true, ParentID: &c[2].ID}, ErrFolderIntoItself)
+	if got := getFolder(t, s, "checks", c[0].ID); got.ParentID != nil {
+		t.Errorf("moved anyway: %+v", got)
+	}
+}
+
+func TestMoveFolderDepth(t *testing.T) {
+	s := folderStore(t)
+	sub := mkChain(t, s, nil, "S", "S2", "S3")
+	target := mkChain(t, s, nil, "t1", "t2", "t3", "t4")
+	wantUpdateErr(t, s, sub[0].ID, FolderChange{Move: true, ParentID: &target[3].ID}, ErrFolderTooDeep)
+	got, err := s.UpdateFolder(sub[0].ID, FolderChange{Move: true, ParentID: &target[2].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ParentID == nil || *got.ParentID != target[2].ID {
+		t.Errorf("moved = %+v", got)
+	}
+}
+
+func TestMoveFolderToTop(t *testing.T) {
+	s := folderStore(t)
+	c := mkChain(t, s, nil, "A", "Docs")
+	got, err := s.UpdateFolder(c[1].ID, FolderChange{Move: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ParentID != nil || getFolder(t, s, "checks", c[1].ID).ParentID != nil {
+		t.Errorf("moved = %+v", got)
+	}
+	other := mkFolder(t, s, "checks", &c[0].ID, "docs")
+	wantUpdateErr(t, s, other.ID, FolderChange{Move: true}, ErrFolderNameTaken)
+	// A rename in the same change is what has to be free in the target.
+	if got, err := s.UpdateFolder(other.ID, FolderChange{Move: true, Name: strp("Notes")}); err != nil || got.ParentID != nil || got.Name != "Notes" {
+		t.Errorf("move and rename = %+v, %v", got, err)
+	}
+}
+
+func TestMoveFolderOtherScreen(t *testing.T) {
+	s := folderStore(t)
+	f := mkFolder(t, s, "checks", nil, "Docs")
+	rules := mkFolder(t, s, "rules", nil, "Edge")
+	wantUpdateErr(t, s, f.ID, FolderChange{Move: true, ParentID: &rules.ID}, ErrFolderNotFound)
+}
+
+func TestFolderPositionStored(t *testing.T) {
+	s := folderStore(t)
+	a := mkFolder(t, s, "checks", nil, "a")
+	b := mkFolder(t, s, "checks", nil, "b")
+	three := 3
+	got, err := s.UpdateFolder(a.ID, FolderChange{Position: &three})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Position != 3 || got.Name != "a" {
+		t.Errorf("returned = %+v", got)
+	}
+	folders, _, err := s.Folders("checks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(folders) != 2 || folders[0].ID != a.ID || folders[0].Position != 3 || folders[1].ID != b.ID {
+		t.Errorf("order = %+v", folders)
+	}
+}
