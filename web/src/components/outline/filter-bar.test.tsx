@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FilterBar } from "@/components/outline/filter-bar"
+import { ReadOnlyProvider } from "@/components/read-only"
 import { SavedViews } from "@/components/outline/saved-views"
 import type { Folder } from "@/lib/folders"
 import { EMPTY_FILTER, type FilterState, type ScreenModel } from "@/lib/outline"
@@ -90,6 +91,16 @@ describe("filter bar", () => {
     expect(html).toContain('value="host"')
     expect(button(html, "Node")).toContain('aria-pressed="true"')
     expect(button(html, "Folder")).toContain('aria-pressed="false"')
+  })
+  it("stays usable for a viewer", () => {
+    const html = renderToStaticMarkup(
+      <ReadOnlyProvider value={true}>
+        <FilterBar model={model} items={[]} folders={folders} state={EMPTY_FILTER} onChange={() => {}} placeholder="Search" />
+      </ReadOnlyProvider>,
+    )
+    expect(html).toContain('type="search"')
+    expect(html).toContain('aria-label="Folder"')
+    expect(html).toContain("<select")
   })
   it("keeps a picked value the items do not offer", () => {
     expect(bar({ node: "host2" })).toContain('<option value="host2" selected="">host2</option>')
