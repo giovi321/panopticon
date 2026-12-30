@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -20,14 +21,21 @@ type Setting struct {
 	Description string `json:"description"`
 	// Enum lists the allowed values of a string, or of the items of a
 	// string[].
-	Enum    []string `json:"enum,omitempty"`
-	Default any      `json:"default,omitempty"`
+	Enum []string `json:"enum,omitempty"`
+	// Pattern is the regular expression a string must match, for a value
+	// whose choices depend on the configuration.
+	Pattern string `json:"pattern,omitempty"`
+	Default any    `json:"default,omitempty"`
 	// Min and Max bound a number, or the length of a list or a string.
 	Min *float64 `json:"min,omitempty"`
 	Max *float64 `json:"max,omitempty"`
 	// Items describes the keys of each object of an object[] setting.
 	Items []Setting `json:"items,omitempty"`
 }
+
+// sourcePattern is the shape of a history source name, as GET
+// /api/history/series accepts it: auto, own, an integration id or a type name.
+const sourcePattern = `^[a-z0-9][a-z0-9_-]{0,31}$`
 
 // CardDoc describes one card type: what it draws, its size limits and its
 // settings.
@@ -159,7 +167,7 @@ var cardDocs = []CardDoc{
 			{Key: "nodes", Type: "string[]", Description: "Ids of the nodes to draw, at most 6", Max: num(6)},
 			{Key: "ink", Type: "string", Description: "The node drawn in ink, the rest in grey; must be one of nodes; default the first"},
 			{Key: "range", Type: "string", Description: "Time range", Enum: []string{"1h", "6h", "24h", "7d"}, Default: "24h"},
-			{Key: "source", Type: "string", Description: "History source; auto asks the configured sources in order", Enum: []string{"auto", "own", "home_assistant", "openobserve"}, Default: "auto"},
+			{Key: "source", Type: "string", Description: "History source: auto asks the configured sources in order; else own, the id of an integration that serves history, or a type name listed in history.sources (home_assistant, openobserve)", Pattern: sourcePattern, Default: "auto"},
 			{Key: "limit", Type: "boolean", Description: "Draw the warning level of the rules that select the item as a dashed line while it lies inside the value axis; a level outside it is written as \"limit 90 above\" and does not stretch the axis", Default: true},
 			{Key: "yMin", Type: "number", Description: "Lowest value of the value axis; missing scales to the data (0 stays the baseline unless that would squash the data). Ignored when yMax is not above it"},
 			{Key: "yMax", Type: "number", Description: "Highest value of the value axis; missing scales to the data with a little headroom"}},
@@ -253,6 +261,9 @@ func checkValue(where string, s Setting, v any) []string {
 		}
 		if len(s.Enum) > 0 && !contains(s.Enum, str) {
 			return []string{fmt.Sprintf("%s: %q is not one of %s; the default is used", where, str, strings.Join(s.Enum, ", "))}
+		}
+		if s.Pattern != "" && !regexp.MustCompile(s.Pattern).MatchString(str) {
+			return []string{fmt.Sprintf("%s: %q does not match %s", where, str, s.Pattern)}
 		}
 	case "boolean":
 		if _, ok := v.(bool); !ok {

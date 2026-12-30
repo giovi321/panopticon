@@ -45,6 +45,22 @@ func TestWarningsNameWhatIsWrong(t *testing.T) {
 	}
 }
 
+func TestWarningsTimeSeriesSource(t *testing.T) {
+	warnings := func(source string) []string {
+		return Warnings(Layout{Cards: []Card{{ID: "a", Type: "timeseries", W: 6, H: 5, Settings: json.RawMessage(`{"source":"` + source + `"}`)}}})
+	}
+	for _, ok := range []string{"auto", "own", "home_assistant", "openobserve", "ha-main", "o2"} {
+		if w := warnings(ok); len(w) != 0 {
+			t.Errorf("%s: warnings %v", ok, w)
+		}
+	}
+	for _, bad := range []string{"", "Not Valid", "bad id!"} {
+		if w := warnings(bad); len(w) != 1 || !strings.Contains(w[0], "card a settings.source") {
+			t.Errorf("%q: warnings %v", bad, w)
+		}
+	}
+}
+
 func TestWithCardPlacesAndNamesCards(t *testing.T) {
 	l := Default()
 	got, err := l.WithCard(Card{Type: "stat"}, CardPlace{})
