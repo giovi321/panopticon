@@ -48,7 +48,8 @@ export function SavedViews({
   return (
     <ReadOnlyProvider value={false}>
       <div>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* One sideways-scrolling line on a phone; it wraps while a name is typed. The padding keeps the focus rings whole. */}
+        <div className={cn("flex flex-wrap items-center gap-2", !naming && "max-sm:-m-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-1 max-sm:*:shrink-0")}>
           <span className="text-xs font-semibold text-ink-2">Views</span>
           {views.map(({ view, count, builtIn }) => {
             const pressed = view.query === current

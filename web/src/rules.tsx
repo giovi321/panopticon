@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react"
 import { MoreHorizontal, Plus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Select } from "@/components/ui/input"
@@ -12,6 +12,7 @@ import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-edi
 import { FolderPicker } from "@/components/outline/folder-picker"
 import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
 import { SavedViews } from "@/components/outline/saved-views"
+import { ScreenHeader } from "@/components/outline/screen-header"
 import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
 import { ThinkingOrb } from "@/components/thinking-orb"
 import type { Folder, FolderActions, FolderStoreState } from "@/lib/folders"
@@ -563,27 +564,32 @@ export function RulesView({
     <>
       <h1 className="sr-only">Rules</h1>
       <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
-        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 className="text-xl font-bold tracking-[-0.01em]">Rules</h2>
-          {rules && rules.length > 0 && (
-            <p className="text-sm text-ink-2" aria-live="polite">
-              <span className="tabular font-semibold text-ink">{rules.length}</span> {rules.length === 1 ? "rule" : "rules"},{" "}
-              <span className="tabular font-semibold text-ink">{rules.filter((r) => r.enabled).length}</span> on,{" "}
-              <span className={cn("tabular font-semibold", rules.some((r) => byRule.has(r.id)) ? "text-blaze" : "text-ink")}>
-                {rules.filter((r) => byRule.has(r.id)).length}
-              </span>{" "}
-              firing, <span className="tabular font-semibold text-ink">{rules.filter((r) => activeUntil(r.mutedUntil, now) !== null).length}</span> muted
-            </p>
-          )}
-          {canWrite && (
-            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-              {editing.newFolder}
-              <Button type="button" variant="outline" size="sm" onClick={onNew}>
-                <Plus aria-hidden /> New rule
-              </Button>
-            </div>
-          )}
-        </div>
+        <ScreenHeader
+          title="Rules"
+          counts={
+            rules &&
+            rules.length > 0 && (
+              <>
+                <span className="tabular font-semibold text-ink">{rules.length}</span> {rules.length === 1 ? "rule" : "rules"},{" "}
+                <span className="tabular font-semibold text-ink">{rules.filter((r) => r.enabled).length}</span> on,{" "}
+                <span className={cn("tabular font-semibold", rules.some((r) => byRule.has(r.id)) ? "text-blaze" : "text-ink")}>
+                  {rules.filter((r) => byRule.has(r.id)).length}
+                </span>{" "}
+                firing, <span className="tabular font-semibold text-ink">{rules.filter((r) => activeUntil(r.mutedUntil, now) !== null).length}</span> muted
+              </>
+            )
+          }
+          actions={
+            canWrite && (
+              <>
+                {editing.newFolder}
+                <Button type="button" variant="outline" size="sm" onClick={onNew}>
+                  <Plus aria-hidden /> New rule
+                </Button>
+              </>
+            )
+          }
+        />
 
         <p
           role={message?.kind === "error" ? "alert" : "status"}
@@ -728,19 +734,91 @@ function Mark({ state, enabled }: { state: string; enabled: boolean }) {
   )
 }
 
-export function RuleRowMenu({ name, onMove }: { name: string; onMove: () => void }) {
+export function RuleRowMenu({
+  name,
+  onMove,
+  onMute,
+  muted,
+  triggerRef,
+}: {
+  name: string
+  onMove?: () => void
+  // Mute is in this menu on a phone, where the row has no room for its button.
+  onMute?: () => void
+  muted?: boolean
+  triggerRef?: Ref<HTMLButtonElement>
+}) {
+  // Mute opens once the menu has closed: an open menu would pull the focus back.
+  const toMute = useRef(false)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        ref={triggerRef}
         aria-label={`Actions for rule ${name}`}
-        className="grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-10"
+        className={cn("grid size-8 shrink-0 place-items-center rounded-sm text-ink-2 hover:bg-sunk hover:text-ink max-sm:size-10", !onMove && "sm:hidden")}
       >
         <MoreHorizontal className="size-4" aria-hidden />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={onMove}>Move to folder</DropdownMenuItem>
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={(e) => {
+          if (!toMute.current) return
+          toMute.current = false
+          e.preventDefault()
+          onMute?.()
+        }}
+      >
+        {onMute && (
+          <DropdownMenuItem
+            className="sm:hidden"
+            onSelect={() => {
+              toMute.current = true
+            }}
+          >
+            {muted ? "Change or end mute" : "Mute until..."}
+          </DropdownMenuItem>
+        )}
+        {onMove && <DropdownMenuItem onSelect={onMove}>Move to folder</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+// The last cell of a writer's row: Mute and the row menu. On a phone only the
+// menu shows, and it opens Mute.
+function RuleActions({
+  r,
+  muting,
+  muteError,
+  onMute,
+  onMove,
+}: {
+  r: Rule
+  muting: boolean
+  muteError: string | null
+  onMute: (until: Date | null) => Promise<boolean>
+  onMove?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const menu = useRef<HTMLButtonElement>(null)
+  return (
+    <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+      {muting && <ThinkingOrb state="thinking" size={16} label="Saving" />}
+      <MuteUntil
+        until={r.mutedUntil}
+        subject={`rule ${r.name}`}
+        iconOnly
+        className="max-sm:hidden"
+        opened={open}
+        onOpenedChange={setOpen}
+        returnFocus={menu}
+        busy={muting}
+        error={muteError}
+        onMute={(at) => onMute(at)}
+        onUnmute={() => onMute(null)}
+      />
+      <RuleRowMenu name={r.name} onMove={onMove} onMute={() => setOpen(true)} muted={activeMuted(r)} triggerRef={menu} />
+    </div>
   )
 }
 
@@ -802,7 +880,7 @@ function RuleRow({
           <div className="min-w-0 flex-1">
             <Opener onClick={onEdit} label={`${canWrite ? "Edit" : "Open"} rule ${r.name}`} selected={selected}>
               <span className={cn("block font-semibold", !r.enabled && "font-normal", firing && "font-bold text-blaze")}>{r.name}</span>
-              <span className="block text-[0.8125rem] text-ink-2 [overflow-wrap:anywhere]">
+              <span className="block text-[0.8125rem] text-ink-2 [overflow-wrap:anywhere] max-sm:line-clamp-1">
                 {avail ? "Reachability" : <span className="font-mono text-[0.75rem]">{w.what}</span>}
                 {" on "}
                 {w.node ? <span className="font-mono text-[0.75rem]">{w.node}</span> : "every node"}
@@ -864,21 +942,8 @@ function RuleRow({
         )}
       </TableCell>
       {canWrite && (
-        // Stacked on a phone, so the name keeps its room.
-        <TableCell className="w-12">
-          <div className="flex flex-col items-end justify-end gap-1 sm:flex-row sm:items-center">
-            {muting && <ThinkingOrb state="thinking" size={16} label="Saving" />}
-            <MuteUntil
-              until={r.mutedUntil}
-              subject={`rule ${r.name}`}
-              iconOnly
-              busy={muting}
-              error={muteError}
-              onMute={(at) => onMute(at)}
-              onUnmute={() => onMute(null)}
-            />
-            {onMove && <RuleRowMenu name={r.name} onMove={onMove} />}
-          </div>
+        <TableCell className="w-12 max-sm:pl-0">
+          <RuleActions r={r} muting={muting} muteError={muteError} onMute={onMute} onMove={onMove} />
         </TableCell>
       )}
     </TableRow>

@@ -10,6 +10,7 @@ import { FilterBar } from "@/components/outline/filter-bar"
 import { FolderDialogs, useFolderEditing } from "@/components/outline/folder-editing"
 import { OutlineTable, type OutlineCtx } from "@/components/outline/outline-table"
 import { SavedViews } from "@/components/outline/saved-views"
+import { ScreenHeader } from "@/components/outline/screen-header"
 import { useFilterHash, useOutlineOpen, useScreenFolders, useScreenPrefs, viewEntries } from "@/components/outline/use-outline"
 import { SignInAgain } from "@/components/sign-in-again"
 import { ThinkingOrb } from "@/components/thinking-orb"
@@ -402,25 +403,30 @@ export function ChecksView({
     <>
       <h1 className="sr-only">Checks</h1>
       <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 lg:py-8">
-        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 className="text-xl font-bold tracking-[-0.01em]">Checks</h2>
-          {rows && rows.length > 0 && (
-            <p className="text-sm text-ink-2" aria-live="polite">
-              <span className="tabular font-semibold text-ink">{rows.length}</span> {rows.length === 1 ? "check" : "checks"},{" "}
-              <span className={cn("tabular font-semibold", count("down") > 0 ? "text-blaze" : "text-ink")}>{count("down")}</span> down,{" "}
-              <span className="tabular font-semibold text-ink">{count("unknown")}</span> unknown,{" "}
-              <span className="tabular font-semibold text-ink">{count("paused")}</span> paused
-            </p>
-          )}
-          {canWrite && (
-            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-              {editing.newFolder}
-              <Button type="button" variant="outline" size="sm" onClick={onNew}>
-                <Plus aria-hidden /> New check
-              </Button>
-            </div>
-          )}
-        </div>
+        <ScreenHeader
+          title="Checks"
+          counts={
+            rows &&
+            rows.length > 0 && (
+              <>
+                <span className="tabular font-semibold text-ink">{rows.length}</span> {rows.length === 1 ? "check" : "checks"},{" "}
+                <span className={cn("tabular font-semibold", count("down") > 0 ? "text-blaze" : "text-ink")}>{count("down")}</span> down,{" "}
+                <span className="tabular font-semibold text-ink">{count("unknown")}</span> unknown,{" "}
+                <span className="tabular font-semibold text-ink">{count("paused")}</span> paused
+              </>
+            )
+          }
+          actions={
+            canWrite && (
+              <>
+                {editing.newFolder}
+                <Button type="button" variant="outline" size="sm" onClick={onNew}>
+                  <Plus aria-hidden /> New check
+                </Button>
+              </>
+            )
+          }
+        />
 
         {!signedOut && notices}
 

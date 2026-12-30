@@ -106,9 +106,19 @@ describe("filter bar", () => {
     expect(html).not.toMatch(/aria-label="origin" class="(?:[^"]* )?(?:ml-2|border-l|pl-2)[ "]/)
     expect(html).toContain("max-sm:gap-x-2")
   })
-  it("phone disclosure shows the active picker count", () => {
-    expect(bar({ node: "host1", folder: 2 })).toMatch(/>Filters <span[^>]*>2<\/span>/)
+  it("phone disclosure counts chips, pickers and folder", () => {
+    expect(bar({ chips: ["down", "map"], node: "host1", folder: 2 })).toMatch(/>Filters <span[^>]*>4<\/span>/)
+    expect(bar({ chips: ["down"] })).toMatch(/>Filters <span[^>]*>1<\/span>/)
     expect(bar({})).toMatch(/>Filters<\/button>/)
+  })
+  it("phone disclosure holds the chips and the pickers, and from sm up is no box of its own", () => {
+    const html = bar({})
+    const at = html.indexOf("data-disclosure")
+    expect(html).toMatch(/data-disclosure="true" class="[^"]*sm:contents[^"]* hidden"/)
+    expect(html.indexOf('aria-label="state"')).toBeGreaterThan(at)
+    expect(html.indexOf("chevron-down")).toBeGreaterThan(at)
+    expect(html.indexOf('aria-label="Tree by"')).toBeGreaterThan(html.indexOf("chevron-down"))
+    expect(html.indexOf(">Filters</button>")).toBeLessThan(at)
   })
   it("pickers are chips, unset ones by their label", () => {
     const t = triggers(bar({}))
@@ -171,6 +181,11 @@ describe("saved views", () => {
     const html = views()
     expect(html).not.toContain('aria-label="Remove view All"')
     expect(html).toContain('aria-label="Remove view Public sites"')
+  })
+  it("the views are one sideways line on a phone, with Save this view last", () => {
+    const html = views()
+    expect(html).toMatch(/class="[^"]*max-sm:flex-nowrap max-sm:overflow-x-auto[^"]*max-sm:\*:shrink-0/)
+    expect(html.lastIndexOf("<button")).toBe(html.lastIndexOf("<button", html.indexOf(">Save this view<")))
   })
   it("saving shows the thinking orb", () => {
     expect(views()).not.toContain('data-state="thinking"')

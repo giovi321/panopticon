@@ -72,7 +72,8 @@ export function FilterBar<T>({
   const [open, setOpen] = useState(false)
   const set = (change: Partial<FilterState>) => onChange({ ...state, ...change })
   const families = [...new Set(model.chips.map((c) => c.family))]
-  const active = model.pickers.filter((p) => state[p.key] !== null).length + (state.folder !== null ? 1 : 0)
+  // What the phone disclosure holds and has set: chips, pickers and folder.
+  const active = state.chips.length + model.pickers.filter((p) => state[p.key] !== null).length + (state.folder !== null ? 1 : 0)
 
   // Chips stay in the model's order, so that the query of a saved view matches
   // whatever order they were pressed in.
@@ -85,7 +86,7 @@ export function FilterBar<T>({
   return (
     <ReadOnlyProvider value={false}>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="w-full sm:w-[300px]">
+        <div className="min-w-0 flex-1 sm:w-[300px] sm:flex-none">
           <Input
             type="search"
             mono={false}
@@ -102,20 +103,6 @@ export function FilterBar<T>({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-y-2 max-sm:gap-x-2">
-          {families.map((family, i) => (
-            <div key={family} role="group" aria-label={family} className={cn("flex flex-wrap gap-1", i > 0 && "border-rule-strong sm:ml-2 sm:border-l sm:pl-2")}>
-              {model.chips
-                .filter((c) => c.family === family)
-                .map((c) => (
-                  <button key={c.id} type="button" aria-pressed={state.chips.includes(c.id)} onClick={() => toggle(c.id)} className={CHIP}>
-                    {c.label}
-                  </button>
-                ))}
-            </div>
-          ))}
-        </div>
-
         <Button type="button" variant="outline" size="sm" className="sm:hidden" aria-expanded={open} onClick={() => setOpen(!open)}>
           {active > 0 ? (
             <>
@@ -126,23 +113,40 @@ export function FilterBar<T>({
           )}
         </Button>
 
-        <div className={cn("w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap", open ? "grid" : "hidden")}>
-          {model.pickers.map((p) => {
-            const options = p.options(items)
-            const value = state[p.key]
-            // A value from the address that no item offers still has to show.
-            if (value !== null && !options.some((o) => o.value === value)) options.push({ value, label: value })
-            return <PickerChip key={p.key} label={p.label} value={value ?? ""} options={options} onChange={(v) => set({ [p.key]: v || null })} />
-          })}
-          <PickerChip
-            label="Folder"
-            value={String(state.folder ?? "")}
-            options={[
-              ...folderOptions(folders).map((o) => ({ value: String(o.value), label: o.label, depth: o.depth })),
-              { value: "none", label: "Not in a folder" },
-            ]}
-            onChange={(v) => set({ folder: v === "" ? null : v === "none" ? "none" : Number(v) })}
-          />
+        {/* Behind Filters on a phone; from sm up its two parts sit in the bar itself. */}
+        <div data-disclosure className={cn("w-full flex-col gap-2 sm:contents", open ? "flex" : "hidden")}>
+          <div className="flex flex-wrap items-center gap-y-2 max-sm:gap-x-2">
+            {families.map((family, i) => (
+              <div key={family} role="group" aria-label={family} className={cn("flex flex-wrap gap-1", i > 0 && "border-rule-strong sm:ml-2 sm:border-l sm:pl-2")}>
+                {model.chips
+                  .filter((c) => c.family === family)
+                  .map((c) => (
+                    <button key={c.id} type="button" aria-pressed={state.chips.includes(c.id)} onClick={() => toggle(c.id)} className={CHIP}>
+                      {c.label}
+                    </button>
+                  ))}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {model.pickers.map((p) => {
+              const options = p.options(items)
+              const value = state[p.key]
+              // A value from the address that no item offers still has to show.
+              if (value !== null && !options.some((o) => o.value === value)) options.push({ value, label: value })
+              return <PickerChip key={p.key} label={p.label} value={value ?? ""} options={options} onChange={(v) => set({ [p.key]: v || null })} />
+            })}
+            <PickerChip
+              label="Folder"
+              value={String(state.folder ?? "")}
+              options={[
+                ...folderOptions(folders).map((o) => ({ value: String(o.value), label: o.label, depth: o.depth })),
+                { value: "none", label: "Not in a folder" },
+              ]}
+              onChange={(v) => set({ folder: v === "" ? null : v === "none" ? "none" : Number(v) })}
+            />
+          </div>
         </div>
 
         <div className="flex items-center gap-2 sm:ml-auto">

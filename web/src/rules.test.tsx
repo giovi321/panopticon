@@ -32,14 +32,18 @@ vi.mock("@/components/outline/use-outline", async (actual) => {
 
 // The server renders no menu content, so the menus render open here.
 vi.mock("@/components/ui/dropdown-menu", () => {
-  type P = { children?: ReactNode; asChild?: boolean }
+  type P = { children?: ReactNode; asChild?: boolean; className?: string }
   return {
     DropdownMenu: ({ children }: P) => <>{children}</>,
     DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
     DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
     DropdownMenuRadioGroup: ({ children }: P) => <div>{children}</div>,
     DropdownMenuRadioItem: ({ children }: P) => <div>{children}</div>,
-    DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuItem: ({ children, className }: P) => (
+      <div data-item className={className}>
+        {children}
+      </div>
+    ),
   }
 })
 
@@ -200,6 +204,22 @@ describe("rules outline", () => {
     expect(cells(row).at(-1)).toContain('aria-label="Saving"')
     expect(cells(row).at(-2)).not.toContain('aria-label="Saving"')
   })
+  it("keeps Mute in the row menu on a phone, and its button from sm up", () => {
+    const html = view({ folders: store(tree), savedOpen: { none: true, f1: true, f2: true } })
+    const last = cells(tr(html, "Disk usage")).at(-1)!
+    expect(last).toMatch(/<button[^>]*max-sm:hidden[^>]*aria-label="Mute rule Disk usage until..."|<button[^>]*aria-label="Mute rule Disk usage until..."[^>]*max-sm:hidden/)
+    expect(last).toMatch(/<div data-item="true" class="sm:hidden">Mute until...<\/div>/)
+    expect(last).not.toContain("flex-col")
+    expect(cells(tr(html, "Memory usage")).at(-1)).toMatch(/class="sm:hidden">Change or end mute</)
+  })
+  it("clamps the watch sentence to one line on a phone", () => {
+    expect(tr(view(), "Disk usage")).toContain("max-sm:line-clamp-1")
+  })
+  it("keeps New folder and New rule on the title line of a phone, the counts under it", () => {
+    const html = view()
+    expect(html).toMatch(/<p class="[^"]*max-sm:order-last max-sm:w-full"/)
+    expect(html).toMatch(/<div class="ml-auto [^"]*"><button[^>]*>.*?New folder<\/button><button[^>]*>.*?New rule<\/button><\/div>/)
+  })
   it("says each state in the words people see", () => {
     const all = [...rules, rule(6, "Tuned", { overrides: [override] })]
     const html = view({ rules: all, folders: store(tree), savedOpen: { none: true, f1: true, f2: true } })
@@ -239,10 +259,11 @@ describe("rules outline", () => {
   it("the row menu offers Move to folder", () => {
     expect(renderToStaticMarkup(<RuleRowMenu name="Load" onMove={() => {}} />)).toContain("Move to folder")
   })
-  it("has no row menu without somewhere to move", () => {
+  it("has the row menu on a phone alone without somewhere to move", () => {
     const html = view({ folderActions: undefined })
     expect(html).toContain("Mute rule Disk usage")
-    expect(html).not.toContain("Actions for rule")
+    expect(html.match(/<button[^>]*aria-label="Actions for rule Disk usage"[^>]*>/)![0]).toContain("sm:hidden")
+    expect(html).not.toContain("Move to folder")
   })
 })
 

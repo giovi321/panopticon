@@ -27,6 +27,9 @@ export function MuteUntil({
   quick = QUICK,
   words = DEFAULT_WORDS,
   note,
+  opened,
+  onOpenedChange,
+  returnFocus,
 }: {
   // until is the end of the current mute (RFC 3339), or empty.
   until?: string | null
@@ -45,8 +48,15 @@ export function MuteUntil({
   words?: MuteWords
   // note adds a text field above the quick buttons; its value goes to onMute.
   note?: { label: string; initial?: string; max: number }
+  // opened and onOpenedChange let another control open the popover.
+  opened?: boolean
+  onOpenedChange?: (open: boolean) => void
+  // returnFocus takes the focus on closing while the button is not shown.
+  returnFocus?: React.RefObject<HTMLElement | null>
 }) {
-  const [open, setOpen] = useState(false)
+  const [own, setOwn] = useState(false)
+  const open = opened ?? own
+  const setOpen = (v: boolean) => (onOpenedChange ?? setOwn)(v)
   const [custom, setCustom] = useState("")
   const [customErr, setCustomErr] = useState<string | undefined>()
   const [noteText, setNoteText] = useState(note?.initial ?? "")
@@ -61,7 +71,7 @@ export function MuteUntil({
     setCustomErr(undefined)
     setNoteErr(undefined)
     setNoteText(note?.initial ?? "")
-    if (refocus) btn.current?.focus()
+    if (refocus) (btn.current?.offsetParent ? btn.current : (returnFocus?.current ?? btn.current))?.focus()
   }
   const run = async (f: () => Promise<boolean | void> | boolean | void) => {
     const ok = await f()
@@ -90,7 +100,7 @@ export function MuteUntil({
         aria-expanded={open}
         aria-label={end ? `${words.active} ${untilText(end, now)}, ${subject}. Change or ${words.end.toLowerCase()}` : words === DEFAULT_WORDS ? `Mute ${subject} until...` : `${words.button} ${subject}`}
         title={end ? `${words.active} ${untilText(end, now)}` : words.button}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen(!open)}
       >
         {end ? <BellOff aria-hidden /> : <Bell aria-hidden />}
         {!iconOnly && (end ? <span className="tabular">{words.active} {untilText(end, now)}</span> : words.button)}
