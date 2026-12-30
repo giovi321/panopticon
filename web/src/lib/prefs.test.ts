@@ -72,6 +72,22 @@ describe("screen prefs", () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(api.puts()).toHaveLength(2)
   })
+  it("does not overwrite an open map it could not read, and merges once it can", async () => {
+    const fail: Record<string, [number, string]> = { "GET /api/prefs/checks.open": [500, "disk full"] }
+    const api = server({ "checks.open": { f1: true } }, fail)
+    const prefs = createScreenPrefs(api.f, "checks")
+    await prefs.load()
+    prefs.setOpen({ f2: true })
+    prefs.flush()
+    await vi.waitFor(() => expect(api.calls.filter((c) => c.url === "/api/prefs/checks.open")).toHaveLength(2))
+    await prefs.load()
+    expect(api.puts()).toEqual([])
+    expect(prefs.get()).toMatchObject({ savedOpen: { f2: true }, openError: "disk full" })
+    delete fail["GET /api/prefs/checks.open"]
+    prefs.setOpen({ f2: false })
+    prefs.flush()
+    await vi.waitFor(() => expect(api.puts().map((c) => c.body)).toEqual([{ f1: true, f2: false }]))
+  })
   it("says why the open map was not saved", async () => {
     const api = server({}, { "PUT /api/prefs/checks.open": [413, "body larger than 8 KiB or unreadable"] })
     const prefs = createScreenPrefs(api.f, "checks")

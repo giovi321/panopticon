@@ -88,6 +88,18 @@ export function useFolderEditing<T>({
     void actions.remove(id).then((ok) => ok && setDeleting(null))
   }
 
+  // Leaving a dialog or the name field drops the error of a failed write.
+  const closeMove = () => {
+    setMoving(null)
+    actions?.clearError()
+  }
+  const closeDelete = () => {
+    setDeleting(null)
+    actions?.clearError()
+  }
+  // An open dialog says its own error, so the notice line leaves it out.
+  const inDialog = sent && ready !== null && (moving !== null || ready.data.folders.some((f) => f.id === deleting))
+
   // The name field of a new or renamed folder.
   const [naming, setNaming] = useState<Naming | null>(null)
   const nameInput = useRef<HTMLInputElement>(null)
@@ -124,7 +136,10 @@ export function useFolderEditing<T>({
       busy={folders.busy?.kind === "create"}
       inputRef={nameInput}
       onSubmit={submitName}
-      onCancel={() => setNaming(null)}
+      onCancel={() => {
+        setNaming(null)
+        actions?.clearError()
+      }}
     />
   )
 
@@ -192,7 +207,7 @@ export function useFolderEditing<T>({
     // Opens the move dialog on these items; undefined for a viewer and without folders.
     moveItems: ready ? (refs: string[]) => openMove({ kind: "items", refs }) : undefined,
     // The notice line.
-    error: folders.error,
+    error: inDialog ? null : folders.error,
     // What FolderDialogs draws.
     dialogs: ready && {
       screen: model.screen,
@@ -207,8 +222,8 @@ export function useFolderEditing<T>({
       moveTo,
       create,
       remove,
-      closeMove: () => setMoving(null),
-      closeDelete: () => setDeleting(null),
+      closeMove,
+      closeDelete,
     },
   }
 }

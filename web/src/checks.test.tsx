@@ -10,6 +10,18 @@ import type { FolderActions, FolderData, FolderStoreState } from "@/lib/folders"
 import { EMPTY_FILTER, parseFilterHash, type FilterState } from "@/lib/outline"
 import { checkModel } from "@/lib/checks-outline"
 
+// The server renders no menu content, so the menus render open here: a test can
+// then see which items a role gets.
+vi.mock("@/components/ui/dropdown-menu", () => {
+  type P = { children?: ReactNode; asChild?: boolean; onSelect?: () => void }
+  return {
+    DropdownMenu: ({ children }: P) => <>{children}</>,
+    DropdownMenuTrigger: ({ children, asChild, ...props }: P) => (asChild ? <>{children}</> : <button {...props}>{children}</button>),
+    DropdownMenuContent: ({ children }: P) => <div>{children}</div>,
+    DropdownMenuItem: ({ children }: P) => <div>{children}</div>,
+  }
+})
+
 beforeAll(() => {
   // The screen reads the address at its first render.
   vi.stubGlobal("location", { hash: "", pathname: "/" })
@@ -154,11 +166,10 @@ describe("checks outline", () => {
     const viewer = view({ folders: store(tree) }, "viewer")
     vi.unstubAllGlobals()
     vi.stubGlobal("location", { hash: "", pathname: "/" })
-    for (const control of ["New folder", "New check", 'type="checkbox"', 'draggable="true"', "Actions for"]) {
+    for (const control of ["New folder", "New check", 'type="checkbox"', 'draggable="true"', "Actions for", "Move to folder"]) {
       expect(admin).toContain(control)
       expect(viewer).not.toContain(control)
     }
-    expect(viewer).not.toContain("Move to folder")
     expect(viewer).toContain("Save this view")
   })
   it("admin sees the checkbox column only in the Folder tree", () => {
@@ -217,10 +228,10 @@ describe("the row menu", () => {
     })
     return out
   }
-  const items = (r: CheckRow) => {
+  const items = (r: CheckRow, onMove?: () => void) => {
     const onPause = vi.fn()
     const onResume = vi.fn()
-    const tree = RowMenu({ r, busy: false, onPause, onResume })
+    const tree = RowMenu({ r, busy: false, onPause, onResume, onMove })
     return { onPause, onResume, found: find(tree, (e) => typeof e.props.onSelect === "function") }
   }
   it("is on every row for an administrator and on none for a viewer", () => {
@@ -237,6 +248,13 @@ describe("the row menu", () => {
     expect(paused.found.map((e) => e.props.children)).toEqual(["Resume"])
     ;(paused.found[0].props.onSelect as () => void)()
     expect(paused.onResume).toHaveBeenCalledOnce()
+  })
+  it("offers Move to folder only with somewhere to move", () => {
+    const onMove = vi.fn()
+    const found = items(rows[0], onMove).found
+    expect(found.map((e) => e.props.children)).toEqual(["Pause", "Move to folder"])
+    ;(found[1].props.onSelect as () => void)()
+    expect(onMove).toHaveBeenCalledOnce()
   })
   const server = (status = 200) => {
     const calls: { url: string; method: string; body?: unknown }[] = []

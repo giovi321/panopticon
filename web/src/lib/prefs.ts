@@ -98,15 +98,20 @@ export function createScreenPrefs(f: typeof fetch, screen: Screen) {
   }
 
   let timer: ReturnType<typeof setTimeout> | null = null
-  // flush writes a waiting open map at once, as when the screen closes.
-  function flush(): void {
-    if (timer === null) return
-    clearTimeout(timer)
-    timer = null
+  const writeOpen = () =>
     write(f, `${screen}.open`, state.savedOpen).then(
       () => set({ openError: null }),
       (e) => set({ openError: message(e) }),
     )
+  // flush writes a waiting open map at once, as when the screen closes. A map
+  // that was never read is not written over: it is read again first, and the
+  // session's toggles stay on screen if that fails too.
+  function flush(): void {
+    if (timer === null) return
+    clearTimeout(timer)
+    timer = null
+    if (openRead) void writeOpen()
+    else void load().then(() => (openRead ? writeOpen() : undefined))
   }
 
   return {

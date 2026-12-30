@@ -3,7 +3,7 @@ import { folderCounts, groupKeys, openGroups, syncedHash, viewEntries } from "@/
 import type { CheckRow } from "@/lib/checks"
 import { checkModel } from "@/lib/checks-outline"
 import type { FolderData } from "@/lib/folders"
-import { buildOutline, EMPTY_FILTER } from "@/lib/outline"
+import { buildOutline, EMPTY_FILTER, parseFilterHash } from "@/lib/outline"
 
 const row = (id: string, state: CheckRow["state"] = "up"): CheckRow => ({
   ref: `host1/${id}`,
@@ -37,6 +37,10 @@ describe("the address of the filters", () => {
     expect(syncedHash("checks", "#/checks", down)).toBe("#/checks?state=down")
     expect(syncedHash("checks", "#/checks/host1/alpha?q=x", down)).toBe("#/checks/host1/alpha?state=down")
     expect(syncedHash("rules", "#/rules?q=x", EMPTY_FILTER)).toBe("#/rules")
+  })
+  it("drops what was not understood", () => {
+    const junk = "#/checks?state=bogus,down&tree=weird"
+    expect(syncedHash("checks", junk, parseFilterHash(checkModel, junk))).toBe("#/checks?state=down")
   })
   it("leaves another screen and an address that already says it", () => {
     expect(syncedHash("checks", "#/rules", down)).toBeNull()

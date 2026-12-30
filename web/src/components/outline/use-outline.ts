@@ -54,6 +54,10 @@ export function useFilterHash<T>(model: ScreenModel<T>, data: FolderData | null,
     applyFilters(s)
     writeHash(model.screen, s)
   }
+  // The address drops what was not understood, from the first read on.
+  useEffect(() => {
+    writeHash(model.screen, filtersRef.current)
+  }, [model])
   // A folder filter from the address drops once its folder is known to be gone.
   useEffect(() => {
     if (!data) return
@@ -66,7 +70,7 @@ export function useFilterHash<T>(model: ScreenModel<T>, data: FolderData | null,
       navigate.current?.()
       // A link with a query sets the filter; one without keeps it.
       if (location.hash.includes("?")) applyFilters(parseFilterHash(model, location.hash))
-      else writeHash(model.screen, filtersRef.current)
+      writeHash(model.screen, filtersRef.current)
     }
     window.addEventListener("hashchange", on)
     return () => window.removeEventListener("hashchange", on)

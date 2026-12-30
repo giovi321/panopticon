@@ -119,6 +119,8 @@ export function createFolderStore(f: typeof fetch, screen: Screen) {
     },
     // load does nothing during a write, which reads the folders itself.
     load: () => (state.busy ? Promise.resolve() : read()),
+    // clearError drops the words of a failed write once the user has left it.
+    clearError: () => set({ error: null }),
     async create(parentId: number | null, name: string): Promise<Folder | null> {
       const done = await write({ kind: "create", target: "new" }, () => createFolder(f, screen, parentId, name))
       return done ? done.value : null
