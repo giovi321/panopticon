@@ -1806,6 +1806,24 @@ The gate is paused through the setting `gate.paused_until` (an RFC 3339 time; em
 
 The routes of the probe checks are `GET /api/checks`, `GET /api/checks/{node}/{id}`, `.../changes`, `.../beats`, `POST /api/checks/test` and `POST`, `DELETE /api/checks/{node}/{id}/pause`. See the [API reference](src/content/docs/api-reference/checks.md).
 
+Each row of `GET /api/checks` carries `since` (RFC 3339): when the check entered its current state. It is left out when no recorded state change says so.
+
+## Folders
+
+The Checks and Rules screens file their items in nested folders, one tree per screen (`screen` is `checks` or `rules`). An item ref is a check's `node/id`, or a rule id as text.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/folders?screen=checks` | | `{folders: [{id, parentId, name, position}], items: {itemRef: folderId}}` |
+| `POST /api/folders` | `{screen, parentId, name}` | The folder |
+| `PATCH /api/folders/{id}` | `{name?, parentId?, position?}` | The folder |
+| `DELETE /api/folders/{id}` | | `204`; child folders and items move to the parent |
+| `PUT /api/folders/items` | `{screen, itemRefs: [...], folderId \| null}` | `204`; `null` unfiles |
+
+`parentId` is `null` at the top level. In a `PATCH`, a `parentId` left out keeps the parent and `null` moves the folder to the top level. Folders are listed by name, ignoring case. A name is 1 to 80 characters, folders nest at most 6 levels deep, and one `PUT` takes 1 to 500 item refs. Deleting a folder deletes no item: items of a top-level folder become unfiled, and a child folder whose name is already taken in the parent merges into that folder.
+
+Viewers may send the `GET`; every write needs an admin (`403`). Errors answer `{"error": "..."}` in words the screens show: `404` folder not found, `409` name already in this folder, `400` too deep, a move into itself or an invalid name, screen or item ref, and `503` when folders are off on this server.
+
 ## Stack light
 
 A signal tower ("stack light") per issue, per host and for the whole estate, computed on the server so the console and MQTT show the same lamps. Lamps top to bottom: red, yellow, green, then blue and white. Red, yellow and green keep their IEC 60204-1 meaning; blue and white show a Panopticon state the owner picks in Settings > Status light.
@@ -1923,6 +1941,7 @@ The estate payload has `"scope": "estate"` and no `node` or `name`. Each lamp is
 | `get_storage_layout` | `node` (optional) | Without `node`: one summary per host (disks, stacks, mounts, worst disk score, stacks needing attention, as of). With `node` (an id as `list_issues` or `get_map` gives it): that host's stacks (arrays, pools, volume groups, lone disks) with member disks, health scores, states, ZFS error counts, filesystems, mount points and links to guests and network mounts. An unknown node is the error `unknown node "<id>"`; without a layout tracker the answer is "storage layouts are not available". Read only, so it is not written to the MCP activity log. |
 | `list_checks` | `node` (optional), `state` (`down`, `unknown`, `up` or `paused`) | As `GET /api/checks`, without the beats |
 | `get_check` | `ref` (`node/id`) | One check: the fields of `list_checks`, its last 20 beats (oldest first) and last 20 state changes (newest first) |
+| `list_folders` | `screen` (`checks` or `rules`) | As `GET /api/folders`: the screen's folders and which folder each item is in |
 
 These read tools call the same functions as the HTTP handlers (`internal/mcpread` over the API server), so an answer and its limits are the same. The `claudeapi` target is offered them with the other read tools. A feature that is switched off answers its error, for example `stack light is off`.
 

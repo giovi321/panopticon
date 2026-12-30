@@ -31,6 +31,7 @@ type fake struct {
 	ref    string
 	rows   []checks.Row
 	detail checks.Detail
+	screen string
 }
 
 func (f *fake) GateDecisions(q api.GateQuery) ([]api.GateDecisionView, error) {
@@ -68,6 +69,10 @@ func (f *fake) CheckDetail(ref string) (any, error) {
 	f.ref = ref
 	return f.detail, f.err
 }
+func (f *fake) FolderList(screen string) (any, error) {
+	f.screen = screen
+	return api.FolderList{Folders: []store.Folder{{ID: 3, Screen: screen, Name: "Lab"}}, Items: map[string]int64{"7": 3}}, f.err
+}
 func (f *fake) About() any                 { return map[string]string{"version": "test"} }
 func (f *fake) Health(context.Context) any { return map[string]string{"status": "ok"} }
 
@@ -83,7 +88,8 @@ func run(t *testing.T, ts *mcpread.Toolset, name, args string) (string, error) {
 func TestToolsAreReadOnlyAndNamed(t *testing.T) {
 	ts := &mcpread.Toolset{Views: &fake{}}
 	want := []string{"get_history", "list_issue_deliveries", "list_channels", "list_maintenance_windows", "get_integration_inbox",
-		"get_stack_light", "list_containers", "list_disks", "list_gate_decisions", "get_about", "list_checks", "get_check"}
+		"get_stack_light", "list_containers", "list_disks", "list_gate_decisions", "get_about", "list_checks", "get_check",
+		"list_folders"}
 	got := ts.Tools()
 	if len(got) != len(want) {
 		t.Fatalf("%d tools", len(got))
@@ -192,6 +198,24 @@ func TestOtherToolArguments(t *testing.T) {
 	}
 	if _, err := run(t, ts, "list_channels", `{"x":1}`); err == nil {
 		t.Error("unknown argument accepted")
+	}
+}
+
+func TestListFoldersTool(t *testing.T) {
+	f := &fake{}
+	ts := &mcpread.Toolset{Views: f}
+	out, err := run(t, ts, "list_folders", `{"screen":"rules"}`)
+	if err != nil || !strings.Contains(out, `"folders"`) || !strings.Contains(out, `"items"`) || f.screen != "rules" {
+		t.Fatalf("list_folders: %q %v, screen %q", out, err, f.screen)
+	}
+	f.screen = ""
+	for _, bad := range []string{`{}`, `{"screen":"maps"}`, `{"bogus":1}`} {
+		if _, err := run(t, ts, "list_folders", bad); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	if f.screen != "" {
+		t.Errorf("a refused screen reached the views: %q", f.screen)
 	}
 }
 
