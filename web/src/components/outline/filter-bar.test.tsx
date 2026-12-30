@@ -123,6 +123,7 @@ describe("saved views", () => {
   it("saving shows the thinking orb", () => {
     expect(views()).not.toContain('data-state="thinking"')
     expect(views({ saving: true })).toContain('data-state="thinking"')
+    expect(views({ saving: true })).toContain('aria-label="Saving"')
   })
   it("shows the error", () => {
     expect(views({ error: "You can keep 30 views; remove one first" })).toMatch(/role="alert"[^>]*text-blaze[^>]*>You can keep 30 views/)

@@ -65,7 +65,7 @@ export function OutlineTable<T>({
   // The payload in flight: a browser hides the data of a drag until the drop.
   const dragged = useRef<DragPayload | null>(null)
   const span = columns + (selection ? 1 : 0)
-  const orb = <ThinkingOrb state="thinking" size={16} className="ml-2 align-middle" />
+  const orb = <ThinkingOrb state="thinking" size={16} className="ml-2 align-middle" label="Working" />
 
   const start = (payload: DragPayload) => (e: DragEvent) => {
     e.dataTransfer.effectAllowed = "move"

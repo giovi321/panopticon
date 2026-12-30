@@ -19,16 +19,18 @@ export function ThinkingOrb({
   state,
   size = 20,
   className,
+  label,
 }: {
   state: TriageState
   size?: number
   className?: string
+  label?: string // what the orb waits for, when that is not triage
 }) {
   return (
     <span
       role="img"
-      aria-label={TRIAGE_LABEL[state]}
-      title={TRIAGE_LABEL[state]}
+      aria-label={label ?? TRIAGE_LABEL[state]}
+      title={label ?? TRIAGE_LABEL[state]}
       data-state={state}
       className={cn("orb", className)}
       style={{ width: size, height: size }}

@@ -8,6 +8,7 @@ import {
   buildOutline,
   builtInViews,
   filterActive,
+  knownFilter,
   filterQuery,
   folderOptions,
   folderPath,
@@ -286,6 +287,13 @@ describe("hash", () => {
     expect(q).toContain("state=down,map")
     expect(parseFilterHash(model, "#/checks?" + filterQuery(filter({ folder: "none" }))).folder).toBe("none")
     expect(filterQuery(EMPTY_FILTER)).toBe("")
+  })
+
+  it("knownFilter drops a folder the data does not hold", () => {
+    const d = data([{ id: 1, parentId: null, name: "Infrastructure", position: 0 }])
+    expect(knownFilter(filter({ folder: 99 }), d).folder).toBeNull()
+    expect(knownFilter(filter({ folder: 1 }), d).folder).toBe(1)
+    expect(knownFilter(filter({ folder: "none" }), null).folder).toBeNull()
   })
 
   it("filterActive ignores the tree", () => {

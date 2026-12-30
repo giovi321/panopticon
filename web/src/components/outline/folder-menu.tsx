@@ -1,5 +1,6 @@
 // The actions of one folder row, and the text that confirms its deletion.
 
+import type { ComponentProps } from "react"
 import { Ellipsis, FolderInput, FolderPlus, Pencil, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -12,6 +13,7 @@ export function FolderMenu({
   onMove,
   onDelete,
   canNest,
+  onCloseAutoFocus,
 }: {
   name: string
   onRename: () => void
@@ -19,6 +21,8 @@ export function FolderMenu({
   onMove: () => void
   onDelete: () => void
   canNest: boolean // false at the deepest level
+  // Lets the screen keep focus from returning to the trigger, for a rename field.
+  onCloseAutoFocus?: ComponentProps<typeof DropdownMenuContent>["onCloseAutoFocus"]
 }) {
   return (
     <DropdownMenu>
@@ -27,7 +31,7 @@ export function FolderMenu({
           <Ellipsis aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent align="start" onCloseAutoFocus={onCloseAutoFocus}>
         <DropdownMenuItem onSelect={onRename}>
           <Pencil aria-hidden />
           Rename

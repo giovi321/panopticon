@@ -8,9 +8,14 @@ import { MoveDialog } from "@/components/outline/move-dialog"
 import type { Folder } from "@/lib/folders"
 
 // The real menu content lives in a portal that a static render leaves out.
+const content = vi.hoisted(() => ({ props: {} as Record<string, unknown> }))
 vi.mock("@/components/ui/dropdown-menu", () => {
   const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>
-  return { DropdownMenu: Pass, DropdownMenuTrigger: Pass, DropdownMenuContent: Pass, DropdownMenuItem: Pass, DropdownMenuSeparator: () => null }
+  const Content = ({ children, ...props }: { children?: ReactNode }) => {
+    content.props = props
+    return <>{children}</>
+  }
+  return { DropdownMenu: Pass, DropdownMenuTrigger: Pass, DropdownMenuContent: Content, DropdownMenuItem: Pass, DropdownMenuSeparator: () => null }
 })
 
 const folders: Folder[] = [
@@ -68,7 +73,7 @@ describe("move dialog", () => {
   it("busy shows the orb beside Move", () => {
     expect(dialog()).not.toContain('data-state="thinking"')
     const html = dialog({ busy: true })
-    expect(html).toMatch(/>Move<\/button><span[^>]*data-state="thinking"/)
+    expect(html).toMatch(/>Move<\/button><span[^>]*aria-label="Moving"[^>]*data-state="thinking"/)
     expect(button(html, "Public sites")).toMatch(disabled)
   })
   it("puts the error in blaze under the buttons", () => {
@@ -99,6 +104,14 @@ const menu = (canNest: boolean) =>
   )
 
 describe("FolderMenu", () => {
+  it("passes onCloseAutoFocus to the menu content", () => {
+    const onCloseAutoFocus = () => {}
+    const none = () => {}
+    renderToStaticMarkup(
+      <FolderMenu name="Infrastructure" canNest onRename={none} onNewInside={none} onMove={none} onDelete={none} onCloseAutoFocus={onCloseAutoFocus} />,
+    )
+    expect(content.props.onCloseAutoFocus).toBe(onCloseAutoFocus)
+  })
   it("has the four actions behind a named trigger", () => {
     const html = menu(true)
     expect(html).toContain('aria-label="Actions for folder Infrastructure"')

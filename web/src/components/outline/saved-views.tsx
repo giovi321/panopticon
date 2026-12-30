@@ -105,7 +105,7 @@ export function SavedViews({
               Save this view
             </button>
           )}
-          {saving && <ThinkingOrb state="thinking" size={16} />}
+          {saving && <ThinkingOrb state="thinking" size={16} label="Saving" />}
         </div>
         {error && (
           <p role="alert" className="mt-1 text-[0.8125rem] font-semibold text-blaze">

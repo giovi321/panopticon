@@ -58,7 +58,7 @@ function MoveDialogBody({ title, folders, counts, moving, busy, error, onMove, o
   const full = parent !== null && levelOf(folders, parent) >= MAX_DEPTH
   const root = moving.kind === "folder" ? "Top level" : "Not in a folder"
   const createLabel = parentName ? `New folder inside ${parentName}` : "New folder at the top level"
-  const orb = <ThinkingOrb state="thinking" size={16} />
+  const orb = <ThinkingOrb state="thinking" size={16} label={sent === "move" ? "Moving" : "Creating"} />
 
   return (
     <Dialog

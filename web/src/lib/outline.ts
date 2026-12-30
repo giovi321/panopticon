@@ -144,7 +144,7 @@ function folderOf<T>(model: ScreenModel<T>, t: T, data: FolderData | null): numb
 }
 
 // A folder filter counts only once the folders are read and, for an id, hold it.
-function known(s: FilterState, data: FolderData | null): FilterState {
+export function knownFilter(s: FilterState, data: FolderData | null): FilterState {
   if (s.folder === null) return s
   const there = data !== null && (s.folder === "none" || data.folders.some((f) => f.id === s.folder))
   return there ? s : { ...s, folder: null }
@@ -159,7 +159,7 @@ export function matches<T>(model: ScreenModel<T>, t: T, s: FilterState, data: Fo
   if (model.pickers.some((p) => s[p.key] !== null && !p.test(t, s[p.key] as string))) return false
 
   const at = folderOf(model, t, data)
-  const wanted = known(s, data).folder
+  const wanted = knownFilter(s, data).folder
   if (wanted === "none" && at !== null) return false
   if (typeof wanted === "number" && (at === null || !subtree(data!.folders, wanted).has(at))) return false
 
@@ -196,7 +196,7 @@ export function rollupOf<T>(model: ScreenModel<T>, items: T[]): Rollup {
 }
 
 export function buildOutline<T>(model: ScreenModel<T>, items: T[], data: FolderData | null, s: FilterState): Outline<T> {
-  const filtered = filterActive(known(s, data))
+  const filtered = filterActive(knownFilter(s, data))
   const sorted = [...items].sort(model.compare)
   const shown = new Set(sorted.filter((t) => matches(model, t, s, data)))
   const grouping = model.groupings.find((g) => g.id === s.tree)

@@ -119,10 +119,13 @@ describe("outline table", () => {
   it("busy group shows the orb", () => {
     const html = table(["f1"], { busyKey: "f2" })
     expect(row(html, "Remote access")).toContain('data-state="thinking"')
+    expect(row(html, "Remote access")).toContain('aria-label="Working"')
     expect(row(html, "Close Infrastructure")).not.toContain('data-state="thinking"')
   })
   it("busy item shows the orb", () => {
-    expect(row(table(["f1", "f2"], { busyKey: "host1" }), ">host1<")).toContain('data-state="thinking"')
+    const busy = row(table(["f1", "f2"], { busyKey: "host1" }), ">host1<")
+    expect(busy).toContain('data-state="thinking"')
+    expect(busy).toContain('aria-label="Working"')
   })
 })
 
