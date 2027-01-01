@@ -80,6 +80,8 @@ type Result struct {
 	JSONValue *float64 // http: the number at JSONPath, whether or not it matched
 	Detail    *Detail  // filled only by RunOnce
 
+	jsonRead bool // http: the body was looked up at JSONPath, so a nil JSONValue means no number
+
 	cause error // dns: the error behind Err
 	Class Class
 	Raw   *Result // the run before Healthy turned it round; nil without expect_failure
@@ -259,6 +261,7 @@ func (r *runner) http(ctx context.Context, s Spec) Result {
 // assertJSON looks JSONPath up in the body, records what is there and compares
 // it with JSONExpect, if set. A body over the cap is not parsed.
 func assertJSON(s Spec, body []byte, res *Result) error {
+	res.jsonRead = true
 	if len(body) > maxBody {
 		return errors.New("body over 1 MiB")
 	}
