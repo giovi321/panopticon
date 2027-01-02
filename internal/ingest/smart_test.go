@@ -303,3 +303,31 @@ func TestResultKeepsExitBits(t *testing.T) {
 		t.Errorf("with %d without %d", withBits, without)
 	}
 }
+
+// A disk whose test never started (skipped, or an error before the start)
+// comes with no start time. It is kept with its end time as the start, once
+// across replays. Any other result still needs a start time.
+func TestNeverStartedResultKeptWithEndTime(t *testing.T) {
+	for _, res := range []string{"skipped", "error"} {
+		t.Run(res, func(t *testing.T) {
+			c, db := smartSS(t)
+			topic := smartBase + "result/disk-abc123"
+			p := []byte(resultPayload("disk-abc123", "long", "", res, ""))
+			c.Handle(topic, p, true)
+			c.Handle(topic, p, true) // reconnect replay
+			got, _ := db.SmartTests(store.SmartTestFilter{})
+			if len(got) != 1 {
+				t.Fatalf("%d tests stored, want 1", len(got))
+			}
+			end := time.Date(2026, 12, 15, 19, 42, 10, 0, time.UTC)
+			if !got[0].StartedAt.Equal(end) || !got[0].EndedAt.Equal(end) || got[0].Result != res {
+				t.Errorf("stored %+v", got[0])
+			}
+		})
+	}
+	c, db := smartSS(t)
+	c.Handle(smartBase+"result/disk-abc123", []byte(resultPayload("disk-abc123", "long", "", "passed", "")), true)
+	if got, _ := db.SmartTests(store.SmartTestFilter{}); len(got) != 0 {
+		t.Fatalf("a passed result without a start was stored: %+v", got)
+	}
+}
