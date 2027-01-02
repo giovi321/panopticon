@@ -131,6 +131,12 @@ func (s *ServerStatus) smartResult(node, component string, payload []byte) {
 		r.Component = component
 	}
 	started, ended := parseTime(r.Started), parseTime(r.Ended)
+	// A disk whose test never started (skipped, or an error before the
+	// start) has no start time. Its end time stands in, so the result is kept
+	// and a replay still matches it.
+	if started.IsZero() && (r.Result == "skipped" || r.Result == "error") {
+		started = ended
+	}
 	switch {
 	case r.Component == "":
 		drop("no component")
