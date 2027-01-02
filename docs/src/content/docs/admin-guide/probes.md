@@ -27,6 +27,8 @@ Items are written on the check's node with the source `probe`:
 - `probe/<id>/cert_days`, for tls checks
 - `probe/<id>/json_value`, for http checks with a `json_path` that names a number
 
+A reading that stops being a number is removed, not kept at its last value: `cert_days` when a tls check gets an answer without a certificate, `json_value` when the body is read and the field is not a number or is missing. A run that reaches nothing, or an http run with the wrong status, keeps the last value; `up` shows that outage.
+
 Write rules on them like on any item. For certificate expiry:
 
 ```json
@@ -61,7 +63,7 @@ An `http` check can read one field of a JSON body. `json_path` names it: keys jo
 
 With no `json_expect`, the path only has to exist. The status is checked first; then `keyword` and the JSON field must both pass. A body over 1 MiB fails with `body over 1 MiB`. The other errors are `body is not JSON`, `path a.b not found` and, for a wrong value, `value false, expected true`.
 
-When the field is a number, the check writes it as `probe/<id>/json_value`, named `<id> JSON value`, also when the comparison fails.
+When the field is a number, the check writes it as `probe/<id>/json_value`, named `<id> JSON value`, also when the comparison fails. When a later run reads the body and the field is no longer a number, the item is removed.
 
 ## Checks that must not answer
 

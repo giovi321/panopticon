@@ -425,12 +425,30 @@ func (s *Scheduler) apply(ps *probeState, r Result, at time.Time) {
 		ms := float64(r.Latency.Microseconds()) / 1000
 		s.put(ps, "latency_ms", name+" latency", "ms", state.KindNumber, strconv.FormatFloat(ms, 'f', 1, 64), at)
 	}
-	if r.CertDays != nil {
+	// A reading that stops being a number is removed rather than kept at its
+	// last number. A run that reached nothing keeps it: the up item carries
+	// that outage.
+	switch {
+	case r.CertDays != nil:
 		s.put(ps, "cert_days", name+" certificate days left", "d", state.KindNumber, strconv.FormatFloat(*r.CertDays, 'f', 1, 64), at)
+	case ps.spec.Type == typeTLS && answered(r):
+		s.d.State.ForgetItem(ps.spec.Node, "probe/"+ps.spec.ID+"/cert_days")
 	}
-	if r.JSONValue != nil {
+	switch {
+	case r.JSONValue != nil:
 		s.put(ps, "json_value", name+" JSON value", "", state.KindNumber, strconv.FormatFloat(*r.JSONValue, 'f', -1, 64), at)
+	case r.jsonRead:
+		s.d.State.ForgetItem(ps.spec.Node, "probe/"+ps.spec.ID+"/json_value")
 	}
+}
+
+// answered reports whether the target replied, before Healthy turned the
+// result round for expect_failure.
+func answered(r Result) bool {
+	if r.Raw != nil {
+		r = *r.Raw
+	}
+	return r.Class == Answered
 }
 
 type verdict int
